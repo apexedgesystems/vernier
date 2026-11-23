@@ -269,13 +269,27 @@ ReadinessResult ProfilerRegistry::decide(const std::string& name, const Entry& e
                                "no environment check is registered for " + name, "");
     } else {
       const EnvReport LEGACY = entry.check();
-      if (request.scope != ReadinessScope::DEFAULT_INVENTORY &&
-          LEGACY.status == EnvReport::Status::Ok && hasText(request.profileArgs)) {
+      const bool ASKED_MORE = request.scope != ReadinessScope::DEFAULT_INVENTORY &&
+                              LEGACY.status != EnvReport::Status::Error;
+      if (ASKED_MORE && request.analyze) {
+        // A zero-argument check has no analysis to promise; collection runs.
+        result = readinessResult(ReadinessCause::UNSUPPORTED,
+                                 "--profile-analyze: " + name +
+                                     " has no automatic analysis; the capture still runs",
+                                 "Drop --profile-analyze.", ReadinessStage::ANALYSIS);
+      } else if (ASKED_MORE && LEGACY.status == EnvReport::Status::Ok &&
+                 (hasText(request.profileArgs) || !request.bpfScripts.empty())) {
         // The check verified the default mode, not the requested one.
-        result = readinessResult(ReadinessCause::UNVERIFIED,
-                                 name + " checks its default mode only; '" + request.profileArgs +
-                                     "' was not checked",
-                                 "");
+        std::string asked = request.profileArgs;
+        if (!hasText(asked)) {
+          asked = "--bpf ";
+          for (std::size_t i = 0; i < request.bpfScripts.size(); ++i) {
+            asked += (i == 0 ? "" : ",") + request.bpfScripts[i];
+          }
+        }
+        result = readinessResult(
+            ReadinessCause::UNVERIFIED,
+            name + " checks its default mode only; '" + asked + "' was not checked", "");
       } else {
         result.report = LEGACY;
         result.cause =

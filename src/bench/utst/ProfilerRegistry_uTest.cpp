@@ -282,6 +282,50 @@ TEST(ProfilerReadinessRouting, LegacyCheckDoesNotVouchForAMode) {
   EXPECT_EQ(F.report.hint, "install");
 }
 
+/**
+ * @test A zero-argument check that passed vouches for no analysis and no
+ * script selection: --profile-analyze is an analysis-stage error, collection
+ * still runs, the run records it and ends with status 4; --bpf is unverified.
+ */
+TEST(ProfilerReadinessRouting, LegacyCheckVouchesForNoAnalysisOrScripts) {
+  ScopedBackend backend("legacy-analysis");
+  backend.legacy([] { return EnvReport{EnvReport::Status::Ok, "legacy ok", ""}; });
+  ProfilerRegistry& reg = ProfilerRegistry::instance();
+  ReadinessRequest analyzed = requestOf(backend.name(), ReadinessScope::RUNTIME);
+  analyzed.analyze = true;
+  const ReadinessResult A = reg.checkRequest(analyzed, contextWith());
+  EXPECT_EQ(A.report.status, EnvReport::Status::Error);
+  EXPECT_EQ(A.stage, ReadinessStage::ANALYSIS);
+  EXPECT_EQ(A.cause, ReadinessCause::UNSUPPORTED);
+  EXPECT_TRUE(A.collectionReady()) << "the capture still runs";
+  EXPECT_EQ(A.report.message, "analysis: unsupported: --profile-analyze: " + backend.name() +
+                                  " has no automatic analysis; the capture still runs");
+  EXPECT_EQ(A.report.hint, "Drop --profile-analyze.");
+
+  ReadinessRequest scripted = requestOf(backend.name(), ReadinessScope::RUNTIME);
+  scripted.bpfScripts = {"x", "y"};
+  const ReadinessResult S = reg.checkRequest(scripted, contextWith());
+  EXPECT_EQ(S.report.status, EnvReport::Status::Warning);
+  EXPECT_EQ(S.report.message, "unverified: " + backend.name() +
+                                  " checks its default mode only; '--bpf x,y' was not checked");
+
+  reg.resetFailures();
+  PerfConfig cfg = configFor(backend.name());
+  cfg.profileAnalyze = true;
+  StderrCapture capture;
+  const auto PROFILER = reg.make(backend.name(), cfg, "T.L", contextWith());
+  const std::vector<ProfileFailure> FAILED = reg.failures();
+  const int STATUS = reg.finishRun(cfg, 0, 1);
+  reg.resetFailures();
+  EXPECT_EQ(PROFILER->artifactDir(), "fake-artifacts") << "collection still runs";
+  ASSERT_EQ(FAILED.size(), 1U);
+  EXPECT_EQ(FAILED[0].result.stage, ReadinessStage::ANALYSIS);
+  EXPECT_EQ(STATUS, 4);
+  EXPECT_NE(capture.text().find("[FAIL] Profiler '" + backend.name() +
+                                "': analysis: unsupported: --profile-analyze: "),
+            std::string::npos);
+}
+
 /** @test A backend registered without a check is unverified, never Ok. */
 TEST(ProfilerReadinessRouting, NoCheckIsUnverified) {
   ScopedBackend backend("no-check");
