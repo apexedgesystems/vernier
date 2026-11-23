@@ -11,10 +11,12 @@
  * queued asynchronously on its own stream with one wait per call, and Nsight
  * Compute shows each version's launch shape (one thread per block for G0, 256
  * for G1). What the kernel computes is the device tests' concern
- * (Saxpy_uTest.cu); here the launch is recorded and does nothing.
+ * (Saxpy_uTest.cu); here the launch is the program's recording stand-in
+ * (SaxpyLaunchRecorder.cpp) and does nothing.
  */
 
 #include "src/bench/demo/examples/saxpy/inc/Saxpy.hpp"
+#include "src/bench/demo/examples/saxpy/utst/SaxpyLaunchRecorder.hpp"
 
 #include <cuda_runtime.h> // the tracked fake, first on this target's include path
 #include <gtest/gtest.h>
@@ -25,39 +27,7 @@
 
 namespace ubd = vernier::bench::demo;
 
-/* ----------------------------- Launch stand-in ----------------------------- */
-
-namespace saxpy_driving {
-
-/** @brief One recorded launch. */
-struct Launch {
-  std::size_t n;       ///< Elements the launch covers
-  int threadsPerBlock; ///< Block size it was given
-};
-
-/** @brief Every launch since the last reset. */
-inline std::vector<Launch>& launches() {
-  static std::vector<Launch> recorded;
-  return recorded;
-}
-
-} // namespace saxpy_driving
-
-namespace vernier {
-namespace bench {
-namespace demo {
-
-/** @brief Record the launch shape; the device work is not part of this test. */
-void launchSaxpy(float /*a*/, const float* /*dX*/, float* /*dY*/, std::size_t n,
-                 int threadsPerBlock, void* /*stream*/) {
-  saxpy_driving::launches().push_back(saxpy_driving::Launch{n, threadsPerBlock});
-}
-
-} // namespace demo
-} // namespace bench
-} // namespace vernier
-
-using saxpy_driving::launches;
+using saxpy_launch::launches;
 
 namespace fake_cuda {
 

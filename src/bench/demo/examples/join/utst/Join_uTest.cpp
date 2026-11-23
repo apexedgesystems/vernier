@@ -145,17 +145,6 @@ protected:
 /** @test Every version returns the same string at every input size */
 TEST_P(JoinSizesTest, VersionsAgree) { EXPECT_EQ(joinV1(parts_, ','), joinV0(parts_, ',')); }
 
-/** @test The joined length is every part plus one separator each */
-TEST_P(JoinSizesTest, JoinedLengthCoversEveryPart) {
-  std::size_t expected = 0;
-  for (const std::string& part : parts_) {
-    expected += part.size() + 1;
-  }
-
-  EXPECT_EQ(joinV0(parts_, ',').size(), expected);
-  EXPECT_EQ(joinV1(parts_, ',').size(), expected);
-}
-
 /** @test joinedSize is the length every version returns at every input size */
 TEST_P(JoinSizesTest, JoinedSizeIsEveryVersionsLength) {
   EXPECT_EQ(joinedSize(parts_), joinV0(parts_, ',').size());

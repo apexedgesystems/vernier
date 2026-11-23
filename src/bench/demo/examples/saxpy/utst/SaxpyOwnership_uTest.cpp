@@ -6,7 +6,9 @@
  * runs on any machine: it compiles the real SaxpyGpu.cpp, makes one
  * acquisition, copy or launch check fail, and checks that nothing acquired
  * before the failure is still held afterwards. What the kernel computes is the
- * device tests' concern (Saxpy_uTest.cu); here the launch does nothing.
+ * device tests' concern (Saxpy_uTest.cu); here the launch is the program's
+ * recording stand-in (SaxpyLaunchRecorder.cpp) and does nothing. A successful
+ * G0 call's two allocations and frees are SaxpyDriving_uTest.cpp's.
  */
 
 #include "src/bench/demo/examples/saxpy/inc/Saxpy.hpp"
@@ -21,20 +23,6 @@
 #include <vector>
 
 namespace ubd = vernier::bench::demo;
-
-/* ----------------------------- Launch stand-in ----------------------------- */
-
-namespace vernier {
-namespace bench {
-namespace demo {
-
-/** @brief The device launch is not part of this test: record nothing, do nothing. */
-void launchSaxpy(float /*a*/, const float* /*dX*/, float* /*dY*/, std::size_t /*n*/,
-                 int /*threadsPerBlock*/, void* /*stream*/) {}
-
-} // namespace demo
-} // namespace bench
-} // namespace vernier
 
 /* ----------------------------- Test parameter ----------------------------- */
 
@@ -92,17 +80,6 @@ class SaxpyG1ConstructionFailure : public SaxpyOwnership,
                                    public ::testing::WithParamInterface<Failure> {};
 
 /* ----------------------------- G0 ----------------------------- */
-
-/** @test G0 allocates two buffers per call and frees both when it returns. */
-TEST_F(SaxpyOwnership, G0ReleasesBothBuffersOnSuccess) {
-  std::vector<float> x(8, 1.0F);
-  std::vector<float> y(8, 2.0F);
-
-  ubd::saxpyG0(2.0F, x, y);
-
-  EXPECT_EQ(fake_cuda::state().acquisitions, 2);
-  EXPECT_EQ(live(), 0U);
-}
 
 /** @test Whichever step of G0 fails, the buffers it had allocated are freed. */
 TEST_P(SaxpyG0Failure, ReleasesWhatItAcquired) {
