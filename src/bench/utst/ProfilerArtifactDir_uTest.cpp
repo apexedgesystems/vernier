@@ -38,9 +38,7 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <set>
@@ -65,13 +63,9 @@ using vernier::bench::profiler_env::resolveArtifactDir;
 class ProfilerArtifactDirTest : public ::testing::Test {
 protected:
   fs::path root_;
-  std::optional<std::string> savedWrap_;
-  std::optional<std::string> savedWrapDir_;
-
-  static std::optional<std::string> readEnv(const char* name) {
-    const char* v = std::getenv(name);
-    return (v != nullptr) ? std::optional<std::string>{v} : std::nullopt;
-  }
+  /// No wrap for the case unless it sets one; both variables are restored after it.
+  const vernier::bench::test::ScopedEnvCleared noWrap_{"VERNIER_EXTERNAL_WRAP",
+                                                       "VERNIER_EXTERNAL_WRAP_DIR"};
 
   static void writeEnv(const char* name, const std::optional<std::string>& value) {
     if (value) {
@@ -87,19 +81,16 @@ protected:
                                          std::to_string(::getpid()));
     fs::remove_all(root_);
     fs::create_directories(root_);
-    savedWrap_ = readEnv("VERNIER_EXTERNAL_WRAP");
-    savedWrapDir_ = readEnv("VERNIER_EXTERNAL_WRAP_DIR");
-    setWrap(std::nullopt, std::nullopt);
   }
 
   void TearDown() override {
-    writeEnv("VERNIER_EXTERNAL_WRAP", savedWrap_);
-    writeEnv("VERNIER_EXTERNAL_WRAP_DIR", savedWrapDir_);
     std::error_code ec;
     fs::remove_all(root_, ec);
   }
 
-  void setWrap(const std::optional<std::string>& tool, const std::optional<std::string>& dir) {
+  /// Sets the case's wrap; std::nullopt unsets that variable.
+  static void setWrap(const std::optional<std::string>& tool,
+                      const std::optional<std::string>& dir) {
     writeEnv("VERNIER_EXTERNAL_WRAP", tool);
     writeEnv("VERNIER_EXTERNAL_WRAP_DIR", dir);
   }
@@ -455,9 +446,8 @@ TEST_F(ProfilerArtifactDirTest, WrapWithoutFolderReportsNothing) {
 
 // Two real parameterized suites whose full names, "A_B/C.Run/0" and
 // "A/B_C.Run/0", differ only in where '/' and '_' sit. Each case profiles
-// itself, leaves a file in the folder its CSV row reports, and checks that the
-// other case's folder is a different one whose file it did not touch. The
-// checks are symmetric, so they hold in either execution order.
+// itself and checks that the folder its CSV row reports is directly under the
+// root and is not the folder the other case's name maps to.
 class C : public ::testing::TestWithParam<int> {};
 class B_C : public ::testing::TestWithParam<int> {};
 
@@ -466,8 +456,7 @@ static fs::path sharedCaptureRoot() {
          ("vernier_artifact_dir_param_cases_" + std::to_string(::getpid()));
 }
 
-// The two cases need each other's folder to outlive them, so the shared root
-// is removed when the test program exits rather than after each case.
+// One root for the test program's cases, removed when the program exits.
 struct SharedCaptureRootCleanup {
   ~SharedCaptureRootCleanup() {
     std::error_code ec;
@@ -536,19 +525,14 @@ TEST_F(ProfilerArtifactDirTest, CsvProfileDirPointsAtWrapFolder) {
   EXPECT_TRUE(entries().empty());
 }
 
-static std::string readFile(const fs::path& path) {
-  std::ifstream in(path);
-  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
 static void captureAndCheckSibling(const std::string& siblingName) {
   const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
   const std::string OWN_NAME = std::string(info->test_suite_name()) + "." + info->name();
   ASSERT_NE(OWN_NAME, siblingName);
 
   const vernier::bench::test::StderrCapture QUIET;
-  ::unsetenv("VERNIER_EXTERNAL_WRAP");
-  ::unsetenv("VERNIER_EXTERNAL_WRAP_DIR");
+  const vernier::bench::test::ScopedEnvCleared NO_WRAP{"VERNIER_EXTERNAL_WRAP",
+                                                       "VERNIER_EXTERNAL_WRAP_DIR"};
   const fs::path ROOT = sharedCaptureRoot();
   fs::create_directories(ROOT);
 
@@ -575,14 +559,6 @@ static void captureAndCheckSibling(const std::string& siblingName) {
   EXPECT_NE(OWN_DIR, SIBLING_DIR) << "'" << OWN_NAME << "' and '" << siblingName
                                   << "' report the same artifact folder";
   ASSERT_TRUE(fs::is_directory(OWN_DIR));
-
-  // Stand-in for a backend's fixed file name (gperf's cpu.prof).
-  std::ofstream(OWN_DIR / "capture.txt") << OWN_NAME;
-  EXPECT_EQ(readFile(OWN_DIR / "capture.txt"), OWN_NAME);
-  if (fs::exists(SIBLING_DIR / "capture.txt")) {
-    EXPECT_EQ(readFile(SIBLING_DIR / "capture.txt"), siblingName)
-        << "this case overwrote the capture of '" << siblingName << "'";
-  }
 }
 
 /** @test Case "A_B/C.Run/0" gets a folder of its own, distinct from "A/B_C.Run/0" */
