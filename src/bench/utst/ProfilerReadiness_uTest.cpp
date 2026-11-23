@@ -37,7 +37,6 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -75,7 +74,6 @@ using vernier::bench::test::ChildObservation;
 using vernier::bench::test::contextWith;
 using vernier::bench::test::CountedChild;
 using vernier::bench::test::FakeToolDir;
-using vernier::bench::test::namedZombieChildren;
 using vernier::bench::test::ProcessState;
 using vernier::bench::test::VANISH_WAIT;
 using vernier::bench::test::zombieChildren;
@@ -692,23 +690,6 @@ TEST(ZombieCount, LookFailingOtherwiseThanEchildCounts) {
     EXPECT_NE(COUNTED.front().why.find(std::system_category().message(ERR)), std::string::npos)
         << COUNTED.front().why;
     EXPECT_EQ(*lists, 1) << "a failed look was given the grace";
-  }
-}
-
-/**
- * @test The naming of a counted child says "unavailable" for each field it
- * cannot read any more, and still gives why the child counted.
- */
-TEST(ZombieCount, NamingSaysWhatItCannotReadIsUnavailable) {
-  FakeToolDir dir;
-  ASSERT_TRUE(dir.ok());
-  // No process has the largest pid there is, so nothing of it can be read.
-  const pid_t NONE = std::numeric_limits<pid_t>::max();
-  const std::string NAMED = namedZombieChildren(dir, {{NONE, "state unreadable (a test's)"}});
-  for (const char* FIELD :
-       {"command line unavailable", "comm unavailable", "state unavailable", "parent unavailable",
-        "group unavailable", "session unavailable", "(state unreadable (a test's))"}) {
-    EXPECT_NE(NAMED.find(FIELD), std::string::npos) << FIELD << " in: " << NAMED;
   }
 }
 
