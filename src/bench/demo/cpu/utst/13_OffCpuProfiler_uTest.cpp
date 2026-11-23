@@ -126,6 +126,7 @@ struct OffCpuStack {
 struct OffCpuDump {
   int armedLines = 0;               ///< "offcpu armed " lines
   int disarmedLines = 0;            ///< "offcpu disarmed " lines
+  long stopCount = -1;              ///< The count after the first stop line's two ids; -1 without
   bool armedBeforeDisarmed = false; ///< The first arm line comes before any disarm line
   bool disarmedState = false;       ///< "@armed: 2": the maps as the stop left them
   int startLines = 0;               ///< "@start[" lines: starts left behind
@@ -140,8 +141,19 @@ std::string trimmedStart(const std::string& text) {
   return FIRST == std::string::npos ? std::string{} : text.substr(FIRST);
 }
 
-/// Read the output an off-CPU capture left: its two acknowledgement lines and
-/// the maps bpftrace printed at the stop.
+/// The third of the numbers after "offcpu disarmed " in @p line, the count
+/// the stop carries after its two ids; -1 unless the line holds exactly three.
+long countAfterTheIds(const std::string& line) {
+  std::istringstream rest(line.substr(std::string("offcpu disarmed ").size()));
+  std::vector<long> numbers;
+  for (long number = 0; rest >> number;) {
+    numbers.push_back(number);
+  }
+  return numbers.size() == 3 ? numbers[2] : -1;
+}
+
+/// Read the output an off-CPU capture left: its two acknowledgement lines, the
+/// count the stop line carries, and the maps bpftrace printed at the stop.
 OffCpuDump readDump(const std::string& text) {
   OffCpuDump dump;
   bool inStack = false;
@@ -162,6 +174,7 @@ OffCpuDump readDump(const std::string& text) {
           dump.armedLines == 0 ? dump.disarmedLines == 0 : dump.armedBeforeDisarmed;
       ++dump.armedLines;
     } else if (line.rfind("offcpu disarmed ", 0) == 0) {
+      dump.stopCount = dump.disarmedLines == 0 ? countAfterTheIds(line) : dump.stopCount;
       ++dump.disarmedLines;
     } else if (line == "@armed: 2") {
       dump.disarmedState = true;
@@ -393,11 +406,14 @@ TEST(OffCpuCaptureReadingTest, FindsTheLockWaitInTheRigsCoarseLockCapture) {
   EXPECT_EQ(switchOutsThrough(DUMP, "OffCpu_CoarseLock_Test::TestBody"), 10)
       << "the main thread's own waits, in join";
   EXPECT_EQ(DUMP.threads.size(), 12U);
-  const std::vector<long> ARMED = check::acknowledgement(RIG_COARSE_LOCK_DUMP, "offcpu", "armed");
-  const std::vector<long> DISARMED =
-      check::acknowledgement(RIG_COARSE_LOCK_DUMP, "offcpu", "disarmed");
-  EXPECT_EQ(ARMED, (std::vector<long>{26929, 26953}));
-  EXPECT_EQ(DISARMED, (std::vector<long>{26929, 26929, 10934}));
+  const check::WindowAcks ACKS = check::windowAcks(RIG_COARSE_LOCK_DUMP, "offcpu");
+  ASSERT_TRUE(ACKS.armed.has_value());
+  EXPECT_EQ(ACKS.armed->pid, 26929);
+  EXPECT_EQ(ACKS.armed->tid, 26953);
+  ASSERT_TRUE(ACKS.disarmed.has_value());
+  EXPECT_EQ(ACKS.disarmed->pid, 26929);
+  EXPECT_EQ(ACKS.disarmed->tid, 26929);
+  EXPECT_EQ(DUMP.stopCount, 10934);
 }
 
 /**
@@ -491,22 +507,21 @@ void expectAWholeCapture(const TracedCase& traced, const std::string& testName) 
   const bool ZERO =
       traced.outcome.rfind("[offcpu] no thread of this process went to sleep", 0) == 0;
   EXPECT_TRUE(WRITTEN || ZERO) << "the capture is not a verified one:\n" << traced.outcome;
-  const std::vector<long> ARMED = check::acknowledgement(traced.output, "offcpu", "armed");
-  const std::vector<long> DISARMED = check::acknowledgement(traced.output, "offcpu", "disarmed");
-  ASSERT_EQ(ARMED.size(), 2U) << "no arm acknowledgement:\n" << traced.output;
-  ASSERT_EQ(DISARMED.size(), 3U) << "no stop acknowledgement:\n" << traced.output;
+  const check::WindowAcks ACKS = check::windowAcks(traced.output, "offcpu");
+  ASSERT_TRUE(ACKS.armed.has_value()) << "no arm acknowledgement:\n" << traced.output;
+  ASSERT_TRUE(ACKS.disarmed.has_value()) << "no stop acknowledgement:\n" << traced.output;
   EXPECT_EQ(traced.dump.armedLines, 1) << traced.output;
   EXPECT_EQ(traced.dump.disarmedLines, 1) << traced.output;
   EXPECT_TRUE(traced.dump.armedBeforeDisarmed) << traced.output;
-  EXPECT_EQ(DISARMED[0], ARMED[0]) << "the stop was acknowledged for another process";
-  EXPECT_EQ(DISARMED[1], ARMED[0])
+  EXPECT_EQ(ACKS.disarmed->pid, ACKS.armed->pid) << "the stop was acknowledged for another process";
+  EXPECT_EQ(ACKS.disarmed->tid, ACKS.armed->pid)
       << "the stop was acknowledged from a thread other than the demo's main thread, which "
          "ends the measured repeats";
-  EXPECT_NE(ARMED[1], ARMED[0]) << "the arm was acknowledged from the main thread";
+  EXPECT_NE(ACKS.armed->tid, ACKS.armed->pid) << "the arm was acknowledged from the main thread";
   EXPECT_TRUE(traced.dump.disarmedState) << "no \"@armed: 2\": the maps the stop left are missing";
   EXPECT_EQ(traced.dump.startLines, 0) << "starts were left behind:\n" << traced.output;
-  EXPECT_EQ(DISARMED[2], traced.dump.recorded < 0 ? 0 : traced.dump.recorded)
-      << "the stop's count and the dump's @recorded differ";
+  EXPECT_EQ(traced.dump.stopCount, traced.dump.recorded < 0 ? 0 : traced.dump.recorded)
+      << "the stop's count (-1: none after its ids) and the dump's @recorded differ";
   EXPECT_LE(traced.dump.recorded, switchOuts(traced.dump));
   // The backend's own waits, at the capture's start and its stop, run under
   // names the script leaves out: no recorded stack passes through its code.

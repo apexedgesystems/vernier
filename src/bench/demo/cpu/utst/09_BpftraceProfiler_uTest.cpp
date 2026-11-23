@@ -353,18 +353,17 @@ TEST(Bpftrace, CountsEveryWrite) {
   const long PID = check::filledInPid(COPY);
   const long ARM_THREAD = check::boundThread(COPY, "vernier-arm");
   const long STOP_THREAD = check::boundThread(COPY, "vernier-stop");
-  const std::vector<long> ARMED = check::acknowledgement(REPORT, "bpftrace", "armed");
-  const std::vector<long> DISARMED = check::acknowledgement(REPORT, "bpftrace", "disarmed");
+  const check::WindowAcks ACKS = check::windowAcks(REPORT, "bpftrace");
   ASSERT_GT(PID, 0) << "the run's copy names no pid";
   ASSERT_GT(ARM_THREAD, 0) << "the run's copy names no arm thread:\n" << COPY;
   ASSERT_GT(STOP_THREAD, 0) << "the run's copy names no stopping thread:\n" << COPY;
   EXPECT_NE(ARM_THREAD, PID) << "the run's copy binds the arm to the main thread";
-  ASSERT_EQ(ARMED.size(), 2U) << "no arm acknowledgement in the report:\n" << REPORT;
-  EXPECT_EQ(ARMED[0], PID) << "the arm was acknowledged for another process";
-  EXPECT_EQ(ARMED[1], ARM_THREAD) << "the arm was acknowledged from another thread";
-  ASSERT_EQ(DISARMED.size(), 2U) << "no stop acknowledgement in the report:\n" << REPORT;
-  EXPECT_EQ(DISARMED[0], PID) << "the stop was acknowledged for another process";
-  EXPECT_EQ(DISARMED[1], STOP_THREAD) << "the stop was acknowledged from another thread";
+  ASSERT_TRUE(ACKS.armed.has_value()) << "no arm acknowledgement in the report:\n" << REPORT;
+  EXPECT_EQ(ACKS.armed->pid, PID) << "the arm was acknowledged for another process";
+  EXPECT_EQ(ACKS.armed->tid, ARM_THREAD) << "the arm was acknowledged from another thread";
+  ASSERT_TRUE(ACKS.disarmed.has_value()) << "no stop acknowledgement in the report:\n" << REPORT;
+  EXPECT_EQ(ACKS.disarmed->pid, PID) << "the stop was acknowledged for another process";
+  EXPECT_EQ(ACKS.disarmed->tid, STOP_THREAD) << "the stop was acknowledged from another thread";
   EXPECT_EQ(check::linesWith(REPORT, "bpftrace armed "), 1) << REPORT;
   EXPECT_EQ(check::linesWith(REPORT, "bpftrace disarmed "), 1) << REPORT;
   const long TOTAL = check::histogramTotal(REPORT, "@write_latency_us");
@@ -482,14 +481,23 @@ TEST(BpftraceReportTest, HistogramTotalAfterANameWithASpace) {
   EXPECT_EQ(check::histogramTotal(LAPTOP_REPORT, "@write_latency_us"), 40000);
 }
 
-/** @test The capture window's lines give their ids; a report without them gives none */
-TEST(BpftraceReportTest, AcknowledgementReadsTheWindowsLines) {
-  EXPECT_EQ(check::acknowledgement(LAPTOP_REPORT, "bpftrace", "armed"),
-            (std::vector<long>{1782012, 1782070}));
-  EXPECT_EQ(check::acknowledgement(LAPTOP_REPORT, "bpftrace", "disarmed"),
-            (std::vector<long>{1782012, 1782012}));
-  EXPECT_TRUE(check::acknowledgement(RIG_REPORT, "bpftrace", "armed").empty());
-  EXPECT_TRUE(check::acknowledgement(LAPTOP_REPORT, "offcpu", "armed").empty());
+/**
+ * @test The backend's own parsers read the capture window's lines of the
+ * laptop's real report: their ids; a report without them, or another label,
+ * gives none
+ */
+TEST(BpftraceReportTest, WindowAcksReadTheWindowsLines) {
+  const check::WindowAcks LAPTOP = check::windowAcks(LAPTOP_REPORT, "bpftrace");
+  ASSERT_TRUE(LAPTOP.armed.has_value());
+  EXPECT_EQ(LAPTOP.armed->pid, 1782012);
+  EXPECT_EQ(LAPTOP.armed->tid, 1782070);
+  ASSERT_TRUE(LAPTOP.disarmed.has_value());
+  EXPECT_EQ(LAPTOP.disarmed->pid, 1782012);
+  EXPECT_EQ(LAPTOP.disarmed->tid, 1782012);
+  const check::WindowAcks RIG = check::windowAcks(RIG_REPORT, "bpftrace");
+  EXPECT_FALSE(RIG.armed.has_value());
+  EXPECT_FALSE(RIG.disarmed.has_value());
+  EXPECT_FALSE(check::windowAcks(LAPTOP_REPORT, "offcpu").armed.has_value());
 }
 
 /** @test Each of the window's lines is counted, so a second stop line would show */

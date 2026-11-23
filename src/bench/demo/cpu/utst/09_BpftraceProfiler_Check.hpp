@@ -22,7 +22,8 @@
  *  - captureFolder(): where that test's files are
  *  - cannotTraceHere(): the run's notice when it could not trace here
  *  - backendLines(): what a backend printed about its tracers
- *  - acknowledgement(), linesWith(): the capture window's lines in a report
+ *  - windowAcks(), linesWith(): the capture window's lines in a report, the
+ *    first read with the backend's own parsers
  *  - boundThread(): the thread a run copy's capture window names
  *  - filledInPid(): the pid a run's copy of a script was given
  *  - histogramTotal(): the sum of a bpftrace histogram's counts
@@ -31,12 +32,14 @@
  */
 
 #include "src/bench/demo/cpu/utst/12_MemcheckProfiler_Check.hpp"
+#include "src/bench/inc/ProfilerBpftrace.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 
 #include <cstddef>
 #include <cstdlib>
 
 #include <filesystem>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -175,31 +178,30 @@ inline std::string backendLines(const std::string& output, const std::string& ba
   return found;
 }
 
+/// The capture window's acknowledgements in a report, as the backend reads them.
+struct WindowAcks {
+  std::optional<bpftrace_tool::WindowAck> armed;    ///< The first "<label> armed <pid> <tid>"
+  std::optional<bpftrace_tool::WindowAck> disarmed; ///< The first "<label> disarmed <pid> <tid>"
+};
+
 /**
- * @brief The numbers after "<label> <word> " in the first line of @p report
- *        that holds it, for instance {pid, tid} for "bpftrace armed 812 815"
- *        and "bpftrace disarmed 812 812": the capture window's
- *        acknowledgements, which a backend's tracer prints before the
- *        measured repeats start and after they end. Empty when no line holds
- *        it.
+ * @brief The capture window's acknowledgements in @p report, which a
+ *        backend's tracer prints before the measured repeats start and after
+ *        they end, read line by line with the backend's own parsers
+ *        (bpftrace_tool::parseArmAck and parseDisarmAck). Each is empty when
+ *        no line holds one.
  */
-inline std::vector<long> acknowledgement(const std::string& report, const std::string& label,
-                                         const std::string& word) {
-  const std::string PREFIX = label + " " + word + " ";
+inline WindowAcks windowAcks(const std::string& report, const std::string& label) {
+  WindowAcks acks;
   for (const std::string& line : linesOfText(report)) {
-    const std::size_t AT = line.find(PREFIX);
-    if (AT == std::string::npos) {
-      continue;
+    if (!acks.armed) {
+      acks.armed = bpftrace_tool::parseArmAck(line, label);
     }
-    std::vector<long> numbers;
-    std::istringstream rest(line.substr(AT + PREFIX.size()));
-    long number = 0;
-    while (rest >> number) {
-      numbers.push_back(number);
+    if (!acks.disarmed) {
+      acks.disarmed = bpftrace_tool::parseDisarmAck(line, label);
     }
-    return numbers;
   }
-  return {};
+  return acks;
 }
 
 /// How many lines of @p report hold @p text.
