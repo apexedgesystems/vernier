@@ -58,6 +58,10 @@ constexpr bool TCMALLOC_REQUESTED = true;
 constexpr bool TCMALLOC_REQUESTED = false;
 #endif
 
+// Heap support is never compiled in without the allocator it needs.
+static_assert(UB_HAS_GPERF_HEAP == 0 || TCMALLOC_REQUESTED,
+              "gperftools' heap profiler is built in only where tcmalloc is linked");
+
 /** @brief True when the gperf backend is compiled in. */
 constexpr bool GPERF_COMPILED_IN = UB_HAS_GPERF_CPU != 0 || UB_HAS_GPERF_HEAP != 0;
 
@@ -161,7 +165,4 @@ TEST_F(TcmallocOptInDeathTest, GperfHeapModeExplainsOncePerProcess) {
   const std::string expected =
       std::string("heap-explanation first=") + (UB_HAS_GPERF_HEAP == 0 ? "1" : "0") + " second=0";
   EXPECT_EXIT(reportHeapExplanations(cfg_, root_), ::testing::ExitedWithCode(0), expected);
-
-  // Heap support is never compiled in without the allocator it needs.
-  EXPECT_TRUE(UB_HAS_GPERF_HEAP == 0 || TCMALLOC_REQUESTED);
 }

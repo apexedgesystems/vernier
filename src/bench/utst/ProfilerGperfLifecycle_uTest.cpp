@@ -266,44 +266,6 @@ protected:
 } // namespace
 
 /**
- * @test A case whose measured callback throws: the profiler its hooks own
- * has stopped the capture by the time the case ends, analyzes nothing and
- * records no failure; the next case of the process starts, writes and
- * analyzes its own profile.
- */
-TEST_F(GperfLifecycleTest, ThrowingCaseStopsItsCapture) {
-  // The registry's decision finds the fake analyzer first; git, for the run's
-  // metadata, stays reachable behind it.
-  const char* INHERITED = std::getenv("PATH");
-  ScopedEnv path("PATH", dir_.path() + ":" + (INHERITED != nullptr ? INHERITED : "/usr/bin:/bin"));
-  ScopedEnv log("FAKE_LOG", dir_.logPath());
-  StderrCapture quiet;
-  {
-    PerfCase pc{"Gperf.Throws", config()};
-    vernier::bench::attachProfilerHooks(pc, config());
-    EXPECT_THROW(pc.measured([] {
-      work();
-      throw std::runtime_error("the workload failed");
-    }),
-                 std::runtime_error);
-  }
-  EXPECT_GT(fileSize(cpuProf("Gperf.Throws")), 0)
-      << "the capture was not stopped when its case ended (an unstopped one writes nothing)";
-  EXPECT_FALSE(analyzed("Gperf.Throws")) << "an unfinished measurement was analyzed\n"
-                                         << dir_.log();
-
-  {
-    PerfCase next{"Gperf.Next", config()};
-    vernier::bench::attachProfilerHooks(next, config());
-    next.measured(work);
-  }
-  EXPECT_GT(fileSize(cpuProf("Gperf.Next")), 0) << "the next case's capture did not start";
-  EXPECT_TRUE(analyzed("Gperf.Next")) << dir_.log();
-  const auto FAILED = ProfilerRegistry::instance().failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
-}
-
-/**
  * @test A case whose measured callback throws, kept by the caller that
  * caught the exception: its capture is stopped at the throw, while the case
  * lives, unanalyzed, and nothing is recorded as failed.
@@ -365,6 +327,24 @@ TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
   EXPECT_GT(fileSize(cpuProf("Gperf.Retried")), 0);
   const std::vector<std::string> FAILED = failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+}
+
+/**
+ * @test A profiler destroyed while its capture runs, a window that ended
+ * through neither afterMeasure() nor abortMeasure(), stops that capture: its
+ * profile is written and no capture is left on for the cases after it.
+ */
+TEST_F(GperfLifecycleTest, DestroyedWhileCapturingStopsTheCapture) {
+  StderrCapture quiet;
+  {
+    GperfProfiler profiler(config(false), "Gperf.Destroyed", plan(false));
+    profiler.beforeMeasure();
+    work();
+    EXPECT_EQ(runningCpuProfile(), cpuProf("Gperf.Destroyed"));
+  }
+  EXPECT_EQ(runningCpuProfile(), "") << "a capture outlived the profiler that started it";
+  EXPECT_GT(fileSize(cpuProf("Gperf.Destroyed")), 0)
+      << "the capture was not stopped (an unstopped gperftools profile has written nothing)";
 }
 
 /**
