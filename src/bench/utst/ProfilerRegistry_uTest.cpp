@@ -647,12 +647,14 @@ TEST(ProfilerReadinessRouting, DoctorSelectedRow) {
                            "a caveat");
   });
   PerfConfig cfg = configFor(backend.name(), "mode-x");
+  cfg.bpfScripts = {"a", "b"};
   cfg.profileAnalyze = true;
   testing::internal::CaptureStdout();
   (void)ProfilerRegistry::instance().printDoctor(cfg);
   const std::string OUT = testing::internal::GetCapturedStdout();
   EXPECT_NE(OUT.find("Selected request: --profile " + backend.name() +
-                     " --profile-args 'mode-x' --profile-analyze\n  [WARN] " + backend.name()),
+                     " --profile-args 'mode-x' --bpf a,b --profile-analyze\n  [WARN] " +
+                     backend.name()),
             std::string::npos)
       << OUT;
   EXPECT_NE(OUT.find("asked about 'mode-x'\n             a caveat"), std::string::npos) << OUT;

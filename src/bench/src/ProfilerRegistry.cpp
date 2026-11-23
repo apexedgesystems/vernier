@@ -121,6 +121,16 @@ void printNotice(const std::string& name, const ReadinessResult& result) {
   printReport("'" + name + "'", result.report, consequence);
 }
 
+/** @brief The request's script selection as the command line states it, "--bpf a,b"; empty when
+ *  there is none. */
+std::string bpfFlag(const ReadinessRequest& request) {
+  std::string text;
+  for (std::size_t i = 0; i < request.bpfScripts.size(); ++i) {
+    text += (i == 0 ? "--bpf " : ",") + request.bpfScripts[i];
+  }
+  return text;
+}
+
 /** @brief A request as the command line states it. */
 std::string describeRequest(const ReadinessRequest& request) {
   std::string text = "--profile " + request.backend;
@@ -131,10 +141,7 @@ std::string describeRequest(const ReadinessRequest& request) {
     text += " --profile-frequency " + std::to_string(request.profileFrequency);
   }
   if (!request.bpfScripts.empty()) {
-    text += " --bpf ";
-    for (std::size_t i = 0; i < request.bpfScripts.size(); ++i) {
-      text += (i == 0 ? "" : ",") + request.bpfScripts[i];
-    }
+    text += " " + bpfFlag(request);
   }
   if (request.analyze) {
     text += " --profile-analyze";
@@ -280,16 +287,11 @@ ReadinessResult ProfilerRegistry::decide(const std::string& name, const Entry& e
       } else if (ASKED_MORE && LEGACY.status == EnvReport::Status::Ok &&
                  (hasText(request.profileArgs) || !request.bpfScripts.empty())) {
         // The check verified the default mode, not the requested one.
-        std::string asked = request.profileArgs;
-        if (!hasText(asked)) {
-          asked = "--bpf ";
-          for (std::size_t i = 0; i < request.bpfScripts.size(); ++i) {
-            asked += (i == 0 ? "" : ",") + request.bpfScripts[i];
-          }
-        }
+        const std::string ASKED =
+            hasText(request.profileArgs) ? request.profileArgs : bpfFlag(request);
         result = readinessResult(
             ReadinessCause::UNVERIFIED,
-            name + " checks its default mode only; '" + asked + "' was not checked", "");
+            name + " checks its default mode only; '" + ASKED + "' was not checked", "");
       } else {
         result.report = LEGACY;
         result.cause =
