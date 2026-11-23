@@ -116,6 +116,19 @@ TEST_F(SaxpyDriving, G0LaunchesOneThreadPerBlock) {
   }
 }
 
+/** @test G0 on empty vectors acquires, copies and launches nothing, as the CPU loop does nothing */
+TEST_F(SaxpyDriving, G0DoesNoWorkOnEmptyInput) {
+  const std::vector<float> EMPTY;
+  std::vector<float> y;
+
+  ubd::saxpyG0(2.0F, EMPTY, y);
+
+  EXPECT_EQ(fake_cuda::state().acquisitions, 0);
+  EXPECT_EQ(fake_cuda::state().copies, 0);
+  EXPECT_EQ(launches().size(), 0U)
+      << "a launch over " << (launches().empty() ? 0 : launches().front().n) << " elements";
+}
+
 /* ----------------------------- G1 ----------------------------- */
 
 /** @test G1 acquires everything once, when it is built, and nothing per call */
@@ -151,4 +164,17 @@ TEST_F(SaxpyDriving, G1LaunchesTwoHundredFiftySixThreadsPerBlock) {
     EXPECT_EQ(launch.threadsPerBlock, 256);
     EXPECT_EQ(launch.n, ELEMENTS);
   }
+}
+
+/** @test G1 built for no elements copies and launches nothing when applied */
+TEST_F(SaxpyDriving, G1ApplyDoesNoWorkOnEmptyInput) {
+  ubd::SaxpyG1 runner(0);
+  const std::vector<float> EMPTY;
+  std::vector<float> y;
+
+  runner.apply(2.0F, EMPTY, y);
+
+  EXPECT_EQ(fake_cuda::state().copies, 0);
+  EXPECT_EQ(launches().size(), 0U)
+      << "a launch over " << (launches().empty() ? 0 : launches().front().n) << " elements";
 }
