@@ -36,13 +36,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <new>
 #include <optional>
-#include <regex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -938,6 +938,37 @@ long long recordedPeriodUs(const std::string& path) {
 }
 
 /**
+ * @brief The samples the CPU profile at @p path holds: the sum of its
+ * records' counts, from the end of its header (two slots plus the count in its
+ * second) to the trailer 0, 1, 0; -1 when the records do not reach the
+ * trailer. Read here, apart from the backend's own reader.
+ */
+long long recordedSamples(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::vector<std::uintptr_t> slots;
+  for (std::uintptr_t slot = 0; in.read(reinterpret_cast<char*>(&slot), sizeof slot);) {
+    slots.push_back(slot);
+  }
+  if (slots.size() < 5 || slots[0] != 0 || slots[1] < 3 || slots[2] != 0) {
+    return -1;
+  }
+  long long samples = 0;
+  for (std::size_t at = 2 + slots[1]; at + 1 < slots.size();) {
+    const std::uintptr_t COUNT = slots[at];
+    const std::uintptr_t DEPTH = slots[at + 1];
+    if (COUNT == 0 && DEPTH == 1) {
+      return samples;
+    }
+    if (COUNT == 0 || DEPTH == 0 || DEPTH > slots.size() - at - 2) {
+      return -1;
+    }
+    samples += static_cast<long long>(COUNT);
+    at += 2 + DEPTH;
+  }
+  return -1;
+}
+
+/**
  * @brief The period gperftools samples this process with: 1000000 / its
  * CPUPROFILE_FREQUENCY, rounded down, or 10000 without it; none when the
  * value is one a gperf request refuses (the tests then skip).
@@ -1060,7 +1091,12 @@ TEST_F(GperfLifecycleTest, RateLineOnlyForARequestedOrInheritedRate) {
           config(false), "Gperf.Line",
           expecting(plan(false), *PERIOD, SOURCE, SOURCE == GperfRateSource::DEFAULT ? 0 : HZ));
       profiler.beforeMeasure();
-      work();
+      // About five periods of CPU time at gperftools' default rate, so the
+      // count the line gives is not 0.
+      const std::clock_t UNTIL = std::clock() + CLOCKS_PER_SEC / 20;
+      while (std::clock() < UNTIL) {
+        work();
+      }
       profiler.afterMeasure(Stats{});
     }
     const std::string ERR = capture.text();
@@ -1068,10 +1104,12 @@ TEST_F(GperfLifecycleTest, RateLineOnlyForARequestedOrInheritedRate) {
       EXPECT_EQ(ERR.find("[gperf] Gperf.Line"), std::string::npos) << "a line at the default\n"
                                                                    << ERR;
     } else {
-      const std::regex LINE(
-          std::regex_replace(AT + TEXT + "), ", std::regex(R"([.^$|()\[\]{}*+?\\])"), R"(\$&)") +
-          "[0-9]+ samples?\n");
-      EXPECT_TRUE(std::regex_search(ERR, LINE)) << ERR;
+      // The count the line gives is the profile's own, read apart from the backend.
+      const long long SAMPLES = recordedSamples(cpuProf("Gperf.Line"));
+      ASSERT_GE(SAMPLES, 0) << "the profile's records do not reach its trailer";
+      const std::string LINE =
+          AT + TEXT + "), " + std::to_string(SAMPLES) + (SAMPLES == 1 ? " sample\n" : " samples\n");
+      EXPECT_NE(ERR.find(LINE), std::string::npos) << "expected: " << LINE << ERR;
     }
     const std::vector<std::string> FAILED = failures();
     EXPECT_TRUE(FAILED.empty()) << FAILED.front();

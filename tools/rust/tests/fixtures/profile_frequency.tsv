@@ -26,6 +26,9 @@ rate	4000	ok	4000	250
 rate	1	ok	1	1000000
 rate	100	ok	100	10000
 rate	3000	ok	3000	333
+# gperftools rounds the period down: 1500 Hz and 6 Hz tell that from rounding to nearest.
+rate	1500	ok	1500	666
+rate	6	ok	6	166666
 rate	0250	ok	250	4000
 rate	4001	refused	-	-
 rate	10000	refused	-	-
