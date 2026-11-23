@@ -350,6 +350,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **`make docker-lint` fails on a hadolint error** -- it returned `find`'s
   status, so it and `make docker-validate` passed over error-level findings.
   (pull request pending)
+- **The dependency-pin guard accepts only full version tags and commit SHAs**
+  -- `scripts/check-pinned-deps.sh` passed short and branch-style tags such as
+  `v1.16.x`, `1.x`, `v1` and `2`, which projects move. (pull request pending)
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.

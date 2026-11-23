@@ -6,8 +6,10 @@
 # dev image only rebuilds when ExternalDependencies.cmake changes. A moving ref
 # (a branch, or a mutable/re-pointed tag) would let upstream drift without the
 # file changing, so the baked source would go stale with no rebuild signal.
-# Require an immutable pin: a version tag (1.2.3 / v1.2.3, optional -rc/+meta) or
-# a full 40-char commit SHA.
+# Require an immutable pin: a full version tag, three numbers (1.2.3 or v1.2.3)
+# with an optional -suffix or +suffix (1.2.3-rc1, 1.2.3+build.5), or a full
+# 40-character commit SHA. A shorter tag (v1, 1.x, v1.16) names a series that
+# projects move by convention.
 #
 # Usage: check-pinned-deps.sh [ExternalDependencies.cmake]
 # ==============================================================================
@@ -18,7 +20,7 @@ status=0
 
 while read -r tag; do
   [ -n "$tag" ] || continue
-  if [[ "$tag" =~ ^v?[0-9]+(\.[0-9]+)*([-+.][0-9A-Za-z.]+)?$ ]] ||
+  if [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?$ ]] ||
     [[ "$tag" =~ ^[0-9a-fA-F]{40}$ ]]; then
     continue
   fi
