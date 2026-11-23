@@ -82,7 +82,7 @@ constexpr const char* ALLOCATION_STATEMENT = "char* buf = new char[";
 /* ----------------------------- Tests ----------------------------- */
 
 /**
- * @test memcheck reports JoinOffByOne's write, and nothing for JoinV1.
+ * @test memcheck reports JoinOffByOne's write and read, and nothing for JoinV1.
  *
  * Runs the demo binary under memcheck twice, as `bench run --profile memcheck`
  * wraps it plus valgrind's error list: on JoinOffByOne, which must run to its
@@ -91,10 +91,12 @@ constexpr const char* ALLOCATION_STATEMENT = "char* buf = new char[";
  * place every one right after a block the size of the joined string, the write
  * in joinOffByOne at one of its lines and the block allocated by joinOffByOne
  * at the line that allocates it (the function's lines and that line found in
- * the wrong join's source), with valgrind exiting with the error status it was
- * given; then on JoinV1 with one call per phase, which must run to its end,
- * whose summary must count no error and whose valgrind must exit 0. One report
- * is suppressed in both runs, a start-up memory probe of gperftools' profiler
+ * the wrong join's source), and one invalid read of one byte per call at the
+ * same place, strlen's of the terminator, and no other error, two per call in
+ * all, with valgrind exiting with the error status it was given; then on
+ * JoinV1 with one call per phase, which must run to its end, whose summary
+ * must count no error and whose valgrind must exit 0. One report is
+ * suppressed in both runs, a start-up memory probe of gperftools' profiler
  * library that is not the program's (the check header says which).
  *
  * The write is looked for at any line of joinOffByOne, not only the
@@ -188,11 +190,15 @@ TEST(Memcheck, FindsTheOffByOne) {
   const std::vector<const check::ReportedError*> WRITES =
       check::errorsOfKind(ERRORS, "Invalid write of size 1");
   const long WRITE_COUNT = check::occurrences(WRITES);
+  const std::vector<const check::ReportedError*> READS =
+      check::errorsOfKind(ERRORS, "Invalid read of size 1");
+  const long READ_COUNT = check::occurrences(READS);
   std::printf("[Memcheck.FindsTheOffByOne]  JoinOffByOne: %ld errors from %ld contexts; invalid "
-              "write of size 1: %ld times in %zu contexts, %ld bytes after a block of size %ld\n",
+              "write of size 1: %ld times in %zu contexts, %ld bytes after a block of size %ld; "
+              "invalid read of size 1: %ld times in %zu contexts\n",
               WRONG_SUMMARY.errors, WRONG_SUMMARY.contexts, WRITE_COUNT, WRITES.size(),
               WRITES.empty() ? -1L : check::bytesAfterBlock(*WRITES.front()),
-              WRITES.empty() ? -1L : check::blockSize(*WRITES.front()));
+              WRITES.empty() ? -1L : check::blockSize(*WRITES.front()), READ_COUNT, READS.size());
 
   ASSERT_FALSE(WRITES.empty()) << "memcheck reported no invalid write of size 1 for JoinOffByOne ("
                                << WRONG_SUMMARY.errors << " errors from " << WRONG_SUMMARY.contexts
@@ -230,7 +236,19 @@ TEST(Memcheck, FindsTheOffByOne) {
     namesUnreadable = namesUnreadable || FRAMES.write == check::FrameReading::UNNAMED_IN_BINARY ||
                       FRAMES.allocation == check::FrameReading::UNNAMED_IN_BINARY;
   }
-  EXPECT_GE(WRONG_SUMMARY.errors, OFF_BY_ONE_CALLS);
+  // strlen, memcheck's replacement of the C library's, reads the terminator
+  // back for the returned string: the same byte, once per call.
+  EXPECT_EQ(READ_COUNT, OFF_BY_ONE_CALLS) << "one invalid read per call was expected";
+  for (const check::ReportedError* read : READS) {
+    EXPECT_EQ(check::bytesAfterBlock(*read), 0)
+        << "the read is not right after the end of a heap block:\n"
+        << read->text;
+    EXPECT_EQ(check::blockSize(*read), JOINED)
+        << "the block memcheck describes is not the joined string's buffer:\n"
+        << read->text;
+  }
+  EXPECT_EQ(WRONG_SUMMARY.errors, 2 * OFF_BY_ONE_CALLS)
+      << "one write and one read per call, and no other error, were expected";
   EXPECT_TRUE(check::exitedWith(WRONG.end, MEMCHECK_ERROR_EXIT))
       << "valgrind " << check::describe(WRONG.end) << ", not the --error-exitcode "
       << MEMCHECK_ERROR_EXIT << " it was given for a run with errors";
