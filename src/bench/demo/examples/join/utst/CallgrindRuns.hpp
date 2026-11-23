@@ -1,13 +1,14 @@
 /**
  * @file CallgrindRuns.hpp
- * @brief The process plumbing of JoinInstructionCounts: running a program
- * under callgrind as a child and reading what the run left
+ * @brief The process plumbing of JoinInstructionCounts: starting programs
+ * under callgrind as children, waiting for each and reading what each run
+ * left
  *
- * JoinInstructionCounts runs itself under callgrind as a counting worker and
- * reads what each run left: how it ended, its log (did its test start and
- * pass, or did valgrind give up before it ran) and the program total in its
- * callgrind output. These are the helpers it does that with; the check keeps
- * what it asserts and when it skips.
+ * JoinInstructionCounts runs itself under callgrind as counting workers, all
+ * at once, and reads what each run left: how it ended, its log (did its test
+ * start and pass, or did valgrind give up before it ran) and the program total
+ * in its callgrind output. These are the helpers it does that with; the check
+ * keeps what it asserts and when it skips.
  *
  * Test support, private to JoinInstructionCounts.cpp.
  */
@@ -65,11 +66,18 @@ struct ChildExit {
   int code = 0;
 };
 
-/// Runs @p args with @p extraVariable ("NAME=value") added to this process's
+/// A child startLogged() started: its pid, or the error that kept it from
+/// being started.
+struct StartedChild {
+  pid_t pid = -1;
+  int error = 0;
+};
+
+/// Starts @p args with @p extraVariable ("NAME=value") added to this process's
 /// environment, replacing any variable of that name, and with stdout and stderr
-/// in @p log. Returns how the program ended.
-inline ChildExit runLogged(const std::vector<std::string>& args, const std::string& extraVariable,
-                           const fs::path& log) {
+/// in @p log. awaitExit() waits for it.
+inline StartedChild startLogged(const std::vector<std::string>& args,
+                                const std::string& extraVariable, const fs::path& log) {
   std::vector<char*> argv;
   for (const std::string& arg : args) {
     argv.push_back(const_cast<char*>(arg.c_str()));
@@ -96,14 +104,22 @@ inline ChildExit runLogged(const std::vector<std::string>& args, const std::stri
   const int SPAWNED = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), envp.data());
   posix_spawn_file_actions_destroy(&actions);
   if (SPAWNED != 0) {
-    return {ChildExit::How::NotStarted, SPAWNED};
+    return {-1, SPAWNED};
+  }
+  return {pid, 0};
+}
+
+/// Waits for @p child, which startLogged() started, and returns how it ended.
+inline ChildExit awaitExit(const StartedChild& child) {
+  if (child.pid < 0) {
+    return {ChildExit::How::NotStarted, child.error};
   }
   int status = 0;
   pid_t waited = 0;
   do {
-    waited = ::waitpid(pid, &status, 0);
+    waited = ::waitpid(child.pid, &status, 0);
   } while (waited == -1 && errno == EINTR);
-  if (waited != pid) {
+  if (waited != child.pid) {
     return {ChildExit::How::NotStarted, errno};
   }
   if (WIFSIGNALED(status)) {
