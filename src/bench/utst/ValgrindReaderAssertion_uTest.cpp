@@ -10,16 +10,18 @@
  *    program (the reader's assertion on a GCC 11.4 Debug binary linked by
  *    mold, the reader giving up, a program that aborts before its tests),
  *    helgrind with a log file of its own, and a program's own failed assert()
- *    before main. A line of the program's or of valgrind's before the
- *    assertion, a crash report after it, the other assertions and the
- *    reader's text altered are shaped as valgrind and such a program print
- *    them; no run printed them there.
+ *    before main. Shaped as valgrind and such a program print them, though no
+ *    run printed them there: a line of the program's or of valgrind's before
+ *    the assertion, a crash report or empty lines after it, a copy whose
+ *    lines lost their trailing spaces, the other assertions and the reader's
+ *    text altered.
  */
 
 #include "src/bench/utst/ValgrindReaderAssertion.hpp"
 
 #include <gtest/gtest.h>
 
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -67,6 +69,18 @@ std::string helgrindLogEndingWith(const std::string& line) {
   return std::string(HELGRIND_LOG_OPENING) + "\n" + line + "\n";
 }
 
+/// @p text with the spaces at the end of its lines removed, as a copy that
+/// trims lines keeps it: valgrind's empty "==7== " lines become "==7==".
+std::string withLinesTrimmed(const std::string& text) {
+  std::string out;
+  std::istringstream in(text);
+  for (std::string line; std::getline(in, line);) {
+    line.erase(line.find_last_not_of(' ') + 1);
+    out += line + "\n";
+  }
+  return out;
+}
+
 } // namespace
 
 /* ----------------------------- API Tests ----------------------------- */
@@ -77,10 +91,17 @@ TEST(ValgrindReaderAssertionTest, CallgrindStreamStoppedBeforeStartIsQuoted) {
   EXPECT_EQ(readerAssertionBeforeStart(true, "", callgrindStoppedBeforeStart()), READER_ASSERTION);
 }
 
-/** @test In a log file of its own, the assertion right after valgrind's opening is quoted */
+/**
+ * @test In a log file of its own, the assertion right after valgrind's opening
+ * is quoted: also with empty lines after it, and in a copy whose lines lost
+ * their trailing spaces
+ */
 TEST(ValgrindReaderAssertionTest, LogFileStoppedBeforeStartIsQuoted) {
-  EXPECT_EQ(readerAssertionBeforeStart(true, "", helgrindLogEndingWith(READER_ASSERTION)),
-            READER_ASSERTION);
+  const std::string LOG = helgrindLogEndingWith(READER_ASSERTION);
+
+  EXPECT_EQ(readerAssertionBeforeStart(true, "", LOG), READER_ASSERTION);
+  EXPECT_EQ(readerAssertionBeforeStart(true, "", LOG + "\n==7== \n"), READER_ASSERTION);
+  EXPECT_EQ(readerAssertionBeforeStart(true, "", withLinesTrimmed(LOG)), READER_ASSERTION);
 }
 
 /** @test Another assertion, or the reader's text not as a line of its own, is not taken */
@@ -107,6 +128,15 @@ TEST(ValgrindReaderAssertionTest, OnlyTheReadersAssertionIsTaken) {
       "valgrind: m_debuginfo/readelf.c: (vgModuleLocal_read_elf_debug_info): Assertion "
       "'di->bss_svma + di->bss_size == svma' failed.",
       std::string(READER_ASSERTION) + " Sorry.",
+      // Each part the line is held to, changed alone and at its own length:
+      // another source as long as readelf.c, another assertion as long as the
+      // reader's, a line number that is not one
+      "valgrind: m_debuginfo/readpdb.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->bss_svma + di->bss_size == svma' failed.",
+      "valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->bss_avma + di->bss_size == avma' failed.",
+      "valgrind: m_debuginfo/readelf.c:24x8 (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->bss_svma + di->bss_size == svma' failed.",
   };
   for (const std::string& other : OTHERS) {
     EXPECT_TRUE(readerAssertionBeforeStart(true, "", helgrindLogEndingWith(other)).empty())
