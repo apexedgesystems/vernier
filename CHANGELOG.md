@@ -347,6 +347,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **`make docker-lint` fails on a hadolint error** -- it returned `find`'s
+  status, so it and `make docker-validate` passed over error-level findings.
+  (pull request pending)
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.
