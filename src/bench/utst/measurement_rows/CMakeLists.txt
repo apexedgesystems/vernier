@@ -4,11 +4,12 @@
 # The rows a benchmark publishes for its completed measurements, checked end to
 # end through a fixture benchmark with its own PERF_MAIN whose tests measure in
 # each shape that decides how rows are named. The checks run the fixture as a
-# child; its own Rows.* cases are never registered. Both are component tests:
+# child; its own Rows.* cases are never registered. All are component tests:
 # a benchmark run end to end, and the CLI's suite built and run by cargo.
 #
 # Targets: MeasurementRowsProbe (fixture), TestMeasurementRows
-# Tests:   MeasurementRows.Publication, MeasurementRows.CliAgreement
+# Tests:   MeasurementRows.Publication, MeasurementRows.CliAgreement,
+#          MeasurementRows.RealRuns
 # ==============================================================================
 
 include(vernier/All)
@@ -88,5 +89,43 @@ if (VERNIER_BUILD_TOOLS)
       "MEASUREMENT_ROWS_PROBE=$<TARGET_FILE:MeasurementRowsProbe>;CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never"
       PROCESSORS
       ${_rows_cargo_jobs}
+  )
+
+  # ----------------------------------------------------------------------------
+  # Real Runs (1 test)
+  # ----------------------------------------------------------------------------
+  # The CLI with this benchmark, as a user runs one: bench run --profile gperf
+  # records the profiler and its profile's folder in the row, bench doctor
+  # answers for that request, and an unknown profiler fails the run. Run by
+  # cargo as CLI Agreement is, in its target directory, so the crate and the
+  # CLI are built once for both. Where libbench was built without gperftools
+  # (no GPERF_PROFILER_LIB) the test prints why and is skipped; the test's
+  # output is shown (RUST_TEST_NOCAPTURE) so that line reaches CTest.
+  # ----------------------------------------------------------------------------
+
+  if (GPERF_PROFILER_LIB)
+    set(_rows_gperf 1)
+  else ()
+    set(_rows_gperf 0)
+  endif ()
+  add_test(
+    NAME MeasurementRows.RealRuns
+    COMMAND
+      sh "${CMAKE_CURRENT_SOURCE_DIR}/cargo_test.sh" "${CARGO_EXECUTABLE}"
+      measurement_rows_real_runs --manifest-path "${PROJECT_SOURCE_DIR}/tools/rust/Cargo.toml"
+      --target-dir "${CMAKE_BINARY_DIR}/rust-test-target" --jobs ${_rows_cargo_jobs} --test
+      real_runs
+  )
+  set_tests_properties(
+    MeasurementRows.RealRuns
+    PROPERTIES
+      LABELS
+      "benchmarking;rows;component"
+      ENVIRONMENT
+      "MEASUREMENT_ROWS_PROBE=$<TARGET_FILE:MeasurementRowsProbe>;MEASUREMENT_ROWS_GPERF=${_rows_gperf};RUST_TEST_NOCAPTURE=1;CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never"
+      PROCESSORS
+      ${_rows_cargo_jobs}
+      SKIP_REGULAR_EXPRESSION
+      "MeasurementRows\\.RealRuns skipped: "
   )
 endif ()
