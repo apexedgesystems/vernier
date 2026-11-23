@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,10 +34,10 @@ namespace {
 /** @brief Helper to create argc/argv from strings. */
 class ArgvBuilder {
 public:
-  explicit ArgvBuilder(std::initializer_list<const char*> args) {
-    for (const char* arg : args) {
-      storage_.emplace_back(arg);
-    }
+  explicit ArgvBuilder(std::initializer_list<const char*> args)
+      : ArgvBuilder(std::vector<std::string>(args.begin(), args.end())) {}
+
+  explicit ArgvBuilder(std::vector<std::string> args) : storage_(std::move(args)) {
     for (auto& s : storage_) {
       argv_.push_back(const_cast<char*>(s.c_str()));
     }
@@ -54,6 +55,45 @@ private:
 
 std::size_t countLines(const std::string& text) {
   return static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
+}
+
+/** @brief A field's value as text, so that one table holds fields of every type. */
+std::string asText(int value) { return std::to_string(value); }
+std::string asText(bool value) { return value ? "true" : "false"; }
+std::string asText(const std::string& value) { return value; }
+std::string asText(const std::optional<std::string>& value) { return value.value_or("<unset>"); }
+
+/** @brief PerfConfig's field @p FIELD as text. */
+template <auto FIELD> std::string fieldText(const PerfConfig& cfg) { return asText(cfg.*FIELD); }
+
+/**
+ * @brief A flag given alone, its value (nullptr for a switch), the field it
+ * sets and the text expected there.
+ */
+struct FlagCase {
+  const char* flag;
+  const char* value;
+  std::string (*field)(const PerfConfig&);
+  const char* expected;
+};
+
+/**
+ * @brief Parse each case's flag alone: its field holds the text expected, and
+ * the flag and its value are consumed.
+ */
+void parseEachAlone(const std::vector<FlagCase>& cases) {
+  for (const FlagCase& row : cases) {
+    std::vector<std::string> words{"prog", row.flag};
+    if (row.value != nullptr) {
+      words.emplace_back(row.value);
+    }
+    SCOPED_TRACE(words.size() == 3 ? words[1] + " " + words[2] : words[1]);
+    ArgvBuilder args(std::move(words));
+    PerfConfig cfg;
+    parsePerfFlags(cfg, args.argc(), args.argv());
+    EXPECT_EQ(row.field(cfg), row.expected);
+    EXPECT_EQ(*args.argc(), 1);
+  }
 }
 
 /** @brief Parse `--profile perf --profile-test-timeout <value>`, then exit 0 (for death tests). */
@@ -115,125 +155,29 @@ TEST(PerfConfigTest, DefaultValues) {
 
 /* ----------------------------- Flag Parsing Tests ----------------------------- */
 
-/** @test Parse --cycles flag. */
-TEST(PerfConfigTest, ParseCyclesFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--cycles", "5000"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.cycles, 5000);
-}
-
-/** @test Parse --repeats flag. */
-TEST(PerfConfigTest, ParseRepeatsFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--repeats", "20"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.repeats, 20);
-}
-
-/** @test Parse --warmup flag. */
-TEST(PerfConfigTest, ParseWarmupFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--warmup", "3"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.warmup, 3);
-}
-
-/** @test Parse --threads flag. */
-TEST(PerfConfigTest, ParseThreadsFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--threads", "8"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.threads, 8);
-}
-
-/** @test Parse --msg-bytes flag. */
-TEST(PerfConfigTest, ParseMsgBytesFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--msg-bytes", "1024"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.msgBytes, 1024);
-}
-
-/** @test Parse --console flag. */
-TEST(PerfConfigTest, ParseConsoleFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--console"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_TRUE(cfg.console);
-}
-
-/** @test Parse --nonblocking flag. */
-TEST(PerfConfigTest, ParseNonblockingFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--nonblocking"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_TRUE(cfg.nonBlocking);
-}
-
-/** @test Parse --min-level flag. */
-TEST(PerfConfigTest, ParseMinLevelFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--min-level", "DEBUG"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.minLevel, "DEBUG");
-}
-
-/** @test Parse --csv flag. */
-TEST(PerfConfigTest, ParseCsvFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--csv", "/tmp/results.csv"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  ASSERT_TRUE(cfg.csv.has_value());
-  EXPECT_EQ(cfg.csv.value(), "/tmp/results.csv");
-}
-
-/** @test Parse --profile flag. */
-TEST(PerfConfigTest, ParseProfileFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--profile", "perf"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.profileTool, "perf");
-}
-
-/** @test Parse --profile-args flag. */
-TEST(PerfConfigTest, ParseProfileArgsFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--profile-args", "record -g"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.profileArgs, "record -g");
-}
-
-/** @test Parse --artifact-root flag. */
-TEST(PerfConfigTest, ParseArtifactRootFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--artifact-root", "/tmp/artifacts"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.artifactRoot, "/tmp/artifacts");
+/**
+ * @test Each flag given alone sets its own field to the value given, a switch
+ * to true, and is consumed with its value.
+ */
+TEST(PerfConfigTest, EachFlagSetsItsField) {
+  const std::vector<FlagCase> FLAGS{
+      {"--cycles", "5000", fieldText<&PerfConfig::cycles>, "5000"},
+      {"--repeats", "20", fieldText<&PerfConfig::repeats>, "20"},
+      {"--warmup", "3", fieldText<&PerfConfig::warmup>, "3"},
+      {"--threads", "8", fieldText<&PerfConfig::threads>, "8"},
+      {"--msg-bytes", "1024", fieldText<&PerfConfig::msgBytes>, "1024"},
+      {"--console", nullptr, fieldText<&PerfConfig::console>, "true"},
+      {"--nonblocking", nullptr, fieldText<&PerfConfig::nonBlocking>, "true"},
+      {"--min-level", "DEBUG", fieldText<&PerfConfig::minLevel>, "DEBUG"},
+      {"--csv", "/tmp/results.csv", fieldText<&PerfConfig::csv>, "/tmp/results.csv"},
+      {"--profile", "perf", fieldText<&PerfConfig::profileTool>, "perf"},
+      {"--profile-args", "record -g", fieldText<&PerfConfig::profileArgs>, "record -g"},
+      {"--artifact-root", "/tmp/artifacts", fieldText<&PerfConfig::artifactRoot>, "/tmp/artifacts"},
+      {"--profile-output-dir", "/tmp/out", fieldText<&PerfConfig::artifactRoot>, "/tmp/out"},
+      {"--profile-analyze", nullptr, fieldText<&PerfConfig::profileAnalyze>, "true"},
+      {"--target-time", "40ms", fieldText<&PerfConfig::targetTimeUs>, "40000"},
+  };
+  parseEachAlone(FLAGS);
 }
 
 /* ----------------------------- List Parsing Tests ----------------------------- */
@@ -333,71 +277,18 @@ TEST(PerfConfigTest, QuickModeDoesNotOverrideExplicit) {
   EXPECT_EQ(cfg.repeats, 5);   // Quick mode applied (not explicitly set)
 }
 
-/* ----------------------------- Pass-through Tests ----------------------------- */
-
-/** @test Unknown flags are passed through (argc updated). */
-TEST(PerfConfigTest, UnknownFlagsPassedThrough) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--gtest_filter=*Test*", "--cycles", "1000", "--unknown"};
-
-  const int ORIGINAL_ARGC = *args.argc();
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  // --cycles and 1000 consumed, 3 args remain: prog, --gtest_filter, --unknown
-  EXPECT_EQ(*args.argc(), 3);
-  EXPECT_LT(*args.argc(), ORIGINAL_ARGC);
-}
-
 /* ----------------------------- Minimum Value Tests ----------------------------- */
 
-/** @test Cycles minimum is 1. */
-TEST(PerfConfigTest, CyclesMinimumIsOne) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--cycles", "0"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.cycles, 1);
-}
-
-/** @test Repeats minimum is 1. */
-TEST(PerfConfigTest, RepeatsMinimumIsOne) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--repeats", "-5"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.repeats, 1);
-}
-
-/** @test Warmup minimum is 0. */
-TEST(PerfConfigTest, WarmupMinimumIsZero) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--warmup", "-1"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.warmup, 0);
-}
-
-/** @test Threads minimum is 1. */
-TEST(PerfConfigTest, ThreadsMinimumIsOne) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--threads", "0"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.threads, 1);
-}
-
-/** @test MsgBytes minimum is 1. */
-TEST(PerfConfigTest, MsgBytesMinimumIsOne) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--msg-bytes", "0"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.msgBytes, 1);
+/** @test A count given below its minimum is raised to it: warmup to 0, the others to 1. */
+TEST(PerfConfigTest, EachCountIsRaisedToItsMinimum) {
+  const std::vector<FlagCase> BELOW{
+      {"--cycles", "0", fieldText<&PerfConfig::cycles>, "1"},
+      {"--repeats", "-5", fieldText<&PerfConfig::repeats>, "1"},
+      {"--warmup", "-1", fieldText<&PerfConfig::warmup>, "0"},
+      {"--threads", "0", fieldText<&PerfConfig::threads>, "1"},
+      {"--msg-bytes", "0", fieldText<&PerfConfig::msgBytes>, "1"},
+  };
+  parseEachAlone(BELOW);
 }
 
 /* ----------------------------- Profile Test Timeout ----------------------------- */
@@ -693,17 +584,6 @@ TEST(PerfConfigUnknownOptionTest, GpuParserOptionsDoNotWarn) {
 }
 
 /* ----------------------------- PerfGpuConfig Tests ----------------------------- */
-
-/** @test --gpu-memory unified records the Unified strategy and no unified-memory request */
-TEST(PerfGpuConfigTest, ManagedMemoryStrategyAsksForNoCounters) {
-  PerfGpuConfig cfg;
-  ArgvBuilder args{"prog", "--gpu-memory", "unified"};
-  parseGpuFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.memStrategy, PerfGpuConfig::MemoryStrategy::Unified);
-  EXPECT_FALSE(cfg.captureUnifiedMemory);
-  EXPECT_EQ(*args.argc(), 1);
-}
 
 /**
  * @test Each of the four --gpu-memory values selects its strategy over the one
