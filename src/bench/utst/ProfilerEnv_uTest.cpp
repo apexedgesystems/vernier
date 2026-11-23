@@ -30,9 +30,7 @@
 #include <utility>
 #include <vector>
 
-using vernier::bench::EnvBool;
 using vernier::bench::EnvReport;
-using vernier::bench::parseEnvBool;
 using vernier::bench::ReadinessCause;
 using vernier::bench::ReadinessContext;
 using vernier::bench::ReadinessResult;
@@ -281,50 +279,46 @@ TEST(ProfilerEnv, ProcessAliveBasics) {
   EXPECT_TRUE(vernier::bench::profiler_env::processAlive(::getpid()));
 }
 
-/** @test Every true spelling of VERNIER_DISABLE_CUPTI, in any case, disables CUPTI. */
-TEST(ProfilerEnv, CuptiDisableAcceptsEveryTrueSpelling) {
-  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
-                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
-                         "CUDA_INJECTION64_PATH"};
-  for (const char* value : {"1", "true", "TRUE", "True", "yes", "YES", "Yes", "on", "ON", "On"}) {
-    ::setenv("VERNIER_DISABLE_CUPTI", value, 1);
-    EXPECT_TRUE(cuptiDecision().error.empty()) << value;
-    EXPECT_TRUE(cuptiMustYield()) << "VERNIER_DISABLE_CUPTI='" << value << "'";
-  }
-}
-
-/** @test Every false spelling, in any case, and the empty value leave CUPTI on. */
-TEST(ProfilerEnv, CuptiDisableAcceptsEveryFalseSpelling) {
-  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
-                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
-                         "CUDA_INJECTION64_PATH"};
-  for (const char* value :
-       {"0", "false", "FALSE", "False", "no", "NO", "No", "off", "OFF", "Off", ""}) {
-    ::setenv("VERNIER_DISABLE_CUPTI", value, 1);
-    EXPECT_TRUE(cuptiDecision().error.empty()) << value;
-    EXPECT_FALSE(cuptiMustYield()) << "VERNIER_DISABLE_CUPTI='" << value << "'";
-  }
-}
-
-/** @test Any other value is a configuration error naming the value and the accepted ones. */
-TEST(ProfilerEnv, CuptiDisableRejectsAnyOtherValue) {
-  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
-                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
-                         "CUDA_INJECTION64_PATH"};
-  for (const std::string VALUE : {"2", "-1", "maybe", "disable", "truee", "y", "n", " 1", "1 "}) {
-    ::setenv("VERNIER_DISABLE_CUPTI", VALUE.c_str(), 1);
-    const vernier::bench::profiler_env::CuptiDecision DECISION = cuptiDecision();
-    EXPECT_EQ(DECISION.error, "VERNIER_DISABLE_CUPTI='" + VALUE + "' is not a boolean");
-    EXPECT_NE(DECISION.remedy.find("1, true, yes or on"), std::string::npos) << DECISION.remedy;
-    EXPECT_NE(DECISION.remedy.find("0, false, no, off or an empty value"), std::string::npos)
-        << DECISION.remedy;
-    try {
-      (void)cuptiMustYield();
-      ADD_FAILURE() << "VERNIER_DISABLE_CUPTI='" << VALUE << "' was accepted";
-    } catch (const std::invalid_argument& e) {
-      EXPECT_EQ(std::string(e.what()), "configuration: " + DECISION.error + ". " + DECISION.remedy);
+/**
+ * @test Each spelling of VERNIER_DISABLE_CUPTI is decided as its row says: a true
+ *       spelling, in any case, turns CUPTI off; a false spelling or the empty value
+ *       leaves it on; any other value is a configuration error naming the value and
+ *       the accepted ones; unset is no override
+ */
+TEST(ProfilerEnv, CuptiDisableDecidesEachSpellingAsListed) {
+  enum class Want { OFF, ON, INVALID };
+  const struct {
+    const char* value;
+    Want want;
+  } ROWS[] = {
+      {"1", Want::OFF},           {"true", Want::OFF},       {"TRUE", Want::OFF},
+      {"True", Want::OFF},        {"yes", Want::OFF},        {"YES", Want::OFF},
+      {"Yes", Want::OFF},         {"on", Want::OFF},         {"ON", Want::OFF},
+      {"On", Want::OFF},          {"0", Want::ON},           {"false", Want::ON},
+      {"FALSE", Want::ON},        {"False", Want::ON},       {"no", Want::ON},
+      {"NO", Want::ON},           {"No", Want::ON},          {"off", Want::ON},
+      {"OFF", Want::ON},          {"Off", Want::ON},         {"", Want::ON},
+      {"2", Want::INVALID},       {"-1", Want::INVALID},     {"maybe", Want::INVALID},
+      {"disable", Want::INVALID}, {"enable", Want::INVALID}, {"truee", Want::INVALID},
+      {"y", Want::INVALID},       {"n", Want::INVALID},      {" 1", Want::INVALID},
+      {"1 ", Want::INVALID},      {"\toff", Want::INVALID},
+  };
+  for (const auto& row : ROWS) {
+    const std::string VALUE = row.value;
+    const CuptiDecision DECISION = cuptiDecision(snapshot({{"VERNIER_DISABLE_CUPTI", VALUE}}));
+    if (row.want == Want::INVALID) {
+      EXPECT_EQ(DECISION.error, "VERNIER_DISABLE_CUPTI='" + VALUE + "' is not a boolean");
+      EXPECT_NE(DECISION.remedy.find("1, true, yes or on"), std::string::npos) << DECISION.remedy;
+      EXPECT_NE(DECISION.remedy.find("0, false, no, off or an empty value"), std::string::npos)
+          << DECISION.remedy;
+    } else {
+      EXPECT_EQ(DECISION.error, "") << "'" << VALUE << "'";
+      EXPECT_EQ(DECISION.yields, row.want == Want::OFF) << "'" << VALUE << "'";
     }
   }
+  const CuptiDecision UNSET = cuptiDecision(snapshot({}));
+  EXPECT_FALSE(UNSET.yields) << "unset is no override";
+  EXPECT_EQ(UNSET.error, "");
 }
 
 /** @test An invalid value is an error inside a session too: never a silent yield. */
@@ -353,36 +347,6 @@ TEST(ProfilerEnv, CuptiDecisionReadsTheSnapshotItIsGiven) {
   EXPECT_TRUE(cuptiDecision(snapshot({{"VERNIER_DISABLE_CUPTI", "on"}})).yields);
   EXPECT_EQ(cuptiDecision(snapshot({{"VERNIER_DISABLE_CUPTI", "maybe"}})).error,
             "VERNIER_DISABLE_CUPTI='maybe' is not a boolean");
-}
-
-/** @test Each value is decided as parseEnvBool() reads it: true yields, false not, invalid errs */
-TEST(ProfilerEnv, CuptiDecisionReadsEachValueAsTheSharedParser) {
-  const std::string VALUES[] = {"1",     "true",  "TRUE", "yes", "Yes",    "on",  "ON", "0",
-                                "false", "False", "no",   "NO",  "off",    "Off", "",   "2",
-                                "-1",    "maybe", "y",    "n",   "enable", " 1",  "1 ", "\toff"};
-  for (const std::string& value : VALUES) {
-    const CuptiDecision DECISION = cuptiDecision(snapshot({{"VERNIER_DISABLE_CUPTI", value}}));
-    switch (parseEnvBool(value)) {
-    case EnvBool::TRUE_VALUE:
-      EXPECT_TRUE(DECISION.yields) << "'" << value << "'";
-      EXPECT_EQ(DECISION.error, "") << "'" << value << "'";
-      break;
-    case EnvBool::FALSE_VALUE:
-      EXPECT_FALSE(DECISION.yields) << "'" << value << "'";
-      EXPECT_EQ(DECISION.error, "") << "'" << value << "'";
-      break;
-    case EnvBool::INVALID:
-      EXPECT_EQ(DECISION.error, "VERNIER_DISABLE_CUPTI='" + value + "' is not a boolean");
-      EXPECT_NE(DECISION.remedy, "") << "'" << value << "'";
-      break;
-    case EnvBool::ABSENT:
-      ADD_FAILURE() << "parseEnvBool read the set value '" << value << "' as unset";
-      break;
-    }
-  }
-  const CuptiDecision UNSET = cuptiDecision(snapshot({}));
-  EXPECT_FALSE(UNSET.yields) << "unset is no override";
-  EXPECT_EQ(UNSET.error, "");
 }
 
 /** @test The session comes from the snapshot, for the tool's name and for the decision */
