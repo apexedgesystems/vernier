@@ -533,6 +533,50 @@ TEST(ProfilerReadinessRouting, UnknownBackendIsError) {
   EXPECT_NE(R.report.hint.find("gperf, "), std::string::npos) << R.report.hint;
 }
 
+/**
+ * @test --profile cupti is answered as a run answers it: no error, but the
+ * note that it needs no --profile, in checkRequest(), the doctor's selected
+ * row and its JSON; and a run prints the note once, not once per case.
+ */
+TEST(ProfilerReadinessRouting, CuptiIsAnsweredAsTheRunAnswersIt) {
+  const EmptyToolPath NO_TOOLS;
+  ProfilerRegistry& reg = ProfilerRegistry::instance();
+  const std::string NOTE = "'cupti' needs no --profile: per-kernel columns (kernelTimeUs, "
+                           "cuptiKernelLaunches) are always collected in GPU builds";
+  const ReadinessResult R =
+      reg.checkRequest(requestOf("cupti", ReadinessScope::PREFLIGHT), contextWith());
+  EXPECT_EQ(R.report.status, EnvReport::Status::Ok) << R.report.message;
+  EXPECT_EQ(R.report.message, NOTE);
+  EXPECT_TRUE(R.collectionReady());
+
+  testing::internal::CaptureStdout();
+  (void)reg.printDoctor(configFor("cupti"));
+  const std::string TEXT = testing::internal::GetCapturedStdout();
+  EXPECT_NE(TEXT.find("Selected request: --profile cupti\n  [OK]   cupti      " + NOTE + "\n"),
+            std::string::npos)
+      << TEXT;
+  EXPECT_EQ(TEXT.find("[FAIL] cupti"), std::string::npos) << TEXT;
+
+  testing::internal::CaptureStdout();
+  vernier::bench::runProfileCheckJson(configFor("cupti"));
+  const std::string JSON = testing::internal::GetCapturedStdout();
+  EXPECT_NE(JSON.find("\"selected\": {\"name\": \"cupti\", \"profileArgs\": \"\", "
+                      "\"status\": \"ok\""),
+            std::string::npos)
+      << JSON;
+
+  reg.resetReadiness(); // the note is printed once per process until this reset
+  StderrCapture capture;
+  const auto FIRST = reg.make("cupti", configFor("cupti"), "T.A", contextWith());
+  const auto SECOND = reg.make("cupti", configFor("cupti"), "T.B", contextWith());
+  const std::string ERR = capture.text();
+  const std::string LINE = "[INFO] " + NOTE + ". Proceeding unprofiled.\n";
+  EXPECT_NE(ERR.find(LINE), std::string::npos) << ERR;
+  EXPECT_EQ(ERR.find(LINE), ERR.rfind(LINE)) << "printed more than once:\n" << ERR;
+  EXPECT_EQ(FIRST->artifactDir(), "") << "cupti builds no profiler";
+  EXPECT_EQ(SECOND->artifactDir(), "");
+}
+
 /** @test The run prints exactly the selected doctor row's report for the same request. */
 TEST(ProfilerReadinessRouting, RunPrintsTheSelectedDoctorReport) {
   ScopedBackend backend("agree");

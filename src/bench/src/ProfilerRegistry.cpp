@@ -62,6 +62,12 @@ std::string memoKey(const ReadinessRequest& request, const std::string& fingerpr
   return key;
 }
 
+/// The answer to --profile cupti: it names no profiler, and a run with it
+/// proceeds unprofiled. The doctor and the run say the same.
+constexpr const char* CUPTI_NOTE =
+    "'cupti' needs no --profile: per-kernel columns (kernelTimeUs, cuptiKernelLaunches) are "
+    "always collected in GPU builds";
+
 bool hasText(const std::string& text) {
   for (const char CH : text) {
     if (std::isspace(static_cast<unsigned char>(CH)) == 0) {
@@ -299,6 +305,11 @@ ReadinessResult ProfilerRegistry::checkRequest(const ReadinessRequest& requestIn
                                                const ReadinessContext& ctx) const {
   ReadinessRequest request = requestIn;
   request.backend = canonicalName(request.backend);
+  if (request.backend == "cupti") {
+    ReadinessResult note = readinessResult(ReadinessCause::READY, CUPTI_NOTE, "");
+    note.context = std::make_shared<const ReadinessContext>(ctx);
+    return note;
+  }
   const auto IT = backends_.find(request.backend);
   if (IT == backends_.end()) {
     return unknownResult(request.backend, ctx);
@@ -449,10 +460,10 @@ std::unique_ptr<Profiler> ProfilerRegistry::make(const std::string& rawName, con
   const std::string name = canonicalName(rawName);
   if (name == "cupti") {
     // Not a wrap: per-kernel CUPTI columns are always collected in GPU
-    // builds. Say so instead of "unknown profiler".
-    std::fprintf(stderr, "\n[INFO] 'cupti' needs no --profile: per-kernel columns "
-                         "(kernelTimeUs, cuptiKernelLaunches) are always collected in GPU "
-                         "builds. Proceeding unprofiled.\n\n");
+    // builds. Said once per run, as checkRequest() answers the doctor.
+    if (memo_.claimNotice("cupti")) {
+      std::fprintf(stderr, "\n[INFO] %s. Proceeding unprofiled.\n\n", CUPTI_NOTE);
+    }
     return std::make_unique<detail::NoOpProfiler>(name, "");
   }
   const auto it = backends_.find(name);
