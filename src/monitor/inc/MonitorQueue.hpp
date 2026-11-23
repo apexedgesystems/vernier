@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <new>
+#include <type_traits>
 #include <vector>
 
 namespace vernier {
@@ -120,6 +121,12 @@ public:
   [[nodiscard]] std::size_t capacity() const noexcept { return mask_ + 1; }
 
 private:
+  // tryPush() and tryPop() copy a Sample into and out of a cell by assignment,
+  // lock-free and noexcept: only a plain memory copy can neither allocate nor
+  // throw there.
+  static_assert(std::is_trivially_copyable_v<Sample>,
+                "MonitorQueue copies Sample on its lock-free path: keep it trivially copyable");
+
   struct Cell {
     std::atomic<std::size_t> seq;
     Sample data;
