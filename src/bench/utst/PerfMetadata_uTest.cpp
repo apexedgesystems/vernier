@@ -21,6 +21,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <barrier>
 #include <cstdlib>
 #include <memory>
@@ -92,15 +93,42 @@ TEST(PerfMetadataTest, ConcurrentCaptureIsSafeAndStable) {
   }
 }
 
-TEST(PerfMetadataTest, UncachedPathStaysFresh) {
-  // cacheMetadata=false must not touch or depend on the cache.
+/**
+ * @test An uncached capture runs git describe every time
+ *
+ * A stand-in git first on PATH adds a line to its log at each run and answers
+ * describe. Two uncached captures run it twice and return its answer. Taken
+ * from the cache instead, the two would run it once at most (none when an
+ * earlier capture filled the cache) and return the cached hash.
+ */
+TEST(PerfMetadataTest, UncachedCaptureRunsGitEachTime) {
+  const FakeToolDir DIR;
+  ASSERT_TRUE(DIR.ok());
+  const std::string GIT = DIR.writeFile("git", "#!/bin/sh\n"
+                                               "echo run >> \"$FAKE_LOG\"\n"
+                                               "case \"${1:-}\" in\n"
+                                               "describe) echo v9.8.7-uncached ;;\n"
+                                               "*) exit 1 ;;\n"
+                                               "esac\n");
+  ASSERT_EQ(::chmod(GIT.c_str(), 0755), 0);
+  const char* PATH_NOW = std::getenv("PATH");
+  const ScopedEnv PATH("PATH",
+                       DIR.path() + ":" + (PATH_NOW != nullptr ? PATH_NOW : "/usr/bin:/bin"));
+  const ScopedEnv LOG("FAKE_LOG", DIR.logPath());
+
   const auto [TS1, HASH1, HOST1, PLATFORM1] = vernier::bench::captureMetadata(false);
   const auto [TS2, HASH2, HOST2, PLATFORM2] = vernier::bench::captureMetadata(false);
-  EXPECT_EQ(HASH1, HASH2);
-  EXPECT_EQ(HOST1, HOST2);
-  EXPECT_EQ(PLATFORM1, PLATFORM2);
   (void)TS1;
+  (void)HOST1;
+  (void)PLATFORM1;
   (void)TS2;
+  (void)HOST2;
+  (void)PLATFORM2;
+
+  EXPECT_EQ(HASH1, "v9.8.7-uncached");
+  EXPECT_EQ(HASH2, "v9.8.7-uncached");
+  const std::string RUNS = DIR.log();
+  EXPECT_EQ(std::count(RUNS.begin(), RUNS.end(), '\n'), 2) << "the stand-in's log: " << RUNS;
 }
 
 /**
