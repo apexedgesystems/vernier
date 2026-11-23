@@ -143,12 +143,12 @@ int defaultStopSignals() {
 }
 
 /**
- * @brief Where a forked keeper stops closing descriptors outside Linux, where
- * it has no list of them: the hard limit on open descriptors (at least 256;
- * 1 << 20, the system's default ceiling, where there is none), not the soft
- * one, which may have been lowered after a descriptor above it was opened.
- * On Linux the keeper closes a range or every listed descriptor, or reports
- * that it could not.
+ * @brief Where a forked keeper, or a child before its exec, stops closing
+ * descriptors outside Linux, where it has no list of them: the hard limit on
+ * open descriptors (at least 256; 1 << 20, the system's default ceiling,
+ * where there is none), not the soft one, which may have been lowered after a
+ * descriptor above it was opened. On Linux each closes a range or every
+ * listed descriptor, or reports that it could not.
  */
 int descriptorBound() {
   constexpr rlim_t CEILING = rlim_t{1} << 20;
@@ -189,13 +189,13 @@ int keeperIsolation() {
 #ifdef __linux__
 /**
  * @brief Close every descriptor from @p lowest up that /proc/self/fd lists,
- * whatever its number. 0 once none is left; otherwise the errno of what
- * failed: the list could not be opened or read, or a listed descriptor
- * would not close. The list is read with getdents64, which allocates
- * nothing, and again from its start after a read that closed any.
+ * whatever its number, but @p keep. 0 once none is left; otherwise the errno
+ * of what failed: the list could not be opened or read, or a listed
+ * descriptor would not close. The list is read with getdents64, which
+ * allocates nothing, and again from its start after a read that closed any.
  * Async-signal-safe.
  */
-int closeListedDescriptors(int lowest) {
+int closeListedDescriptors(int lowest, int keep) {
   const int LIST = ::open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (LIST < 0) {
     return errno;
@@ -233,7 +233,7 @@ int closeListedDescriptors(int lowest) {
           fd = fd * 10 + (*c - '0');
         }
       }
-      if (number && fd >= lowest && fd != LIST) {
+      if (number && fd >= lowest && fd != LIST && fd != keep) {
         // Linux releases the descriptor whatever close() returns, but for
         // EBADF: a listed descriptor that is still there would not close.
         if (::close(fd) == 0 || errno != EBADF) {
@@ -254,24 +254,32 @@ int closeListedDescriptors(int lowest) {
 #endif
 
 /**
- * @brief Close every descriptor from @p lowest up, whatever its number:
- * close_range where the system has it, else each one /proc/self/fd lists
- * (closeListedDescriptors). 0 when every one is closed; otherwise the errno
- * of what failed, and some may be left open. Where there is no /proc,
- * outside Linux, each one below @p bound. Async-signal-safe.
+ * @brief Close every descriptor from @p lowest up, whatever its number, but
+ * @p keep (none when it is below @p lowest): close_range where the system has
+ * it, else each one /proc/self/fd lists (closeListedDescriptors). 0 when
+ * every one is closed; otherwise the errno of what failed, and some may be
+ * left open. Where there is no /proc, outside Linux, each one below
+ * @p bound. Async-signal-safe.
  */
-int closeDescriptorsFrom(int lowest, int bound) {
+int closeDescriptorsFrom(int lowest, int bound, int keep = -1) {
 #ifdef __linux__
   (void)bound;
 #ifdef SYS_close_range
-  if (::syscall(SYS_close_range, static_cast<unsigned>(lowest), ~0U, 0U) == 0) {
+  const auto CLOSE_RANGE = [](int first, unsigned last) {
+    return ::syscall(SYS_close_range, static_cast<unsigned>(first), last, 0U) == 0;
+  };
+  if (keep < lowest ? CLOSE_RANGE(lowest, ~0U)
+                    : (keep == lowest || CLOSE_RANGE(lowest, static_cast<unsigned>(keep - 1))) &&
+                          CLOSE_RANGE(keep + 1, ~0U)) {
     return 0;
   }
 #endif
-  return closeListedDescriptors(lowest);
+  return closeListedDescriptors(lowest, keep);
 #else
   for (int fd = lowest; fd < bound; ++fd) {
-    (void)::close(fd);
+    if (fd != keep) {
+      (void)::close(fd);
+    }
   }
   return 0;
 #endif
@@ -1292,6 +1300,13 @@ ProbeResult runBoundedProbe(const std::vector<std::string>& argvIn, int timeoutM
       writeAll(REPORT, FAILURE, sizeof(FAILURE));
       ::_exit(127);
     }
+    // Nothing of this process's but the streams reaches the program: every
+    // other descriptor is closed but the report's end, which the exec closes.
+    if (const int NOT_CLOSED = closeDescriptorsFrom(3, DESCRIPTOR_BOUND, REPORT); NOT_CLOSED != 0) {
+      const int FAILURE[2] = {3, NOT_CLOSED};
+      writeAll(REPORT, FAILURE, sizeof(FAILURE));
+      ::_exit(127);
+    }
     ::execve(ARGV[0], ARGV.data(), ENVP.data());
     const int FAILURE[2] = {3, errno};
     writeAll(REPORT, FAILURE, sizeof(FAILURE));
@@ -1707,6 +1722,7 @@ HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
   const std::string OUT_PATH = stdoutPath.empty() ? std::string{"/dev/null"} : stdoutPath;
   const std::string ERR_PATH = stderrPath.empty() ? std::string{"/dev/null"} : stderrPath;
   const bool USE_ENVP = probeEnv != nullptr;
+  const int DESCRIPTOR_BOUND = descriptorBound();
 
   int report[2] = {-1, -1};
   if (!makePipe(report)) {
@@ -1723,7 +1739,8 @@ HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
   if (CHILD == 0) {
     // The start report names the step that failed: 1 and 2 the stdout and
     // stderr files, 4 stdin's /dev/null, 5 what is set up before the exec
-    // (the stop signals, the report's end, the streams), 3 the exec.
+    // (the stop signals, the report's end, the streams, the other descriptors
+    // closed), 3 the exec.
     // stop() relies on SIGINT and SIGTERM: the helper takes them at their
     // default action whatever this process inherited, or does not start.
     if (const int UNSET = defaultStopSignals(); UNSET != 0) {
@@ -1783,6 +1800,13 @@ HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
     }
     if (ERR != STDERR_FILENO) {
       ::close(ERR);
+    }
+    // Nothing of this process's but the streams reaches the helper: every
+    // other descriptor is closed but the report's end, which the exec closes.
+    if (const int NOT_CLOSED = closeDescriptorsFrom(3, DESCRIPTOR_BOUND, REPORT); NOT_CLOSED != 0) {
+      const int FAILURE[2] = {5, NOT_CLOSED};
+      writeAll(REPORT, FAILURE, sizeof(FAILURE));
+      ::_exit(127);
     }
     if (USE_ENVP) {
       ::execve(ARGV[0], ARGV.data(), ENVP.data());
