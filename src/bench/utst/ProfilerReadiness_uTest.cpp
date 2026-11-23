@@ -5,8 +5,9 @@
  * Covers the pieces every backend's decision is built from: boolean settings,
  * the privilege precedence, the context snapshot, executable resolution, the
  * quoting and escaping of a launch's words, a process's children and the
- * result memo; and the count of this process's children left to reap
- * (ZombieChildren.hpp) that the bounded-probe tests take. Tools are fakes from
+ * result memo; the count of this process's children left to reap
+ * (ZombieChildren.hpp) that the bounded-probe tests take; and StderrCapture,
+ * which the tests read stderr through. Tools are fakes from
  * ReadinessFixtures.hpp, reached through an explicit context; no test changes
  * the process environment.
  */
@@ -16,10 +17,14 @@
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
+#include "src/bench/utst/StderrCapture.hpp"
 #include "src/bench/utst/ZombieChildren.hpp"
 
+#include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 
+#include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -36,6 +41,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -981,4 +987,66 @@ TEST(ReadinessMemoTest, ThrowingComputationIsKeptAsError) {
   EXPECT_NE(R.report.message.find("boom"), std::string::npos) << R.report.message;
   EXPECT_EQ(memo.getOrCompute("k", THROWS).report.message, R.report.message);
   EXPECT_EQ(calls, 1);
+}
+
+/* ----------------------------- StderrCapture ----------------------------- */
+
+namespace {
+
+/** @brief The descriptors this process holds, by number. */
+std::set<int> openDescriptors() {
+  std::set<int> listed;
+  for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd")) {
+    listed.insert(std::stoi(entry.path().filename().string()));
+  }
+  // The listing's own descriptor is closed by now.
+  std::set<int> open;
+  for (const int FD : listed) {
+    if (::fcntl(FD, F_GETFD) != -1) {
+      open.insert(FD);
+    }
+  }
+  return open;
+}
+
+} // namespace
+
+/**
+ * @test The descriptors a capture opens, its file and the copy of stderr it
+ * restores, close on exec: a program the code under test starts holds
+ * neither
+ */
+TEST(StderrCaptureTest, DescriptorsCloseOnExec) {
+  const std::set<int> BEFORE = openDescriptors();
+  const vernier::bench::test::StderrCapture CAPTURE;
+  std::set<int> opened;
+  for (const int FD : openDescriptors()) {
+    if (BEFORE.count(FD) == 0) {
+      opened.insert(FD);
+    }
+  }
+  EXPECT_EQ(opened.size(), 2U) << "the file and the copy of stderr";
+  for (const int FD : opened) {
+    EXPECT_NE(::fcntl(FD, F_GETFD) & FD_CLOEXEC, 0) << "descriptor " << FD;
+  }
+}
+
+/**
+ * @test A capture that cannot open its file fails the test: with no
+ * descriptor number free below the soft limit, nothing it could capture is
+ * taken for nothing printed
+ */
+TEST(StderrCaptureTest, CaptureThatCannotStartFailsTheTest) {
+  struct rlimit saved{};
+  ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &saved), 0);
+  const int LOWEST_FREE = ::fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 0);
+  ASSERT_GE(LOWEST_FREE, 0);
+  ::close(LOWEST_FREE);
+  struct rlimit lowered = saved;
+  lowered.rlim_cur = static_cast<rlim_t>(LOWEST_FREE);
+  ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &lowered), 0);
+  EXPECT_NONFATAL_FAILURE(
+      { const vernier::bench::test::StderrCapture CAPTURE; },
+      "StderrCapture: no file to capture stderr in");
+  EXPECT_EQ(::setrlimit(RLIMIT_NOFILE, &saved), 0);
 }
