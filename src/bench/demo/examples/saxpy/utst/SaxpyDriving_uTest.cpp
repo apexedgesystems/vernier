@@ -4,11 +4,13 @@
  *
  * Built against the tracked fake runtime in fake_cuda/ instead of CUDA, so it
  * runs on any machine: it compiles the real SaxpyGpu.cpp and counts what each
- * call acquires, releases, copies and launches. These are the facts a profiler
- * reads off the two versions: Nsight Systems counts G0's cudaMalloc and
- * cudaFree calls (two of each per call, none for G1 after construction), and
- * Nsight Compute shows each version's launch shape (one thread per block for
- * G0, 256 for G1). What the kernel computes is the device tests' concern
+ * call acquires, releases, copies and launches, and on which stream each copy
+ * and wait is queued. These are the facts a profiler reads off the two
+ * versions: Nsight Systems counts G0's cudaMalloc and cudaFree calls (two of
+ * each per call, none for G1 after construction) and shows G1's copies
+ * queued asynchronously on its own stream with one wait per call, and Nsight
+ * Compute shows each version's launch shape (one thread per block for G0, 256
+ * for G1). What the kernel computes is the device tests' concern
  * (Saxpy_uTest.cu); here the launch is recorded and does nothing.
  */
 
@@ -18,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <ostream>
 #include <vector>
 
 namespace ubd = vernier::bench::demo;
@@ -55,6 +58,26 @@ void launchSaxpy(float /*a*/, const float* /*dX*/, float* /*dY*/, std::size_t n,
 } // namespace vernier
 
 using saxpy_driving::launches;
+
+namespace fake_cuda {
+
+/** @brief Name a logged call in test output instead of printing its bytes. */
+void PrintTo(const StreamCall& call, std::ostream* os) {
+  switch (call.kind) {
+  case StreamCall::Kind::COPY:
+    *os << "copy";
+    break;
+  case StreamCall::Kind::ASYNC_COPY:
+    *os << "async copy";
+    break;
+  case StreamCall::Kind::SYNCHRONIZE:
+    *os << "wait";
+    break;
+  }
+  *os << " on stream " << call.stream;
+}
+
+} // namespace fake_cuda
 
 namespace {
 
@@ -144,13 +167,30 @@ TEST_F(SaxpyDriving, G1AcquiresOnlyWhenBuilt) {
   }
 }
 
-/** @test G1 copies three times per call: x and y in, y out */
+/**
+ * @test G1 copies three times per call, x and y in and y out, each queued
+ *       asynchronously on its own stream, and then waits once on that stream
+ */
 TEST_F(SaxpyDriving, G1CopiesThreeTimesEveryCall) {
   ubd::SaxpyG1 runner(ELEMENTS);
+  ASSERT_EQ(fake_cuda::state().streams.size(), 1U) << "G1 creates one stream";
+  const cudaStream_t STREAM = fake_cuda::state().streams.front();
+
   for (int call = 1; call <= CALLS; ++call) {
     runner.apply(2.0F, x_, y_);
   }
   EXPECT_EQ(fake_cuda::state().copies, 3 * CALLS);
+
+  using Kind = fake_cuda::StreamCall::Kind;
+  const std::vector<fake_cuda::StreamCall> PER_CALL = {{Kind::ASYNC_COPY, STREAM},
+                                                       {Kind::ASYNC_COPY, STREAM},
+                                                       {Kind::ASYNC_COPY, STREAM},
+                                                       {Kind::SYNCHRONIZE, STREAM}};
+  std::vector<fake_cuda::StreamCall> expected;
+  for (int call = 1; call <= CALLS; ++call) {
+    expected.insert(expected.end(), PER_CALL.begin(), PER_CALL.end());
+  }
+  EXPECT_EQ(fake_cuda::state().streamCalls, expected);
 }
 
 /** @test G1 launches once per call with 256 threads per block over every element */
