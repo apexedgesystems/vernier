@@ -353,6 +353,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **The dependency-pin guard accepts only full version tags and commit SHAs**
   -- `scripts/check-pinned-deps.sh` passed short and branch-style tags such as
   `v1.16.x`, `1.x`, `v1` and `2`, which projects move. (pull request pending)
+- **Image rebuilds follow every commit of a push to main** --
+  `docker-images.yml` compared a push's last commit only, so an image input
+  changed earlier in the push was not rebuilt, and a change to a compose file
+  or `.dockerignore` started no rebuild. (pull request pending)
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.
