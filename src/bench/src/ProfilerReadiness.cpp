@@ -55,16 +55,22 @@ using Clock = std::chrono::steady_clock;
 /** @brief errno as text; thread-safe, unlike strerror(). */
 std::string errnoText(int err) { return std::system_category().message(err); }
 
-/** @brief Variables that inject a tool into a process; a probe runs without them. */
+/**
+ * @brief Variables that inject a tool into a process; a probe runs without them.
+ *
+ * DUMP_HEAPTRACK_OUTPUT names the pipe heaptrack's preload writes its trace
+ * to; heaptrack sets it beside LD_PRELOAD and sets nothing else.
+ */
 bool isInjectionVariable(const std::string& name) {
-  static constexpr std::string_view EXACT[] = {"LD_PRELOAD", "MALLOC_CONF", "CUDA_INJECTION64_PATH",
-                                               "ROCP_TOOL_LIB", "ROCPROFILER_LIBRARY"};
+  static constexpr std::string_view EXACT[] = {
+      "LD_PRELOAD",    "MALLOC_CONF",        "DUMP_HEAPTRACK_OUTPUT", "CUDA_INJECTION64_PATH",
+      "ROCP_TOOL_LIB", "ROCPROFILER_LIBRARY"};
   for (const std::string_view E : EXACT) {
     if (name == E) {
       return true;
     }
   }
-  static constexpr std::string_view PREFIXES[] = {"HEAPTRACK_", "VERNIER_EXTERNAL_WRAP"};
+  static constexpr std::string_view PREFIXES[] = {"VERNIER_EXTERNAL_WRAP"};
   for (const std::string_view P : PREFIXES) {
     if (name.compare(0, P.size(), P) == 0) {
       return true;
