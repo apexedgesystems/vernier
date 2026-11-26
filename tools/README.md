@@ -667,6 +667,15 @@ bench gpu-topo
 bench gpu-topo --json
 ```
 
+A GPU's NUMA node is read from sysfs, `/sys/bus/pci/devices/<device>/numa_node`,
+the device named as sysfs names it (`0000:3b:00.0` for nvidia-smi's
+`00000000:3B:00.0`), and the recommended CPUs are that node's
+(`/sys/devices/system/node/node<N>/cpulist`). Where the GPU has no NUMA node
+(-1, as on a host of one node), the recommended CPUs are the CPU Affinity
+`nvidia-smi topo -m` gives it, when that cell is a CPU list. `--json` names
+which in `recommended_cpu_source`: `numa_node` or `cpu_affinity`, and null
+where there is no recommendation.
+
 ### Registered Profiler Backends
 
 `--profile X` dispatches to whichever backend self-registered under name `X`.

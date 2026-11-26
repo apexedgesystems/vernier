@@ -1050,6 +1050,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   `wallP90` and its whiskers to `wallMin` and `wallMax`, where it drew the
   five values' own quartiles and whiskers at most 1.5 IQR long, which hid a
   far `wallMax`.
+- `bench gpu-topo` finds a GPU's NUMA node in sysfs when nvidia-smi prints its
+  bus id with upper-case hex digits or a domain other than 0, and where the
+  GPU has no NUMA node (-1) recommends the CPUs `nvidia-smi topo -m` gives
+  it; `--json` names the source in `recommended_cpu_source`.
 
 ## v1.0.3 - 2026-06-28
 
