@@ -52,13 +52,6 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml")
     set(_CARGO_TARGET "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-rust-target")
     set(_RUST_STAMP "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-stamps/rust-tools.built")
 
-    # Auto-enable cuda feature if nvcc is available
-    set(_CARGO_FEATURES "")
-    find_program(_NVCC_EXE nvcc)
-    if (_NVCC_EXE)
-      set(_CARGO_FEATURES "--features cuda")
-    endif ()
-
     # Generate build script (copies all cargo binaries)
     set(_RUST_BUILD_SCRIPT "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-build-rust-tools.sh")
     file(
@@ -70,8 +63,7 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml")
       "OFFLINE=\n"
       "if [ -n \"\${VERNIER_RUST_OFFLINE:-}\" ]; then OFFLINE=--offline; fi\n"
       "'${CARGO_EXECUTABLE}' build --release \${OFFLINE}"
-      " --manifest-path '${_RUST_SRC}/Cargo.toml' --target-dir '${_CARGO_TARGET}'"
-      " ${_CARGO_FEATURES}\n"
+      " --manifest-path '${_RUST_SRC}/Cargo.toml' --target-dir '${_CARGO_TARGET}'\n"
       "mkdir -p '${_RUST_OUT}'\n"
       "find '${_CARGO_TARGET}/release' -maxdepth 1 -type f -executable ! -name '*.*'"
       " -exec cp -f {} '${_RUST_OUT}/' \\;\n"

@@ -1129,7 +1129,6 @@ make tools-rust
 Produces a single `bench` binary in `<build dir>/bin/tools/rust/`
 (`build/native-linux-debug` unless `BUILD_DIR` says otherwise; see
 [Quick Start](#1-quick-start)).
-CUDA-related features are enabled automatically when `nvcc` is on PATH.
 
 **Requirements:** Rust toolchain (rustup)
 

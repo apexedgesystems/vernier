@@ -354,6 +354,12 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   **Action needed:** a reader of snapshot JSON takes null for any number and
   for `throttle_reasons`; field names are unchanged, and earlier snapshot files
   load.
+- **The Rust tools have no `cuda` feature** -- nothing read it; it built the
+  `cuda-sys` bindings whenever `nvcc` was on PATH, which `make tools-rust` and
+  the tools-on CMake build no longer do. The unused test dependencies
+  `assert_cmd` and `predicates` are removed with it, and the lockfile holds 17
+  packages fewer. **Action needed:** drop `--features cuda` from a cargo
+  command that passes it.
 
 ### Fixed
 
