@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,7 @@ using vernier::bench::nvml_telemetry::Cells;
 using vernier::bench::nvml_telemetry::cellsOf;
 using vernier::bench::nvml_telemetry::fillProfiles;
 using vernier::bench::nvml_telemetry::missingReadingsStatement;
+using vernier::bench::nvml_telemetry::processSession;
 using vernier::bench::nvml_telemetry::Session;
 using vernier::bench::nvml_telemetry::throttlingWarning;
 using vernier::bench::nvml_telemetry::uuidText;
@@ -386,6 +389,45 @@ TEST_F(NvmlTelemetry, TheDeviceIsTheOneWithTheCudaDevicesUuid) {
         << "reporting device numbered second: " << REPORTING_SECOND;
     EXPECT_EQ(missingReadingsStatement(w), "");
   }
+}
+
+/**
+ * @test The process's session for a device is opened once, for every case of
+ *       that device, and kept: two requests for one UUID get one session and
+ *       one nvmlInit, a request for another device opens its own, nothing is
+ *       shut down while they are kept, and a request with capture off opens
+ *       nothing. Each run of the case asks for UUIDs of its own, since the
+ *       process keeps every session it opened
+ */
+TEST_F(NvmlTelemetry, TheCasesOfOneDeviceShareOneSession) {
+  static unsigned run = 0;
+  ++run;
+  const auto UUID = [](unsigned device) {
+    char text[41];
+    std::snprintf(text, sizeof(text), "GPU-5e551000-0000-0000-%04x-%012x", run & 0xffffU, device);
+    return std::string(text);
+  };
+  fn::Device first = reportingDevice();
+  first.uuid = UUID(1);
+  fn::Device second = reportingDevice();
+  second.uuid = UUID(2);
+  fn::behaviour().devices = {first, second};
+
+  const std::shared_ptr<const Session> FIRST = processSession(true, first.uuid);
+  const std::shared_ptr<const Session> AGAIN = processSession(true, first.uuid);
+  ASSERT_TRUE(FIRST->ready()) << FIRST->unavailableReason();
+  EXPECT_EQ(FIRST.get(), AGAIN.get()) << "a second case of the device opened a session of its own";
+  EXPECT_EQ(fn::calls().inits, 1);
+
+  const std::shared_ptr<const Session> SECOND = processSession(true, second.uuid);
+  ASSERT_TRUE(SECOND->ready()) << SECOND->unavailableReason();
+  EXPECT_NE(SECOND.get(), FIRST.get()) << "another device got the first device's session";
+  EXPECT_EQ(fn::calls().inits, 2);
+
+  const std::shared_ptr<const Session> OFF = processSession(false, first.uuid);
+  EXPECT_FALSE(OFF->ready());
+  EXPECT_EQ(fn::calls().inits, 2) << "capture off opened NVML";
+  EXPECT_EQ(fn::calls().shutdowns, 0) << "a kept session was shut down";
 }
 
 /* ----------------------------- UUID ----------------------------- */

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <exception>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -1223,7 +1224,8 @@ private:
 
       queryDeviceInfo();
 
-      nvml.emplace(captureClockSpeeds, nvml_telemetry::uuidText(prop.uuid.bytes));
+      nvml = nvml_telemetry::processSession(captureClockSpeeds,
+                                            nvml_telemetry::uuidText(prop.uuid.bytes));
 
       stream = madeStream.release();
       eventStart = madeStart.release();
@@ -1258,9 +1260,9 @@ private:
     cudaEvent_t eventStop = nullptr;
     cudaDeviceProp prop{};
     GpuDeviceInfo info{};
-    // NVML opened for this device, found by its UUID (or the reason it
-    // samples nothing); set once the device's properties are read.
-    std::optional<nvml_telemetry::Session> nvml;
+    // The process's NVML session for this device, found by its UUID (or the
+    // reason it samples nothing); set once the device's properties are read.
+    std::shared_ptr<const nvml_telemetry::Session> nvml;
   };
 
   /** @brief @p deviceId's resources, made at its first measurement; it must be current. */
