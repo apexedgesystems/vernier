@@ -66,12 +66,15 @@ def csv_file_b(tmp_path):
 
 
 def test_load_csv_valid(csv_file):
+    """A valid file loads every row, in the file's order."""
     df = load_csv(csv_file)
     assert len(df) == 2
     assert list(df["test"]) == ["Noop", "Add1K"]
 
 
 def test_load_csv_file_not_found(tmp_path):
+    """A file that does not exist stops bench-plot, naming the file and the
+    system's reason."""
     p = tmp_path / "nonexistent.csv"
     with pytest.raises(SystemExit) as stopped:
         load_csv(p)
@@ -79,6 +82,8 @@ def test_load_csv_file_not_found(tmp_path):
 
 
 def test_load_csv_missing_columns(tmp_path):
+    """A file without a required column stops bench-plot, naming the first
+    column it lacks."""
     p = tmp_path / "bad.csv"
     p.write_text("test,wallMedian\nFoo,1.0\n")
     with pytest.raises(SystemExit) as stopped:
@@ -87,6 +92,7 @@ def test_load_csv_missing_columns(tmp_path):
 
 
 def test_load_csv_empty_data(tmp_path):
+    """A file with a header and no row stops bench-plot, saying so."""
     p = tmp_path / "empty.csv"
     p.write_text("test,wallMedian,wallCV,callsPerSecond\n")
     with pytest.raises(SystemExit) as stopped:
@@ -100,6 +106,8 @@ def test_load_csv_empty_data(tmp_path):
 
 
 def test_load_csvs_concatenates(csv_file, csv_file_b):
+    """Several files load as one table, each row marked with the stem of
+    the file it came from."""
     df = load_csvs_from_list([csv_file, csv_file_b])
     assert len(df) == 3
     assert "_source" in df.columns
@@ -107,6 +115,7 @@ def test_load_csvs_concatenates(csv_file, csv_file_b):
 
 
 def test_load_csvs_single_file(csv_file):
+    """One file loads as a table of its rows, each marked with its stem."""
     df = load_csvs_from_list([csv_file])
     assert len(df) == 2
     assert df["_source"].iloc[0] == "results"
@@ -130,14 +139,19 @@ def test_load_csvs_single_file(csv_file):
     ],
 )
 def test_extract_payload_size_from_name(name, expected):
+    """A name that ends in a size gives that size in bytes: digits, then K,
+    M or G for KiB, MiB or GiB and an optional B; a name that ends in none
+    gives 0."""
     assert extract_payload_size(name) == expected
 
 
 def test_extract_payload_size_fallback_to_msg_bytes():
+    """A name that ends in no size gives the msg_bytes it is passed."""
     assert extract_payload_size("NoMatch", msg_bytes=4096) == 4096
 
 
 def test_extract_payload_size_case_insensitive():
+    """A size's unit is read in any case."""
     assert extract_payload_size("send1kb") == 1024
     assert extract_payload_size("SEND1KB") == 1024
 
@@ -860,6 +874,55 @@ def test_latency_whiskers_reach_wall_min_and_wall_max(tmp_path, drawn_figures):
         for path in (patch.get_path() for patch in axes.patches)
     )
     assert boxes == [(0, 1.1, 1.3), (1, 2.0, 2.2)]
+
+
+# A file of a CPU row and two GPU rows, with the columns the GPU plots read.
+GPU_CSV = (
+    "test,wallMedian,wallCV,callsPerSecond,wallMin,wallP10,wallP90,wallMax,"
+    "gpuModel,kernelTimeUs,transferTimeUs,speedupVsCpu,occupancy\n"
+    "Saxpy.Cpu,3.0,0.01,333333,2.9,2.95,3.05,3.1,,,,,\n"
+    "Saxpy.Kernel,1.5,0.02,666666,1.4,1.45,1.55,1.6,Generic GPU,1.2,0.3,2.0,0.75\n"
+    "Saxpy.Copy,2.5,0.02,400000,2.4,2.45,2.55,2.6,Generic GPU,0.5,2.0,1.2,0.25\n"
+)
+GPU_PLOTS = ["gpu_breakdown.png", "gpu_occupancy.png", "gpu_speedup.png"]
+
+
+@pytest.mark.parametrize("command", ["plot", "report"])
+def test_plot_and_report_write_the_gpu_plots_of_a_file_with_gpu_rows(
+    tmp_path, monkeypatch, quick_savefig, command
+):
+    """plot and report write the three GPU plots for a file whose rows name a
+    GPU model, and none for a file whose rows name none."""
+    gpu = tmp_path / "gpu.csv"
+    gpu.write_text(GPU_CSV)
+    run_main(monkeypatch, [command, str(gpu), "--output", str(tmp_path / "gpu")])
+    assert sorted(p.name for p in (tmp_path / "gpu").glob("gpu_*.png")) == GPU_PLOTS
+    assert all((tmp_path / "gpu" / name).stat().st_size > 0 for name in GPU_PLOTS)
+    cpu = tmp_path / "cpu.csv"
+    cpu.write_text(MINIMAL_CSV)
+    run_main(monkeypatch, [command, str(cpu), "--output", str(tmp_path / "cpu")])
+    assert list((tmp_path / "cpu").glob("gpu_*.png")) == []
+
+
+def test_the_gpu_plots_draw_the_rows_that_name_a_gpu_model(tmp_path, monkeypatch, drawn_figures):
+    """Each GPU plot draws the GPU rows, by name, with its own columns: the
+    kernel and transfer times, the speedup over the CPU and the occupancy as
+    a percentage; the CPU row is in none of them."""
+    gpu = tmp_path / "gpu.csv"
+    gpu.write_text(GPU_CSV)
+    run_main(monkeypatch, ["plot", str(gpu), "--output", str(tmp_path / "out")])
+    by_title = {figure.axes[0].get_title(): figure.axes[0] for figure in drawn_figures}
+    for title, widths in [
+        ("GPU Time Breakdown", [0.3, 0.5, 1.2, 2.0]),
+        ("GPU Speedup over CPU", [1.2, 2.0]),
+        ("GPU Kernel Occupancy", [25.0, 75.0]),
+    ]:
+        axes = by_title[title]
+        assert sorted(round(bar.get_width(), 6) for bar in axes.patches) == widths, title
+        assert [label.get_text() for label in axes.get_yticklabels()] == [
+            "Saxpy.Kernel",
+            "Saxpy.Copy",
+        ], title
 
 
 # =============================================================================
