@@ -801,6 +801,68 @@ def test_dashboard_titles_only_the_panels_it_draws(tmp_path, monkeypatch, gpu):
 
 
 # =============================================================================
+# The plots, as drawn
+# =============================================================================
+
+
+@pytest.fixture()
+def drawn_figures(monkeypatch):
+    """Each figure a plot saves, kept open to be read instead of written."""
+    figures = []
+    close = bench_plot.plt.close
+    monkeypatch.setattr(
+        bench_plot.plt, "savefig", lambda path, **kwargs: figures.append(bench_plot.plt.gcf())
+    )
+    monkeypatch.setattr(bench_plot.plt, "close", lambda *args: None)
+    yield figures
+    for figure in figures:
+        close(figure)
+
+
+def latency_row(test, low, p10, median, p90, high):
+    """A row of the five statistics the latency plot draws."""
+    return {
+        "test": test,
+        "wallMin": low,
+        "wallP10": p10,
+        "wallMedian": median,
+        "wallP90": p90,
+        "wallMax": high,
+    }
+
+
+def test_latency_whiskers_reach_wall_min_and_wall_max(tmp_path, drawn_figures):
+    """The latency plot draws each row's box from wallP10 to wallP90 and its
+    whiskers to wallMin and wallMax, however far those lie from the box: for
+    [1.0, 1.1, 1.2, 1.3, 9.0] the upper whisker ends at 9.0, and for
+    [0.1, 2.0, 2.1, 2.2, 2.3] the lower one at 0.1."""
+    df = pd.DataFrame(
+        [
+            latency_row("Far.Max", 1.0, 1.1, 1.2, 1.3, 9.0),
+            latency_row("Far.Min", 0.1, 2.0, 2.1, 2.2, 2.3),
+        ]
+    )
+    bench_plot.plot_latency_distribution(df, tmp_path / "latency.png")
+    (figure,) = drawn_figures
+    axes = figure.axes[0]
+    # Each box's lines (whiskers, caps, median) by the position they are drawn at.
+    reach = {}
+    for line in axes.lines:
+        if len(line.get_xdata()) == 0:
+            continue
+        position = round(sum(line.get_xdata()) / len(line.get_xdata()))
+        ys = [float(y) for y in line.get_ydata()]
+        low, high = reach.get(position, (min(ys), max(ys)))
+        reach[position] = (min(low, *ys), max(high, *ys))
+    assert reach == {0: (1.0, 9.0), 1: (0.1, 2.3)}
+    boxes = sorted(
+        (round(path.vertices[:, 0].mean()), path.vertices[:, 1].min(), path.vertices[:, 1].max())
+        for path in (patch.get_path() for patch in axes.patches)
+    )
+    assert boxes == [(0, 1.1, 1.3), (1, 2.0, 2.2)]
+
+
+# =============================================================================
 # The malformed corpus (malformed_csv.py)
 # =============================================================================
 

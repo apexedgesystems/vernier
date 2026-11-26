@@ -410,7 +410,9 @@ def setup_plot_style():
 
 
 def plot_latency_distribution(df: pd.DataFrame, output_path: Path):
-    """Box plot showing latency distribution (p10/median/p90)."""
+    """Box plot of each test's latency from its row's statistics: the box
+    from wallP10 to wallP90 with a line at wallMedian, the whiskers to
+    wallMin and wallMax."""
     setup_plot_style()
 
     fig, ax = plt.subplots(figsize=(14, 8))
@@ -418,20 +420,22 @@ def plot_latency_distribution(df: pd.DataFrame, output_path: Path):
     tests = df["test"].tolist()
     positions = list(range(len(tests)))
 
-    box_data = []
-    for _, row in df.iterrows():
-        box_data.append(
-            [
-                row["wallMin"],
-                row["wallP10"],
-                row["wallMedian"],
-                row["wallP90"],
-                row["wallMax"],
-            ]
-        )
+    # bxp draws each row's statistics as they are given, nothing computed
+    # from them.
+    stats = [
+        {
+            "whislo": row["wallMin"],
+            "q1": row["wallP10"],
+            "med": row["wallMedian"],
+            "q3": row["wallP90"],
+            "whishi": row["wallMax"],
+            "fliers": [],
+        }
+        for _, row in df.iterrows()
+    ]
 
-    bp = ax.boxplot(
-        box_data,
+    bp = ax.bxp(
+        stats,
         positions=positions,
         widths=0.6,
         patch_artist=True,
@@ -445,7 +449,7 @@ def plot_latency_distribution(df: pd.DataFrame, output_path: Path):
     ax.set_xticks(positions)
     ax.set_xticklabels(tests, rotation=45, ha="right")
     ax.set_ylabel("Latency (us/call)")
-    ax.set_title("Latency Distribution (p10/median/p90)")
+    ax.set_title("Latency Distribution (box p10/median/p90, whiskers min/max)")
     ax.grid(True, alpha=0.3)
 
     plt.tight_layout()

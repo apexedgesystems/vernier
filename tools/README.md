@@ -967,6 +967,12 @@ Without plotly, an `.html` output (the default is `scaling_dashboard.html`) is
 drawn as a static `.png` of the same name, and the command says so, as
 `dashboard` falls back to the report's plots.
 
+Each row is placed at the payload size its test name ends with: digits, then
+`K`, `M` or `G` for KiB, MiB or GiB and an optional `B`, in any case
+(`Send1KB` is 1024 bytes). A name that ends in digits is read as a size, so
+`Hash.Sha256` is placed at 256 bytes; a row whose name ends in no size is
+placed at its `msgBytes`.
+
 ---
 
 ## 4. Common Workflows

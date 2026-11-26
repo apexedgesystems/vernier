@@ -1046,6 +1046,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   `dashboard.html`), where it wrote the report's files into the page's own
   folder, the working directory by default; with plotly it titles only the
   three panels it draws.
+- `bench-plot`'s latency plot draws each test's box from `wallP10` to
+  `wallP90` and its whiskers to `wallMin` and `wallMax`, where it drew the
+  five values' own quartiles and whiskers at most 1.5 IQR long, which hid a
+  far `wallMax`.
 
 ## v1.0.3 - 2026-06-28
 
