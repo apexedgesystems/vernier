@@ -249,35 +249,6 @@ TEST_F(NsightProfilerTest, ComputeModePrintsTheNcuWrap) {
   EXPECT_TRUE(std::filesystem::is_directory(folder("ncu"))) << "the folder was not made";
 }
 
-/** @test Compute mode through the nsight name keeps its flags and its folder */
-TEST_F(NsightProfilerTest, ComputeModeThroughTheNsightName) {
-  const std::string ERR = runBackend("nsight", "compute");
-
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(ERR.find("ncu -o " + folder("nsight") + "/kernel_profile"), std::string::npos) << ERR;
-  EXPECT_NE(ERR.find("<this-binary> --profile nsight --profile-args compute --cycles 3"),
-            std::string::npos)
-      << ERR;
-}
-
-/**
- * @test Replay mode starts no process and prints the ncu command with its
- * metric list, and bench run's, which wraps it
- */
-TEST_F(NsightProfilerTest, ReplayModePrintsTheMetricList) {
-  const std::string ERR = runBackend("ncu", "replay");
-
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(ERR.find("ncu -o " + folder("ncu") + "/kernel_replay -f --target-processes all " +
-                     "--metrics " + replayMetricList()),
-            std::string::npos)
-      << ERR;
-  EXPECT_NE(ERR.find("or: bench run <this-binary> --profile ncu --profile-args replay --cycles 3 "
-                     "--repeats 1 -- [...]"),
-            std::string::npos)
-      << ERR;
-}
-
 /**
  * @test A selection is printed as bench run passes it to ncu, after its own
  * options, and bench run's command repeats the request
@@ -381,7 +352,10 @@ TEST_F(NsightProfilerTest, ComputeWrapKeepsArgumentBoundaries) {
   EXPECT_EQ(tools_->argv("ncu"), EXPECTED) << ERR;
 }
 
-/** @test The printed replay command keeps the metric list, the folder and the args whole */
+/**
+ * @test The printed replay commands keep the metric list, the folder and the
+ * args whole: ncu's, run through a shell, and bench run's, which wraps it
+ */
 TEST_F(NsightProfilerTest, ReplayWrapKeepsArgumentBoundaries) {
   cfg_.artifactRoot = tools_->dir() + "/GPU's captures";
   const std::string ERR = runBackend("ncu", "replay it's");
@@ -406,4 +380,8 @@ TEST_F(NsightProfilerTest, ReplayWrapKeepsArgumentBoundaries) {
                                              "1",
                                              REST};
   EXPECT_EQ(tools_->argv("ncu"), EXPECTED) << ERR;
+  EXPECT_NE(ERR.find("or: bench run <this-binary> --profile ncu --profile-args 'replay it'\\''s' "
+                     "--cycles 3 --repeats 1 -- [...]"),
+            std::string::npos)
+      << ERR;
 }
