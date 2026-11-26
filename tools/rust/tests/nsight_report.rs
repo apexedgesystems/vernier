@@ -17,20 +17,29 @@ use vernier_rust_tools::bench::nsight_report::{COMMAND, NSYS_SUMMARIES};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/nsight");
 
-/// nsys as the reference rig's printed it. It refuses `stats` on a report that
-/// has the runner's export beside it, as nsys 2025.3.2 did; fails the export
-/// of a report named "broken"; exits 0 without an export for one named
-/// "unwritten"; ends its export by SIGKILL for one named "killed"; fails
-/// `cuda_api_sum` for one named "failing_summary" and prints a record longer
-/// than its header there for one named "long_record"; and for one named
-/// "slow" starts a process under itself and waits for it, as a launcher waits
-/// for the tool it started. That process runs until its process group is
-/// killed and leaves by itself once the test's folder is gone; the fake
-/// creates `started` once it runs.
+/// nsys as the reference rig's printed it. Its export holds the name of the
+/// report it was made from, which `stats` reads; a summary's first line names
+/// the file `stats` was given, as nsys's does, and the rest of it is the
+/// recording. It refuses `stats` on a report that has the runner's export
+/// beside it, as nsys 2025.3.2 did; fails the export of a report named
+/// "broken"; exits 0 without an export for one named "unwritten"; ends its
+/// export by SIGKILL for one named "killed"; fails `cuda_api_sum` for one
+/// named "failing_summary" and prints a record longer than its header there
+/// for one named "long_record"; and for one named "slow" starts a process
+/// under itself and waits for it, as a launcher waits for the tool it started.
+/// That process runs until its process group is killed and leaves by itself
+/// once the test's folder is gone; the fake creates `started` once it runs.
 const FAKE_NSYS: &str = r#"#!/bin/sh
 echo "nsys $*" >> "$NSIGHT_FAKE_LOG"
 lasting() {
   while [ -d "$NSIGHT_CASE" ]; do "$SLEEP" 0.05; done
+}
+replay() {
+  {
+    IFS='[' read -r _ _ script
+    printf 'Processing [%s] with [%s\n' "$input" "$script"
+    "$CAT"
+  } < "$1"
 }
 cmd=$1
 shift
@@ -48,7 +57,7 @@ if [ "$cmd" = export ]; then
   case "$rep" in *unwritten*) echo "fake nsys: exported nothing"; exit 0 ;; esac
   case "$rep" in *killed*) kill -s KILL $$ ;; esac
   case "$rep" in *slow*) lasting & : > "$NSIGHT_FAKE_STARTED"; wait; exit 0 ;; esac
-  : > "$out"
+  printf '%s\n' "$rep" > "$out"
   exit 0
 fi
 if [ "$cmd" = stats ]; then
@@ -69,12 +78,13 @@ if [ "$cmd" = stats ]; then
         exit 1
       fi ;;
   esac
-  case "$input:$report" in
-    *no_kernels*:cuda_gpu_kern_sum) "$CAT" "$NSIGHT_FIXTURES/nsys_stats_no_kernels.out"; exit 0 ;;
+  from=$("$CAT" "$input" 2> /dev/null)
+  case "$from:$report" in
+    *no_kernels*:cuda_gpu_kern_sum) replay "$NSIGHT_FIXTURES/nsys_stats_no_kernels.out"; exit 0 ;;
     *failing_summary*:cuda_api_sum) echo "fake nsys: cuda_api_sum failed" >&2; exit 2 ;;
     *long_record*:cuda_api_sum) printf 'Time (%%),Total Time (ns),Name\n1.0,2,a,EXTRA\n'; exit 0 ;;
   esac
-  "$CAT" "$NSIGHT_FIXTURES/nsys_stats_$report.out"
+  replay "$NSIGHT_FIXTURES/nsys_stats_$report.out"
   exit 0
 fi
 exit 2
@@ -483,8 +493,8 @@ fn export_path(call: &str) -> PathBuf {
 
 /* ----------------------------- Nsight Systems ----------------------------- */
 
-/// @test One export into a private directory, then the four summaries read
-/// from it: 13 rows, the CSV byte for byte the reference rig's
+/// @test One export, `report.sqlite` in a private directory, then the four
+/// summaries read from it: 13 rows, the CSV byte for byte the reference rig's
 /// (fixtures/nsight/README.md), and the private directory gone afterwards.
 #[test]
 fn nsys_report_yields_every_summary_row() {
@@ -515,7 +525,7 @@ fn nsys_report_yields_every_summary_row() {
         "the export must go to a private directory, not beside the report: {}",
         export.display()
     );
-    assert_eq!(export.file_name().unwrap(), "profile.sqlite");
+    assert_eq!(export.file_name().unwrap(), "report.sqlite");
     for (call, summary) in calls[1..].iter().zip(NSYS_SUMMARIES) {
         assert_eq!(
             *call,
@@ -526,6 +536,67 @@ fn nsys_report_yields_every_summary_row() {
         );
     }
     assert!(case.leftovers().is_empty(), "{:?}", case.leftovers());
+}
+
+/// Names holding two commas and eight: nsys's first line naming such a file,
+/// read as a header, would have 3 columns, which a summary's header line
+/// overflows, or 9, which every summary's lines fit.
+const NAMES_WITH_COMMAS: [&str; 2] = ["a,b,c", "a,b,c,d,e,f,g,h,i"];
+
+/// @test A report whose name holds commas reads like any other: 13 rows, the
+/// CSV byte for byte the reference rig's, and nothing on stderr.
+#[test]
+fn report_named_with_commas_reads_like_any_other() {
+    for name in NAMES_WITH_COMMAS {
+        let case = Case::new();
+        let report = format!("{name}.nsys-rep");
+        case.report(&report);
+
+        let run = case.parse(&[&report, "--csv", "out.csv"]);
+
+        assert_eq!(run.status.code(), Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stderr, "", "{name}");
+        assert_eq!(
+            run.stdout,
+            format!("[{COMMAND}] wrote 13 rows to out.csv\n"),
+            "{name}"
+        );
+        assert_eq!(
+            case.csv("out.csv"),
+            fixture("expected_nsys_summaries.csv"),
+            "{name}"
+        );
+    }
+}
+
+/// @test A temporary directory whose name holds commas, where the export and
+/// so the file nsys's first line names are: the CSV is the reference rig's.
+#[test]
+fn temporary_directory_named_with_commas_reads_like_any_other() {
+    for name in NAMES_WITH_COMMAS {
+        let case = Case::new();
+        case.report("profile.nsys-rep");
+        let tmp = case.path(name);
+        fs::create_dir(&tmp).expect("mkdir");
+
+        let out = case
+            .command(&[COMMAND, "profile.nsys-rep", "--csv", "out.csv"])
+            .env("TMPDIR", &tmp)
+            .output()
+            .expect("run bench");
+
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{name}: {stderr}");
+        assert_eq!(stderr, "", "{name}");
+        let calls = case.calls();
+        let export = export_path(&calls[0]);
+        assert!(export.starts_with(&tmp), "{name}: {}", export.display());
+        assert_eq!(
+            case.csv("out.csv"),
+            fixture("expected_nsys_summaries.csv"),
+            "{name}"
+        );
+    }
 }
 
 /// @test The layout bench run leaves: the export beside the report is neither

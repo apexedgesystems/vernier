@@ -304,10 +304,9 @@ fn read_systems(
             return Ok(());
         }
     };
-    let stem = report.file_stem().unwrap_or(OsStr::new("report"));
-    let mut name = stem.to_os_string();
-    name.push(".sqlite");
-    let export = dir.path().join(name);
+    // nsys prints the name of the file it reads, and a report's name may
+    // hold commas: the export's name holds nothing of it.
+    let export = dir.path().join("report.sqlite");
     let read = read_export(report, &export, timeout, interrupts, out);
     let removed_from = dir.path().to_path_buf();
     if let Err(e) = dir.remove() {

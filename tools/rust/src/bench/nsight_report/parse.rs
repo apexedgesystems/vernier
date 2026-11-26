@@ -118,10 +118,13 @@ fn records(text: &str) -> Result<Vec<Row>, Malformed> {
 /// the header; `None` when the output has no header.
 fn table(text: &str) -> Result<Option<(Vec<String>, Vec<Row>)>, Malformed> {
     let all = lines(text);
-    let Some(start) = all
-        .iter()
-        .position(|line| line.matches(',').count() >= 2 && !line.trim_start().starts_with('#'))
-    else {
+    // nsys's first line names the file it reads, commas and all
+    // ("Processing [<file>] with [<report>]..."): it is never the header.
+    let Some(start) = all.iter().position(|line| {
+        line.matches(',').count() >= 2
+            && !line.trim_start().starts_with('#')
+            && !line.starts_with("Processing [")
+    }) else {
         return Ok(None);
     };
     let csv_text = all[start..].join("\n");
@@ -297,6 +300,19 @@ mod tests {
         assert_eq!(rows[0].get("Name"), Some("kernel_a"));
         assert_eq!(rows[0].get("Time (%)"), Some("40.1"));
         assert_eq!(rows[1].get("Instances"), Some("10"));
+    }
+
+    /// @test nsys's line naming the file it reads is not the header, whatever
+    /// commas the file's name holds.
+    #[test]
+    fn a_banner_naming_a_file_with_commas_is_not_the_header() {
+        let text = "Processing [/tmp/a,b,c,d/report.sqlite] with [/opt/nsys/cuda_api_sum.py]...\n\
+                    Time (%),Total Time (ns),Instances,Avg (ns),Name\n\
+                    40.1,200000,10,20000,cudaMemcpy\n";
+        let rows = records(text).expect("records");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("Name"), Some("cudaMemcpy"));
+        assert_eq!(rows[0].get("Instances"), Some("10"));
     }
 
     /// @test Text with no header line yields no rows.
