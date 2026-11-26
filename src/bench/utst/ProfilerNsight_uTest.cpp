@@ -175,7 +175,10 @@ protected:
     tools_.reset();
   }
 
-  /** @brief One test's life of the backend: create it, bracket one window, destroy it. */
+  /**
+   * @brief One test's life of the backend: create it, bracket one window,
+   * destroy it. Its artifactDir() is kept in artifactDir_.
+   */
   std::string runBackend(const std::string& tool, const std::string& args) {
     cfg_.profileTool = tool;
     cfg_.profileArgs = args;
@@ -184,6 +187,7 @@ protected:
       NsightProfiler prof(cfg_, TEST_NAME);
       prof.beforeMeasure();
       prof.afterMeasure(Stats{});
+      artifactDir_ = prof.artifactDir();
     }
     return capture.text();
   }
@@ -195,6 +199,7 @@ protected:
 
   std::optional<FakeNsightTools> tools_;
   PerfConfig cfg_{};
+  std::string artifactDir_; ///< The last backend's artifactDir(): the CSV's profileDir
   std::optional<ScopedEnv> path_;
   std::optional<ScopedEnv> wrap_;
   std::optional<ScopedEnv> wrapDir_;
@@ -216,6 +221,8 @@ TEST_F(NsightProfilerTest, SystemsModePrintsTheNsysWrap) {
   EXPECT_NE(ERR.find("<this-binary> --profile nsight [...]"), std::string::npos) << ERR;
   EXPECT_NE(ERR.find("bench run <this-binary> --profile nsight -- [...]"), std::string::npos)
       << ERR;
+  EXPECT_EQ(artifactDir_, folder("nsight"));
+  EXPECT_TRUE(std::filesystem::is_directory(folder("nsight"))) << "the folder was not made";
 }
 
 /** @test The nsys alias selects Systems mode and is repeated in the printed command */
@@ -238,6 +245,8 @@ TEST_F(NsightProfilerTest, ComputeModePrintsTheNcuWrap) {
   EXPECT_NE(ERR.find("<this-binary> --profile ncu --cycles 3 --repeats 1 [...]"), std::string::npos)
       << ERR;
   EXPECT_EQ(ERR.find("ncu profile"), std::string::npos) << "ncu has no profile subcommand\n" << ERR;
+  EXPECT_EQ(artifactDir_, folder("ncu"));
+  EXPECT_TRUE(std::filesystem::is_directory(folder("ncu"))) << "the folder was not made";
 }
 
 /** @test Compute mode through the nsight name keeps its flags and its folder */
@@ -298,6 +307,8 @@ TEST_F(NsightProfilerTest, RunnersWrapKeepsItPassive) {
   EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
   EXPECT_NE(ERR.find("this process runs under nsys"), std::string::npos) << ERR;
   EXPECT_EQ(ERR.find("nsys profile"), std::string::npos) << ERR;
+  EXPECT_EQ(artifactDir_, tools_->dir() + "/bin.nsight") << "not the runner's folder";
+  EXPECT_FALSE(std::filesystem::exists(folder("nsight"))) << "a per-test folder was made";
 }
 
 /** @test A wrap typed by hand is recognised: nothing started, no wrap printed */
