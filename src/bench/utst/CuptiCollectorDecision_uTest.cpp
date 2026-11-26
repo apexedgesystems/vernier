@@ -1,12 +1,14 @@
 /**
  * @file CuptiCollectorDecision_uTest.cpp
  * @brief The CUPTI collector applies the shared decision before it registers:
- *        a setting that stands it down, or that is rejected, registers nothing.
- *        And it checks what CUPTI answers: a refusal leaves it unavailable
- *        with the reason, and a window whose records are not known to be
- *        complete reports no launch and names the problem. Asked for the
- *        unified-memory counters, a window configures and reads what
- *        UnifiedMemoryProfile documents, and nothing without the request.
+ *        a setting that stands it down, or that is rejected, registers nothing
+ *        (one value of each kind here; every spelling of the grammar is
+ *        ProfilerEnv_uTest.cpp's to test). And it checks what CUPTI answers:
+ *        a refusal leaves it unavailable with the reason, and a window whose
+ *        records are not known to be complete reports no launch and names
+ *        the problem. Asked for the unified-memory counters, a window
+ *        configures and reads what UnifiedMemoryProfile documents, and
+ *        nothing without the request.
  *
  * Built against the counting stand-in in fake_cupti/ instead of CUPTI (first on
  * this target's include path), so it runs on any machine: it compiles the real
@@ -39,10 +41,12 @@ using vernier::bench::test::ScopedEnv;
 
 namespace {
 
-/// Every value the common grammar reads as true, false, or neither.
-const char* const TRUE_SPELLINGS[] = {"1", "true", "TRUE", "True", "yes", "YES", "on", "On"};
-const char* const FALSE_SPELLINGS[] = {"0", "false", "FALSE", "no", "No", "off", "OFF", ""};
-const char* const INVALID_VALUES[] = {"2", "-1", "maybe", "disable", "truee", "y", " 1", "1 "};
+/// One value the common grammar reads as true, one as false and one as
+/// neither: these cases show that the collector acts on the decision before
+/// it registers, and ProfilerEnv_uTest.cpp reads every spelling of each.
+constexpr const char* TRUE_VALUE = "1";
+constexpr const char* FALSE_VALUE = "0";
+constexpr const char* INVALID_VALUE = "maybe";
 
 /**
  * @brief Forgets what ended collection, or the unified-memory counters, in
@@ -100,44 +104,37 @@ TEST_F(CuptiCollectorDecision, RegistersWithoutASessionOrOverride) {
   EXPECT_EQ(fake_cupti::calls().registrations, 1);
 }
 
-/** @test Every false spelling, in any case, and the empty value leave it registering. */
-TEST_F(CuptiCollectorDecision, EveryFalseSpellingKeepsItRegistering) {
-  for (const char* value : FALSE_SPELLINGS) {
-    EXPECT_EQ(registrationsFor(value), 1) << "VERNIER_DISABLE_CUPTI='" << value << "'";
-  }
+/** @test A false value leaves it registering. */
+TEST_F(CuptiCollectorDecision, AFalseValueKeepsItRegistering) {
+  EXPECT_EQ(registrationsFor(FALSE_VALUE), 1) << "VERNIER_DISABLE_CUPTI='" << FALSE_VALUE << "'";
 }
 
-/** @test Every true spelling, in any case, stands it down before it registers. */
-TEST_F(CuptiCollectorDecision, EveryTrueSpellingStandsItDownFirst) {
-  for (const char* value : TRUE_SPELLINGS) {
-    EXPECT_EQ(registrationsFor(value), 0) << "VERNIER_DISABLE_CUPTI='" << value << "'";
-  }
+/** @test A true value stands it down before it registers. */
+TEST_F(CuptiCollectorDecision, ATrueValueStandsItDownFirst) {
+  EXPECT_EQ(registrationsFor(TRUE_VALUE), 0) << "VERNIER_DISABLE_CUPTI='" << TRUE_VALUE << "'";
 }
 
 /** @test Inside a session a false value does not keep it on: nothing registers. */
 TEST_F(CuptiCollectorDecision, ASessionWinsOverFalse) {
   const ScopedEnv SESSION("NSYS_PROFILING_SESSION_ID", "1017521");
-  for (const char* value : FALSE_SPELLINGS) {
-    EXPECT_EQ(registrationsFor(value), 0) << "VERNIER_DISABLE_CUPTI='" << value << "'";
-  }
+  EXPECT_EQ(registrationsFor(FALSE_VALUE), 0) << "VERNIER_DISABLE_CUPTI='" << FALSE_VALUE << "'";
 }
 
 /**
- * @test Any other value is a configuration error, raised before anything
- *       registers, in the words of its CONFIGURATION readiness report
+ * @test A value that is neither is a configuration error, raised before
+ *       anything registers, in the words of its CONFIGURATION readiness report
  */
 TEST_F(CuptiCollectorDecision, AnInvalidValueIsRejectedBeforeRegistering) {
-  for (const char* value : INVALID_VALUES) {
-    EXPECT_EQ(registrationsFor(value), -1)
-        << "VERNIER_DISABLE_CUPTI='" << value << "' was not rejected before registering";
-  }
-  const ScopedEnv SETTING("VERNIER_DISABLE_CUPTI", "maybe");
+  EXPECT_EQ(registrationsFor(INVALID_VALUE), -1)
+      << "VERNIER_DISABLE_CUPTI='" << INVALID_VALUE << "' was not rejected before registering";
+  const ScopedEnv SETTING("VERNIER_DISABLE_CUPTI", INVALID_VALUE);
   try {
     const CuptiCollector COLLECTOR;
     FAIL() << "an invalid value was accepted";
   } catch (const std::invalid_argument& e) {
-    EXPECT_EQ(std::string(e.what()).rfind("configuration: VERNIER_DISABLE_CUPTI='maybe' is not a "
-                                          "boolean. Use 1, true, yes or on",
+    EXPECT_EQ(std::string(e.what()).rfind("configuration: VERNIER_DISABLE_CUPTI='" +
+                                              std::string(INVALID_VALUE) +
+                                              "' is not a boolean. Use 1, true, yes or on",
                                           0),
               0U)
         << e.what();
@@ -151,12 +148,12 @@ TEST_F(CuptiCollectorDecision, AnInvalidValueIsRejectedBeforeRegistering) {
 /** @test An invalid value is still rejected inside a session: the error is never silent. */
 TEST_F(CuptiCollectorDecision, AnInvalidValueIsRejectedInsideASession) {
   const ScopedEnv SESSION("NV_NSIGHT_INJECTION_PORT_BASE", "49152");
-  EXPECT_EQ(registrationsFor("maybe"), -1);
+  EXPECT_EQ(registrationsFor(INVALID_VALUE), -1);
 }
 
 /** @test An explicit forceDisabled wins without reading the setting: no error, no registration. */
 TEST_F(CuptiCollectorDecision, ForceDisabledWinsWithoutReadingTheSetting) {
-  EXPECT_EQ(registrationsFor("maybe", /*forceDisabled=*/true), 0);
+  EXPECT_EQ(registrationsFor(INVALID_VALUE, /*forceDisabled=*/true), 0);
   EXPECT_EQ(registrationsFor(nullptr, /*forceDisabled=*/true), 0);
 }
 
