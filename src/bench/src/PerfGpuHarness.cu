@@ -861,7 +861,9 @@ public:
     result.transferTimeUs = h2dStats.median + d2hStats.median;
     result.totalTimeUs = totalStats.median;
     result.callsPerSecond = (totalStats.median > 0.0) ? 1e6 / totalStats.median : 0.0;
-    result.deviceId = deviceId;
+    // The device the launches ran on: the one withDeviceId() named, else the
+    // case's, which is current for a plain measurement.
+    result.deviceId = (deviceId >= 0) ? deviceId : gpuCfg_.deviceId;
 
     const double BASELINE_US = baselineUs();
     if (BASELINE_US > 0.0 && totalStats.median > 0.0) {
@@ -1428,7 +1430,8 @@ private:
     // The um* cells, from the window over all the devices' launches.
     fillUnifiedMemoryCells(row, result.aggregatedStats.unifiedMemory);
 
-    row.deviceId = -1;
+    // No one device is the row's: its deviceId cell stays empty and
+    // deviceCount says how many devices it ran on.
     row.deviceCount = result.aggregatedStats.multiGpu->deviceCount;
     // multiGpuEfficiency stays empty: no scaling efficiency is measured.
     // A rate needs a timed copy: without a peer to copy to, the cell stays

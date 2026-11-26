@@ -1154,6 +1154,33 @@ TEST_F(PerfGpuHarnessTest, MultiGpuRowNamesItsDevice) {
     EXPECT_EQ(ROW.timed, !UNDER_NCU);
     EXPECT_EQ(ROW.gpuModel, std::optional<std::string>(MODEL));
     EXPECT_EQ(ROW.computeCapability, std::optional<std::string>(CAPABILITY));
+    EXPECT_FALSE(ROW.deviceId.has_value())
+        << "a multi-GPU row names device " << ROW.deviceId.value_or(-99);
+  }
+}
+
+/**
+ * @test A plain measurement's row and result name the case's device when no
+ *       withDeviceId() named another, on a timed row and on the untimed row
+ *       Nsight Compute leaves
+ */
+TEST_F(PerfGpuHarnessTest, PlainMeasurementRowCarriesItsDevice) {
+  SaxpyFixtureData data;
+  for (const bool UNDER_NCU : {false, true}) {
+    SCOPED_TRACE(UNDER_NCU ? "under Nsight Compute" : "timed");
+    const YieldEnvCleared CLEARED;
+    std::optional<ScopedEnv> ncu;
+    if (UNDER_NCU) {
+      ncu.emplace("VERNIER_EXTERNAL_WRAP", "ncu");
+    }
+    ub::PerfGpuCase perf{uniqueSuite("GpuPlainRowDevice") + ".Kernel", cfg_};
+    const int CASE_DEVICE = perf.gpuConfig().deviceId;
+    perf.cudaWarmup(data.launch());
+    const ub::PerfGpuResult RESULT = perf.cudaKernel(data.launch(), "saxpy").measure();
+    const ub::PerfRow ROW = lastRow();
+    EXPECT_EQ(RESULT.deviceId, CASE_DEVICE);
+    EXPECT_EQ(ROW.timed, !UNDER_NCU);
+    EXPECT_EQ(ROW.deviceId, std::optional<int>(CASE_DEVICE));
   }
 }
 

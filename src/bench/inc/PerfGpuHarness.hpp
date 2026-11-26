@@ -36,7 +36,7 @@ struct PerfGpuResult {
   double callsPerSecond{};
   double speedupVsCpu{}; ///< CPU baseline / this result; 0 when there is no baseline to use
   std::string label;
-  int deviceId{-1}; // device tracking
+  int deviceId{-1}; ///< The CUDA device the measurement ran on
 };
 
 struct MultiGpuResult {
