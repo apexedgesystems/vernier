@@ -344,6 +344,16 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   (a summary with no data is a warning; `--timeout` bounds each tool command).
   Scripts put `bench` in front and drop the word `parse`; one that relied on
   exit 0 after a failed read now sees 1.
+- **`bench gpu-monitor` records a value nvidia-smi cannot read as null** --
+  `[N/A]` and `[Not Supported]` were recorded as 0.0, and `diff` then warned of
+  a change that did not happen. `diff` reports a value only one snapshot holds
+  as `unreadable`, at info level, and a change in the GPU-idle or display-clock
+  throttle bit alone as none; `power_limit_w` is the limit in force,
+  `throttle_reasons` is read on drivers that know only
+  `clocks_throttle_reasons`, and a row whose index is not a number is left out.
+  **Action needed:** a reader of snapshot JSON takes null for any number and
+  for `throttle_reasons`; field names are unchanged, and earlier snapshot files
+  load.
 
 ### Fixed
 

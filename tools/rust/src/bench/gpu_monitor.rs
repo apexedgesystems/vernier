@@ -8,6 +8,10 @@
 //!   - `bench gpu-monitor snapshot`              --> JSON to stdout
 //!   - `bench gpu-monitor snapshot -o before.json` --> JSON to file
 //!   - `bench gpu-monitor diff before.json after.json` --> highlights changes
+//!
+//! A value nvidia-smi cannot read (`[N/A]`, `[Not Supported]`: any answer
+//! in brackets) is null in a snapshot, and `diff` reports a value one
+//! snapshot holds and the other could not read as unreadable, at info level.
 
 use std::path::Path;
 use std::process::Command;
@@ -15,6 +19,44 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::Error;
+
+/* ----------------------------- Constants ----------------------------- */
+
+/// The fields of the snapshot's main query, in the order `parse_devices`
+/// reads them.
+const FIELDS: [&str; 14] = [
+    "index",
+    "name",
+    "temperature.gpu",
+    "power.draw",
+    "power.limit",
+    "power.default_limit",
+    "clocks.current.graphics",
+    "clocks.current.memory",
+    "clocks.max.graphics",
+    "memory.used",
+    "memory.total",
+    "utilization.gpu",
+    "utilization.memory",
+    "pstate",
+];
+
+/// The throttle reasons' field, by the name current drivers give it, then by
+/// the name drivers before it know. nvidia-smi refuses a whole query that
+/// names a field it does not know, so the reasons are asked for apart from
+/// the main query, by each name in turn until one is answered.
+const REASON_FIELDS: [&str; 2] = [
+    "clocks_event_reasons.active",
+    "clocks_throttle_reasons.active",
+];
+
+/// The throttle-reason bits a diff leaves out: GpuIdle (0x1), set whenever
+/// the GPU has nothing to run, and DisplayClockSetting (0x100), a display's
+/// clock request. Neither says that the GPU was held back from work.
+const IDLE_REASONS: u64 = 0x1 | 0x100;
+
+/// How a diff shows a value its snapshot could not read.
+const UNREADABLE: &str = "unreadable";
 
 /* ----------------------------- Types ----------------------------- */
 
@@ -28,34 +70,36 @@ pub struct GpuSnapshot {
     pub devices: Vec<DeviceState>,
 }
 
-/// State of a single GPU device.
+/// State of a single GPU device. Each value nvidia-smi could not read is
+/// None, written as null; a field a file does not hold reads as None.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceState {
     pub index: u32,
     pub name: String,
 
     // Thermal
-    pub temperature_c: f64,
+    pub temperature_c: Option<f64>,
 
-    // Power
-    pub power_draw_w: f64,
-    pub power_limit_w: f64,
+    // Power: the draw, and the limit in force (power.limit), or the default
+    // limit (power.default_limit) where nvidia-smi gives none in force.
+    pub power_draw_w: Option<f64>,
+    pub power_limit_w: Option<f64>,
 
     // Clocks (MHz)
-    pub clock_graphics_mhz: f64,
-    pub clock_mem_mhz: f64,
-    pub clock_max_graphics_mhz: f64,
+    pub clock_graphics_mhz: Option<f64>,
+    pub clock_mem_mhz: Option<f64>,
+    pub clock_max_graphics_mhz: Option<f64>,
 
     // Memory (MiB)
-    pub memory_used_mib: f64,
-    pub memory_total_mib: f64,
+    pub memory_used_mib: Option<f64>,
+    pub memory_total_mib: Option<f64>,
 
     // Utilization (%)
-    pub gpu_utilization_pct: f64,
-    pub memory_utilization_pct: f64,
+    pub gpu_utilization_pct: Option<f64>,
+    pub memory_utilization_pct: Option<f64>,
 
-    // Throttle
-    pub throttle_reasons: String,
+    // Throttle: the reasons' bitmask as nvidia-smi prints it (REASON_FIELDS)
+    pub throttle_reasons: Option<String>,
 
     // Performance state (P0-P12)
     pub pstate: String,
@@ -83,86 +127,118 @@ pub enum DiffSeverity {
 
 /// Capture a GPU state snapshot right now.
 pub fn take_snapshot() -> Result<GpuSnapshot, Error> {
-    let query = [
-        "index",
-        "name",
-        "temperature.gpu",
-        "power.draw",
-        "power.default_limit",
-        "clocks.current.graphics",
-        "clocks.current.memory",
-        "clocks.max.graphics",
-        "memory.used",
-        "memory.total",
-        "utilization.gpu",
-        "utilization.memory",
-        "gpu_operation_mode.current",
-        "pstate",
-    ]
-    .join(",");
+    snapshot_with(&mut nvidia_smi)
+}
 
+/// What one nvidia-smi query gave: its output when it exited 0, None when
+/// it exited otherwise (a field it does not know, a GPU it cannot read).
+type Answer = Result<Option<String>, Error>;
+
+/// nvidia-smi's answer to one query with @p args.
+fn nvidia_smi(args: &[&str]) -> Answer {
     let output = Command::new("nvidia-smi")
-        .args(["--query-gpu", &query, "--format=csv,noheader,nounits"])
+        .args(args)
         .output()
         .map_err(Error::Io)?;
+    Ok(output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
+}
 
-    if !output.status.success() {
+/// A snapshot from what @p query answers (`nvidia_smi` in a run): the main
+/// query of `FIELDS`, then the throttle reasons by each of `REASON_FIELDS`
+/// in turn until one is answered. With neither answered, each device's
+/// reasons are None.
+fn snapshot_with(query: &mut dyn FnMut(&[&str]) -> Answer) -> Result<GpuSnapshot, Error> {
+    let fields = FIELDS.join(",");
+    let Some(text) = query(&["--query-gpu", &fields, "--format=csv,noheader,nounits"])? else {
         return Err(Error::ToolNotFound(
             "nvidia-smi failed; is an NVIDIA GPU present?".into(),
         ));
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut devices = Vec::new();
-
-    for line in text.lines() {
-        let fields: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-        if fields.len() < 14 {
-            continue;
+    };
+    let mut devices = parse_devices(&text);
+    for field in REASON_FIELDS {
+        let ask = format!("--query-gpu=index,{field}");
+        if let Ok(Some(reasons)) = query(&[&ask, "--format=csv,noheader"]) {
+            apply_reasons(&mut devices, &reasons);
+            break;
         }
+    }
+    Ok(GpuSnapshot {
+        timestamp: chrono_now(),
+        devices,
+    })
+}
 
+/// The devices of the main query's output @p text, one line each, read by
+/// `FIELDS`. A line that is no device's row (not one cell for each field,
+/// or an index that is not a number) is left out, and stderr names it.
+fn parse_devices(text: &str) -> Vec<DeviceState> {
+    let mut devices = Vec::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let cells: Vec<&str> = line.split(',').map(str::trim).collect();
+        let index = if cells.len() == FIELDS.len() {
+            cells[0].parse::<u32>().ok()
+        } else {
+            None
+        };
+        let Some(index) = index else {
+            lossy_eprintln!(
+                "[bench] gpu-monitor: left out a row nvidia-smi gave that is no device's: {line}"
+            );
+            continue;
+        };
         devices.push(DeviceState {
-            index: fields[0].parse().unwrap_or(0),
-            name: fields[1].to_string(),
-            temperature_c: fields[2].parse().unwrap_or(0.0),
-            power_draw_w: fields[3].parse().unwrap_or(0.0),
-            power_limit_w: fields[4].parse().unwrap_or(0.0),
-            clock_graphics_mhz: fields[5].parse().unwrap_or(0.0),
-            clock_mem_mhz: fields[6].parse().unwrap_or(0.0),
-            clock_max_graphics_mhz: fields[7].parse().unwrap_or(0.0),
-            memory_used_mib: fields[8].parse().unwrap_or(0.0),
-            memory_total_mib: fields[9].parse().unwrap_or(0.0),
-            gpu_utilization_pct: fields[10].parse().unwrap_or(0.0),
-            memory_utilization_pct: fields[11].parse().unwrap_or(0.0),
-            throttle_reasons: fields[12].to_string(),
-            pstate: fields[13].to_string(),
+            index,
+            name: cells[1].to_string(),
+            temperature_c: number(cells[2]),
+            power_draw_w: number(cells[3]),
+            power_limit_w: number(cells[4]).or_else(|| number(cells[5])),
+            clock_graphics_mhz: number(cells[6]),
+            clock_mem_mhz: number(cells[7]),
+            clock_max_graphics_mhz: number(cells[8]),
+            memory_used_mib: number(cells[9]),
+            memory_total_mib: number(cells[10]),
+            gpu_utilization_pct: number(cells[11]),
+            memory_utilization_pct: number(cells[12]),
+            throttle_reasons: None,
+            pstate: cells[13].to_string(),
         });
     }
+    devices
+}
 
-    // Also query throttle reasons separately (comma-separated fields conflict
-    // with the CSV format, so we use a dedicated query)
-    let throttle_output = Command::new("nvidia-smi")
-        .args([
-            "--query-gpu=clocks_event_reasons.active",
-            "--format=csv,noheader",
-        ])
-        .output()
-        .ok();
-
-    if let Some(out) = throttle_output {
-        if out.status.success() {
-            let throttle_text = String::from_utf8_lossy(&out.stdout);
-            for (i, line) in throttle_text.lines().enumerate() {
-                if let Some(dev) = devices.get_mut(i) {
-                    dev.throttle_reasons = line.trim().to_string();
-                }
-            }
+/// Give each device of @p devices the throttle reasons the reasons query's
+/// output @p text holds for its index, a line `<index>, <reasons>` each;
+/// reasons nvidia-smi cannot read are None.
+fn apply_reasons(devices: &mut [DeviceState], text: &str) {
+    for line in text.lines() {
+        let Some((index, reasons)) = line.split_once(',') else {
+            continue;
+        };
+        let Ok(index) = index.trim().parse::<u32>() else {
+            continue;
+        };
+        if let Some(device) = devices.iter_mut().find(|d| d.index == index) {
+            device.throttle_reasons = reading(reasons).map(str::to_string);
         }
     }
+}
 
-    let timestamp = chrono_now();
+/// The value nvidia-smi gives in @p cell, or None where it gives none: an
+/// empty cell, or an answer in brackets (`[N/A]`, `[Not Supported]`).
+fn reading(cell: &str) -> Option<&str> {
+    let cell = cell.trim();
+    (!cell.is_empty() && !cell.starts_with('[')).then_some(cell)
+}
 
-    Ok(GpuSnapshot { timestamp, devices })
+/// The number @p cell holds, or None where it holds no finite number.
+fn number(cell: &str) -> Option<f64> {
+    reading(cell)?
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
 }
 
 /// Load a snapshot from a JSON file.
@@ -195,7 +271,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         };
 
         // Temperature drift
-        diff_float(
+        diff_value(
             &mut diffs,
             b_dev.index,
             "temperature_c",
@@ -205,7 +281,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // Power draw change
-        diff_float(
+        diff_value(
             &mut diffs,
             b_dev.index,
             "power_draw_w",
@@ -215,7 +291,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // Clock speed changes
-        diff_float(
+        diff_value(
             &mut diffs,
             b_dev.index,
             "clock_graphics_mhz",
@@ -224,7 +300,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
             50.0, // > 50 MHz is a warning
         );
 
-        diff_float(
+        diff_value(
             &mut diffs,
             b_dev.index,
             "clock_mem_mhz",
@@ -234,7 +310,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // Memory usage change
-        diff_float(
+        diff_value(
             &mut diffs,
             b_dev.index,
             "memory_used_mib",
@@ -244,7 +320,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // Utilization change
-        diff_float(
+        diff_value(
             &mut diffs,
             b_dev.index,
             "gpu_utilization_pct",
@@ -264,15 +340,26 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
             });
         }
 
-        // Throttle reasons change
-        if b_dev.throttle_reasons != a_dev.throttle_reasons {
-            diffs.push(FieldDiff {
+        // Throttle reasons change, the bits that say nothing of a held-back
+        // GPU left out (IDLE_REASONS)
+        match (&b_dev.throttle_reasons, &a_dev.throttle_reasons) {
+            (Some(before), Some(after)) if !same_reasons(before, after) => {
+                diffs.push(FieldDiff {
+                    device: b_dev.index,
+                    field: "throttle_reasons".into(),
+                    before: before.clone(),
+                    after: after.clone(),
+                    severity: DiffSeverity::Warning,
+                });
+            }
+            (Some(_), Some(_)) | (None, None) => {}
+            (before, after) => diffs.push(FieldDiff {
                 device: b_dev.index,
                 field: "throttle_reasons".into(),
-                before: b_dev.throttle_reasons.clone(),
-                after: a_dev.throttle_reasons.clone(),
-                severity: DiffSeverity::Warning,
-            });
+                before: before.clone().unwrap_or_else(|| UNREADABLE.into()),
+                after: after.clone().unwrap_or_else(|| UNREADABLE.into()),
+                severity: DiffSeverity::Info,
+            }),
         }
     }
 
@@ -346,6 +433,51 @@ pub fn print_diff(before: &GpuSnapshot, after: &GpuSnapshot, diffs: &[FieldDiff]
 
 /* ----------------------------- Helpers ----------------------------- */
 
+/// Compare a field two snapshots hold as numbers (`diff_float`); a value one
+/// of them could not read is an info entry, shown as unreadable, and a field
+/// neither could read is no entry.
+fn diff_value(
+    diffs: &mut Vec<FieldDiff>,
+    device: u32,
+    field: &str,
+    before: Option<f64>,
+    after: Option<f64>,
+    warn_threshold: f64,
+) {
+    let shown =
+        |value: Option<f64>| value.map_or_else(|| UNREADABLE.to_string(), |v| format!("{v:.1}"));
+    match (before, after) {
+        (Some(before), Some(after)) => {
+            diff_float(diffs, device, field, before, after, warn_threshold)
+        }
+        (None, None) => {}
+        (before, after) => diffs.push(FieldDiff {
+            device,
+            field: field.to_string(),
+            before: shown(before),
+            after: shown(after),
+            severity: DiffSeverity::Info,
+        }),
+    }
+}
+
+/// Whether two throttle-reason bitmasks hold the same reasons once the bits
+/// that say nothing of a held-back GPU (`IDLE_REASONS`) are left out. Masks
+/// that are not hexadecimal numbers are compared as written.
+fn same_reasons(before: &str, after: &str) -> bool {
+    let mask = |text: &str| {
+        let text = text.trim();
+        let digits = text
+            .strip_prefix("0x")
+            .or_else(|| text.strip_prefix("0X"))?;
+        u64::from_str_radix(digits, 16).ok()
+    };
+    match (mask(before), mask(after)) {
+        (Some(before), Some(after)) => before & !IDLE_REASONS == after & !IDLE_REASONS,
+        _ => before == after,
+    }
+}
+
 /// Compare two float fields and add a diff entry if they differ significantly.
 fn diff_float(
     diffs: &mut Vec<FieldDiff>,
@@ -398,20 +530,46 @@ mod tests {
         DeviceState {
             index,
             name: format!("GPU {index}"),
-            temperature_c: temp,
-            power_draw_w: 50.0,
-            power_limit_w: 300.0,
-            clock_graphics_mhz: clock,
-            clock_mem_mhz: 5000.0,
-            clock_max_graphics_mhz: 2100.0,
-            memory_used_mib: 1024.0,
-            memory_total_mib: 8192.0,
-            gpu_utilization_pct: 50.0,
-            memory_utilization_pct: 25.0,
-            throttle_reasons: "None".into(),
+            temperature_c: Some(temp),
+            power_draw_w: Some(50.0),
+            power_limit_w: Some(300.0),
+            clock_graphics_mhz: Some(clock),
+            clock_mem_mhz: Some(5000.0),
+            clock_max_graphics_mhz: Some(2100.0),
+            memory_used_mib: Some(1024.0),
+            memory_total_mib: Some(8192.0),
+            gpu_utilization_pct: Some(50.0),
+            memory_utilization_pct: Some(25.0),
+            throttle_reasons: Some("0x0000000000000000".into()),
             pstate: pstate.into(),
         }
     }
+
+    /// The snapshot nvidia-smi's answers give: @p main to the main query,
+    /// and to each reasons query the answer @p reasons pairs with its field
+    /// (None: refused, as a field the driver does not know is). Returns the
+    /// snapshot and each query asked, its arguments joined by spaces.
+    fn snapshot_of(main: &str, reasons: &[(&str, Option<&str>)]) -> (GpuSnapshot, Vec<String>) {
+        let mut asked = Vec::new();
+        let snapshot = snapshot_with(&mut |args: &[&str]| {
+            asked.push(args.join(" "));
+            if args[0] == "--query-gpu" {
+                return Ok(Some(main.to_string()));
+            }
+            Ok(reasons
+                .iter()
+                .find(|(field, _)| args[0].ends_with(field))
+                .and_then(|(_, answer)| answer.map(str::to_string)))
+        })
+        .expect("a snapshot");
+        (snapshot, asked)
+    }
+
+    /// The main query's answer for one device that gives no power draw and
+    /// no power limit in force (`[N/A]` in both cells), and a default limit
+    /// of 80 W.
+    const UNREAD_POWER: &str = "0, NVIDIA RTX 5000 Ada Generation Laptop GPU, 45, [N/A], [N/A], \
+                          80.00, 1680, 7001, 3105, 15, 16376, 0, 0, P8\n";
 
     fn make_snapshot(devices: Vec<DeviceState>) -> GpuSnapshot {
         GpuSnapshot {
@@ -489,7 +647,210 @@ mod tests {
         let parsed: GpuSnapshot = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.devices.len(), 1);
         assert_eq!(parsed.devices[0].index, 0);
-        assert!((parsed.devices[0].temperature_c - 45.0).abs() < 0.01);
+        assert_eq!(parsed.devices[0].temperature_c, Some(45.0));
+    }
+
+    /// @test A value nvidia-smi answers `[N/A]` is null in the snapshot's
+    /// JSON, not 0.0; the power limit is the one in force, or else the
+    /// default limit.
+    #[test]
+    fn a_value_nvidia_smi_cannot_read_is_null() {
+        let (snapshot, _) = snapshot_of(UNREAD_POWER, &[("clocks_event_reasons.active", None)]);
+        let device = &snapshot.devices[0];
+        assert_eq!(device.power_draw_w, None);
+        assert_eq!(device.power_limit_w, Some(80.0));
+        let json = serde_json::to_value(&snapshot).expect("json");
+        assert!(json["devices"][0]["power_draw_w"].is_null(), "{json}");
+        assert_eq!(json["devices"][0]["power_limit_w"], 80.0);
+        let (snapshot, _) = snapshot_of(&UNREAD_POWER.replace("[N/A], 80.00", "95.50, 80.00"), &[]);
+        assert_eq!(snapshot.devices[0].power_limit_w, Some(95.5));
+    }
+
+    /// @test The main query asks for each field in its order and each is
+    /// read from its place: a line of a different number in every cell
+    /// gives each number to its own field. It asks no operation mode.
+    #[test]
+    fn each_field_is_read_from_its_place_in_the_query() {
+        let line = "3, G, 41, 42.5, 43.5, 44.5, 1001, 1002, 1003, 1004, 1005, 6, 7, P2\n";
+        let (snapshot, asked) = snapshot_of(line, &[]);
+        assert_eq!(
+            asked[0],
+            "--query-gpu index,name,temperature.gpu,power.draw,power.limit,power.default_limit,\
+             clocks.current.graphics,clocks.current.memory,clocks.max.graphics,memory.used,\
+             memory.total,utilization.gpu,utilization.memory,pstate --format=csv,noheader,nounits"
+        );
+        let d = &snapshot.devices[0];
+        assert_eq!(
+            (d.index, d.name.as_str(), d.pstate.as_str()),
+            (3, "G", "P2")
+        );
+        assert_eq!(
+            [
+                d.temperature_c,
+                d.power_draw_w,
+                d.power_limit_w,
+                d.clock_graphics_mhz,
+                d.clock_mem_mhz,
+                d.clock_max_graphics_mhz,
+                d.memory_used_mib,
+                d.memory_total_mib,
+                d.gpu_utilization_pct,
+                d.memory_utilization_pct,
+            ],
+            [41.0, 42.5, 43.5, 1001.0, 1002.0, 1003.0, 1004.0, 1005.0, 6.0, 7.0].map(Some)
+        );
+        assert!(
+            asked.iter().all(|q| !q.contains("gpu_operation_mode")),
+            "{asked:?}"
+        );
+    }
+
+    /// @test The throttle reasons come from the event-reasons field, or,
+    /// where the driver refuses that field, from the throttle-reasons field;
+    /// where it refuses both they are null, never another field's value.
+    #[test]
+    fn the_throttle_reasons_come_from_the_field_the_driver_knows() {
+        let event = "clocks_event_reasons.active";
+        let throttle = "clocks_throttle_reasons.active";
+        let reasons_of = |answers: &[(&str, Option<&str>)]| {
+            let (snapshot, asked) = snapshot_of(UNREAD_POWER, answers);
+            (snapshot.devices[0].throttle_reasons.clone(), asked.len())
+        };
+        assert_eq!(
+            reasons_of(&[(event, Some("0, 0x0000000000000004\n"))]),
+            (Some("0x0000000000000004".into()), 2)
+        );
+        assert_eq!(
+            reasons_of(&[(event, None), (throttle, Some("0, 0x0000000000000008\n"))]),
+            (Some("0x0000000000000008".into()), 3)
+        );
+        assert_eq!(reasons_of(&[(event, None), (throttle, None)]), (None, 3));
+        assert_eq!(reasons_of(&[(event, Some("0, [N/A]\n"))]), (None, 2));
+    }
+
+    /// @test A row whose index is not a number, or that has not one cell for
+    /// each field, is left out, not read as GPU 0.
+    #[test]
+    fn a_row_that_is_no_devices_is_left_out() {
+        let main =
+            format!("{UNREAD_POWER}[N/A], G, 45, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, P0\n1, G, 45\n");
+        let (snapshot, _) = snapshot_of(&main, &[]);
+        assert_eq!(
+            snapshot.devices.iter().map(|d| d.index).collect::<Vec<_>>(),
+            [0]
+        );
+    }
+
+    /// @test A change in the GPU-idle or display-clock throttle bit alone is
+    /// no change; a change in another bit is a warning, and masks that are
+    /// not hexadecimal are compared as written.
+    #[test]
+    fn the_idle_and_display_bits_alone_are_no_change() {
+        let reasons = |before: &str, after: &str| {
+            let mut b = make_device(0, 45.0, 1800.0, "P0");
+            let mut a = b.clone();
+            b.throttle_reasons = Some(before.into());
+            a.throttle_reasons = Some(after.into());
+            diff_snapshots(&make_snapshot(vec![b]), &make_snapshot(vec![a]))
+                .into_iter()
+                .map(|d| (d.field, d.severity))
+                .collect::<Vec<_>>()
+        };
+        for (before, after) in [
+            ("0x0000000000000001", "0x0000000000000000"),
+            ("0x0000000000000100", "0x0000000000000000"),
+            ("0x0000000000000101", "0x0000000000000001"),
+        ] {
+            assert!(reasons(before, after).is_empty(), "{before} -> {after}");
+        }
+        let warned = vec![("throttle_reasons".to_string(), DiffSeverity::Warning)];
+        assert_eq!(reasons("0x0000000000000004", "0x0000000000000001"), warned);
+        assert_eq!(reasons("Active", "Not Active"), warned);
+    }
+
+    /// @test A value one snapshot holds and the other could not read is an
+    /// info entry saying unreadable; a value neither could read is none.
+    #[test]
+    fn a_value_one_snapshot_could_not_read_is_info_saying_unreadable() {
+        let before = make_device(0, 45.0, 1800.0, "P0");
+        let mut after = before.clone();
+        let mut unread = before.clone();
+        unread.power_draw_w = None;
+        unread.throttle_reasons = None;
+        after.power_draw_w = Some(45.0);
+        let diffs = diff_snapshots(
+            &make_snapshot(vec![unread.clone()]),
+            &make_snapshot(vec![after]),
+        );
+        let shown = diffs
+            .iter()
+            .map(|d| {
+                (
+                    d.field.as_str(),
+                    d.before.as_str(),
+                    d.after.as_str(),
+                    d.severity,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            shown,
+            [
+                ("power_draw_w", "unreadable", "45.0", DiffSeverity::Info),
+                (
+                    "throttle_reasons",
+                    "unreadable",
+                    "0x0000000000000000",
+                    DiffSeverity::Info
+                ),
+            ]
+        );
+        assert!(diff_snapshots(
+            &make_snapshot(vec![unread.clone()]),
+            &make_snapshot(vec![unread])
+        )
+        .is_empty());
+    }
+
+    /// @test A snapshot file whose every value is a number loads with each
+    /// value; one holding nulls, or missing a field, loads them as None.
+    #[test]
+    fn snapshot_files_with_numbers_and_with_nulls_load() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let numbers = dir.path().join("numbers.json");
+        std::fs::write(
+            &numbers,
+            r#"{"timestamp": "2026-03-21T12:00:00-0500", "devices": [{"index": 0,
+            "name": "G", "temperature_c": 50.0, "power_draw_w": 45.0, "power_limit_w": 80.0,
+            "clock_graphics_mhz": 1680.0, "clock_mem_mhz": 7001.0,
+            "clock_max_graphics_mhz": 3105.0, "memory_used_mib": 15.0,
+            "memory_total_mib": 16376.0, "gpu_utilization_pct": 0.0,
+            "memory_utilization_pct": 0.0, "throttle_reasons": "0x0000000000000001",
+            "pstate": "P8"}]}"#,
+        )
+        .expect("write");
+        let loaded = load_snapshot(&numbers).expect("loads");
+        let d = &loaded.devices[0];
+        assert_eq!((d.temperature_c, d.power_draw_w), (Some(50.0), Some(45.0)));
+        assert_eq!(d.throttle_reasons.as_deref(), Some("0x0000000000000001"));
+        let nulls = dir.path().join("nulls.json");
+        std::fs::write(
+            &nulls,
+            r#"{"timestamp": "t", "devices": [{"index": 0, "name": "G",
+            "temperature_c": null, "power_draw_w": null, "throttle_reasons": null,
+            "pstate": "P8"}]}"#,
+        )
+        .expect("write");
+        let loaded = load_snapshot(&nulls).expect("loads");
+        let d = &loaded.devices[0];
+        assert_eq!(
+            (
+                d.temperature_c,
+                d.power_limit_w,
+                d.throttle_reasons.as_deref()
+            ),
+            (None, None, None)
+        );
     }
 
     /// @test diff_float ignores negligible changes.
