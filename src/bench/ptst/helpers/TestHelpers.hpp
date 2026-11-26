@@ -54,23 +54,6 @@ inline std::uint64_t sumBytes(const std::uint8_t* data, std::size_t len) {
 }
 
 /**
- * @brief Strided sum workload for cache testing
- *
- * @param data Pointer to byte array
- * @param len Length of array
- * @param stride Access stride in bytes
- * @return Sum of accessed bytes
- */
-inline std::uint64_t sumBytesStrided(const std::uint8_t* data, std::size_t len,
-                                     std::size_t stride) {
-  std::uint64_t sum = 0;
-  for (std::size_t i = 0; i < len; i += stride) {
-    sum += data[i];
-  }
-  return sum;
-}
-
-/**
  * @brief Make a buffer and the writes to it observable
  *
  * Publishes the pointer through a volatile object and reads one byte back

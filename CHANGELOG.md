@@ -364,6 +364,19 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   Walkthrough 02's filter cases show the effect on code whose branch survives
   optimization. Re-record a baseline that holds the two rows.
   (pull request pending)
+- **One cache sweep replaces the cache, bandwidth and payload samples** --
+  `CacheEffects.*`, `CacheHierarchy.*`, `Sizes/PayloadScaling.*`,
+  `MemoryBandwidth.SequentialRead` and `MemoryBandwidth.StridedRead`
+  (`BenchmarkCPU_PTEST`) named cache effects but timed a byte sum bound by its
+  own arithmetic, which costs the same per line from 32 KiB to 96 MiB, or a
+  strided sum, and checked only floors and CV.
+  `CacheSweep.LoadCostRisesWithEachLevel` walks a random cycle of 64-byte
+  lines, one dependent load per line, in a buffer inside each cache level the
+  host reports and in one four times the last, and reports nanoseconds per
+  line for each. Run as the rig pages say (an optimized build pinned to one
+  CPU at a fixed frequency, the other CPUs idle), it fails when a level costs
+  less than 1.5 times the one before; otherwise it skips and says why.
+  Re-record a baseline that holds the removed rows. (pull request pending)
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.

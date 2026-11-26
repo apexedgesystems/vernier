@@ -1,23 +1,20 @@
 /**
  * @file MemoryBandwidth_pTest.cpp
- * @brief Memory bandwidth measurement and pattern validation
+ * @brief Write and read-modify-write bandwidth through MemoryProfile
  *
- * This test suite validates that the framework correctly measures memory
- * bandwidth across different access patterns (sequential, strided, write,
- * read-modify-write) and calculates efficiency metrics.
+ * This test suite shows the framework reporting memory bandwidth for a
+ * measurement that declares its bytes read and written: a fill of a 128 KiB
+ * buffer, and an increment of each byte of one. What a load costs at each
+ * cache level is CacheSweep's (CacheSweep_pTest.cpp).
  *
  * Features tested:
- *  - Sequential read bandwidth measurement
- *  - Strided read bandwidth measurement
  *  - Write bandwidth measurement
  *  - Read-modify-write bandwidth measurement
  *  - Bandwidth efficiency calculation
  *
  * Expected behavior:
- *  - Sequential access shows highest bandwidth
- *  - Strided access shows reduced bandwidth
  *  - Write bandwidth is measurable
- *  - RMW bandwidth reflects combined operation cost
+ *  - RMW bandwidth counts both the read and the write
  *
  * Usage:
  *   @code{.sh}
@@ -55,95 +52,6 @@ namespace {
 inline const ub::PerfConfig& config() { return ub::detail::getPerfConfig(); }
 
 } // anonymous namespace
-
-/**
- * @brief Sequential read bandwidth measurement
- *
- * Measures bandwidth for sequential memory reads, which should show
- * optimal performance due to cache prefetching and spatial locality.
- *
- * @test SequentialRead
- *
- * Validates:
- *  - Sequential read bandwidth measured correctly
- *  - Bandwidth is reasonable (>100 MB/s)
- *  - Measurements are stable
- *
- * Expected performance:
- *  - Highest read bandwidth of all patterns
- *  - CV <30%
- */
-PERF_TEST(MemoryBandwidth, SequentialRead) {
-  ub::PerfCase perf{"MemoryBandwidth.SequentialRead", config()};
-
-  const std::size_t DATA_SIZE = 128 * 1024;
-  auto data = test::makeTestData(DATA_SIZE);
-
-  perf.warmup([&] {
-    volatile auto result = test::sumBytes(data.data(), data.size());
-    (void)result;
-  });
-
-  ub::MemoryProfile memProfile{.bytesRead = DATA_SIZE, .bytesWritten = 0, .bytesAllocated = 0};
-
-  volatile std::uint64_t sink = 0;
-  auto result = perf.throughputLoop([&] { sink = sink + test::sumBytes(data.data(), data.size()); },
-                                    "seq_read", memProfile);
-
-  const double bandwidthMBs = memProfile.bandwidthMBs(result.stats.median);
-
-  EXPECT_GT(bandwidthMBs, 100.0) << "Sequential read bandwidth suspiciously low";
-
-  EXPECT_LT(result.stats.cv, 0.30) << "High variance in sequential read";
-
-  (void)sink;
-}
-
-/**
- * @brief Strided read bandwidth measurement
- *
- * Measures bandwidth for strided memory reads (64-byte stride), which
- * should show reduced performance due to poor cache utilization.
- *
- * @test StridedRead
- *
- * Validates:
- *  - Strided read bandwidth measured correctly
- *  - Bandwidth lower than sequential
- *  - Measurements are stable
- *
- * Expected performance:
- *  - Bandwidth lower than sequential
- *  - CV <30%
- */
-PERF_TEST(MemoryBandwidth, StridedRead) {
-  ub::PerfCase perf{"MemoryBandwidth.StridedRead", config()};
-
-  const std::size_t DATA_SIZE = 128 * 1024;
-  const std::size_t STRIDE = 64;
-  auto data = test::makeTestData(DATA_SIZE);
-
-  perf.warmup([&] {
-    volatile auto result = test::sumBytesStrided(data.data(), data.size(), STRIDE);
-    (void)result;
-  });
-
-  const std::size_t bytesAccessed = (DATA_SIZE / STRIDE) * sizeof(std::uint8_t);
-  ub::MemoryProfile memProfile{.bytesRead = bytesAccessed, .bytesWritten = 0, .bytesAllocated = 0};
-
-  volatile std::uint64_t sink = 0;
-  auto result = perf.throughputLoop(
-      [&] { sink = sink + test::sumBytesStrided(data.data(), data.size(), STRIDE); },
-      "strided_read", memProfile);
-
-  const double bandwidthMBs = memProfile.bandwidthMBs(result.stats.median);
-
-  EXPECT_GT(bandwidthMBs, 10.0) << "Strided read bandwidth suspiciously low";
-
-  EXPECT_LT(result.stats.cv, 0.50) << "High variance in strided read";
-
-  (void)sink;
-}
 
 /**
  * @brief Write bandwidth measurement
