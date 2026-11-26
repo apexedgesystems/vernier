@@ -1128,6 +1128,35 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheMultiGpuCellsEmpty) {
   EXPECT_EQ(PRINTED.find("Scaling efficiency"), std::string::npos) << PRINTED;
 }
 
+/**
+ * @test A multi-GPU row names its device: gpuModel and computeCapability are
+ *       device 0's name and compute capability, on a timed row and on the
+ *       untimed row Nsight Compute leaves
+ */
+TEST_F(PerfGpuHarnessTest, MultiGpuRowNamesItsDevice) {
+  cudaDeviceProp prop{};
+  ASSERT_EQ(cudaGetDeviceProperties(&prop, 0), cudaSuccess);
+  const std::string MODEL = prop.name;
+  const std::string CAPABILITY = std::to_string(prop.major) + "." + std::to_string(prop.minor);
+  SaxpyFixtureData data;
+  const ub::PerfGpuCase::KernelFn LAUNCH = data.launch();
+  for (const bool UNDER_NCU : {false, true}) {
+    SCOPED_TRACE(UNDER_NCU ? "under Nsight Compute" : "timed");
+    const YieldEnvCleared CLEARED;
+    std::optional<ScopedEnv> ncu;
+    if (UNDER_NCU) {
+      ncu.emplace("VERNIER_EXTERNAL_WRAP", "ncu");
+    }
+    ub::PerfGpuCase perf{uniqueSuite("GpuMultiGpuNamesDevice") + ".MultiGpu", cfg_};
+    static_cast<void>(
+        perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }).measure());
+    const ub::PerfRow ROW = lastRow();
+    EXPECT_EQ(ROW.timed, !UNDER_NCU);
+    EXPECT_EQ(ROW.gpuModel, std::optional<std::string>(MODEL));
+    EXPECT_EQ(ROW.computeCapability, std::optional<std::string>(CAPABILITY));
+  }
+}
+
 /** @test VERNIER_DISABLE_CUPTI set to a false spelling, in any case, or to nothing keeps it on */
 TEST_F(PerfGpuHarnessTest, CuptiDisableZeroFalseOrEmptyKeepsCollecting) {
   const YieldEnvCleared CLEARED;
@@ -3750,8 +3779,8 @@ private:
 } // namespace
 
 /**
- * @test The recorder forwards each of its seventeen calls to the symbol the
- *       harness's call is linked to. Once the harness has run all seventeen (a
+ * @test The recorder forwards each of its eighteen calls to the symbol the
+ *       harness's call is linked to. Once the harness has run all eighteen (a
  *       case with a high-priority stream and one with a plain one, each made
  *       and ended while recording, and a case timing a peer copy with peer
  *       access asked for, twice, the second finding access enabled, under the
@@ -3793,7 +3822,7 @@ TEST_F(PerfGpuHarnessTest, CudaHandleRecorderForwardsTheSymbolTheHarnessCalls) {
   }
 
   const std::vector<bt::CudaForwardedCall> CALLS = bt::cudaHandleRecorderForwarding();
-  ASSERT_EQ(CALLS.size(), 17U);
+  ASSERT_EQ(CALLS.size(), 18U);
   for (const bt::CudaForwardedCall& CALL : CALLS) {
     SCOPED_TRACE(CALL.api);
     std::printf("[recorder] CUDART_VERSION %d: %s is %s, forwarded to %s in %s\n", CUDART_VERSION,

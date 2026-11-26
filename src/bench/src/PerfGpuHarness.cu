@@ -513,6 +513,36 @@ private:
   void* memory_ = nullptr;
 };
 
+/**
+ * @brief What a GPU row says of device @p deviceId: its properties @p prop,
+ *        and the clocks and memory bus the runtime reports for it.
+ */
+GpuDeviceInfo deviceInfoOf(const cudaDeviceProp& prop, int deviceId) {
+  GpuDeviceInfo info;
+  info.name = prop.name;
+  info.computeCapability[0] = prop.major;
+  info.computeCapability[1] = prop.minor;
+  info.totalMemoryMB = prop.totalGlobalMem / (1024 * 1024);
+  info.smCount = prop.multiProcessorCount;
+  info.maxThreadsPerSM = prop.maxThreadsPerMultiProcessor;
+
+#if CUDART_VERSION >= 13000
+  int clockKHz = 0, memClockKHz = 0;
+  cudaDeviceGetAttribute(&clockKHz, cudaDevAttrClockRate, deviceId);
+  cudaDeviceGetAttribute(&memClockKHz, cudaDevAttrMemoryClockRate, deviceId);
+  info.clockRateMHz = clockKHz / 1000;
+  info.memoryClockRateMHz = memClockKHz / 1000;
+  int busWidth = 0;
+  cudaDeviceGetAttribute(&busWidth, cudaDevAttrGlobalMemoryBusWidth, deviceId);
+  info.memoryBusWidthBits = busWidth;
+#else
+  info.clockRateMHz = prop.clockRate / 1000;
+  info.memoryClockRateMHz = prop.memoryClockRate / 1000;
+  info.memoryBusWidthBits = prop.memoryBusWidth;
+#endif
+  return info;
+}
+
 /** @brief Throws std::invalid_argument unless @p deviceId is a CUDA device of this process. */
 void requireDevice(int deviceId) {
   int count = 0;
@@ -1001,9 +1031,12 @@ public:
               devResult.speedupVsCpu = BASELINE_US / stats.median;
             }
 
+            // The device's own description, for the row, and its limits, for
+            // the occupancy estimate, read after its measured repeats.
+            cudaDeviceProp prop;
+            CUDA_CHECK(cudaGetDeviceProperties(&prop, dev));
+            devResult.stats.deviceInfo = deviceInfoOf(prop, dev);
             if (hasLaunchConfig) {
-              cudaDeviceProp prop;
-              cudaGetDeviceProperties(&prop, dev);
               calculateOccupancy(devResult.stats.occupancy, grid, block, sharedMemBytes, prop);
             }
 
@@ -1204,28 +1237,7 @@ private:
 
     void queryDeviceInfo() {
       CUDA_CHECK(cudaGetDeviceProperties(&prop, deviceId));
-
-      info.name = prop.name;
-      info.computeCapability[0] = prop.major;
-      info.computeCapability[1] = prop.minor;
-      info.totalMemoryMB = prop.totalGlobalMem / (1024 * 1024);
-      info.smCount = prop.multiProcessorCount;
-      info.maxThreadsPerSM = prop.maxThreadsPerMultiProcessor;
-
-#if CUDART_VERSION >= 13000
-      int clockKHz = 0, memClockKHz = 0;
-      cudaDeviceGetAttribute(&clockKHz, cudaDevAttrClockRate, deviceId);
-      cudaDeviceGetAttribute(&memClockKHz, cudaDevAttrMemoryClockRate, deviceId);
-      info.clockRateMHz = clockKHz / 1000;
-      info.memoryClockRateMHz = memClockKHz / 1000;
-      int busWidth = 0;
-      cudaDeviceGetAttribute(&busWidth, cudaDevAttrGlobalMemoryBusWidth, deviceId);
-      info.memoryBusWidthBits = busWidth;
-#else
-      info.clockRateMHz = prop.clockRate / 1000;
-      info.memoryClockRateMHz = prop.memoryClockRate / 1000;
-      info.memoryBusWidthBits = prop.memoryBusWidth;
-#endif
+      info = deviceInfoOf(prop, deviceId);
     }
 
     const int deviceId;
