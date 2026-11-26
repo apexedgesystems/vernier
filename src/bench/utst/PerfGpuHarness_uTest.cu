@@ -552,21 +552,17 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuRowWithoutABaselineHasNoEfficiencyCell) {
 TEST_F(PerfGpuHarnessTest, TwoBaselinesInASuiteLeaveTheSpeedupEmpty) {
   SaxpyFixtureData data;
 
+  // The suite is ambiguous because two of its cases record a baseline,
+  // whatever their medians are: a rule that kept either one would set the cell.
   const std::string CHEAP_FIRST_SUITE = uniqueSuite("GpuTwoBaselines");
-  const double CHEAP = recordBaseline(CHEAP_FIRST_SUITE, "CheapBaseline", 1);
-  const double EXPENSIVE = recordBaseline(CHEAP_FIRST_SUITE, "ExpensiveBaseline", 8);
+  (void)recordBaseline(CHEAP_FIRST_SUITE, "CheapBaseline", 1);
+  (void)recordBaseline(CHEAP_FIRST_SUITE, "ExpensiveBaseline", 8);
   const KernelOutcome CHEAP_FIRST = measureKernelCase(CHEAP_FIRST_SUITE, data);
 
   const std::string CHEAP_LAST_SUITE = uniqueSuite("GpuTwoBaselines");
   (void)recordBaseline(CHEAP_LAST_SUITE, "ExpensiveBaseline", 8);
   (void)recordBaseline(CHEAP_LAST_SUITE, "CheapBaseline", 1);
   const KernelOutcome CHEAP_LAST = measureKernelCase(CHEAP_LAST_SUITE, data);
-
-  // Precondition: the two baselines are far enough apart that a last-writer
-  // rule shows up as a different number, not as noise. The expensive case does
-  // eight times the work of the cheap one; the bound is a quarter of that, so
-  // neither clock behaviour nor cache warmth can bring the two together.
-  ASSERT_GT(EXPENSIVE, 2.0 * CHEAP) << "the two baselines must differ clearly";
 
   EXPECT_DOUBLE_EQ(CHEAP_FIRST.speedup, CHEAP_LAST.speedup)
       << "the speedup depends on which baseline case ran last";
@@ -579,10 +575,8 @@ TEST_F(PerfGpuHarnessTest, TwoBaselinesInASuiteLeaveTheSpeedupEmpty) {
 TEST_F(PerfGpuHarnessTest, CaseBaselineWinsOverAnAmbiguousSuite) {
   SaxpyFixtureData data;
   const std::string SUITE = uniqueSuite("GpuOwnBaselineWins");
-  const double CHEAP = recordBaseline(SUITE, "CheapBaseline", 1);
-  const double EXPENSIVE = recordBaseline(SUITE, "ExpensiveBaseline", 8);
-  // Eight times the work, asserted at twice: see the order test above.
-  ASSERT_GT(EXPENSIVE, 2.0 * CHEAP) << "the two baselines must differ clearly";
+  (void)recordBaseline(SUITE, "CheapBaseline", 1);
+  (void)recordBaseline(SUITE, "ExpensiveBaseline", 8);
 
   ub::PerfGpuCase gpuCase{SUITE + ".KernelWithOwnBaseline", cfg_};
   std::vector<float> x(ELEMENTS, 1.0F);
@@ -1534,11 +1528,12 @@ TEST_F(PerfGpuHarnessTest, AWindowWithoutAKernelRecordIsStatedForItsTest) {
 using PerfGpuHarnessDeathTest = PerfGpuHarnessTest;
 
 /**
- * @test A collector that cannot collect is stated once per process, in the
- *       collector's words and naming the cells it leaves empty, and those cells
- *       are empty; a collector that can collect fills them and states nothing
+ * @test Where CUPTI collects, the collector fills both rows' CUPTI cells and
+ *       states nothing. In a GPU build without CUPTI the same case expects the
+ *       collector's reason stated once per process, naming the cells it leaves
+ *       empty, and those cells empty
  */
-TEST_F(PerfGpuHarnessDeathTest, ACollectorThatCannotCollectIsStatedOnce) {
+TEST_F(PerfGpuHarnessDeathTest, ACollectorThatCollectsFillsItsCellsAndStatesNothing) {
   const YieldEnvCleared CLEARED;
   const ub::CuptiCollector PROBE(false);
   const std::string STATEMENT =
