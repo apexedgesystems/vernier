@@ -16,6 +16,17 @@
  * records ends at the buffer's end, or with the error a test sets after the
  * records it lets through. A failed flush can keep the buffer it filled, which
  * the next flush, or the test, then hands over late.
+ *
+ * Checked against CUPTI 13.1 (CUPTI_API_VERSION 130100, CUDA 13.1, driver
+ * 580.178.04, an RTX 5000 Ada laptop GPU): each result below has CUPTI's value
+ * and the name cuptiGetResultString gives it, and a value CUPTI has no name for
+ * (50, for one; it names 42) is answered with CUPTI_ERROR_INVALID_PARAMETER and
+ * the text "<unknown>"; a walk past a buffer's last record answers
+ * CUPTI_ERROR_MAX_LIMIT_REACHED; the unified-memory counter kind switched on
+ * with no configuration CUPTI accepted answers CUPTI_ERROR_NOT_READY. A refused
+ * configuration, CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED, is the Jetson AGX
+ * Thor's answer (CUPTI 13.0, CUPTI_API_VERSION 130001), as #66 recorded it. The
+ * records a flush delivers and the dropped count follow cupti_activity.h.
  */
 
 #include <stddef.h>
@@ -34,13 +45,15 @@
 
 /* ----------------------------- Types ----------------------------- */
 
+/// The values of CUPTI 13.1's cupti_result.h.
 using CUptiResult = int;
 constexpr CUptiResult CUPTI_SUCCESS = 0;
-constexpr CUptiResult CUPTI_ERROR_MAX_LIMIT_REACHED = 1; ///< No further record in a buffer
-constexpr CUptiResult CUPTI_ERROR_NOT_COMPATIBLE = 2;
-constexpr CUptiResult CUPTI_ERROR_INVALID_KIND = 3; ///< An incomplete or invalid record
-constexpr CUptiResult CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED = 4; ///< The Thor's answer
-constexpr CUptiResult CUPTI_ERROR_NOT_READY = 5; ///< The kind, after a refused configuration
+constexpr CUptiResult CUPTI_ERROR_INVALID_PARAMETER = 1;  ///< Also the answer to an unnamed value
+constexpr CUptiResult CUPTI_ERROR_MAX_LIMIT_REACHED = 12; ///< No further record in a buffer
+constexpr CUptiResult CUPTI_ERROR_NOT_READY = 13; ///< The kind, after a refused configuration
+constexpr CUptiResult CUPTI_ERROR_NOT_COMPATIBLE = 14;
+constexpr CUptiResult CUPTI_ERROR_INVALID_KIND = 21; ///< An incomplete or invalid record
+constexpr CUptiResult CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED = 28; ///< The Thor's answer
 constexpr CUptiResult CUPTI_ERROR_UNKNOWN = 999;
 using CUcontext = void*;
 
@@ -396,10 +409,21 @@ inline CUptiResult cuptiActivityGetNumDroppedRecords(CUcontext, uint32_t, size_t
   fake_cupti::pendingDropped() = 0;
   return CUPTI_SUCCESS;
 }
+/**
+ * @brief Each result above by the name CUPTI 13.1 gives it. Any other value is
+ *        answered as CUPTI 13.1 answers a value it has no name for:
+ *        CUPTI_ERROR_INVALID_PARAMETER, with the text "<unknown>".
+ */
 inline CUptiResult cuptiGetResultString(CUptiResult result, const char** text) {
   switch (result) {
   case CUPTI_SUCCESS:
     *text = "CUPTI_SUCCESS";
+    return CUPTI_SUCCESS;
+  case CUPTI_ERROR_INVALID_PARAMETER:
+    *text = "CUPTI_ERROR_INVALID_PARAMETER";
+    return CUPTI_SUCCESS;
+  case CUPTI_ERROR_MAX_LIMIT_REACHED:
+    *text = "CUPTI_ERROR_MAX_LIMIT_REACHED";
     return CUPTI_SUCCESS;
   case CUPTI_ERROR_NOT_COMPATIBLE:
     *text = "CUPTI_ERROR_NOT_COMPATIBLE";
@@ -417,8 +441,8 @@ inline CUptiResult cuptiGetResultString(CUptiResult result, const char** text) {
     *text = "CUPTI_ERROR_UNKNOWN";
     return CUPTI_SUCCESS;
   default:
-    *text = nullptr;
-    return CUPTI_ERROR_UNKNOWN;
+    *text = "<unknown>";
+    return CUPTI_ERROR_INVALID_PARAMETER;
   }
 }
 

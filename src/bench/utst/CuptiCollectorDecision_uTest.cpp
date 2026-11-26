@@ -242,12 +242,17 @@ TEST_F(CuptiCollectorDecision, ARefusedRegistrationIsStated) {
   EXPECT_TRUE(collector.windowProblem().empty()) << "a window it did not collect has no problem";
 }
 
-/** @test A result CUPTI has no name for is quoted by its number. */
+/**
+ * @test A result CUPTI has no name for is quoted by its number. CUPTI 13.1 has
+ *       none for 50 (42 it names CUPTI_ERROR_CMP_DEVICE_NOT_SUPPORTED) and
+ *       answers it with CUPTI_ERROR_INVALID_PARAMETER and the text "<unknown>",
+ *       as the stand-in does: the collector goes by the answer, not the text
+ */
 TEST_F(CuptiCollectorDecision, AnUnnamedResultIsQuotedByNumber) {
-  fake_cupti::behaviour().registerResult = 42;
+  fake_cupti::behaviour().registerResult = 50;
   const CuptiCollector COLLECTOR;
   EXPECT_EQ(COLLECTOR.unavailableReason(),
-            "CUPTI refused the collector's activity callbacks (CUPTI result 42)");
+            "CUPTI refused the collector's activity callbacks (CUPTI result 50)");
 }
 
 /**
