@@ -14,12 +14,11 @@ add_library(test_helpers INTERFACE)
 target_include_directories(test_helpers INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ------------------------------------------------------------------------------
-# CPU Performance Test Sources (13 files)
+# CPU Performance Test Sources (12 files)
 # ------------------------------------------------------------------------------
 
 set(CPU_PTEST_SOURCES
     cpu/CoreFeatures_pTest.cpp
-    cpu/BranchPrediction_pTest.cpp
     cpu/CacheEffects_pTest.cpp
     cpu/CacheHierarchy_pTest.cpp
     cpu/AllocationOverhead_pTest.cpp

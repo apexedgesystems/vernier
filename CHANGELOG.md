@@ -357,6 +357,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `docker-images.yml` compared a push's last commit only, so an image input
   changed earlier in the push was not rebuilt, and a change to a compose file
   or `.dockerignore` started no rebuild. (pull request pending)
+- **The branch-prediction sample is removed** --
+  `BranchPrediction.BranchyCount` and `BranchPrediction.BranchlessCount`
+  (`BenchmarkCPU_PTEST`) timed the same code: optimizing compilers turn the
+  branchy count into the branchless one, so the pair showed no branch effect.
+  Walkthrough 02's filter cases show the effect on code whose branch survives
+  optimization. Re-record a baseline that holds the two rows.
+  (pull request pending)
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.
