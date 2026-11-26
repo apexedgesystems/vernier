@@ -26,9 +26,10 @@ use crate::bench::Error;
 
 /// The columns every CSV starts with, in this order; the others follow,
 /// sorted by name.
-const LEADING_COLUMNS: [&str; 7] = [
+const LEADING_COLUMNS: [&str; 8] = [
     "source",
     "report",
+    "file",
     "kernel",
     "instances",
     "time_total_ns",
@@ -358,6 +359,7 @@ fn read_export(
             return Ok(());
         }
     }
+    let file = report.display().to_string();
     for summary in NSYS_SUMMARIES {
         let args = [
             OsStr::new("stats"),
@@ -372,7 +374,7 @@ fn read_export(
                 status,
                 stdout,
                 stderr,
-            } if status.success() => match parse::nsys_rows(summary, &stdout) {
+            } if status.success() => match parse::nsys_rows(summary, &file, &stdout) {
                 Ok(rows) => {
                     if rows.is_empty() {
                         out.warnings.push(format!(
@@ -399,19 +401,23 @@ fn read_export(
     Ok(())
 }
 
-/// Read one `.ncu-rep` through `ncu --import`.
+/// Read one `.ncu-rep` through `ncu --import`, each metric in its base unit:
+/// in its own units ncu writes each value in the unit that suits its size, so
+/// one metric's rows can differ in unit.
 fn read_compute(
     report: &Path,
     timeout: Duration,
     interrupts: &Interrupts<'_>,
     out: &mut Extraction,
 ) -> Result<(), Interrupt> {
-    match run_tool("ncu", &ncu_summary_args(report), timeout, interrupts) {
+    let mut args = ncu_summary_args(report).to_vec();
+    args.extend([OsStr::new("--print-units"), OsStr::new("base")]);
+    match run_tool("ncu", &args, timeout, interrupts) {
         ToolRun::Finished {
             status,
             stdout,
             stderr,
-        } if status.success() => match parse::ncu_rows(&stdout) {
+        } if status.success() => match parse::ncu_rows(&report.display().to_string(), &stdout) {
             Ok(rows) => {
                 if rows.is_empty() {
                     out.warnings.push(format!(
@@ -590,6 +596,7 @@ mod tests {
             [
                 "source",
                 "report",
+                "file",
                 "kernel",
                 "instances",
                 "time_total_ns",
@@ -629,9 +636,9 @@ mod tests {
         write_csv(&rows, &path).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,a,b\r\n\
-             ncu,,\"f(int, float)\",,,,,,\"say \"\"x\"\"\"\r\n\
-             nsys,,,,,,,\"two\nlines\", spaced \r\n"
+            "source,report,file,kernel,instances,time_total_ns,time_avg_ns,time_pct,a,b\r\n\
+             ncu,,,\"f(int, float)\",,,,,,\"say \"\"x\"\"\"\r\n\
+             nsys,,,,,,,,\"two\nlines\", spaced \r\n"
         );
     }
 
@@ -659,7 +666,7 @@ mod tests {
         let mut reader = csv::Reader::from_path(&path).unwrap();
         let kernels: Vec<String> = reader
             .records()
-            .map(|record| record.unwrap()[2].to_string())
+            .map(|record| record.unwrap()[3].to_string())
             .collect();
         assert_eq!(kernels, fields);
         let text = fs::read_to_string(&path).unwrap();

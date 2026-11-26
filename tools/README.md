@@ -538,7 +538,11 @@ then every `.ncu-rep`, each sorted by path.
   `bench run --profile nsight` leaves there is neither used nor changed (a
   plain `nsys stats` on such a report can refuse it: "Existing SQLite export
   found ... older than input file").
-- `.ncu-rep`: `ncu --import <report> --csv --print-summary per-kernel`.
+- `.ncu-rep`:
+  `ncu --import <report> --csv --print-summary per-kernel --print-units base`:
+  every metric in its base unit (`ns`, `hz`, `byte`), so that all of a
+  metric's rows share one unit; in its own units ncu writes each value in the
+  unit that suits its size.
 
 `bench run --profile nsight` writes the same four summaries as text beside the
 report it made, for reading; this command reads saved reports into one CSV,
@@ -546,8 +550,9 @@ for other tools.
 
 **What it writes.** For an `.nsys-rep`, one row per row of the four summaries:
 one per kernel name, one per CUDA call name, one per kind of copy, not one per
-launch. The columns are `source` (`nsys`), `report` (the summary), `kernel` (its
-`Name`; empty for the copy summaries, which name the row in `Operation`),
+launch. The columns are `source` (`nsys`), `report` (the summary), `file` (the
+report, as the command was given it or found it under a directory), `kernel`
+(its `Name`; empty for the copy summaries, which name the row in `Operation`),
 `instances` (`Instances` or `Num Calls`; empty for the copy summaries, which
 count in `Count`), `time_total_ns`, `time_avg_ns`, `time_pct`, then every other
 column the summaries print, under their own names (`Med (ns)`, `Min (ns)`,
@@ -563,10 +568,10 @@ nsys,cuda_api_sum,cudaMemcpy,183,199253613,1088817.6,58.5,,,,3841722,,131481.0,,
 
 For an `.ncu-rep`, one row per launch shape, section and metric (88 for
 walkthrough 11's two kernel shapes): `source` (`ncu`), `report` (`per_kernel`),
-`kernel`, then ncu's own columns in snake case (`block_size`, `grid_size`,
-`invocations`, `section_name`, `metric_name`, `metric_unit`, `minimum`,
-`maximum`, `average` and the process columns). Lines end in CRLF. A CSV built
-from several reports has no column naming the report a row came from.
+`file`, `kernel`, then ncu's own columns in snake case (`block_size`,
+`grid_size`, `invocations`, `section_name`, `metric_name`, `metric_unit`,
+`minimum`, `maximum`, `average` and the process columns), each metric's values
+in its base unit, which `metric_unit` names. Lines end in CRLF.
 
 It is not a benchmark CSV: `bench summary`, `bench compare` and `bench-plot`
 need `test`, `wallMedian`, `wallCV` and `callsPerSecond` columns and refuse it

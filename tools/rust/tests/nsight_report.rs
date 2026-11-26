@@ -1,8 +1,8 @@
 //! `bench nsight-parse`: the reports it reads, the CSV it writes and the
 //! failures it reports, against fake `nsys` and `ncu` that replay what the real
-//! tools printed on the reference rig (tests/fixtures/nsight/README.md) and log
-//! every call.
+//! tools printed (tests/fixtures/nsight/README.md) and log every call.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{PipeReader, PipeWriter, Read};
 use std::os::fd::AsRawFd;
@@ -90,30 +90,37 @@ fi
 exit 2
 "#;
 
-/// ncu as the reference rig's printed it: it fails without `--import` and on a
-/// report named "damaged"; for one named "slow" it starts a process under
-/// itself and waits, as the launcher on PATH runs the real binary. For one
-/// named "leftover" it starts a process that keeps its outputs and exits at
-/// once; for one named "detached" it starts one with its outputs elsewhere
-/// and then prints the recorded import. Each such process runs until its
-/// process group is killed and leaves by itself once the test's folder is
-/// gone; the fake creates `started` once it runs. A "leftover" fake holds the
-/// test's FIFO `launcher` open, when the test has made one, and the process it
-/// leaves does not, so that FIFO tells when the fake itself has ended. A
-/// process started with redirections runs in a subshell: dash keeps a copy of
-/// each redirected descriptor in a function call it puts in the background.
+/// ncu as the recordings show it (fixtures/nsight/README.md): an import prints
+/// the per-kernel summary the reference rig's ncu printed, or, asked for
+/// `--print-units base`, the one recorded in base units. It fails without
+/// `--import` and on a report named "damaged"; for one named "slow" it starts
+/// a process under itself and waits, as the launcher on PATH runs the real
+/// binary. For one named "leftover" it starts a process that keeps its
+/// outputs and exits at once; for one named "detached" it starts one with its
+/// outputs elsewhere and then prints the recorded import. Each such process
+/// runs until its process group is killed and leaves by itself once the
+/// test's folder is gone; the fake creates `started` once it runs. A
+/// "leftover" fake holds the test's FIFO `launcher` open, when the test has
+/// made one, and the process it leaves does not, so that FIFO tells when the
+/// fake itself has ended. A process started with redirections runs in a
+/// subshell: dash keeps a copy of each redirected descriptor in a function
+/// call it puts in the background.
 const FAKE_NCU: &str = r#"#!/bin/sh
 echo "ncu $*" >> "$NSIGHT_FAKE_LOG"
 lasting() {
   while [ -d "$NSIGHT_CASE" ]; do "$SLEEP" 0.05; done
 }
 rep=""
+units=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --import) rep=$2; shift 2 ;;
+    --print-units) units=$2; shift 2 ;;
     *) shift ;;
   esac
 done
+summary="$NSIGHT_FIXTURES/ncu_import_per_kernel.out"
+[ "$units" = base ] && summary="$NSIGHT_FIXTURES/ncu_import_per_kernel_base_units.out"
 if [ -z "$rep" ]; then
   "$CAT" "$NSIGHT_FIXTURES/ncu_without_import.out"
   exit 1
@@ -125,7 +132,7 @@ case "$rep" in *leftover*)
   ( lasting ) 9>&- & : > "$NSIGHT_FAKE_STARTED"; exit 0 ;;
 esac
 case "$rep" in *detached*) ( lasting ) > /dev/null 2>&1 & : > "$NSIGHT_FAKE_STARTED" ;; esac
-"$CAT" "$NSIGHT_FIXTURES/ncu_import_per_kernel.out"
+"$CAT" "$summary"
 exit 0
 "#;
 
@@ -193,6 +200,37 @@ fn which(program: &str) -> PathBuf {
 
 fn fixture(name: &str) -> Vec<u8> {
     fs::read(Path::new(FIXTURES).join(name)).expect("fixture")
+}
+
+/// The fixture CSV @p name as it reads for the report @p file: every row's
+/// `file` cell, which names @p written_for, the report the fixture holds the
+/// rows of, names @p file instead, quoted when the CSV must quote it.
+fn expected_csv(name: &str, written_for: &str, file: &str) -> Vec<u8> {
+    let cell = if file.contains([',', '"', '\r', '\n']) {
+        format!("\"{}\"", file.replace('"', "\"\""))
+    } else {
+        file.to_string()
+    };
+    String::from_utf8(fixture(name))
+        .expect("a UTF-8 fixture")
+        .split_inclusive("\r\n")
+        .map(|line| line.replacen(&format!(",{written_for},"), &format!(",{cell},"), 1))
+        .collect::<String>()
+        .into_bytes()
+}
+
+/// `expected_nsys_summaries.csv` for the Nsight Systems report @p file.
+fn nsys_csv(file: &str) -> Vec<u8> {
+    expected_csv("expected_nsys_summaries.csv", "run/profile.nsys-rep", file)
+}
+
+/// `expected_ncu_metrics.csv` for the Nsight Compute report @p file.
+fn ncu_csv(file: &str) -> Vec<u8> {
+    expected_csv(
+        "expected_ncu_metrics.csv",
+        "Bin.ncu/kernel_profile.ncu-rep",
+        file,
+    )
 }
 
 impl Case {
@@ -509,7 +547,7 @@ fn nsys_report_yields_every_summary_row() {
         run.stdout,
         format!("[{COMMAND}] wrote 13 rows to out.csv\n")
     );
-    assert_eq!(case.csv("out.csv"), fixture("expected_nsys_summaries.csv"));
+    assert_eq!(case.csv("out.csv"), nsys_csv("run/profile.nsys-rep"));
     let calls = case.calls();
     assert_eq!(calls.len(), 5, "{calls:?}");
     let export = export_path(&calls[0]);
@@ -561,11 +599,7 @@ fn report_named_with_commas_reads_like_any_other() {
             format!("[{COMMAND}] wrote 13 rows to out.csv\n"),
             "{name}"
         );
-        assert_eq!(
-            case.csv("out.csv"),
-            fixture("expected_nsys_summaries.csv"),
-            "{name}"
-        );
+        assert_eq!(case.csv("out.csv"), nsys_csv(&report), "{name}");
     }
 }
 
@@ -591,11 +625,7 @@ fn temporary_directory_named_with_commas_reads_like_any_other() {
         let calls = case.calls();
         let export = export_path(&calls[0]);
         assert!(export.starts_with(&tmp), "{name}: {}", export.display());
-        assert_eq!(
-            case.csv("out.csv"),
-            fixture("expected_nsys_summaries.csv"),
-            "{name}"
-        );
+        assert_eq!(case.csv("out.csv"), nsys_csv("profile.nsys-rep"), "{name}");
     }
 }
 
@@ -625,7 +655,10 @@ fn report_beside_the_runners_export() {
     let run = case.parse(&["bench-out/Bin.nsight/", "--csv", "nsys.csv"]);
 
     assert_eq!(run.status.code(), Some(0), "{}", run.stderr);
-    assert_eq!(case.csv("nsys.csv"), fixture("expected_nsys_summaries.csv"));
+    assert_eq!(
+        case.csv("nsys.csv"),
+        nsys_csv("bench-out/Bin.nsight/profile.nsys-rep")
+    );
     assert_eq!(
         fs::read_to_string(&runner_export).unwrap(),
         "the runner's export"
@@ -797,8 +830,9 @@ fn long_record_fails_its_summary() {
 
 /* ----------------------------- Nsight Compute ----------------------------- */
 
-/// @test ncu reads the saved report through --import: one row per launch
-/// shape, section and metric, byte for byte the reference rig's CSV.
+/// @test ncu reads the saved report through --import, in base units: one row
+/// per launch shape, section and metric, byte for byte the CSV the command
+/// wrote with the real ncu (fixtures/nsight/README.md).
 #[test]
 fn ncu_report_is_imported() {
     let case = Case::new();
@@ -809,12 +843,56 @@ fn ncu_report_is_imported() {
     assert_eq!(run.status.code(), Some(0), "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        format!("[{COMMAND}] wrote 88 rows to ncu.csv\n")
+        format!("[{COMMAND}] wrote 82 rows to ncu.csv\n")
     );
-    assert_eq!(case.csv("ncu.csv"), fixture("expected_ncu_metrics.csv"));
+    assert_eq!(
+        case.csv("ncu.csv"),
+        ncu_csv("Bin.ncu/kernel_profile.ncu-rep")
+    );
     assert_eq!(
         case.calls(),
-        ["ncu --import Bin.ncu/kernel_profile.ncu-rep --csv --print-summary per-kernel"]
+        [
+            "ncu --import Bin.ncu/kernel_profile.ncu-rep --csv --print-summary per-kernel \
+          --print-units base"
+        ]
+    );
+}
+
+/// @test Each metric of the Nsight Compute CSV has one unit, and its values
+/// hold no thousands separator.
+#[test]
+fn ncu_metrics_have_one_unit_each() {
+    let case = Case::new();
+    case.report("kernel_profile.ncu-rep");
+
+    let run = case.parse(&["kernel_profile.ncu-rep", "--csv", "ncu.csv"]);
+
+    assert_eq!(run.status.code(), Some(0), "{}", run.stderr);
+    let csv = case.csv("ncu.csv");
+    let mut reader = csv::Reader::from_reader(csv.as_slice());
+    let header = reader.headers().expect("a header").clone();
+    let at = |name: &str| header.iter().position(|h| h == name).expect(name);
+    let (metric, unit) = (at("metric_name"), at("metric_unit"));
+    let values = [at("minimum"), at("maximum"), at("average")];
+    let mut units: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut separated = Vec::new();
+    for record in reader.records() {
+        let record = record.expect("a record");
+        units
+            .entry(record[metric].to_string())
+            .or_default()
+            .insert(record[unit].to_string());
+        for value in values {
+            if record[value].contains(',') {
+                separated.push(format!("{}: {}", &record[metric], &record[value]));
+            }
+        }
+    }
+    assert!(!units.is_empty());
+    let mixed: Vec<_> = units.iter().filter(|(_, units)| units.len() > 1).collect();
+    assert!(
+        mixed.is_empty() && separated.is_empty(),
+        "units: {mixed:?}; separators: {separated:?}"
     );
 }
 
@@ -884,10 +962,7 @@ fn mixed_directory_keeps_good_rows_and_fails() {
     let run = case.parse(&["mixed/", "--csv", "mixed.csv"]);
 
     assert_eq!(run.status.code(), Some(1));
-    assert_eq!(
-        case.csv("mixed.csv"),
-        fixture("expected_nsys_summaries.csv")
-    );
+    assert_eq!(case.csv("mixed.csv"), nsys_csv("mixed/good.nsys-rep"));
     assert_eq!(
         run.stderr,
         format!(
@@ -903,7 +978,7 @@ fn mixed_directory_keeps_good_rows_and_fails() {
 }
 
 /// @test A directory stands for its .nsys-rep reports and then its .ncu-rep
-/// ones: 101 rows, byte for byte the reference rig's CSV.
+/// ones: 95 rows, byte for byte the CSV of both fixtures' rows.
 #[test]
 fn directory_with_both_report_types() {
     let case = Case::new();
@@ -920,6 +995,36 @@ fn directory_with_both_report_types() {
         .map(|c| c.split_whitespace().next().unwrap().to_string())
         .collect();
     assert_eq!(tools, ["nsys", "nsys", "nsys", "nsys", "nsys", "ncu"]);
+}
+
+/// @test A CSV of several reports names each row's report in `file`, as the
+/// directory walk shows it: the rows of two Nsight Systems reports that print
+/// the same summaries, then those of an Nsight Compute report.
+#[test]
+fn csv_of_several_reports_names_each_rows_file() {
+    let case = Case::new();
+    for report in [
+        "several/first.nsys-rep",
+        "several/second.nsys-rep",
+        "several/kernels.ncu-rep",
+    ] {
+        case.report(report);
+    }
+
+    let run = case.parse(&["several", "--csv", "all.csv"]);
+
+    assert_eq!(run.status.code(), Some(0), "{}", run.stderr);
+    let csv = case.csv("all.csv");
+    let mut reader = csv::Reader::from_reader(csv.as_slice());
+    assert_eq!(reader.headers().expect("a header").get(2), Some("file"));
+    let files: Vec<String> = reader
+        .records()
+        .map(|record| record.expect("a record")[2].to_string())
+        .collect();
+    let mut expected = vec!["several/first.nsys-rep"; 13];
+    expected.extend(["several/second.nsys-rep"; 13]);
+    expected.extend(["several/kernels.ncu-rep"; 82]);
+    assert_eq!(files, expected);
 }
 
 /// @test A directory with no report is a failed request, and says where it
@@ -1077,7 +1182,7 @@ fn a_word_after_the_command_is_an_input() {
         run.stdout,
         format!("[{COMMAND}] wrote 13 rows to out.csv\n")
     );
-    assert_eq!(case.csv("out.csv"), fixture("expected_nsys_summaries.csv"));
+    assert_eq!(case.csv("out.csv"), nsys_csv("run/profile.nsys-rep"));
 }
 
 /// @test Usage errors exit 2: no input, no --csv, an empty argument, a timeout
@@ -1454,7 +1559,7 @@ fn process_left_by_a_finished_tool_is_stopped() {
     let (run, mut held) = case.parse_held(&["detached.ncu-rep", "--csv", "ncu.csv"]);
 
     assert_eq!(run.status.code(), Some(0), "{}", run.stderr);
-    assert_eq!(case.csv("ncu.csv"), fixture("expected_ncu_metrics.csv"));
+    assert_eq!(case.csv("ncu.csv"), ncu_csv("detached.ncu-rep"));
     assert!(
         case.path("started").exists(),
         "the tool never started its process"

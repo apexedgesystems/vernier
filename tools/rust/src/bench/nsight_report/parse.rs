@@ -15,6 +15,12 @@ use std::fmt;
 
 use crate::bench::csv_loader::record_line;
 
+/* ----------------------------- Constants ----------------------------- */
+
+/// The columns this reader fills whatever the tool prints: the tool, the
+/// summary, and the report the row was read from.
+const READERS_COLUMNS: [&str; 3] = ["source", "report", "file"];
+
 /* ----------------------------- Types ----------------------------- */
 
 /// One CSV row: column names with their values, in the order first set.
@@ -165,12 +171,12 @@ fn table(text: &str) -> Result<Option<(Vec<String>, Vec<Row>)>, Malformed> {
 
 /* ----------------------------- API ----------------------------- */
 
-/// The rows of one nsys summary: `Name` (or `Range`) as `kernel`, `Instances`
-/// (or `Num Calls`) as `instances`, the three times under their own names, and
-/// every other column as the summary prints it. A column the summary itself
-/// names `kernel`, `instances` or one of the times keeps its value; `source`
-/// and `report` are this reader's.
-pub(crate) fn nsys_rows(summary: &str, text: &str) -> Result<Vec<Row>, Malformed> {
+/// The rows of one nsys summary, read from the report @p file: `Name` (or
+/// `Range`) as `kernel`, `Instances` (or `Num Calls`) as `instances`, the three
+/// times under their own names, and every other column as the summary prints
+/// it. A column the summary itself names `kernel`, `instances` or one of the
+/// times keeps its value; `source`, `report` and `file` are this reader's.
+pub(crate) fn nsys_rows(summary: &str, file: &str, text: &str) -> Result<Vec<Row>, Malformed> {
     Ok(records(text)?
         .into_iter()
         .map(|mut record| {
@@ -188,8 +194,9 @@ pub(crate) fn nsys_rows(summary: &str, text: &str) -> Result<Vec<Row>, Malformed
             let mut row = Row::default();
             row.set("source", "nsys");
             row.set("report", summary);
+            row.set("file", file);
             for (column, value) in record.cells {
-                if column != "source" && column != "report" {
+                if !READERS_COLUMNS.contains(&column.as_str()) {
                     row.set(&column, value);
                 }
             }
@@ -203,9 +210,10 @@ pub(crate) fn nsys_rows(summary: &str, text: &str) -> Result<Vec<Row>, Malformed
         .collect())
 }
 
-/// The rows of `ncu --print-summary per-kernel`: `Kernel Name` (or `Kernel`)
-/// as `kernel`, and every other column under its cleaned name.
-pub(crate) fn ncu_rows(text: &str) -> Result<Vec<Row>, Malformed> {
+/// The rows of `ncu --print-summary per-kernel` for the report @p file:
+/// `Kernel Name` (or `Kernel`) as `kernel`, and every other column under its
+/// cleaned name; `source`, `report` and `file` are this reader's.
+pub(crate) fn ncu_rows(file: &str, text: &str) -> Result<Vec<Row>, Malformed> {
     Ok(records(text)?
         .into_iter()
         .map(|mut record| {
@@ -214,10 +222,11 @@ pub(crate) fn ncu_rows(text: &str) -> Result<Vec<Row>, Malformed> {
             let mut row = Row::default();
             row.set("source", "ncu");
             row.set("report", "per_kernel");
+            row.set("file", file);
             row.set("kernel", kernel);
             for (column, value) in record.cells {
                 let column = clean_key(&column);
-                if column != "source" && column != "report" {
+                if !READERS_COLUMNS.contains(&column.as_str()) {
                     row.set(&column, value);
                 }
             }
@@ -385,11 +394,12 @@ mod tests {
     #[test]
     fn nsys_kernel_summary() {
         let text = fixture("nsys_stats_cuda_gpu_kern_sum.out");
-        let rows = nsys_rows("cuda_gpu_kern_sum", &text).expect("rows");
+        let rows = nsys_rows("cuda_gpu_kern_sum", "run/profile.nsys-rep", &text).expect("rows");
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row.get("source"), Some("nsys"));
         assert_eq!(row.get("report"), Some("cuda_gpu_kern_sum"));
+        assert_eq!(row.get("file"), Some("run/profile.nsys-rep"));
         assert!(row
             .get("kernel")
             .unwrap()
@@ -414,12 +424,18 @@ mod tests {
     /// summary has no kernel or instances and keeps Operation and Count.
     #[test]
     fn nsys_call_and_copy_summaries() {
-        let api = nsys_rows("cuda_api_sum", &fixture("nsys_stats_cuda_api_sum.out")).unwrap();
+        let api = nsys_rows(
+            "cuda_api_sum",
+            "p.nsys-rep",
+            &fixture("nsys_stats_cuda_api_sum.out"),
+        )
+        .unwrap();
         assert_eq!(api.len(), 8);
         assert_eq!(api[0].get("kernel"), Some("cudaMemcpy"));
         assert_eq!(api[0].get("instances"), Some("183"));
         let sizes = nsys_rows(
             "cuda_gpu_mem_size_sum",
+            "p.nsys-rep",
             &fixture("nsys_stats_cuda_gpu_mem_size_sum.out"),
         )
         .unwrap();
@@ -434,20 +450,27 @@ mod tests {
     }
 
     /// @test Name wins over Range and Instances over Num Calls; a summary
-    /// column named like a mapped one keeps its value; source and report are
-    /// the reader's.
+    /// column named like a mapped one keeps its value; source, report and
+    /// file are the reader's.
     #[test]
     fn nsys_mapping_precedence() {
-        let text = "Range,Name,Num Calls,Instances,source,kernel\nr,n,5,7,tool,k\n";
-        let rows = nsys_rows("nvtx_sum", text).unwrap();
+        let text = "Range,Name,Num Calls,Instances,source,report,file,kernel\n\
+                    r,n,5,7,tool,its,elsewhere,k\n";
+        let rows = nsys_rows("nvtx_sum", "p.nsys-rep", text).unwrap();
         let row = &rows[0];
         assert_eq!(row.get("kernel"), Some("k"));
         assert_eq!(row.get("instances"), Some("7"));
         assert_eq!(row.get("source"), Some("nsys"));
         assert_eq!(row.get("report"), Some("nvtx_sum"));
+        assert_eq!(row.get("file"), Some("p.nsys-rep"));
         assert_eq!(row.get("Range"), None);
         assert_eq!(row.get("Num Calls"), None);
-        let ranges = nsys_rows("nvtx_sum", "Time (%),Total Time (ns),Range\n1,2,r\n").unwrap();
+        let ranges = nsys_rows(
+            "nvtx_sum",
+            "p.nsys-rep",
+            "Time (%),Total Time (ns),Range\n1,2,r\n",
+        )
+        .unwrap();
         assert_eq!(ranges[0].get("kernel"), Some("r"));
     }
 
@@ -456,7 +479,9 @@ mod tests {
     #[test]
     fn nsys_summary_without_data() {
         let text = fixture("nsys_stats_no_kernels.out");
-        assert!(nsys_rows("cuda_gpu_kern_sum", &text).unwrap().is_empty());
+        assert!(nsys_rows("cuda_gpu_kern_sum", "p.nsys-rep", &text)
+            .unwrap()
+            .is_empty());
         assert!(last_line(&[&text]).ends_with("does not contain CUDA kernel data."));
     }
 
@@ -464,11 +489,12 @@ mod tests {
     /// metric, Kernel Name as kernel, the other names cleaned.
     #[test]
     fn ncu_per_kernel_summary() {
-        let rows = ncu_rows(&fixture("ncu_import_per_kernel.out")).unwrap();
+        let rows = ncu_rows("k.ncu-rep", &fixture("ncu_import_per_kernel.out")).unwrap();
         assert_eq!(rows.len(), 88);
         let first = &rows[0];
         assert_eq!(first.get("source"), Some("ncu"));
         assert_eq!(first.get("report"), Some("per_kernel"));
+        assert_eq!(first.get("file"), Some("k.ncu-rep"));
         assert!(first
             .get("kernel")
             .unwrap()
@@ -488,18 +514,27 @@ mod tests {
         );
     }
 
-    /// @test Kernel Name wins over Kernel; source and report are the reader's.
+    /// @test Kernel Name wins over Kernel; source, report and file are the
+    /// reader's.
     #[test]
     fn ncu_kernel_column_precedence() {
-        let rows = ncu_rows("Kernel,Kernel Name,Block Size\nshort,long,\"(1, 1, 1)\"\n").unwrap();
+        let rows = ncu_rows(
+            "k.ncu-rep",
+            "Kernel,Kernel Name,Block Size\nshort,long,\"(1, 1, 1)\"\n",
+        )
+        .unwrap();
         assert_eq!(rows[0].get("kernel"), Some("long"));
         assert_eq!(rows[0].get("kernel_name"), None);
-        let rows =
-            ncu_rows("Kernel,Grid Size,Block Size\nonly,\"(2, 1, 1)\",\"(1, 1, 1)\"\n").unwrap();
+        let rows = ncu_rows(
+            "k.ncu-rep",
+            "Kernel,Grid Size,Block Size\nonly,\"(2, 1, 1)\",\"(1, 1, 1)\"\n",
+        )
+        .unwrap();
         assert_eq!(rows[0].get("kernel"), Some("only"));
-        let rows = ncu_rows("Source,Report,Kernel Name\ntool,r,k\n").unwrap();
+        let rows = ncu_rows("k.ncu-rep", "Source,Report,File,Kernel Name\ntool,r,f,k\n").unwrap();
         assert_eq!(rows[0].get("source"), Some("ncu"));
         assert_eq!(rows[0].get("report"), Some("per_kernel"));
+        assert_eq!(rows[0].get("file"), Some("k.ncu-rep"));
     }
 
     /// @test A per-kernel summary's metric names are its rows' Metric Name,
