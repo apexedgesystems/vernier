@@ -125,11 +125,11 @@ public:
    *        kernel.
    *
    * A pair cudaDeviceCanAccessPeer() reports as unable is skipped, as is one
-   * it cannot answer for (an id that names no device); access an earlier
-   * measurement enabled stays enabled, and a pair whose enable fails stays
-   * without access while the other pairs are still enabled. None of these
-   * answers is left for the caller's next cudaGetLastError(), and nothing
-   * throws. The caller's current device is current again afterwards.
+   * it cannot answer for; access an earlier measurement enabled stays
+   * enabled, and a pair whose enable fails stays without access while the
+   * other pairs are still enabled. None of these answers is left for the
+   * caller's next cudaGetLastError(), and nothing throws. The caller's
+   * current device is current again afterwards.
    */
   inline MultiGpuKernelBuilder& withP2PAccess();
 
@@ -152,10 +152,13 @@ public:
   /**
    * @brief Measure every device in a thread of its own and publish the row.
    *
-   * An error in a device's thread (a launch the runtime refused, a CUDA call
-   * that failed) ends that device's measurement. Once every thread has ended,
-   * the first such error, by device, is rethrown here, no row is published
-   * and the after hook does not run.
+   * Throws std::invalid_argument, before the before hook and with nothing
+   * run, when the device count is below 1 or above the CUDA devices this
+   * process sees. An error in a device's thread (its device that cannot be
+   * made current, a launch the runtime refused, a CUDA call that failed) ends
+   * that device's measurement. Once every thread has ended, the first such
+   * error, by device, is rethrown here, no row is published and the after
+   * hook does not run.
    */
   MultiGpuResult measure();
 
@@ -230,10 +233,11 @@ public:
   CudaKernelBuilder cudaKernel(KernelFn kernel, std::string label = "cuda_kernel");
 
   /**
-   * @brief A measurement across @p deviceCount devices, run by the builder's
-   *        measure(): @p kernel gets each device's id and a stream of that
-   *        device to launch on, a blocking stream, under cudaKernel()'s
-   *        contract.
+   * @brief A measurement across @p deviceCount devices, ids 0 to
+   *        deviceCount - 1 of the ones this process sees, run by the
+   *        builder's measure(): @p kernel gets each device's id and a stream
+   *        of that device to launch on, a blocking stream, under
+   *        cudaKernel()'s contract.
    */
   MultiGpuKernelBuilder cudaKernelMultiGpu(int deviceCount, MultiGpuKernelFn kernel,
                                            std::string label = "multi_gpu_kernel");

@@ -3565,11 +3565,68 @@ TEST_F(PerfGpuHarnessTest, WithP2PAccessThatCannotSwitchToAPeerLeavesNoError) {
 }
 
 /**
+ * @test A multi-GPU measurement over more devices than this process sees, or
+ *       over none, is refused before anything runs: std::invalid_argument
+ *       naming the count and the devices present, no hook called and no row
+ *       published, for one device more than the process has, for 0 and for -1
+ */
+TEST_F(PerfGpuHarnessTest, MultiGpuCountAboveTheDevicesIsRefused) {
+  int count = 0;
+  ASSERT_EQ(cudaGetDeviceCount(&count), cudaSuccess);
+  for (const int ASKED : {count + 1, 0, -1}) {
+    SCOPED_TRACE("cudaKernelMultiGpu(" + std::to_string(ASKED) + ")");
+    ub::PerfGpuCase perf{uniqueSuite("GpuMultiGpuCount") + ".MultiGpu", cfg_};
+    int hooks = 0;
+    perf.setBeforeMeasureHook([&hooks](const ub::PerfGpuCase&) { ++hooks; });
+    perf.setAfterMeasureHook([&hooks](const ub::PerfGpuCase&, const ub::GpuStats&) { ++hooks; });
+    perf.setAbortMeasureHook([&hooks](const ub::PerfGpuCase&) { ++hooks; });
+    std::string refusal;
+    try {
+      static_cast<void>(perf.cudaKernelMultiGpu(ASKED, noKernel).measure());
+    } catch (const std::invalid_argument& e) {
+      refusal = e.what();
+    }
+    EXPECT_EQ(refusal, "cudaKernelMultiGpu(" + std::to_string(ASKED) + ") asks for " +
+                           std::to_string(ASKED) + " devices: this process sees " +
+                           std::to_string(count) + ", so a multi-GPU measurement takes 1 to " +
+                           std::to_string(count));
+    EXPECT_EQ(hooks, 0) << "a hook ran for a refused measurement";
+    EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value()) << "a row was published";
+  }
+}
+
+/**
+ * @test A device's thread that cannot make its device current ends the
+ *       measurement: once every thread has ended, std::runtime_error names
+ *       the test, the device and the runtime's error, and no row is published
+ */
+TEST_F(PerfGpuHarnessTest, AMultiGpuWorkerThatCannotSwitchFailsTheMeasurement) {
+  if (!bt::cudaHandleRecorderAvailable()) {
+    GTEST_SKIP() << bt::cudaHandleRecorderUnavailableReason();
+  }
+  const std::string NAME = uniqueSuite("GpuWorkerSwitch") + ".MultiGpu";
+  ub::PerfGpuCase perf{NAME, cfg_};
+  std::string failure;
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::WorkerSwitch, bt::CudaDevices::EmulatedPeer);
+    try {
+      static_cast<void>(perf.cudaKernelMultiGpu(2, noKernel).measure());
+    } catch (const std::runtime_error& e) {
+      failure = e.what();
+    }
+  }
+  EXPECT_EQ(failure, NAME + ": device 1 could not be made current in its thread: " +
+                         cudaGetErrorName(cudaErrorDevicesUnavailable) + " (" +
+                         cudaGetErrorString(cudaErrorDevicesUnavailable) + ")");
+  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value()) << "a row was published";
+}
+
+/**
  * @test Without a peer there is nothing to time and no error to leave: a copy
- *       to a device id that names no device, and peer access asked for over
- *       one device more than this machine has, each leave the caller's device
- *       current and nothing for cudaGetLastError(); the copy reports no access
- *       and no time, and allocates nothing
+ *       to a device id that names no device leaves the caller's device current
+ *       and nothing for cudaGetLastError(), reports no access and no time, and
+ *       allocates nothing; a measurement over one device more than this
+ *       machine has is refused before anything runs, and leaves the same
  */
 TEST_F(PerfGpuHarnessTest, P2PWithoutAPeerLeavesNoError) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -3597,8 +3654,10 @@ TEST_F(PerfGpuHarnessTest, P2PWithoutAPeerLeavesNoError) {
   {
     SCOPED_TRACE("peer access over " + std::to_string(count + 1) + " devices");
     static_cast<void>(cudaGetLastError());
-    static_cast<void>(perf.cudaKernelMultiGpu(count + 1, noKernel).withP2PAccess().measure());
-    static_cast<void>(lastRow());
+    EXPECT_THROW(
+        static_cast<void>(perf.cudaKernelMultiGpu(count + 1, noKernel).withP2PAccess().measure()),
+        std::invalid_argument);
+    EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value()) << "a row was published";
     EXPECT_EQ(cudaGetLastError(), cudaSuccess);
     EXPECT_EQ(currentDevice(), CALLER);
   }
@@ -3691,8 +3750,8 @@ private:
 } // namespace
 
 /**
- * @test The recorder forwards each of its sixteen calls to the symbol the
- *       harness's call is linked to. Once the harness has run all sixteen (a
+ * @test The recorder forwards each of its seventeen calls to the symbol the
+ *       harness's call is linked to. Once the harness has run all seventeen (a
  *       case with a high-priority stream and one with a plain one, each made
  *       and ended while recording, and a case timing a peer copy with peer
  *       access asked for, twice, the second finding access enabled, under the
@@ -3734,7 +3793,7 @@ TEST_F(PerfGpuHarnessTest, CudaHandleRecorderForwardsTheSymbolTheHarnessCalls) {
   }
 
   const std::vector<bt::CudaForwardedCall> CALLS = bt::cudaHandleRecorderForwarding();
-  ASSERT_EQ(CALLS.size(), 16U);
+  ASSERT_EQ(CALLS.size(), 17U);
   for (const bt::CudaForwardedCall& CALL : CALLS) {
     SCOPED_TRACE(CALL.api);
     std::printf("[recorder] CUDART_VERSION %d: %s is %s, forwarded to %s in %s\n", CUDART_VERSION,

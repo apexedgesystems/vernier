@@ -19,23 +19,25 @@
  * the running process.
  *
  * An emulated-peer recording (CudaDevices::EmulatedPeer) lets one GPU stand
- * in for two: the process sees a device 1 that runs on device 0. A thread
- * that makes device 1 current runs on device 0 and is told 1; devices 0 and 1
- * are each other's peers, and access between them is enabled once per
- * direction; a peer copy between them is a real copy on device 0. Each
- * stream, event and allocation made while recording belongs to the device
- * current in its thread, and, as CUDA's rules for two devices say, an event
- * is not recorded on a stream of the other device and two events of
- * different devices are not timed against each other: the call returns
- * cudaErrorInvalidResourceHandle, as the runtime answers for two contexts of
- * one device, without reaching it. Such an answer, "access already enabled", a
- * failed enable (CudaSetupFailure::PeerAccess, after which the pair stays
- * without access) and a failed switch to device 1
- * (CudaSetupFailure::PeerSwitch, after which the thread's device is unchanged)
- * are the thread's last error, as the runtime's own errors are, until
- * cudaGetLastError() reads it. The rules are the CUDA programming guide's;
- * that a driver applies them between two GPUs, and anything about a copy
- * between two GPUs, is outside what this shows.
+ * in for two: the process sees a device 1 that runs on device 0, and
+ * cudaGetDeviceCount() counts it. A thread that makes device 1 current runs
+ * on device 0 and is told 1; devices 0 and 1 are each other's peers, and
+ * access between them is enabled once per direction; a peer copy between
+ * them is a real copy on device 0. Each stream, event and allocation made
+ * while recording belongs to the device current in its thread, and, as
+ * CUDA's rules for two devices say, an event is not recorded on a stream of
+ * the other device and two events of different devices are not timed
+ * against each other: the call returns cudaErrorInvalidResourceHandle, as the
+ * runtime answers for two contexts of one device, without reaching it. Such
+ * an answer, "access already enabled", a failed enable
+ * (CudaSetupFailure::PeerAccess, after which the pair stays without access)
+ * and a failed switch to device 1 (CudaSetupFailure::PeerSwitch on the thread
+ * that started the recording, CudaSetupFailure::WorkerSwitch on any other,
+ * after which the thread's device is unchanged) are the thread's last error,
+ * as the runtime's own errors are, until cudaGetLastError() reads it. The
+ * rules are the CUDA programming guide's; that a driver applies them between
+ * two GPUs, and anything about a copy between two GPUs, is outside what this
+ * shows.
  *
  * Test support for PerfGpuHarness_uTest.cu; not part of the benchmark library.
  * It needs ELF symbol binding: elsewhere available() is false.
@@ -65,6 +67,7 @@ enum class CudaSetupFailure {
   ElapsedTime,      ///< The first cudaEventElapsedTime of the recording
   PeerAccess,       ///< The first enable between the emulated peers (cudaErrorTooManyPeers)
   PeerSwitch,       ///< The traced thread's first switch to device 1 (cudaErrorDevicesUnavailable)
+  WorkerSwitch,     ///< Another thread's first switch to device 1 (cudaErrorDevicesUnavailable)
 };
 
 /** @brief The devices a recording shows the process. */

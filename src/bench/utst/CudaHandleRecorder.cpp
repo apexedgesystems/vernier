@@ -70,6 +70,7 @@ struct Record {
   int peerCopies = 0;                      ///< cudaMemcpyPeerAsync calls since the start
   int elapsedReads = 0;                    ///< cudaEventElapsedTime calls since the start
   int peerSwitches = 0;                    ///< The traced thread's switches to device 1
+  int workerSwitches = 0;                  ///< Other threads' switches to device 1
   int streamsMade = 0;                     ///< Streams made since the start
   int eventsMade = 0;                      ///< Events made since the start
   int allocationsMade = 0;                 ///< Allocations made since the start
@@ -161,6 +162,7 @@ void startCudaHandleRecording(CudaSetupFailure failure, CudaDevices devices) {
   r.peerCopies = 0;
   r.elapsedReads = 0;
   r.peerSwitches = 0;
+  r.workerSwitches = 0;
   r.streamsMade = 0;
   r.eventsMade = 0;
   r.allocationsMade = 0;
@@ -220,6 +222,7 @@ std::vector<CudaForwardedCall> cudaHandleRecorderForwarding() {
       VERNIER_RECORDER_INTERCEPTED(cudaEventCreate),
       VERNIER_RECORDER_INTERCEPTED(cudaEventDestroy),
       VERNIER_RECORDER_INTERCEPTED(cudaGetDeviceProperties),
+      VERNIER_RECORDER_INTERCEPTED(cudaGetDeviceCount),
       VERNIER_RECORDER_INTERCEPTED(cudaGetDevice),
       VERNIER_RECORDER_INTERCEPTED(cudaSetDevice),
       VERNIER_RECORDER_INTERCEPTED(cudaDeviceCanAccessPeer),
@@ -581,6 +584,16 @@ cudaGetDeviceProperties(cudaDeviceProp* prop, int device) {
   return REAL(prop, device);
 }
 
+/** @brief The runtime's count, and device 1 among it while an emulated-peer recording runs. */
+extern "C" __attribute__((visibility("default"))) cudaError_t cudaGetDeviceCount(int* count) {
+  static const auto REAL = VERNIER_RECORDER_FORWARD(cudaGetDeviceCount);
+  const cudaError_t RESULT = REAL(count);
+  if (RESULT == cudaSuccess && count != nullptr && view().emulating && *count <= EMULATED_DEVICE) {
+    *count = EMULATED_DEVICE + 1;
+  }
+  return RESULT;
+}
+
 extern "C" __attribute__((visibility("default"))) cudaError_t cudaGetDevice(int* device) {
   const RecordingView VIEW = view();
   if (VIEW.emulating && device != nullptr && threadDevice.generation == VIEW.generation &&
@@ -599,6 +612,10 @@ extern "C" __attribute__((visibility("default"))) cudaError_t cudaSetDevice(int 
   }
   if (VIEW.traced && device == EMULATED_DEVICE &&
       failsHere(&vt::Record::peerSwitches, vt::CudaSetupFailure::PeerSwitch)) {
+    return answer(VIEW, SWITCH_FAILED);
+  }
+  if (!VIEW.traced && device == EMULATED_DEVICE &&
+      failsHere(&vt::Record::workerSwitches, vt::CudaSetupFailure::WorkerSwitch)) {
     return answer(VIEW, SWITCH_FAILED);
   }
   const cudaError_t RESULT = REAL(runtimeDevice(device));

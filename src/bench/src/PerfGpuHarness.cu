@@ -525,6 +525,22 @@ void requireDevice(int deviceId) {
 }
 
 /**
+ * @brief Throws std::invalid_argument unless @p deviceCount is from 1 to the
+ *        CUDA devices of this process: a multi-GPU measurement runs on ids 0
+ *        to deviceCount - 1.
+ */
+void requireDeviceCount(int deviceCount) {
+  int count = 0;
+  CUDA_CHECK(cudaGetDeviceCount(&count));
+  if (deviceCount < 1 || deviceCount > count) {
+    throw std::invalid_argument("cudaKernelMultiGpu(" + std::to_string(deviceCount) +
+                                ") asks for " + std::to_string(deviceCount) +
+                                " devices: this process sees " + std::to_string(count) +
+                                ", so a multi-GPU measurement takes 1 to " + std::to_string(count));
+  }
+}
+
+/**
  * @brief Whether device @p device can access device @p peer's memory. A query
  *        that fails, as it does for an id that names no device, answers no:
  *        its error is read here, so the caller's next cudaGetLastError() does
@@ -878,6 +894,8 @@ public:
                                  dim3 grid, dim3 block, size_t sharedMemBytes, bool hasLaunchConfig,
                                  bool enableP2P, int p2pSrcDevice, int p2pDstDevice,
                                  size_t p2pTestBytes, std::string label) {
+    // A count outside this process's devices is refused before anything runs.
+    requireDeviceCount(deviceCount);
     if (beforeHook_) {
       beforeHook_(*owner_);
     }
@@ -934,11 +952,16 @@ public:
       for (int dev = 0; dev < deviceCount; ++dev) {
         threads.emplace_back([&, dev]() {
           try {
-            cudaSetDevice(dev);
-            // The switch is not checked (an id past the device count is
-            // measured on device 0); its answer is read here, so the check
-            // after the launches reports theirs alone.
-            static_cast<void>(cudaGetLastError());
+            // A device this thread cannot make current ends its measurement:
+            // the thread would otherwise launch on the device it started on.
+            const cudaError_t SWITCHED = cudaSetDevice(dev);
+            if (SWITCHED != cudaSuccess) {
+              static_cast<void>(cudaGetLastError());
+              throw std::runtime_error(
+                  testName_ + ": device " + std::to_string(dev) +
+                  " could not be made current in its thread: " + cudaGetErrorName(SWITCHED) + " (" +
+                  cudaGetErrorString(SWITCHED) + ")");
+            }
 
             // Owned, so a worker that throws releases them on its device.
             const OwnedStream devStream(/*highPriority=*/false);
