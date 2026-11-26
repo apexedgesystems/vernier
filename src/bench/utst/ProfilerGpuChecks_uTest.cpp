@@ -375,6 +375,54 @@ TEST(GpuDoctorRows, BrokenOrMissingTools) {
 }
 
 /**
+ * @test compute-sanitizer's own check refuses, at a run and before one, what
+ * it does not run, in the parse's words and with no tool started: a word that
+ * names no tool, and two tools at once. A tool that does not run is unusable
+ * in its own words, and a run with none on PATH is missing it.
+ */
+TEST(GpuDoctorRows, ComputeSanitizerRefusalsComeFromItsCheck) {
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  const std::string SANITIZER = dir.install("fake_nvidia_tool.sh", "compute-sanitizer");
+  const struct {
+    const char* args;
+    const char* message;
+  } REFUSED[] = {
+      {"leaks", "configuration: 'leaks' is not a mode of compute-sanitizer; its modes are "
+                "memcheck, racecheck, synccheck, initcheck"},
+      {"memcheck,racecheck", "configuration: compute-sanitizer runs one tool at a time; choose "
+                             "one of memcheck, racecheck, synccheck, initcheck"},
+  };
+  for (const auto& CASE : REFUSED) {
+    for (const ReadinessScope SCOPE : {ReadinessScope::RUNTIME, ReadinessScope::PREFLIGHT}) {
+      SCOPED_TRACE(std::string(CASE.args) +
+                   (SCOPE == ReadinessScope::RUNTIME ? " at a run" : " before a run"));
+      const ReadinessResult REFUSAL = checkComputeSanitizerRequestWithMaps(
+          request("compute-sanitizer", CASE.args, SCOPE), dir.context({}, 0), "");
+      EXPECT_EQ(REFUSAL.cause, ReadinessCause::CONFIGURATION);
+      EXPECT_EQ(REFUSAL.report.message, CASE.message);
+    }
+  }
+  EXPECT_EQ(dir.log(), "") << "a refused request started the tool";
+
+  const ReadinessResult BROKEN =
+      checkComputeSanitizerRequest(request("compute-sanitizer", "", ReadinessScope::PREFLIGHT),
+                                   dir.context({{"FAKE_NVIDIA_TOOL_MODE", "broken"}}, 0));
+  EXPECT_EQ(BROKEN.cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(BROKEN.report.message,
+            "unusable: " + SANITIZER +
+                " --version: exit status 127: compute-sanitizer: error while loading shared "
+                "libraries: libcuda.so.1: cannot open shared object file");
+
+  FakeToolDir empty;
+  ASSERT_TRUE(empty.ok());
+  const ReadinessResult NONE = checkComputeSanitizerRequestWithMaps(
+      request("compute-sanitizer", "", ReadinessScope::RUNTIME), empty.context({}, 0), "");
+  EXPECT_EQ(NONE.cause, ReadinessCause::MISSING);
+  EXPECT_EQ(NONE.report.message, "missing: compute-sanitizer not found on PATH");
+}
+
+/**
  * @test An ncu mode names a driver that gives the GPU's counters to root
  * only, for a process that is not root; Nsight Systems and root never get it.
  */
