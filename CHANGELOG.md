@@ -1041,6 +1041,11 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   ([#75](https://github.com/apexedgesystems/vernier/pull/75))
 - `bench run --profile compute-sanitizer` identifies truncated racecheck reports
   as incomplete. ([#75](https://github.com/apexedgesystems/vernier/pull/75))
+- `bench-plot dashboard` without plotly writes its static report into a folder
+  named after the page, beside it (`dashboard/` for the default
+  `dashboard.html`), where it wrote the report's files into the page's own
+  folder, the working directory by default; with plotly it titles only the
+  three panels it draws.
 
 ## v1.0.3 - 2026-06-28
 

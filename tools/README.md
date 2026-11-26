@@ -896,7 +896,9 @@ clocks, memory usage, GPU/memory utilization, throttle reasons, P-state.
 ## 3. bench-plot (Python)
 
 Visualization tool for generating charts, dashboards, and reports from benchmark CSVs.
-Requires `make tools-py`.
+Requires `make tools-py`. `dashboard`, and `scaling` given an `.html` output,
+draw with plotly, which `make tools-py` does not install; without it each
+draws with matplotlib instead, as its section says.
 
 A file is read as `bench summary` reads it, and refused for the same reasons,
 each command stopping with one line that names the file and the reason, exit
@@ -939,6 +941,13 @@ bench-plot plot results.csv --output charts/
 bench-plot dashboard results.csv
 bench-plot dashboard results.csv --output perf_dashboard.html
 ```
+
+The page is drawn with plotly, one panel each for latency, throughput and
+jitter. plotly is not among bench-plot's dependencies: `make tools-py` does
+not install it, and `pip install plotly` does. Without it, `dashboard` writes
+the report's plots and files (as `report` does) into a folder named after
+the page, beside it (`perf_dashboard/` for `perf_dashboard.html`), says so,
+and exits 0.
 
 ### report - Analysis Report
 

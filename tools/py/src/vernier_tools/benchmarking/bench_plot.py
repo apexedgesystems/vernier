@@ -849,43 +849,26 @@ def _plot_scaling_plotly(df: pd.DataFrame, output_path: Path):
 
 
 def create_interactive_dashboard(df: pd.DataFrame, output_path: Path):
-    """Generate interactive HTML dashboard with Plotly."""
+    """The interactive HTML dashboard at @p output_path, drawn with plotly:
+    three panels, the latency, the throughput and the jitter. Without plotly,
+    the report's plots and files (generate_report) go into a folder named
+    after the page, beside it (`dashboard.html` gives `dashboard/`), and the
+    command says so."""
     if not HAS_PLOTLY:
+        report_dir = output_path.with_suffix("")
         print("  plotly not installed. Install with: pip install plotly")
-        print("  Falling back to static report.")
-        generate_report(df, output_path.parent)
+        print(f"  Falling back to a static report: {report_dir}")
+        generate_report(df, report_dir)
         return
 
-    has_gpu = has_gpu_rows(df)
-
-    if has_gpu:
-        fig = make_subplots(
-            rows=4,
-            cols=2,
-            subplot_titles=[
-                "Latency Distribution",
-                "Throughput",
-                "Jitter (CV%)",
-                "GPU Breakdown",
-                "GPU Speedup",
-                "GPU Occupancy",
-                "Transfer Overhead",
-                "Memory Bandwidth",
-            ],
-        )
-    else:
-        fig = make_subplots(
-            rows=3,
-            cols=2,
-            subplot_titles=[
-                "Latency Distribution",
-                "Throughput",
-                "Jitter (CV%)",
-                "P10/P90 Range",
-                "Calls/Second Distribution",
-                "Summary Stats",
-            ],
-        )
+    # One titled panel for each of the three traces below; the grid's fourth
+    # cell is left without axes.
+    fig = make_subplots(
+        rows=2,
+        cols=2,
+        specs=[[{}, {}], [{}, None]],
+        subplot_titles=["Latency Distribution", "Throughput", "Jitter (CV%)"],
+    )
 
     # Latency box-like trace
     fig.add_trace(
@@ -931,7 +914,7 @@ def create_interactive_dashboard(df: pd.DataFrame, output_path: Path):
     )
 
     fig.update_layout(
-        height=800 if not has_gpu else 1200,
+        height=800,
         title_text="Benchmark Analysis Dashboard",
         showlegend=False,
     )
