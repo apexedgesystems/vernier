@@ -89,11 +89,20 @@ void requireNoErrorWaiting(const std::string& test, const std::string& what) {
 // Occupancy calculation helper
 // ============================================================================
 // The harness's occupancy estimate, not a measurement: the warps the launch
-// shape can keep resident on an SM, limited by the SM's thread and block
-// limits and by the shared memory the launch configuration declares, over the
-// SM's maximum warps. Registers and static shared memory are not counted.
-// Nsight Compute measures the occupancy a kernel achieves.
+// shape can keep resident on an SM, over the SM's maximum warps. A block takes
+// whole warps, so its threads are rounded up to a warp; the SM's warps, its
+// block limit and the dynamic shared memory the launch configuration declares
+// each bound the resident blocks. That memory is taken in 128-byte units, with
+// the runtime's reservedSharedMemPerBlock more for each block, as the
+// runtime's own calculator counts it. Registers and static shared memory are
+// not counted. Nsight Compute measures the occupancy a kernel achieves.
 // ============================================================================
+
+namespace {
+
+/// The unit an SM gives a block's dynamic shared memory in; no cudaDeviceProp
+/// field holds it.
+constexpr size_t SHARED_MEMORY_UNIT = 128;
 
 void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sharedMemBytes,
                         const cudaDeviceProp& prop) {
@@ -102,17 +111,21 @@ void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sha
   occ.maxWarpsPerSM = prop.maxThreadsPerMultiProcessor / 32;
 
   const int WARPS_PER_BLOCK = (occ.blockSize + 31) / 32;
-  int blocksPerSM = prop.maxThreadsPerMultiProcessor / occ.blockSize;
+  int blocksPerSM = occ.maxWarpsPerSM / WARPS_PER_BLOCK;
 
   const int MAX_BLOCKS_PER_SM = prop.maxBlocksPerMultiProcessor;
   if (blocksPerSM > MAX_BLOCKS_PER_SM) {
     blocksPerSM = MAX_BLOCKS_PER_SM;
   }
 
+  int shmemBlocksPerSM = MAX_BLOCKS_PER_SM;
   if (sharedMemBytes > 0) {
-    const int SHMEM_BLOCKS_PER_SM = prop.sharedMemPerMultiprocessor / sharedMemBytes;
-    if (blocksPerSM > SHMEM_BLOCKS_PER_SM) {
-      blocksPerSM = SHMEM_BLOCKS_PER_SM;
+    const size_t PER_BLOCK =
+        (sharedMemBytes + SHARED_MEMORY_UNIT - 1) / SHARED_MEMORY_UNIT * SHARED_MEMORY_UNIT +
+        prop.reservedSharedMemPerBlock;
+    shmemBlocksPerSM = static_cast<int>(prop.sharedMemPerMultiprocessor / PER_BLOCK);
+    if (blocksPerSM > shmemBlocksPerSM) {
+      blocksPerSM = shmemBlocksPerSM;
     }
   }
 
@@ -120,14 +133,9 @@ void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sha
   occ.achievedOccupancy =
       static_cast<double>(occ.activeWarpsPerSM) / static_cast<double>(occ.maxWarpsPerSM);
 
-  if (occ.achievedOccupancy > 1.0) {
-    occ.achievedOccupancy = 1.0;
-  }
-
   if (occ.blockSize < 64) {
     occ.limitingFactor = OccupancyMetrics::LimitingFactor::BlockSize;
-  } else if (sharedMemBytes > 0 &&
-             (prop.sharedMemPerMultiprocessor / sharedMemBytes) < MAX_BLOCKS_PER_SM) {
+  } else if (sharedMemBytes > 0 && shmemBlocksPerSM < MAX_BLOCKS_PER_SM) {
     occ.limitingFactor = OccupancyMetrics::LimitingFactor::SharedMemory;
   } else if (occ.achievedOccupancy < 0.5) {
     occ.limitingFactor = OccupancyMetrics::LimitingFactor::Warps;
@@ -135,6 +143,8 @@ void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sha
     occ.limitingFactor = OccupancyMetrics::LimitingFactor::Unknown;
   }
 }
+
+} // namespace
 
 // ============================================================================
 // Suite-wide CPU baseline

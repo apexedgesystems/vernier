@@ -2534,8 +2534,8 @@ TEST_F(PerfGpuHarnessTest, BandwidthCellOnlyWhenBytesMoved) {
 
 /**
  * @test A row without a launch configuration has no occupancy cell and the run
- *       names its test; with one, the cell is the harness's estimate, the warps
- *       the shape keeps resident over the SM's maximum
+ *       names its test; with one, the cell is the measurement's estimate
+ *       (OccupancyMatchesTheRuntimeCalculator holds its value to the runtime's)
  */
 TEST_F(PerfGpuHarnessTest, OccupancyCellOnlyWithALaunchConfiguration) {
   SaxpyFixtureData data;
@@ -2563,13 +2563,12 @@ TEST_F(PerfGpuHarnessTest, OccupancyCellOnlyWithALaunchConfiguration) {
   ASSERT_GT(OCC.maxWarpsPerSM, 0);
   ASSERT_TRUE(ROW.occupancy.has_value());
   EXPECT_DOUBLE_EQ(*ROW.occupancy, OCC.achievedOccupancy);
-  EXPECT_DOUBLE_EQ(*ROW.occupancy, static_cast<double>(OCC.activeWarpsPerSM) / OCC.maxWarpsPerSM);
 }
 
 /**
  * @test The multi-GPU row follows the same rule: no occupancy cell without a
- *       launch configuration, with the run naming its test, and the estimate
- *       with one
+ *       launch configuration, with the run naming its test, and the device's
+ *       estimate with one
  */
 TEST_F(PerfGpuHarnessTest, MultiGpuOccupancyCellOnlyWithALaunchConfiguration) {
   SaxpyFixtureData data;
@@ -2596,6 +2595,108 @@ TEST_F(PerfGpuHarnessTest, MultiGpuOccupancyCellOnlyWithALaunchConfiguration) {
   ASSERT_EQ(WITH.perDevice.size(), 1U);
   ASSERT_TRUE(ROW.occupancy.has_value());
   EXPECT_DOUBLE_EQ(*ROW.occupancy, WITH.perDevice[0].stats.occupancy.achievedOccupancy);
+}
+
+namespace {
+
+/** @brief The kernel the occupancy cases launch: dynamic shared memory only, few registers. */
+__global__ void occupancyKernel(int* out) {
+  extern __shared__ unsigned char shared[];
+  if (out != nullptr && threadIdx.x == 0 && blockIdx.x == 0) {
+    shared[0] = 1;
+    out[0] = shared[0];
+  }
+}
+
+/** @brief A launch shape whose occupancy the runtime is asked for. */
+struct OccupancyShape {
+  std::string name;      ///< For the test's messages
+  int blockSize;         ///< Threads per block
+  size_t sharedMemBytes; ///< Dynamic shared memory per block
+};
+
+/**
+ * @brief Block sizes that are not a multiple of a warp, one that is, and two
+ *        sizes of dynamic shared memory taken from @p prop, so that on any
+ *        device one is decided by the reserve per block and one by the
+ *        128-byte unit.
+ */
+std::vector<OccupancyShape> occupancyShapes(const cudaDeviceProp& prop) {
+  std::vector<OccupancyShape> shapes = {
+      {"block 129", 129, 0}, {"block 200", 200, 0}, {"block 256", 256, 0}, {"block 300", 300, 0}};
+  // A sixth of the SM's shared memory in whole units: six 256-thread blocks
+  // fit by warps and by bytes, five once each block's reserve is counted.
+  const size_t SIXTH = prop.sharedMemPerMultiprocessor / 6 / 128 * 128;
+  shapes.push_back({"block 256, " + std::to_string(SIXTH) + " bytes", 256, SIXTH});
+  // The most a 64-thread block may declare for T blocks per SM with the
+  // reserve, at the first T from the warp limit down where that is not
+  // whole units: T blocks fit by bytes, T - 1 once the size is rounded up.
+  const int WARP_BLOCKS =
+      std::min(prop.maxThreadsPerMultiProcessor / 32 / 2, prop.maxBlocksPerMultiProcessor);
+  for (int t = WARP_BLOCKS; t > 1; --t) {
+    const size_t BYTES = prop.sharedMemPerMultiprocessor / t - prop.reservedSharedMemPerBlock;
+    if (BYTES % 128 != 0) {
+      shapes.push_back({"block 64, " + std::to_string(BYTES) + " bytes", 64, BYTES});
+      break;
+    }
+  }
+  return shapes;
+}
+
+/**
+ * @brief The runtime's occupancy for @p shape: the warps of the blocks
+ *        cudaOccupancyMaxActiveBlocksPerMultiprocessor keeps resident, over
+ *        the SM's maximum; -1 when the runtime does not answer.
+ */
+double runtimeOccupancy(const cudaDeviceProp& prop, const OccupancyShape& shape) {
+  int blocks = 0;
+  if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, occupancyKernel, shape.blockSize,
+                                                    shape.sharedMemBytes) != cudaSuccess) {
+    return -1.0;
+  }
+  const int WARPS_PER_BLOCK = (shape.blockSize + 31) / 32;
+  return static_cast<double>(blocks * WARPS_PER_BLOCK) /
+         static_cast<double>(prop.maxThreadsPerMultiProcessor / 32);
+}
+
+} // namespace
+
+/**
+ * @test The occupancy cell is the runtime's: for block sizes that are not a
+ *       multiple of a warp, and for launches dynamic shared memory limits by
+ *       its reserve per block or by its 128-byte unit, a kernel row's and a
+ *       multi-GPU row's cell is the warps of the blocks
+ *       cudaOccupancyMaxActiveBlocksPerMultiprocessor keeps resident on the
+ *       case's device, over the SM's maximum
+ */
+TEST_F(PerfGpuHarnessTest, OccupancyMatchesTheRuntimeCalculator) {
+  ub::PerfGpuCase perf{uniqueSuite("GpuOccupancyRuntime") + ".Kernel", cfg_};
+  cudaDeviceProp prop{};
+  ASSERT_EQ(cudaGetDeviceProperties(&prop, perf.gpuConfig().deviceId), cudaSuccess);
+  const std::vector<OccupancyShape> SHAPES = occupancyShapes(prop);
+  ASSERT_EQ(SHAPES.size(), 6U) << "no shared-memory size the unit decides";
+  for (const OccupancyShape& SHAPE : SHAPES) {
+    SCOPED_TRACE(SHAPE.name);
+    const double EXPECTED = runtimeOccupancy(prop, SHAPE);
+    ASSERT_GT(EXPECTED, 0.0);
+    const dim3 GRID_DIM(1);
+    const dim3 BLOCK_DIM(SHAPE.blockSize);
+    const ub::PerfGpuCase::KernelFn LAUNCH = [&](cudaStream_t s) {
+      occupancyKernel<<<GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes, s>>>(nullptr);
+    };
+    static_cast<void>(perf.cudaKernel(LAUNCH, "occupancy")
+                          .withLaunchConfig(GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes)
+                          .measure());
+    const ub::PerfRow KERNEL = lastRow();
+    ASSERT_TRUE(KERNEL.occupancy.has_value());
+    EXPECT_DOUBLE_EQ(*KERNEL.occupancy, EXPECTED) << "the kernel row";
+    static_cast<void>(perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); })
+                          .withLaunchConfig(GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes)
+                          .measure());
+    const ub::PerfRow MULTI = lastRow();
+    ASSERT_TRUE(MULTI.occupancy.has_value());
+    EXPECT_DOUBLE_EQ(*MULTI.occupancy, EXPECTED) << "the multi-GPU row";
+  }
 }
 
 /* ----------------------------- Device Selection ----------------------------- */
