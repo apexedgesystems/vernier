@@ -14,11 +14,11 @@
  * where sysconf says 0, as glibc does on aarch64, the kernel's list for this
  * CPU under /sys/devices/system/cpu/cpu<N>/cache. A level is swept only when
  * a quarter of it is at least twice every reported level below it. A quarter,
- * not half: a buffer of at most ways x 4 KiB cannot put more lines into one
- * set than the cache has ways, however its pages fall in physical memory.
- * Half of the Raspberry Pi 4's 32 KiB two-way L1 is four pages, which in 6 of
- * 20 runs fell so that the buffer read 2.4 to 4.7 times slower; a quarter
- * read the same in all 20.
+ * because a buffer of at most ways x 4 KiB cannot put more lines into one set
+ * than the cache has ways, however its pages fall in physical memory: a
+ * quarter of the Raspberry Pi 4's 32 KiB two-way L1 is two pages. Four pages
+ * can fall so that some sets of that L1 hold three of the buffer's lines,
+ * and the walk then misses L1 in those sets.
  *
  * Each buffer publishes a row, <case>/<level>, whose time per call is the time
  * per line, and the test prints nanoseconds per line and each level's ratio to
@@ -66,20 +66,20 @@ namespace {
 
 /* ----------------------------- Constants ----------------------------- */
 
-/// Every level must cost at least this many times the level before it. The
-/// byte sum the samples before this one timed, run as this sweep's kernel,
-/// rose at most 1.35x from one level to the next on a desktop CPU and 1.02x
-/// on the Raspberry Pi 4. On a busy machine the shared levels read alike,
-/// which is why the check also needs the machine kept still.
+/// Every level must cost at least this many times the level before it. A
+/// byte sum, a loop bound by its own arithmetic, rises at most 1.35x from one
+/// level to the next as this sweep's kernel on a desktop CPU, and 1.02x on
+/// the Raspberry Pi 4. On a busy machine the shared levels read alike, which
+/// is why the check also needs the machine kept still.
 constexpr double MIN_STEP = 1.5;
 
 /// Lines each repeat walks at least: a millisecond or more at any level.
 constexpr std::size_t MIN_STEPS = std::size_t{1} << 20;
 
 /// Above this share of the other CPUs' time spent busy during the sweep, the
-/// machine was not kept still. On a desktop CPU whose other CPUs were 15%
-/// busy, a buffer half the size of its shared 24 MiB L3 already cost what
-/// memory did.
+/// machine was not kept still. On a desktop CPU whose other CPUs were 16%
+/// busy, the buffer in its shared 24 MiB L3 already cost nearly what memory
+/// did.
 constexpr double MAX_OTHER_BUSY = 0.05;
 
 constexpr const char* CASE = "CacheSweep.LoadCostRisesWithEachLevel";
