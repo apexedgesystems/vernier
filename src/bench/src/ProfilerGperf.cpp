@@ -23,6 +23,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -180,6 +181,22 @@ ReadinessResult checkGperfRequest(const ReadinessRequest& request, const Readine
     return readinessResult(ReadinessCause::MISSING,
                            "CPU profiling is not compiled in (gperftools/profiler.h was absent)",
                            "apt install libgperftools-dev (or equivalent), then rebuild.");
+  }
+  // gperftools starts a profile of the whole process at launch when one of
+  // these names a file, and no case's own profile of that kind can start
+  // beside it. The value is not quoted: gperftools marks the variable's first
+  // byte in the process it starts in, for the processes that process starts.
+  for (const auto& [WANTED, VARIABLE, KIND] :
+       {std::tuple{plan->modes.cpu, "CPUPROFILE", "CPU"},
+        std::tuple{plan->modes.heap, "HEAPPROFILE", "heap"}}) {
+    if (WANTED && !ctx.get(VARIABLE).value_or("").empty()) {
+      return readinessResult(
+          ReadinessCause::CONFIGURATION,
+          std::string{VARIABLE} + " is set in the environment: gperftools then " +
+              "profiles the whole process from its start, and no case's own " + KIND +
+              " profile can start beside that one",
+          std::string{"Unset "} + VARIABLE + ": --profile gperf profiles each case on its own.");
+    }
   }
 
   // The rate the CPU capture samples at; a rate it cannot take collects nothing.
@@ -853,8 +870,10 @@ std::unique_ptr<Profiler> makePlannedGperfProfiler(const PerfConfig& cfg,
 } // namespace vernier
 
 // gperf takes a sampling rate: its check reads the variable gperftools takes
-// the rate from at start, so a change to it is a new decision.
+// the rate from at start, and the two that start a profile at launch, so a
+// change to any of them is a new decision.
 VERNIER_REGISTER_READINESS_BACKEND("gperf", ::vernier::bench::checkGperfRequest,
                                    ::vernier::bench::makePlannedGperfProfiler,
                                    "Install libgperftools-dev and rebuild.",
-                                   ::vernier::bench::SAMPLING_RATE_VARIABLE)
+                                   ::vernier::bench::SAMPLING_RATE_VARIABLE, "CPUPROFILE",
+                                   "HEAPPROFILE")

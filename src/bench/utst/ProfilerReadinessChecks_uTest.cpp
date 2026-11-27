@@ -612,6 +612,74 @@ protected:
 
 } // namespace
 
+/**
+ * @test A start-up profile variable naming a file refuses the requests of its
+ * kind only, an empty one refuses nothing, and each value is decided on its own
+ */
+TEST_F(GperfCheckTest, StartupProfileVariableIsRefused) {
+  ReadinessRequest request;
+  request.backend = "gperf";
+  request.scope = ReadinessScope::PREFLIGHT;
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  const std::string FILE = dir_.path() + "/whole.prof";
+  const ReadinessResult CPU = registry.checkRequest(request, dir_.context({{"CPUPROFILE", FILE}}));
+  EXPECT_EQ(CPU.cause, ReadinessCause::CONFIGURATION);
+  EXPECT_EQ(CPU.report.message, "configuration: CPUPROFILE is set in the environment: gperftools "
+                                "then profiles the whole process from its start, and no case's own "
+                                "CPU profile can start beside that one");
+  EXPECT_EQ(CPU.report.hint, "Unset CPUPROFILE: --profile gperf profiles each case on its own.");
+  EXPECT_EQ(registry.checkRequest(request, dir_.context({{"CPUPROFILE", ""}})).cause,
+            ReadinessCause::READY)
+      << "an empty CPUPROFILE starts no profile";
+  EXPECT_EQ(registry.checkRequest(request, dir_.context()).cause, ReadinessCause::READY);
+  EXPECT_EQ(registry.checkRequest(request, dir_.context({{"HEAPPROFILE", FILE}})).cause,
+            ReadinessCause::READY)
+      << "HEAPPROFILE starts a heap profile, which a CPU request does not take";
+  request.profileArgs = "heap";
+  const ReadinessResult HEAP =
+      registry.checkRequest(request, dir_.context({{"HEAPPROFILE", FILE}}));
+  if (UB_HAS_GPERF_HEAP != 0) {
+    EXPECT_EQ(HEAP.cause, ReadinessCause::CONFIGURATION);
+    EXPECT_EQ(HEAP.report.message, "configuration: HEAPPROFILE is set in the environment: "
+                                   "gperftools then profiles the whole process from its start, and "
+                                   "no case's own heap profile can start beside that one");
+    EXPECT_EQ(registry.checkRequest(request, dir_.context({{"CPUPROFILE", FILE}})).cause,
+              ReadinessCause::READY)
+        << "CPUPROFILE starts a CPU profile, which a heap request does not take";
+  } else {
+    EXPECT_EQ(HEAP.cause, ReadinessCause::UNSUPPORTED) << "heap profiling is not built here";
+  }
+}
+
+/**
+ * @test A run decides again when a start-up profile variable changes: the
+ * registry keeps one decision per request and context, and both variables are
+ * the decision's inputs
+ */
+TEST_F(GperfCheckTest, StartupProfileVariableChangeIsANewDecision) {
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "gperf";
+  cfg.artifactRoot = dir_.path();
+  const StderrCapture QUIET;
+  for (const auto& [VARIABLE, ARGS] :
+       {std::pair{"CPUPROFILE", ""}, std::pair{"HEAPPROFILE", "heap"}}) {
+    if (std::string{ARGS} == "heap" && UB_HAS_GPERF_HEAP == 0) {
+      continue; // a heap request is unsupported in this build, whatever is set
+    }
+    cfg.profileArgs = ARGS;
+    EXPECT_EQ(
+        registry
+            .make("gperf", cfg, "Gperf.Decided", dir_.context({{VARIABLE, dir_.path() + "/whole"}}))
+            ->artifactDir(),
+        "")
+        << VARIABLE << " set: the request is refused";
+    EXPECT_NE(registry.make("gperf", cfg, "Gperf.Decided", dir_.context())->artifactDir(), "")
+        << VARIABLE << " unset: the request is decided again";
+  }
+  registry.resetReadiness();
+}
+
 namespace {
 
 /** @brief The modes @p args selects; fails the test when it is refused. */

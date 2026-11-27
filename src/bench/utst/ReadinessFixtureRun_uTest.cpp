@@ -111,11 +111,21 @@ constexpr const char* PERF_STAT =
 const std::vector<std::string> QUICK = {"--cycles", "50", "--repeats", "2", "--warmup", "0"};
 
 /// Settings removed from a run's environment, so the test alone decides.
-const std::vector<std::string> UNSET = {
-    "BENCH_SUDO",     "PERF_BPF",           "PERF_BPF_SUDO",         "PERF_BPF_SCRIPTS",
-    "PERF_BPF_FMT",   "PERF_BPF_OUT",       "VERNIER_EXTERNAL_WRAP", "VERNIER_EXTERNAL_WRAP_DIR",
-    "FAKE_SUDO_DENY", "LD_PRELOAD",         "MALLOC_CONF",           "CPUPROFILE_FREQUENCY",
-    "CPUPROFILE",     "CPUPROFILE_REALTIME"};
+const std::vector<std::string> UNSET = {"BENCH_SUDO",
+                                        "PERF_BPF",
+                                        "PERF_BPF_SUDO",
+                                        "PERF_BPF_SCRIPTS",
+                                        "PERF_BPF_FMT",
+                                        "PERF_BPF_OUT",
+                                        "VERNIER_EXTERNAL_WRAP",
+                                        "VERNIER_EXTERNAL_WRAP_DIR",
+                                        "FAKE_SUDO_DENY",
+                                        "LD_PRELOAD",
+                                        "MALLOC_CONF",
+                                        "CPUPROFILE_FREQUENCY",
+                                        "CPUPROFILE",
+                                        "CPUPROFILE_REALTIME",
+                                        "HEAPPROFILE"};
 
 /// @p args followed by QUICK.
 std::vector<std::string> quick(std::vector<std::string> args) {
@@ -1277,6 +1287,27 @@ TEST_F(ReadinessFixtureRun, GperfDefaultRunPrintsNoRate) {
   for (const std::string& TEST : GUARDED) {
     EXPECT_EQ(recordedPeriodUs(work_ + "/" + TEST + ".gperf/cpu.prof"), 10000) << TEST;
   }
+}
+
+/**
+ * @test CPUPROFILE in the environment, which makes gperftools profile the
+ * whole process from its start: the doctor and the run refuse it, and the run
+ * exits 4 without a folder.
+ */
+TEST_F(ReadinessFixtureRun, GperfStartupProfileIsRefused) {
+  if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
+    GTEST_SKIP() << WHY;
+  }
+  env_ = {"CPUPROFILE=" + work_ + "/whole.prof"};
+  const std::string MESSAGE = "configuration: CPUPROFILE is set in the environment: gperftools "
+                              "then profiles the whole process from its start, and no case's own "
+                              "CPU profile can start beside that one";
+  EXPECT_EQ(selectedField(doctorJson({"--profile", "gperf"}), "message"), MESSAGE)
+      << "doctor message";
+  const RunResult RUN = run(quick({"--profile", "gperf"}));
+  EXPECT_EQ(RUN.status, 4) << "run exit status";
+  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'gperf': " + MESSAGE)) << "run notice";
+  EXPECT_THAT(namesEndingWith(work_, ".gperf"), IsEmpty()) << "a folder for a refused request";
 }
 
 /**
