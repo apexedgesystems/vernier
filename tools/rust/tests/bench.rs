@@ -2,6 +2,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::RwLock;
 
+use vernier_rust_tools::bench::report::SUMMARY_COLUMNS;
+use vernier_rust_tools::bench::{load_csv_strict, BenchRow};
+
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_bench"))
 }
@@ -6597,6 +6600,23 @@ fn bench_json(args: &[&str], code: i32) -> (serde_json::Value, String) {
     (json, err)
 }
 
+/// Where a summary gives each column of SUMMARY_COLUMNS: its field in `bench
+/// summary --json` (none for cvThreshold, which only sets the table's CV
+/// colour) and in the row the summary loads.
+const SUMMARY_FIELDS: [(&str, Option<&str>, fn(&BenchRow) -> f64); 9] = [
+    ("wallMedian", Some("wall_median"), |r| r.wall_median),
+    ("wallCV", Some("wall_cv"), |r| r.wall_cv),
+    ("callsPerSecond", Some("calls_per_second"), |r| {
+        r.calls_per_second
+    }),
+    ("wallP10", Some("wall_p10"), |r| r.wall_p10),
+    ("wallP90", Some("wall_p90"), |r| r.wall_p90),
+    ("stable", Some("stable"), |r| f64::from(r.stable)),
+    ("cvThreshold", None, |r| r.cv_threshold),
+    ("cycles", Some("cycles"), |r| f64::from(r.cycles)),
+    ("repeats", Some("repeats"), |r| f64::from(r.repeats)),
+];
+
 /// The strings of a JSON array, or the `member` of each of its objects, sorted.
 fn sorted_strings(array: &serde_json::Value, member: Option<&str>) -> Vec<String> {
     let items = array
@@ -6617,9 +6637,10 @@ fn sorted_strings(array: &serde_json::Value, member: Option<&str>) -> Vec<String
 }
 
 /// @test bench summary and bench compare read every row the measurement-rows
-/// fixture writes under the name its CSV gives it, and a baseline written one
-/// row per test compares as a migration: the case names missing, the row names
-/// new.
+/// fixture writes under the name its CSV gives it; every column a summary
+/// reads is in the fixture's header and each row's summary gives its cells;
+/// and a baseline written one row per test compares as a migration: the case
+/// names missing, the row names new.
 #[test]
 #[ignore = "runs the measurement-rows fixture, which CTest names in MEASUREMENT_ROWS_PROBE"]
 fn measurement_rows_cli_agreement() {
@@ -6659,6 +6680,52 @@ fn measurement_rows_cli_agreement() {
     // run against itself pairs every row.
     let (summary, _) = bench_json(&["summary", "--json", &rows], 0);
     assert_eq!(sorted_strings(&summary, Some("test")), names);
+
+    // Every column a summary reads, as the library lists them, is in the
+    // header the native writer wrote, and each row's summary holds the row's
+    // own cell for it: in the JSON, and in the rows bench summary loads.
+    let loaded = load_csv_strict(Path::new(&rows), &SUMMARY_COLUMNS).expect("load the CSV");
+    assert_eq!(
+        loaded.len(),
+        records.len(),
+        "rows loaded against rows written"
+    );
+    for (name, _) in SUMMARY_COLUMNS {
+        let at = header
+            .iter()
+            .position(|column| column == name)
+            .unwrap_or_else(|| panic!("the native header has no {name} column: {header:?}"));
+        let (_, json_field, field) = SUMMARY_FIELDS
+            .iter()
+            .find(|(column, _, _)| *column == name)
+            .unwrap_or_else(|| panic!("SUMMARY_FIELDS has no entry for {name}"));
+        for (record, row) in records.iter().zip(&loaded) {
+            let test = &record[0];
+            let cell: f64 = record[at]
+                .parse()
+                .unwrap_or_else(|e| panic!("{test}'s {name} cell {:?}: {e}", &record[at]));
+            assert_eq!(row.test, *test, "rows loaded out of order");
+            assert_eq!(field(row), cell, "{test}'s {name} as loaded");
+            if let Some(json_field) = json_field {
+                let entry = summary
+                    .as_array()
+                    .and_then(|entries| entries.iter().find(|entry| entry["test"] == *test))
+                    .unwrap_or_else(|| panic!("no summary entry for {test}"));
+                let value = &entry[json_field];
+                let number = value.as_f64().or(value.as_bool().map(f64::from));
+                assert_eq!(
+                    number,
+                    Some(cell),
+                    "{test}'s {name} as {json_field}: {value}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        SUMMARY_FIELDS.len(),
+        SUMMARY_COLUMNS.len(),
+        "an entry for no summary column"
+    );
     let (itself, _) = bench_json(&["compare", "--json", &rows, &rows], 0);
     assert_eq!(sorted_strings(&itself["results"], Some("test")), names);
     assert_eq!(sorted_strings(&itself["baseline_only"], None), none);

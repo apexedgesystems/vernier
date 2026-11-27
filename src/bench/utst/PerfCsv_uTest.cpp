@@ -18,7 +18,6 @@
 #include <fstream>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 using vernier::bench::PerfRow;
@@ -85,82 +84,177 @@ PerfRow makeBasicRow(const Stats& s) {
   return row;
 }
 
+/// The header groups writeCsvHeader() writes: the core columns always, the
+/// others each when its flag is set, in this order.
+enum class Group { CORE, PROFILE, METADATA, GPU };
+
+/** @brief One header column, and the cell everyColumnRow() writes under it. */
+struct Column {
+  Group group;
+  std::string name;
+  std::string cell;
+};
+
+/**
+ * @brief Every column of a header with all groups, in the header's order: 22
+ * core, 2 profile, 4 metadata and 29 GPU columns. Each cell is one no other
+ * column holds, except the 0/1 flags, which alternate.
+ */
+const std::vector<Column>& everyColumn() {
+  static const std::vector<Column> COLUMNS = {
+      {Group::CORE, "test", "Suite.EveryColumn/64,256"},
+      {Group::CORE, "cycles", "1001"},
+      {Group::CORE, "repeats", "12"},
+      {Group::CORE, "warmup", "3"},
+      {Group::CORE, "threads", "5"},
+      {Group::CORE, "msgBytes", "96"},
+      {Group::CORE, "console", "1"},
+      {Group::CORE, "nonBlocking", "0"},
+      {Group::CORE, "minLevel", "WARN"},
+      {Group::CORE, "wallMedian", "12.5"},
+      {Group::CORE, "wallP10", "10.25"},
+      {Group::CORE, "wallP90", "14.75"},
+      {Group::CORE, "wallP99", "15.5"},
+      {Group::CORE, "wallP999", "15.875"},
+      {Group::CORE, "wallMin", "9.5"},
+      {Group::CORE, "wallMax", "16.125"},
+      {Group::CORE, "wallMean", "12.625"},
+      {Group::CORE, "wallStddev", "1.375"},
+      {Group::CORE, "wallCV", "0.11"},
+      {Group::CORE, "callsPerSecond", "80000"},
+      {Group::CORE, "stable", "0"},
+      {Group::CORE, "cvThreshold", "0.05"},
+      {Group::PROFILE, "profileTool", "perf"},
+      {Group::PROFILE, "profileDir", "./art/Suite.EveryColumn+2F64,256.perf"},
+      {Group::METADATA, "timestamp", "2026-11-14T12:00:00Z"},
+      {Group::METADATA, "gitHash", "v1.0.4-1-gabc1234"},
+      {Group::METADATA, "hostname", "bench-host"},
+      {Group::METADATA, "platform", "x86_64"},
+      {Group::GPU, "gpuModel", "Test GPU"},
+      {Group::GPU, "computeCapability", "8.9"},
+      {Group::GPU, "kernelTimeUs", "21.500000"},
+      {Group::GPU, "transferTimeUs", "3.250000"},
+      {Group::GPU, "h2dBytes", "4096"},
+      {Group::GPU, "d2hBytes", "2048"},
+      {Group::GPU, "speedupVsCpu", "7.750000"},
+      {Group::GPU, "memBandwidthGBs", "123.500000"},
+      {Group::GPU, "occupancy", "0.625000"},
+      {Group::GPU, "smClockMHz", "1410"},
+      {Group::GPU, "throttling", "1"},
+      {Group::GPU, "powerDrawW", "250.500000"},
+      {Group::GPU, "powerLimitW", "300.250000"},
+      {Group::GPU, "temperatureC", "65"},
+      {Group::GPU, "temperatureDeltaC", "7"},
+      {Group::GPU, "cuptiKernelLaunches", "33"},
+      {Group::GPU, "cuptiRegistersMedian", "40"},
+      {Group::GPU, "cuptiRegistersMax", "48"},
+      {Group::GPU, "cuptiStaticSmemBytes", "1536"},
+      {Group::GPU, "cuptiDynamicSmemBytes", "768"},
+      {Group::GPU, "deviceId", "2"},
+      {Group::GPU, "deviceCount", "6"},
+      {Group::GPU, "multiGpuEfficiency", "0.875000"},
+      {Group::GPU, "p2pBandwidthGBs", "45.500000"},
+      {Group::GPU, "umPageFaults", "17"},
+      {Group::GPU, "umH2DMigrations", "9"},
+      {Group::GPU, "umD2HMigrations", "11"},
+      {Group::GPU, "umMigrationTimeUs", "18.750000"},
+      {Group::GPU, "umThrashing", "0"},
+  };
+  return COLUMNS;
+}
+
+/** @brief A row that fills every column of every group with its everyColumn() cell. */
+PerfRow everyColumnRow() {
+  PerfRow row;
+  row.testName = "Suite.EveryColumn/64,256";
+  row.cycles = 1001;
+  row.repeats = 12;
+  row.warmup = 3;
+  row.threads = 5;
+  row.msgBytes = 96;
+  row.console = true;
+  row.nonBlocking = false;
+  row.minLevel = "WARN";
+  row.stats = Stats{.median = 12.5,
+                    .p10 = 10.25,
+                    .p90 = 14.75,
+                    .p99 = 15.5,
+                    .p999 = 15.875,
+                    .min = 9.5,
+                    .max = 16.125,
+                    .mean = 12.625,
+                    .stddev = 1.375,
+                    .cv = 0.11};
+  row.callsPerSecond = 80000.0;
+  row.stable = false;
+  row.cvThreshold = 0.05;
+  row.profileTool = "perf";
+  row.profileDir = "./art/Suite.EveryColumn+2F64,256.perf";
+  row.timestamp = "2026-11-14T12:00:00Z";
+  row.gitHash = "v1.0.4-1-gabc1234";
+  row.hostname = "bench-host";
+  row.platform = "x86_64";
+  row.gpuModel = "Test GPU";
+  row.computeCapability = "8.9";
+  row.kernelTimeUs = 21.5;
+  row.transferTimeUs = 3.25;
+  row.h2dBytes = 4096;
+  row.d2hBytes = 2048;
+  row.speedupVsCpu = 7.75;
+  row.memBandwidthGBs = 123.5;
+  row.occupancy = 0.625;
+  row.smClockMHz = 1410;
+  row.throttling = true;
+  row.powerDrawW = 250.5;
+  row.powerLimitW = 300.25;
+  row.temperatureC = 65;
+  row.temperatureDeltaC = 7;
+  row.cuptiKernelLaunches = 33;
+  row.cuptiRegistersMedian = 40;
+  row.cuptiRegistersMax = 48;
+  row.cuptiStaticSmemBytes = 1536;
+  row.cuptiDynamicSmemBytes = 768;
+  row.deviceId = 2;
+  row.deviceCount = 6;
+  row.multiGpuEfficiency = 0.875;
+  row.p2pBandwidthGBs = 45.5;
+  row.umPageFaults = 17;
+  row.umH2DMigrations = 9;
+  row.umD2HMigrations = 11;
+  row.umMigrationTimeUs = 18.75;
+  row.umThrashing = false;
+  return row;
+}
+
 } // namespace
 
 /* ----------------------------- Header Tests ----------------------------- */
 
-/** @test Basic header has required columns. */
-TEST(PerfCsvTest, BasicHeaderHasRequiredColumns) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), false, false, false);
+/**
+ * @test Writes the core columns, then each group whose flag is set, in order:
+ * the exact header for each of the eight settings of the three flags
+ */
+TEST(PerfCsvTest, HeaderNamesEachGroupInOrder) {
+  for (int flags = 0; flags < 8; ++flags) {
+    const bool PROFILE = (flags & 1) != 0;
+    const bool METADATA = (flags & 2) != 0;
+    const bool GPU = (flags & 4) != 0;
+    SCOPED_TRACE("profile " + std::to_string(PROFILE) + ", metadata " + std::to_string(METADATA) +
+                 ", gpu " + std::to_string(GPU));
+    std::string expected;
+    for (const Column& COLUMN : everyColumn()) {
+      const bool WRITTEN =
+          COLUMN.group == Group::CORE || (COLUMN.group == Group::PROFILE && PROFILE) ||
+          (COLUMN.group == Group::METADATA && METADATA) || (COLUMN.group == Group::GPU && GPU);
+      if (WRITTEN) {
+        expected += (expected.empty() ? "" : ",") + COLUMN.name;
+      }
+    }
 
-  const std::string CONTENT = csv.content();
-
-  EXPECT_NE(CONTENT.find("test"), std::string::npos);
-  EXPECT_NE(CONTENT.find("cycles"), std::string::npos);
-  EXPECT_NE(CONTENT.find("repeats"), std::string::npos);
-  EXPECT_NE(CONTENT.find("wallMedian"), std::string::npos);
-  EXPECT_NE(CONTENT.find("wallP99"), std::string::npos);
-  EXPECT_NE(CONTENT.find("wallP999"), std::string::npos);
-  EXPECT_NE(CONTENT.find("wallCV"), std::string::npos);
-  EXPECT_NE(CONTENT.find("callsPerSecond"), std::string::npos);
-}
-
-/** @test Header with profile columns. */
-TEST(PerfCsvTest, HeaderWithProfileColumns) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), true, false, false);
-
-  const std::string CONTENT = csv.content();
-
-  EXPECT_NE(CONTENT.find("profileTool"), std::string::npos);
-  EXPECT_NE(CONTENT.find("profileDir"), std::string::npos);
-}
-
-/** @test Header with metadata columns. */
-TEST(PerfCsvTest, HeaderWithMetadataColumns) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), false, true, false);
-
-  const std::string CONTENT = csv.content();
-
-  EXPECT_NE(CONTENT.find("timestamp"), std::string::npos);
-  EXPECT_NE(CONTENT.find("gitHash"), std::string::npos);
-  EXPECT_NE(CONTENT.find("hostname"), std::string::npos);
-  EXPECT_NE(CONTENT.find("platform"), std::string::npos);
-}
-
-/** @test Header with GPU columns. */
-TEST(PerfCsvTest, HeaderWithGpuColumns) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), false, false, true);
-
-  const std::string CONTENT = csv.content();
-
-  // Original GPU columns
-  EXPECT_NE(CONTENT.find("gpuModel"), std::string::npos);
-  EXPECT_NE(CONTENT.find("kernelTimeUs"), std::string::npos);
-  EXPECT_NE(CONTENT.find("speedupVsCpu"), std::string::npos);
-
-  // Multi-GPU columns
-  EXPECT_NE(CONTENT.find("deviceId"), std::string::npos);
-  EXPECT_NE(CONTENT.find("deviceCount"), std::string::npos);
-  EXPECT_NE(CONTENT.find("multiGpuEfficiency"), std::string::npos);
-
-  // Unified Memory columns
-  EXPECT_NE(CONTENT.find("umPageFaults"), std::string::npos);
-  EXPECT_NE(CONTENT.find("umThrashing"), std::string::npos);
-}
-
-/** @test Header ends with newline. */
-TEST(PerfCsvTest, HeaderEndsWithNewline) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), false, false, false);
-
-  const std::string CONTENT = csv.content();
-
-  EXPECT_FALSE(CONTENT.empty());
-  EXPECT_EQ(CONTENT.back(), '\n');
+    CsvCapture csv;
+    writeCsvHeader(csv.stream(), PROFILE, METADATA, GPU);
+    EXPECT_EQ(csv.content(), expected + "\n");
+  }
 }
 
 /* ----------------------------- Row Tests ----------------------------- */
@@ -264,44 +358,6 @@ TEST(PerfCsvTest, BooleanFieldsSerializeAs01) {
   // The row format includes: ...msgBytes,console,nonBlocking,minLevel...
   // So we expect: ...64,1,0,INFO...
   EXPECT_NE(CONTENT.find(",1,0,INFO"), std::string::npos);
-}
-
-/* ----------------------------- Field Count Tests ----------------------------- */
-
-/** @test Basic header has 20 columns (18 base + 2 stability). */
-TEST(PerfCsvTest, BasicHeaderHas22Columns) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), false, false, false);
-
-  const std::string CONTENT = csv.content();
-
-  // Count commas (columns = commas + 1)
-  const size_t COMMA_COUNT = std::count(CONTENT.begin(), CONTENT.end(), ',');
-  EXPECT_EQ(COMMA_COUNT, 21U); // 22 columns = 21 commas
-}
-
-/** @test Header with all options has expected column count. */
-TEST(PerfCsvTest, FullHeaderColumnCount) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), true, true, true);
-
-  const std::string CONTENT = csv.content();
-
-  // Base: 22, Profile: +2, Metadata: +4, GPU: +29 (11 base + 4 power/thermal +
-  // 5 CUPTI + 4 multi-GPU + 5 Unified Memory) = 57 columns.
-  const size_t COMMA_COUNT = std::count(CONTENT.begin(), CONTENT.end(), ',');
-  EXPECT_EQ(COMMA_COUNT, 56U);
-}
-
-/** @test Header includes stability columns. */
-TEST(PerfCsvTest, HeaderHasStabilityColumns) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), false, false, false);
-
-  const std::string CONTENT = csv.content();
-
-  EXPECT_NE(CONTENT.find("stable"), std::string::npos);
-  EXPECT_NE(CONTENT.find("cvThreshold"), std::string::npos);
 }
 
 /** @test Row includes stability fields. */
@@ -498,142 +554,21 @@ TEST(PerfCsvTest, EveryStringCellIsOneCell) {
 
 /** @test Writes each value of every group under its own column, read back by header name */
 TEST(PerfCsvTest, EveryColumnHoldsItsOwnValue) {
-  // Each column holds a value no other column holds, except the 0/1 flags,
-  // which alternate: a value written under another column's name fails.
-  PerfRow row;
-  row.testName = "Suite.EveryColumn/64,256";
-  row.cycles = 1001;
-  row.repeats = 12;
-  row.warmup = 3;
-  row.threads = 5;
-  row.msgBytes = 96;
-  row.console = true;
-  row.nonBlocking = false;
-  row.minLevel = "WARN";
-  row.stats = Stats{.median = 12.5,
-                    .p10 = 10.25,
-                    .p90 = 14.75,
-                    .p99 = 15.5,
-                    .p999 = 15.875,
-                    .min = 9.5,
-                    .max = 16.125,
-                    .mean = 12.625,
-                    .stddev = 1.375,
-                    .cv = 0.11};
-  row.callsPerSecond = 80000.0;
-  row.stable = false;
-  row.cvThreshold = 0.05;
-  row.profileTool = "perf";
-  row.profileDir = "./art/Suite.EveryColumn+2F64,256.perf";
-  row.timestamp = "2026-11-14T12:00:00Z";
-  row.gitHash = "v1.0.4-1-gabc1234";
-  row.hostname = "bench-host";
-  row.platform = "x86_64";
-  row.gpuModel = "Test GPU";
-  row.computeCapability = "8.9";
-  row.kernelTimeUs = 21.5;
-  row.transferTimeUs = 3.25;
-  row.h2dBytes = 4096;
-  row.d2hBytes = 2048;
-  row.speedupVsCpu = 7.75;
-  row.memBandwidthGBs = 123.5;
-  row.occupancy = 0.625;
-  row.smClockMHz = 1410;
-  row.throttling = true;
-  row.powerDrawW = 250.5;
-  row.powerLimitW = 300.25;
-  row.temperatureC = 65;
-  row.temperatureDeltaC = 7;
-  row.cuptiKernelLaunches = 33;
-  row.cuptiRegistersMedian = 40;
-  row.cuptiRegistersMax = 48;
-  row.cuptiStaticSmemBytes = 1536;
-  row.cuptiDynamicSmemBytes = 768;
-  row.deviceId = 2;
-  row.deviceCount = 6;
-  row.multiGpuEfficiency = 0.875;
-  row.p2pBandwidthGBs = 45.5;
-  row.umPageFaults = 17;
-  row.umH2DMigrations = 9;
-  row.umD2HMigrations = 11;
-  row.umMigrationTimeUs = 18.75;
-  row.umThrashing = false;
-
-  // 22 core, 2 profile, 4 metadata and 29 GPU columns, in the header's order.
-  const std::vector<std::pair<std::string, std::string>> EXPECTED = {
-      {"test", "Suite.EveryColumn/64,256"},
-      {"cycles", "1001"},
-      {"repeats", "12"},
-      {"warmup", "3"},
-      {"threads", "5"},
-      {"msgBytes", "96"},
-      {"console", "1"},
-      {"nonBlocking", "0"},
-      {"minLevel", "WARN"},
-      {"wallMedian", "12.5"},
-      {"wallP10", "10.25"},
-      {"wallP90", "14.75"},
-      {"wallP99", "15.5"},
-      {"wallP999", "15.875"},
-      {"wallMin", "9.5"},
-      {"wallMax", "16.125"},
-      {"wallMean", "12.625"},
-      {"wallStddev", "1.375"},
-      {"wallCV", "0.11"},
-      {"callsPerSecond", "80000"},
-      {"stable", "0"},
-      {"cvThreshold", "0.05"},
-      {"profileTool", "perf"},
-      {"profileDir", "./art/Suite.EveryColumn+2F64,256.perf"},
-      {"timestamp", "2026-11-14T12:00:00Z"},
-      {"gitHash", "v1.0.4-1-gabc1234"},
-      {"hostname", "bench-host"},
-      {"platform", "x86_64"},
-      {"gpuModel", "Test GPU"},
-      {"computeCapability", "8.9"},
-      {"kernelTimeUs", "21.500000"},
-      {"transferTimeUs", "3.250000"},
-      {"h2dBytes", "4096"},
-      {"d2hBytes", "2048"},
-      {"speedupVsCpu", "7.750000"},
-      {"memBandwidthGBs", "123.500000"},
-      {"occupancy", "0.625000"},
-      {"smClockMHz", "1410"},
-      {"throttling", "1"},
-      {"powerDrawW", "250.500000"},
-      {"powerLimitW", "300.250000"},
-      {"temperatureC", "65"},
-      {"temperatureDeltaC", "7"},
-      {"cuptiKernelLaunches", "33"},
-      {"cuptiRegistersMedian", "40"},
-      {"cuptiRegistersMax", "48"},
-      {"cuptiStaticSmemBytes", "1536"},
-      {"cuptiDynamicSmemBytes", "768"},
-      {"deviceId", "2"},
-      {"deviceCount", "6"},
-      {"multiGpuEfficiency", "0.875000"},
-      {"p2pBandwidthGBs", "45.500000"},
-      {"umPageFaults", "17"},
-      {"umH2DMigrations", "9"},
-      {"umD2HMigrations", "11"},
-      {"umMigrationTimeUs", "18.750000"},
-      {"umThrashing", "0"},
-  };
-
   CsvCapture csv;
   writeCsvHeader(csv.stream(), true, true, true);
-  writeCsvRow(csv.stream(), row, true, true, true);
+  writeCsvRow(csv.stream(), everyColumnRow(), true, true, true);
   const std::string TEXT = csv.content();
   const std::vector<std::vector<std::string>> RECORDS = readCsvRecords(TEXT);
 
   ASSERT_EQ(RECORDS.size(), 2U) << TEXT;
   const std::vector<std::string>& HEADER = RECORDS[0];
   const std::vector<std::string>& CELLS = RECORDS[1];
-  ASSERT_EQ(HEADER.size(), EXPECTED.size()) << "a column without an expected value, or the reverse";
+  ASSERT_EQ(HEADER.size(), everyColumn().size())
+      << "a column without an expected value, or the reverse";
   ASSERT_EQ(CELLS.size(), HEADER.size()) << TEXT;
-  for (std::size_t i = 0; i < EXPECTED.size(); ++i) {
-    EXPECT_EQ(HEADER[i], EXPECTED[i].first) << "column " << i;
-    EXPECT_EQ(cellByName(HEADER, CELLS, EXPECTED[i].first), EXPECTED[i].second)
-        << EXPECTED[i].first;
+  for (std::size_t i = 0; i < everyColumn().size(); ++i) {
+    const Column& COLUMN = everyColumn()[i];
+    EXPECT_EQ(HEADER[i], COLUMN.name) << "column " << i;
+    EXPECT_EQ(cellByName(HEADER, CELLS, COLUMN.name), COLUMN.cell) << COLUMN.name;
   }
 }
