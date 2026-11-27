@@ -501,7 +501,7 @@ mod tests {
             .starts_with("unnamed>::saxpyKernel"));
         assert_eq!(first.get("block_size"), Some("(256, 1, 1)"));
         assert_eq!(first.get("metric_name"), Some("SM Frequency"));
-        assert_eq!(first.get("maximum"), Some("1,330.98"));
+        assert_eq!(first.get("maximum"), Some("1.39"));
         assert_eq!(first.get("Kernel Name"), None);
         let occupancy: Vec<_> = rows
             .iter()

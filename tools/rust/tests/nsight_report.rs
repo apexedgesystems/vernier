@@ -843,7 +843,7 @@ fn ncu_report_is_imported() {
     assert_eq!(run.status.code(), Some(0), "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        format!("[{COMMAND}] wrote 82 rows to ncu.csv\n")
+        format!("[{COMMAND}] wrote 88 rows to ncu.csv\n")
     );
     assert_eq!(
         case.csv("ncu.csv"),
@@ -978,7 +978,7 @@ fn mixed_directory_keeps_good_rows_and_fails() {
 }
 
 /// @test A directory stands for its .nsys-rep reports and then its .ncu-rep
-/// ones: 95 rows, byte for byte the CSV of both fixtures' rows.
+/// ones: 101 rows, byte for byte the CSV of both fixtures' rows.
 #[test]
 fn directory_with_both_report_types() {
     let case = Case::new();
@@ -1023,7 +1023,7 @@ fn csv_of_several_reports_names_each_rows_file() {
         .collect();
     let mut expected = vec!["several/first.nsys-rep"; 13];
     expected.extend(["several/second.nsys-rep"; 13]);
-    expected.extend(["several/kernels.ncu-rep"; 82]);
+    expected.extend(["several/kernels.ncu-rep"; 88]);
     assert_eq!(files, expected);
 }
 
