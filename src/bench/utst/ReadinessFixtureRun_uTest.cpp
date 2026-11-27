@@ -58,6 +58,9 @@
 #ifndef VERNIER_READINESS_HEAP_BUILT
 #error "VERNIER_READINESS_HEAP_BUILT must be 1 when heap profiling is compiled in, else 0"
 #endif
+#ifndef UB_HAS_GPERF_CPU
+#error "UB_HAS_GPERF_CPU, a compile definition of the bench target, must be visible here"
+#endif
 
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
@@ -81,6 +84,10 @@ constexpr const char* BENCH_CLI = VERNIER_BENCH_CLI;
 
 /// Heap profiling is compiled into libbench (VERNIER_LINK_TCMALLOC=ON).
 constexpr bool HEAP_BUILT = VERNIER_READINESS_HEAP_BUILT != 0;
+
+/// gperftools' CPU profiler is compiled into libbench: the library's own
+/// answer, which every consumer of the bench target reads.
+constexpr bool GPERF_CPU_BUILT = UB_HAS_GPERF_CPU != 0;
 
 /// The fixtures are built with a sanitizer jemalloc does not profile under,
 /// as this test is: the address or thread sanitizer, whose allocator serves
@@ -325,8 +332,11 @@ protected:
     return run(args).out;
   }
 
-  /// Why gperf cannot be tested in this build (its row is not ok: gperftools
-  /// is not compiled into libbench); empty when it can.
+  /// Why gperf cannot be tested in this build: gperftools' CPU profiler is
+  /// not compiled into libbench (GPERF_CPU_BUILT); empty when it can. The
+  /// doctor's gperf row is ok exactly where it is compiled in: a row that
+  /// says otherwise fails the case, which then stops, so a regression in the
+  /// row is a failure and never a skip.
   std::string gperfUnusable() const {
     const std::string JSON = doctorJson({});
     const std::string KEY = "\"name\": \"gperf\", \"status\": \"";
@@ -335,7 +345,16 @@ protected:
         AT == std::string::npos
             ? ""
             : JSON.substr(AT + KEY.size(), JSON.find('"', AT + KEY.size()) - AT - KEY.size());
-    return STATUS == "ok" ? "" : "gperf is not usable in this build (" + STATUS + ")";
+    if (!GPERF_CPU_BUILT) {
+      EXPECT_NE(STATUS, "ok") << "the doctor's gperf row in a build without gperftools";
+      return "gperftools' CPU profiler is not compiled into libbench";
+    }
+    if (STATUS != "ok") {
+      ADD_FAILURE() << "the doctor's gperf row is '" << STATUS
+                    << "' in a build with gperftools' CPU profiler";
+      return "the doctor's gperf row is not ok";
+    }
+    return "";
   }
 
   /**
