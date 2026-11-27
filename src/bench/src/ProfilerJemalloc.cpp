@@ -34,6 +34,7 @@
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
+#include "src/bench/src/ProcMaps.hpp"
 
 namespace vernier {
 namespace bench {
@@ -97,34 +98,9 @@ std::string probeByHand() {
          ",prof_prefix:/tmp/jeprof " + PROBE_PROGRAM + " " + PROBE_ARGUMENT;
 }
 
-/** @brief The memory map of process @p pid, or "" when it cannot be read. */
-std::string mapsOf(pid_t pid) {
-  std::ifstream maps("/proc/" + std::to_string(static_cast<long>(pid)) + "/maps");
-  std::stringstream text;
-  text << maps.rdbuf();
-  return text.str();
-}
-
-/**
- * @brief The path of the first libjemalloc a memory map holds, "" when it
- * holds none. A map line's path starts at its first '/': the address, flags,
- * offset, device and inode fields before it hold none.
- */
+/** @brief The path of the first libjemalloc a memory map holds, "" when it holds none. */
 std::string mappedJemalloc(const std::string& mapsText) {
-  std::istringstream lines(mapsText);
-  std::string line;
-  while (std::getline(lines, line)) {
-    const std::size_t SLASH = line.find('/');
-    if (SLASH == std::string::npos) {
-      continue;
-    }
-    const std::string PATH = line.substr(SLASH);
-    const std::size_t NAME = PATH.rfind('/') + 1;
-    if (PATH.compare(NAME, 11, "libjemalloc") == 0) {
-      return PATH;
-    }
-  }
-  return {};
+  return proc_maps::firstFileNamed(mapsText, "libjemalloc");
 }
 
 /** @brief The first line of @p text that contains @p needle, trimmed; "" when none does. */
@@ -544,7 +520,7 @@ JemallocRuntimeFacts jemallocRuntimeFacts() {
   facts.sanitizer = ::dlsym(RTLD_DEFAULT, "__asan_init") != nullptr ||
                     ::dlsym(RTLD_DEFAULT, "__tsan_init") != nullptr;
   facts.ubsanLinkedIn = ubsanInTheProgram();
-  facts.library = mappedJemalloc(mapsOf(::getpid()));
+  facts.library = mappedJemalloc(proc_maps::mapsOf(::getpid()));
   void* const SYMBOL = ::dlsym(RTLD_DEFAULT, "mallctl");
   if (SYMBOL == nullptr) {
     return facts;

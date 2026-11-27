@@ -24,6 +24,7 @@
 #include "src/bench/inc/ValgrindTool.hpp"
 #include "src/bench/src/CallgrindRequests.hpp"
 #include "src/bench/src/HeaptrackStatusTrap.hpp"
+#include "src/bench/src/ProcMaps.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
@@ -971,12 +972,15 @@ TEST(HeaptrackCheck, TcmallocInTheProcessIsACaveat) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   dir.install("fake_heaptrack.sh", "heaptrack");
-  const ReadinessResult RESULT = vernier::bench::checkHeaptrackRequestWithMaps(
-      requestFor("heaptrack", ReadinessScope::PREFLIGHT), dir.context(),
-      "7f00-7f10 r-xp 0 fd:01 1 /usr/lib/x86_64-linux-gnu/libtcmalloc.so.4\n");
-  EXPECT_EQ(RESULT.cause, ReadinessCause::CAVEAT);
-  EXPECT_NE(RESULT.report.message.find("libtcmalloc"), std::string::npos);
-  EXPECT_NE(RESULT.report.hint.find("VERNIER_LINK_TCMALLOC"), std::string::npos);
+  for (const std::string LIBRARY :
+       {"libtcmalloc.so.4", "libtcmalloc_minimal.so.4", "libtcmalloc_and_profiler.so.4"}) {
+    const ReadinessResult RESULT = vernier::bench::checkHeaptrackRequestWithMaps(
+        requestFor("heaptrack", ReadinessScope::PREFLIGHT), dir.context(),
+        "7f00-7f10 r-xp 0 fd:01 1 /usr/lib/x86_64-linux-gnu/" + LIBRARY + "\n");
+    EXPECT_EQ(RESULT.cause, ReadinessCause::CAVEAT) << LIBRARY;
+    EXPECT_NE(RESULT.report.message.find("libtcmalloc"), std::string::npos) << LIBRARY;
+    EXPECT_NE(RESULT.report.hint.find("VERNIER_LINK_TCMALLOC"), std::string::npos) << LIBRARY;
+  }
 }
 
 /** @test heaptrack's library in the map (preloaded or injected) establishes heaptrack. */
@@ -985,6 +989,49 @@ TEST(HeaptrackCheck, MappedLibraryIsTheEvidence) {
   EXPECT_TRUE(vernier::bench::heaptrackMapped(heaptrackMaps("libheaptrack_inject.so")));
   EXPECT_FALSE(vernier::bench::heaptrackMapped(heaptrackMaps("libstdc++.so.6")));
   EXPECT_FALSE(vernier::bench::heaptrackMapped(""));
+}
+
+/**
+ * @test A folder named like heaptrack's or tcmalloc's library is no evidence:
+ * a benchmark run from one is not wrapped, and the doctor gives no tcmalloc
+ * caveat for it
+ */
+TEST(HeaptrackCheck, FolderNameIsNoEvidence) {
+  const std::string FROM_FOLDER =
+      "55d0c1a00000-55d0c1a2f000 r--p 00000000 fd:01 1048601 /home/u/libheaptrack_tools/bench\n"
+      "7f1c3a000000-7f1c3a020000 r-xp 00000000 fd:01 900001 "
+      "/opt/libheaptrack_preload.so.d/libstdc++.so.6\n";
+  EXPECT_FALSE(vernier::bench::heaptrackMapped(FROM_FOLDER));
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  dir.install("fake_heaptrack.sh", "heaptrack");
+  const ReadinessResult RUN = vernier::bench::checkHeaptrackRequestWithMaps(
+      requestFor("heaptrack", ReadinessScope::RUNTIME), dir.context(), FROM_FOLDER);
+  EXPECT_EQ(RUN.cause, ReadinessCause::MISSING) << RUN.report.message;
+  EXPECT_FALSE(RUN.collectionReady());
+  const ReadinessResult DOCTOR = vernier::bench::checkHeaptrackRequestWithMaps(
+      requestFor("heaptrack", ReadinessScope::PREFLIGHT), dir.context(),
+      "55d0c1a00000-55d0c1a2f000 r--p 00000000 fd:01 1048601 /opt/libtcmalloc_build/bench\n");
+  EXPECT_EQ(DOCTOR.cause, ReadinessCause::READY) << DOCTOR.report.message;
+}
+
+/**
+ * @test A mapped file is found by its own name, the path from the line's first
+ * '/' to its last; a line that maps no file is passed over, and the first file
+ * so named is the one returned
+ */
+TEST(ProcMapsTest, FirstFileNamedReadsTheFilesOwnName) {
+  using vernier::bench::proc_maps::firstFileNamed;
+  const std::string MAPS =
+      "55d0c1a00000-55d0c1a2f000 r--p 00000000 fd:01 1048601 /home/u/libjemalloc_build/bench\n"
+      "7ffd5a000000-7ffd5a021000 rw-p 00000000 00:00 0                          [stack]\n"
+      "7f1c39000000-7f1c39100000 r-xp 00000000 fd:01 900002 "
+      "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2\n"
+      "7f1c3a000000-7f1c3a100000 r-xp 00000000 fd:01 900003 /opt/jemalloc/lib/libjemalloc.so.2\n";
+  EXPECT_EQ(firstFileNamed(MAPS, "libjemalloc"), "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2");
+  EXPECT_EQ(firstFileNamed(MAPS, "bench"), "/home/u/libjemalloc_build/bench");
+  EXPECT_EQ(firstFileNamed(MAPS, "libtcmalloc"), "");
+  EXPECT_EQ(firstFileNamed("", "libjemalloc"), "");
 }
 
 /** @test A run under heaptrack is READY; one without it fails with the wrap command. */
