@@ -8,6 +8,7 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 /* ----------------------------- Error ----------------------------- */
@@ -130,6 +131,9 @@ pub enum Error {
     Parse(String),
     InvalidArgs(String),
     ToolNotFound(String),
+    /// A `.bench.yaml` that cannot be read or used; names the file and each
+    /// problem.
+    Config(String),
     /// The benchmark ran and did not succeed; how it ended.
     Benchmark(BenchmarkExit),
     /// The benchmark succeeded and its requested profile did not.
@@ -137,6 +141,10 @@ pub enum Error {
     /// A compute-sanitizer run whose report shows errors in the benchmark, or
     /// a benchmark that did not end normally under the tool.
     Sanitizer(SanitizerFailure),
+    /// The benchmark ran under a wrap that does not pass its exit status
+    /// through, and the shell that waited on it reported no status for it, so
+    /// whether it passed is not known; the cause names itself.
+    BenchmarkStatusUnknown(String),
     /// `bench profile-all`: these of `total` profile runs failed.
     ProfileAll {
         failed: Vec<String>,
@@ -150,6 +158,13 @@ pub enum Error {
         regressions: usize,
         missing: usize,
     },
+    /// `bench gpu-lock`: the clocks were not locked or not reset; the cause
+    /// names itself.
+    GpuLock(String),
+    /// `bench gpu-lock lock -- <command>`: a part of the wrapper's own failed
+    /// (the lock, the command's start, the reset); the cause names itself.
+    /// bench exits `gpu_lock::WRAPPER_FAILED` on it.
+    GpuLockWrap(String),
 }
 
 impl std::error::Error for Error {}
@@ -162,9 +177,11 @@ impl fmt::Display for Error {
             Error::Parse(s) => write!(f, "parse error: {s}"),
             Error::InvalidArgs(s) => write!(f, "invalid arguments: {s}"),
             Error::ToolNotFound(s) => write!(f, "tool not found: {s}"),
+            Error::Config(s) => write!(f, "{s}"),
             Error::Benchmark(end) => write!(f, "{end}"),
             Error::Profile(failure) => write!(f, "{failure}"),
             Error::Sanitizer(failure) => write!(f, "{failure}"),
+            Error::BenchmarkStatusUnknown(s) => write!(f, "{s}"),
             Error::ProfileAll { failed, total } => write!(
                 f,
                 "{} of {total} profile runs failed: {}",
@@ -180,6 +197,19 @@ impl fmt::Display for Error {
                 "--fail-on-regression: {regressions} regression(s), \
                  {missing} baseline test(s) missing from the candidate"
             ),
+            Error::GpuLock(s) | Error::GpuLockWrap(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl Error {
+    /// The status bench exits with on this error: `gpu_lock::WRAPPER_FAILED`
+    /// for a failure of gpu-lock's wrapper, whose other statuses are its
+    /// command's own; 1 for any other.
+    pub fn exit_status(&self) -> u8 {
+        match self {
+            Error::GpuLockWrap(_) => gpu_lock::WRAPPER_FAILED,
+            _ => 1,
         }
     }
 }
@@ -356,6 +386,66 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
     }
 }
 
+/* ----------------------------- Private Directories ----------------------------- */
+
+/// A directory of this process's own under the temporary directory, for a
+/// tool's output that only this process reads: an Nsight report's export,
+/// heaptrack's probe, the status heaptrack's shell reports. It is removed,
+/// with what it holds, by `remove` or when dropped.
+pub(crate) struct PrivateDir {
+    path: Option<PathBuf>,
+}
+
+impl PrivateDir {
+    /// A new directory under the temporary directory, readable only by this
+    /// user, named after @p purpose and this process; an existing one is
+    /// never reused.
+    pub(crate) fn create(purpose: &str) -> std::io::Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::temp_dir();
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("vernier-{purpose}-{}-{n}", std::process::id()));
+            match create_private(&path) {
+                Ok(()) => return Ok(Self { path: Some(path) }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        self.path.as_deref().unwrap_or(Path::new(""))
+    }
+
+    /// Remove the directory and what it holds.
+    pub(crate) fn remove(mut self) -> std::io::Result<()> {
+        match self.path.take() {
+            Some(path) => std::fs::remove_dir_all(path),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn create_private(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+#[cfg(not(unix))]
+fn create_private(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(path)
+}
+
 /* ----------------------------- Modules ----------------------------- */
 
 pub mod compare;
@@ -394,6 +484,71 @@ pub(crate) fn tempfile_dir(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create the test directory");
     dir
+}
+
+/// A FIFO a test makes in its own folder and opens for reading, without
+/// waiting. The processes a test script starts open it too (`exec 9<>`) and
+/// keep it open while they run, so whether they still run is read from it,
+/// not from their process ids: it reads its end once every process that
+/// opened it has ended. Before any process has opened it, it reads its end as
+/// well, so a test asks only once its script says the FIFO is open.
+#[cfg(all(test, unix))]
+pub(crate) struct HeldFifo {
+    reader: std::fs::File,
+}
+
+#[cfg(all(test, unix))]
+impl HeldFifo {
+    /// Make the FIFO at @p path and open it for reading, without waiting.
+    pub(crate) fn new(path: &Path) -> Self {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a path without NUL");
+        // SAFETY: mkfifo(3) only reads the path, a NUL-terminated string that
+        // lives through the call.
+        let made = unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+        assert_eq!(
+            made,
+            0,
+            "mkfifo {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        );
+        let reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+            .expect("open the FIFO");
+        Self { reader }
+    }
+
+    /// Whether a process holds it open now.
+    pub(crate) fn held(&mut self) -> bool {
+        !self.ends_within(std::time::Duration::ZERO)
+    }
+
+    /// Whether every process that opened it has closed it within @p within:
+    /// it then reads its end.
+    pub(crate) fn ends_within(&mut self, within: std::time::Duration) -> bool {
+        use std::io::Read;
+
+        let until = std::time::Instant::now() + within;
+        let mut chunk = [0u8; 64];
+        loop {
+            match self.reader.read(&mut chunk) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() >= until {
+                        return false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("read the FIFO: {e}"),
+            }
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -446,5 +601,27 @@ mod tests {
             InPath::NotExecutable(b.join("dir"))
         );
         assert_eq!(lookup_in(&search(&[&a, &b]), "other"), InPath::Absent);
+    }
+
+    /// @test The private directory is this user's alone, named after its
+    /// purpose, and goes when removed or dropped.
+    #[test]
+    fn private_dir_is_private_and_removed() {
+        let dir = PrivateDir::create("test").unwrap();
+        let path = dir.path().to_path_buf();
+        assert!(path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(&format!("vernier-test-{}-", std::process::id()))));
+        std::fs::write(path.join("profile.sqlite"), "x").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        let other = PrivateDir::create("test").unwrap();
+        assert_ne!(other.path(), path);
+        dir.remove().unwrap();
+        assert!(!path.exists());
+        let other_path = other.path().to_path_buf();
+        drop(other);
+        assert!(!other_path.exists());
     }
 }
