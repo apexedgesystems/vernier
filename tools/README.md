@@ -352,10 +352,11 @@ heaptrack's trace kept. After the benchmark exits 0, the file must exist and
 hold something: the run prints `[bench] <tool> wrote <file> (<n> bytes)`, and
 otherwise fails with `completion: <file> was not written` (or `is empty`).
 When the run under ncu named metrics (a replay, or `--metrics`), `bench run`
-then reads the report back with the summary `bench nsight-parse` reads,
-`ncu --import <report> --csv --print-summary per-kernel`, and names each
-metric asked for that the report holds nothing for, one line each, whether
-the GPU does not report that metric or ncu does not know the name:
+then reads the report back with ncu's per-kernel summary in ncu's own units,
+`ncu --import <report> --csv --print-summary per-kernel` (the summary
+`bench nsight-parse` reads in base units), and names each metric asked for
+that the report holds nothing for, one line each, whether the GPU does not
+report that metric or ncu does not know the name:
 
 ```text
 [bench] the report holds nothing for dram__throughput.avg.pct_of_peak_sustained_elapsed: ncu reported nothing for it on this GPU

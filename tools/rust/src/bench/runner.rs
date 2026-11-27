@@ -2202,7 +2202,8 @@ const METRIC_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// this run wrote, holds nothing for, one line each; nothing when it holds
 /// them all. ncu says nothing of such a metric, whether the GPU does not
 /// report it or ncu does not know the name, so the report is read back with
-/// the per-kernel summary `bench nsight-parse` reads, as an owned run
+/// ncu's per-kernel summary in ncu's own units (`ncu_summary_args`; `bench
+/// nsight-parse` reads the same summary in base units), as an owned run
 /// (`run_owned`) bounded by `METRIC_CHECK_TIMEOUT`, after the benchmark has
 /// exited. A report that cannot be read back is one line saying that the
 /// metrics were not checked, and why. Either way the run ends as it would
