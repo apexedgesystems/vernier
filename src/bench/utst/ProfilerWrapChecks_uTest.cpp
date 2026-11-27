@@ -1097,6 +1097,13 @@ TEST(RocprofCheck, NeverOk) {
   EXPECT_EQ(INJECTED.cause, ReadinessCause::UNVERIFIED);
   EXPECT_TRUE(INJECTED.collectionReady());
   EXPECT_EQ(dir.log(), "") << "the rocprof check starts nothing";
+  FakeToolDir plain;
+  ASSERT_TRUE(plain.ok());
+  plain.writeFile("rocprof", "not a program\n");
+  const ReadinessResult UNUSABLE = vernier::bench::checkRocprofRequest(REQUEST, plain.context());
+  EXPECT_EQ(UNUSABLE.cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(UNUSABLE.report.message,
+            "unusable: " + plain.path() + "/rocprof is not an executable file");
 }
 
 /** @test Each of rocprof's injection markers is its evidence at run time. */
@@ -1116,19 +1123,30 @@ TEST(RocprofCheck, InjectionMarkersAreTheEvidence) {
   }
 }
 
-/** @test Without rocprof's injection a run fails with the wrap command; bench run does not wrap it.
+/**
+ * @test Without rocprof's injection a run fails with the wrap command, which
+ * gives rocprof each selected flag once and passes the words on as given, and
+ * names no --profile-args without words; bench run does not wrap it
  */
 TEST(RocprofCheck, UnwrappedRunFailsWithTheWrapCommand) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   dir.install("fake_rocprof.sh", "rocprof");
-  const ReadinessResult RESULT = vernier::bench::checkRocprofRequest(
-      requestFor("rocprof", ReadinessScope::RUNTIME, "stats"), dir.context());
-  EXPECT_EQ(RESULT.cause, ReadinessCause::MISSING);
-  EXPECT_FALSE(RESULT.collectionReady());
-  EXPECT_EQ(RESULT.report.hint,
-            "Wrap it: rocprof --stats -o ./results.csv <this-binary> --profile rocprof "
-            "--profile-args stats [...]; bench run does not wrap rocprof.");
+  for (const auto& [WORDS, COMMAND] : std::vector<std::pair<std::string, std::string>>{
+           {"", "rocprof -o ./results.csv <this-binary> --profile rocprof"},
+           {"stats", "rocprof --stats -o ./results.csv <this-binary> --profile rocprof "
+                     "--profile-args stats"},
+           {"hip-trace,stats,hip-trace",
+            "rocprof --hip-trace --stats -o ./results.csv <this-binary> --profile rocprof "
+            "--profile-args hip-trace,stats,hip-trace"}}) {
+    const ReadinessResult RESULT = vernier::bench::checkRocprofRequest(
+        requestFor("rocprof", ReadinessScope::RUNTIME, WORDS), dir.context());
+    EXPECT_EQ(RESULT.cause, ReadinessCause::MISSING) << "'" << WORDS << "'";
+    EXPECT_FALSE(RESULT.collectionReady()) << "'" << WORDS << "'";
+    EXPECT_EQ(RESULT.report.hint,
+              "Wrap it: " + COMMAND + " [...]; bench run does not wrap rocprof.")
+        << "'" << WORDS << "'";
+  }
 }
 
 /** @test rocprof's words select its flags; any other word is refused. */
