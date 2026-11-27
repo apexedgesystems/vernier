@@ -12,13 +12,14 @@
  * on. These cases measure; they judge nothing:
  *
  *  - ShortKernel: a 16 x 256 store, a kernel shorter than that interval, the
- *    first measurement of its process. The collector on (the default) against
- *    VERNIER_DISABLE_CUPTI=1: what the collector's registration with CUPTI
- *    leaves on a launch.
+ *    first measurement of its process, whose timed repeats run before its
+ *    CUPTI batch attaches CUPTI. The collector on (the default) against
+ *    VERNIER_DISABLE_CUPTI=1: what the collector leaves on a launch before
+ *    its first window.
  *  - ShortKernelAfterAWindow: the same store measured twice; the figure is
- *    the second measurement, after the first one's CUPTI batch. On against
- *    off: what a stopped CUPTI window leaves on every later launch of the
- *    process.
+ *    the second measurement, after the first one's CUPTI batch, which
+ *    detached CUPTI when it stopped. On against off: what a stopped CUPTI
+ *    window leaves on a later launch of the process.
  *  - GpuBoundKernelAfterAWindow: a SAXPY over 1 Mi floats, longer than the
  *    interval, measured twice in the same way: whether that host time reaches
  *    a kernel the GPU paces.

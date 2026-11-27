@@ -14,11 +14,13 @@
  * program gets WORKER_START_SANITIZER, naming that sanitizer, from the build's
  * SANITIZER setting: a definition here would start every thread past the
  * runtime, so the file then defines none and that test skips, naming the
- * sanitizer. The cases on where CUPTI records note each activity kind the
- * collector switches on or off, and the measured callable's calls by then,
- * through the cuptiActivityEnable and cuptiActivityDisable this file defines:
- * the order shows which launches a window spanned, with no clock. Without a
- * device every test skips.
+ * sanitizer. The cases on where CUPTI records note each step the collector
+ * takes with CUPTI (an attach, an activity kind switched on or off, a
+ * detach), and the measured callable's calls by then, through the
+ * cuptiActivityRegisterCallbacks, cuptiActivityEnable, cuptiActivityDisable
+ * and cuptiFinalize this file defines: the order shows which launches a window
+ * spanned, and that none ran while CUPTI attached or detached, with no clock.
+ * Without a device every test skips.
  *
  * Each test uses a test-name prefix of its own where process-wide state is
  * involved (the per-suite CPU baseline, the probe backend's call log), so the
@@ -1301,83 +1303,112 @@ constexpr CUpti_ActivityKind KERNEL_RECORDS = CUPTI_ACTIVITY_KIND_CONCURRENT_KER
 /// CUPTI's unified-memory counters.
 constexpr CUpti_ActivityKind UM_COUNTERS = CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER;
 
-/** @brief A CUPTI activity kind switched on or off after the measured callable's first calls. */
-struct KindSwitch {
-  bool on{};
-  CUpti_ActivityKind kind{};
-  long afterCalls{}; ///< The measured callable's calls made before the switch
-
-  bool operator==(const KindSwitch&) const = default;
+/** @brief What the collector did with CUPTI. */
+enum class Step {
+  ATTACH, ///< Registered its callbacks: CUPTI attaches to the process
+  ON,     ///< Switched an activity kind on
+  OFF,    ///< Switched an activity kind off
+  DETACH, ///< cuptiFinalize(): CUPTI detaches from the process
 };
 
-/** @brief "kind 10 on after 30 calls", for a failed comparison. */
-void PrintTo(const KindSwitch& s, std::ostream* os) {
-  *os << "kind " << static_cast<int>(s.kind) << (s.on ? " on" : " off") << " after " << s.afterCalls
-      << " calls";
+/** @brief One of the collector's CUPTI steps, after the measured callable's first calls. */
+struct CuptiStep {
+  Step step{};
+  CUpti_ActivityKind kind{}; ///< The kind switched on or off; none for an attach or a detach
+  long afterCalls{};         ///< The measured callable's calls made before the step
+
+  bool operator==(const CuptiStep&) const = default;
+};
+
+/** @brief An attach after @p calls of the measured callable. */
+CuptiStep attachedAfter(long calls) { return {Step::ATTACH, {}, calls}; }
+/** @brief @p kind switched on after @p calls. */
+CuptiStep onAfter(CUpti_ActivityKind kind, long calls) { return {Step::ON, kind, calls}; }
+/** @brief @p kind switched off after @p calls. */
+CuptiStep offAfter(CUpti_ActivityKind kind, long calls) { return {Step::OFF, kind, calls}; }
+/** @brief A detach after @p calls. */
+CuptiStep detachedAfter(long calls) { return {Step::DETACH, {}, calls}; }
+
+/** @brief "attach after 30 calls", "kind 10 on after 30 calls", for a failed comparison. */
+void PrintTo(const CuptiStep& s, std::ostream* os) {
+  switch (s.step) {
+  case Step::ATTACH:
+    *os << "attach";
+    break;
+  case Step::DETACH:
+    *os << "detach";
+    break;
+  case Step::ON:
+  case Step::OFF:
+    *os << "kind " << static_cast<int>(s.kind) << (s.step == Step::ON ? " on" : " off");
+    break;
+  }
+  *os << " after " << s.afterCalls << " calls";
 }
 
 /**
- * @brief What the program's cuptiActivityEnable and cuptiActivityDisable
- *        (below) note while a KindSwitches records. Never destroyed: CUPTI may
- *        switch a kind until the process exits.
+ * @brief What the program's cuptiActivityRegisterCallbacks,
+ *        cuptiActivityEnable, cuptiActivityDisable and cuptiFinalize (below)
+ *        note while a CuptiSteps records. Never destroyed: CUPTI may be
+ *        called until the process exits.
  */
-struct KindSwitchState {
+struct CuptiStepState {
   std::mutex mtx;
   bool recording{false};
-  std::vector<KindSwitch> switches;
+  std::vector<CuptiStep> steps;
   std::atomic<long> calls{0};
 };
 
-KindSwitchState& kindSwitchState() {
-  static KindSwitchState* const STATE = new KindSwitchState;
+CuptiStepState& cuptiStepState() {
+  static CuptiStepState* const STATE = new CuptiStepState;
   return *STATE;
 }
 
-/** @brief Notes one switch, while a KindSwitches records. */
-void noteKindSwitch(bool on, CUpti_ActivityKind kind) {
-  KindSwitchState& state = kindSwitchState();
+/** @brief Notes one step, while a CuptiSteps records. */
+void noteCuptiStep(Step step, CUpti_ActivityKind kind = {}) {
+  CuptiStepState& state = cuptiStepState();
   const std::lock_guard<std::mutex> GUARD(state.mtx);
   if (state.recording) {
-    state.switches.push_back({on, kind, state.calls.load()});
+    state.steps.push_back({step, kind, state.calls.load()});
   }
 }
 
 /**
- * @brief For its scope, the CUPTI activity kinds the process switches on and
- *        off, in order, each with the count of countCall() calls made by then:
- *        the measured callable calls countCall() once per call, so a switch's
- *        count says which launches came before it, without a clock.
+ * @brief For its scope, the collector's CUPTI steps (attach, a kind on or off,
+ *        detach), in order, each with the count of countCall() calls made by
+ *        then: the measured callable calls countCall() once per call, so a
+ *        step's count says which launches came before it, without a clock.
  */
-class KindSwitches {
+class CuptiSteps {
 public:
-  KindSwitches() {
-    KindSwitchState& state = kindSwitchState();
+  CuptiSteps() {
+    CuptiStepState& state = cuptiStepState();
     const std::lock_guard<std::mutex> GUARD(state.mtx);
-    state.switches.clear();
+    state.steps.clear();
     state.calls.store(0);
     state.recording = true;
   }
 
-  ~KindSwitches() {
-    KindSwitchState& state = kindSwitchState();
+  ~CuptiSteps() {
+    CuptiStepState& state = cuptiStepState();
     const std::lock_guard<std::mutex> GUARD(state.mtx);
     state.recording = false;
   }
 
-  KindSwitches(const KindSwitches&) = delete;
-  KindSwitches& operator=(const KindSwitches&) = delete;
+  CuptiSteps(const CuptiSteps&) = delete;
+  CuptiSteps& operator=(const CuptiSteps&) = delete;
 
   /** @brief Counts one call of the measured callable. */
-  static void countCall() { kindSwitchState().calls.fetch_add(1); }
+  static void countCall() { cuptiStepState().calls.fetch_add(1); }
 
   /** @brief The callable's calls so far. */
-  [[nodiscard]] long calls() const { return kindSwitchState().calls.load(); }
+  [[nodiscard]] long calls() const { return cuptiStepState().calls.load(); }
 
-  /** @brief The switches so far. */
-  [[nodiscard]] std::vector<KindSwitch> switches() const {
-    KindSwitchState& state = kindSwitchState();
+  /** @brief The steps so far. */
+  [[nodiscard]] std::vector<CuptiStep> steps() const {
+    CuptiStepState& state = cuptiStepState();
     const std::lock_guard<std::mutex> GUARD(state.mtx);
-    return state.switches;
+    return state.steps;
   }
 };
 
@@ -1393,16 +1424,27 @@ template <typename Fn> Fn nextCupti(const char* name) {
 
 } // namespace
 
-// The program's cuptiActivityEnable and cuptiActivityDisable. libbench_cuda
-// imports them from libcupti, and the dynamic linker binds an import to the
-// program's own definition before any library's, so the collector's switches
-// arrive here; each is noted while a KindSwitches records and passed on to
-// libcupti's. The harness has no hook for this.
+// The program's cuptiActivityRegisterCallbacks, cuptiActivityEnable,
+// cuptiActivityDisable and cuptiFinalize. libbench_cuda imports them from
+// libcupti, and the dynamic linker binds an import to the program's own
+// definition before any library's, so the collector's calls arrive here;
+// each is noted while a CuptiSteps records and passed on to libcupti's. The
+// harness has no hook for this.
+extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
+cuptiActivityRegisterCallbacks(CUpti_BuffersCallbackRequestFunc requested,
+                               CUpti_BuffersCallbackCompleteFunc completed) {
+  using Fn =
+      CUptiResult(CUPTIAPI*)(CUpti_BuffersCallbackRequestFunc, CUpti_BuffersCallbackCompleteFunc);
+  static const Fn REAL = nextCupti<Fn>("cuptiActivityRegisterCallbacks");
+  noteCuptiStep(Step::ATTACH);
+  return REAL(requested, completed);
+}
+
 extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
 cuptiActivityEnable(CUpti_ActivityKind kind) {
   using Fn = CUptiResult(CUPTIAPI*)(CUpti_ActivityKind);
   static const Fn REAL = nextCupti<Fn>("cuptiActivityEnable");
-  noteKindSwitch(true, kind);
+  noteCuptiStep(Step::ON, kind);
   return REAL(kind);
 }
 
@@ -1410,8 +1452,15 @@ extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
 cuptiActivityDisable(CUpti_ActivityKind kind) {
   using Fn = CUptiResult(CUPTIAPI*)(CUpti_ActivityKind);
   static const Fn REAL = nextCupti<Fn>("cuptiActivityDisable");
-  noteKindSwitch(false, kind);
+  noteCuptiStep(Step::OFF, kind);
   return REAL(kind);
+}
+
+extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI cuptiFinalize() {
+  using Fn = CUptiResult(CUPTIAPI*)();
+  static const Fn REAL = nextCupti<Fn>("cuptiFinalize");
+  noteCuptiStep(Step::DETACH);
+  return REAL();
 }
 
 /* ----------------------------- CUPTI and Concurrent Kernels ----------------------------- */
@@ -1468,10 +1517,11 @@ private:
  * @test Kernels a launch runs on two streams at once are recorded with CUPTI's
  *       CONCURRENT_KERNEL kind, under which they still run at the same time
  *       (the KERNEL kind would serialize them, cupti_activity.h), and only in
- *       the batch: for a fork/join of two spins the kind is switched on after
- *       the timed calls and off after the batch, whose records hold both
- *       kernels of each of its calls. No timed launch runs under kernel
- *       records, so none is timed one kernel after the other
+ *       the batch: for a fork/join of two spins CUPTI is attached and the kind
+ *       switched on after the timed calls, the kind switched off and CUPTI
+ *       detached after the batch, whose records hold both kernels of each of
+ *       its calls. No timed launch runs under kernel records, so none is timed
+ *       one kernel after the other
  */
 TEST_F(PerfGpuHarnessTest, AForkJoinIsRecordedWithTheConcurrentKind) {
   const YieldEnvCleared CLEARED;
@@ -1485,10 +1535,10 @@ TEST_F(PerfGpuHarnessTest, AForkJoinIsRecordedWithTheConcurrentKind) {
   const ub::PerfGpuCase::KernelFn LAUNCH = FORK_JOIN.launch();
   ub::PerfGpuCase perf{uniqueSuite("GpuCuptiConcurrent") + ".ForkJoin", cfg};
   perf.cudaWarmup(LAUNCH);
-  const KindSwitches SWITCHES;
+  const CuptiSteps STEPS;
   const ub::PerfGpuResult RESULT = perf.cudaKernel(
                                            [&LAUNCH](cudaStream_t s) {
-                                             KindSwitches::countCall();
+                                             CuptiSteps::countCall();
                                              LAUNCH(s);
                                            },
                                            "fork_join")
@@ -1496,8 +1546,10 @@ TEST_F(PerfGpuHarnessTest, AForkJoinIsRecordedWithTheConcurrentKind) {
   static_cast<void>(lastRow());
   const long TIMED = static_cast<long>(cfg.cycles) * cfg.repeats;
   const long BATCH = static_cast<long>(batchCalls(cfg.cycles));
-  EXPECT_EQ(SWITCHES.switches(), (std::vector<KindSwitch>{{true, KERNEL_RECORDS, TIMED},
-                                                          {false, KERNEL_RECORDS, TIMED + BATCH}}));
+  EXPECT_EQ(STEPS.steps(),
+            (std::vector<CuptiStep>{attachedAfter(TIMED), onAfter(KERNEL_RECORDS, TIMED),
+                                    offAfter(KERNEL_RECORDS, TIMED + BATCH),
+                                    detachedAfter(TIMED + BATCH)}));
   EXPECT_EQ(RESULT.stats.cupti.kernelLaunches, 2 * batchCalls(cfg.cycles))
       << "the collector's batch did not record both kernels of each of its calls";
 }
@@ -2390,10 +2442,11 @@ struct DeviceFloats {
  * @test measure() calls the callable cycles x repeats times in its timed
  *       repeats and, with the collector on, min(cycles, 1000) times more in an
  *       untimed batch, whose launches the cupti* cells count. No timed launch
- *       runs while CUPTI records kernels: the kernel records are switched on
- *       after the last timed call and off after the batch, and no other kind
- *       is switched. With the collector stood down there is no batch and no
- *       switch
+ *       runs while CUPTI records kernels, or while it attaches or detaches:
+ *       the case's construction takes no CUPTI step, CUPTI is attached and the
+ *       kernel records switched on after the last timed call, and the records
+ *       switched off and CUPTI detached after the batch; no other kind is
+ *       switched. With the collector stood down there is no batch and no step
  */
 TEST_F(PerfGpuHarnessTest, TheCuptiCellsComeFromABatchAfterTheRepeats) {
   const YieldEnvCleared CLEARED;
@@ -2419,30 +2472,33 @@ TEST_F(PerfGpuHarnessTest, TheCuptiCellsComeFromABatchAfterTheRepeats) {
     if (RUN.collectorOff) {
       off.emplace("VERNIER_DISABLE_CUPTI", "1");
     }
+    // Recorded from before the case is built: its construction's steps count too.
+    const CuptiSteps STEPS;
     ub::PerfGpuCase perf{uniqueSuite("GpuCuptiBatch") + ".Case", cfg};
-    const KindSwitches SWITCHES;
     const ub::PerfGpuResult RESULT = perf.cudaKernel(
                                              [out](cudaStream_t s) {
-                                               KindSwitches::countCall();
+                                               CuptiSteps::countCall();
                                                storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out);
                                              },
                                              "store")
                                          .measure();
     static_cast<void>(lastRow());
     const long TIMED = static_cast<long>(RUN.cycles) * RUN.repeats;
-    EXPECT_EQ(SWITCHES.calls(), TIMED + RUN.batch);
+    EXPECT_EQ(STEPS.calls(), TIMED + RUN.batch);
     EXPECT_EQ(RESULT.stats.cupti.kernelLaunches, static_cast<std::size_t>(RUN.batch));
-    const std::vector<KindSwitch> BATCH_ONLY{{true, KERNEL_RECORDS, TIMED},
-                                             {false, KERNEL_RECORDS, TIMED + RUN.batch}};
-    EXPECT_EQ(SWITCHES.switches(), RUN.collectorOff ? std::vector<KindSwitch>{} : BATCH_ONLY);
+    const std::vector<CuptiStep> BATCH_ONLY{attachedAfter(TIMED), onAfter(KERNEL_RECORDS, TIMED),
+                                            offAfter(KERNEL_RECORDS, TIMED + RUN.batch),
+                                            detachedAfter(TIMED + RUN.batch)};
+    EXPECT_EQ(STEPS.steps(), RUN.collectorOff ? std::vector<CuptiStep>{} : BATCH_ONLY);
   }
 }
 
 /**
  * @test Under --capture-um the counters' window spans the timed repeats and
- *       records no kernel: measure() switches the unified-memory counters on
- *       before its first timed call and off after its last, and the kernel
- *       records only over the batch after them
+ *       records no kernel: measure() attaches CUPTI and switches the
+ *       unified-memory counters on before its first timed call, switches them
+ *       off and detaches after its last, and attaches again for the kernel
+ *       records over the batch after them only
  */
 TEST_F(PerfGpuHarnessTest, TheCountersWindowOverTheRepeatsRecordsNoKernel) {
   const YieldEnvCleared CLEARED;
@@ -2458,28 +2514,28 @@ TEST_F(PerfGpuHarnessTest, TheCountersWindowOverTheRepeatsRecordsNoKernel) {
   cfg.cycles = 10;
   cfg.repeats = 3;
   ub::PerfGpuCase perf{uniqueSuite("GpuCountersWindow") + ".Kernel", cfg};
-  const KindSwitches SWITCHES;
+  const CuptiSteps STEPS;
   const ub::PerfGpuResult RESULT = perf.cudaKernel(
                                            [out](cudaStream_t s) {
-                                             KindSwitches::countCall();
+                                             CuptiSteps::countCall();
                                              storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out);
                                            },
                                            "store")
                                        .measure();
   static_cast<void>(lastRow());
-  EXPECT_EQ(SWITCHES.switches(), (std::vector<KindSwitch>{{true, UM_COUNTERS, 0},
-                                                          {false, UM_COUNTERS, 30},
-                                                          {true, KERNEL_RECORDS, 30},
-                                                          {false, KERNEL_RECORDS, 40}}));
+  EXPECT_EQ(STEPS.steps(), (std::vector<CuptiStep>{
+                               attachedAfter(0), onAfter(UM_COUNTERS, 0), offAfter(UM_COUNTERS, 30),
+                               detachedAfter(30), attachedAfter(30), onAfter(KERNEL_RECORDS, 30),
+                               offAfter(KERNEL_RECORDS, 40), detachedAfter(40)}));
   EXPECT_TRUE(RESULT.stats.unifiedMemory.has_value()) << "the window recorded no counters";
   EXPECT_EQ(RESULT.stats.cupti.kernelLaunches, 10U);
 }
 
 /**
  * @test A multi-GPU measurement under --capture-um records the counters
- *       alone: it switches the unified-memory counters on before its devices'
- *       first launch and off after their last, and never switches the kernel
- *       records on
+ *       alone: it attaches CUPTI and switches the unified-memory counters on
+ *       before its devices' first launch, switches them off and detaches after
+ *       their last, and never switches the kernel records on
  */
 TEST_F(PerfGpuHarnessTest, AMultiGpuCountersWindowRecordsNoKernel) {
   const YieldEnvCleared CLEARED;
@@ -2495,19 +2551,103 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuCountersWindowRecordsNoKernel) {
   cfg.cycles = 10;
   cfg.repeats = 3;
   ub::PerfGpuCase perf{uniqueSuite("GpuCountersWindow") + ".MultiGpu", cfg};
-  const KindSwitches SWITCHES;
+  const CuptiSteps STEPS;
   const ub::MultiGpuResult RESULT =
       perf.cudaKernelMultiGpu(1,
                               [out](int, cudaStream_t s) {
-                                KindSwitches::countCall();
+                                CuptiSteps::countCall();
                                 storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out);
                               })
           .measure();
   static_cast<void>(lastRow());
-  EXPECT_EQ(SWITCHES.switches(),
-            (std::vector<KindSwitch>{{true, UM_COUNTERS, 0}, {false, UM_COUNTERS, 30}}));
+  EXPECT_EQ(STEPS.steps(), (std::vector<CuptiStep>{attachedAfter(0), onAfter(UM_COUNTERS, 0),
+                                                   offAfter(UM_COUNTERS, 30), detachedAfter(30)}));
   EXPECT_TRUE(RESULT.aggregatedStats.unifiedMemory.has_value())
       << "the window recorded no counters";
+}
+
+/**
+ * @test A window that attaches CUPTI again after a detach delivers every
+ *       record: one collector, whose construction takes no CUPTI step, opens
+ *       two windows around 50 launches each; each attaches before the
+ *       launches, detaches after them, and counts all 50
+ */
+TEST_F(PerfGpuHarnessTest, AReattachedWindowDeliversEveryRecord) {
+  const YieldEnvCleared CLEARED;
+  const DeviceFloats OUT(STORE_BLOCKS * BLOCK);
+  ASSERT_NE(OUT.data, nullptr);
+  constexpr long LAUNCHES = 50;
+  // Recorded from before the collector is built: its construction's steps count too.
+  const CuptiSteps STEPS;
+  ub::CuptiCollector collector(false);
+  if (!collector.isAvailable()) {
+    GTEST_SKIP() << "this build collects no CUPTI records";
+  }
+  for (int w = 1; w <= 2; ++w) {
+    collector.start();
+    for (long i = 0; i < LAUNCHES; ++i) {
+      CuptiSteps::countCall();
+      storeKernel<<<STORE_BLOCKS, BLOCK>>>(OUT.data);
+    }
+    ASSERT_EQ(cudaDeviceSynchronize(), cudaSuccess);
+    collector.stop();
+    EXPECT_TRUE(collector.windowProblem().empty())
+        << "window " << w << ": " << collector.windowProblem();
+    EXPECT_EQ(collector.stats().kernelLaunches, static_cast<std::size_t>(LAUNCHES))
+        << "window " << w;
+  }
+  EXPECT_EQ(STEPS.steps(),
+            (std::vector<CuptiStep>{
+                attachedAfter(0), onAfter(KERNEL_RECORDS, 0), offAfter(KERNEL_RECORDS, LAUNCHES),
+                detachedAfter(LAUNCHES), attachedAfter(LAUNCHES), onAfter(KERNEL_RECORDS, LAUNCHES),
+                offAfter(KERNEL_RECORDS, 2 * LAUNCHES), detachedAfter(2 * LAUNCHES)}));
+  EXPECT_TRUE(collector.isAvailable()) << collector.unavailableReason();
+}
+
+/**
+ * @test The unified-memory counters are read in every window, not only the
+ *       first one CUPTI attaches for: under --capture-um, three measurements
+ *       of a kernel reading a managed buffer, which the host writes again
+ *       before each, each see it faulting and migrating to the device.
+ *       Skipped where a collector asked for the counters is refused them
+ */
+TEST_F(PerfGpuHarnessTest, TheCountersAreReadInEveryWindow) {
+  const YieldEnvCleared CLEARED;
+  const std::string REFUSED = unifiedMemoryRefusedHere();
+  if (!REFUSED.empty()) {
+    GTEST_SKIP() << REFUSED;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  const ManagedFloats MANAGED(ELEMENTS);
+  ASSERT_NE(MANAGED.data, nullptr) << "cudaMallocManaged failed";
+  SaxpyFixtureData data;
+  float* x = MANAGED.data;
+  float* y = data.deviceY();
+  const std::size_t BYTES = SaxpyFixtureData::bytes();
+  ub::PerfGpuCase perf{uniqueSuite("GpuUnifiedMemoryEveryWindow") + ".Read", cfg_};
+  for (int m = 1; m <= 3; ++m) {
+    for (int i = 0; i < ELEMENTS; ++i) {
+      MANAGED.data[i] = 1.0F; // the host's write leaves every page on the host
+    }
+    ub::PerfGpuResult result;
+    {
+      vernier::bench::test::StderrCapture capture; // a refusal's report, if any
+      result = perf.cudaKernel(
+                       [x, y](cudaStream_t s) {
+                         saxpyKernel<<<(ELEMENTS + BLOCK - 1) / BLOCK, BLOCK, 0, s>>>(2.0F, x, y,
+                                                                                      ELEMENTS);
+                       },
+                       "managed_read")
+                   .measure();
+    }
+    static_cast<void>(lastRow());
+    ASSERT_TRUE(result.stats.unifiedMemory.has_value())
+        << "measurement " << m << " has no counters";
+    const ub::UnifiedMemoryProfile& UM = *result.stats.unifiedMemory;
+    EXPECT_GE(UM.pageFaults, 1U) << "measurement " << m;
+    EXPECT_GE(UM.h2dMigrations, 1U) << "measurement " << m;
+    EXPECT_GE(UM.h2dBytes, BYTES) << "measurement " << m;
+  }
 }
 
 /* ----------------------------- Bandwidth and Occupancy Cells ----------------------------- */

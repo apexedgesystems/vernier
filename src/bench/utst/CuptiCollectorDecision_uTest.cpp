@@ -3,12 +3,15 @@
  * @brief The CUPTI collector applies the shared decision before it registers:
  *        a setting that stands it down, or that is rejected, registers nothing
  *        (one value of each kind here; every spelling of the grammar is
- *        ProfilerEnv_uTest.cpp's to test). And it checks what CUPTI answers:
- *        a refusal leaves it unavailable with the reason, and a window whose
- *        records are not known to be complete reports no launch and names
- *        the problem. Asked for the unified-memory counters, a window
- *        configures and reads what UnifiedMemoryProfile documents, and
- *        nothing without the request.
+ *        ProfilerEnv_uTest.cpp's to test). Each window attaches CUPTI first,
+ *        registering the callbacks before it switches anything on, and
+ *        detaches it last (cuptiFinalize()); the constructor and the time
+ *        between windows make no CUPTI call. And it checks what CUPTI
+ *        answers: a refusal leaves it unavailable with the reason, a refused
+ *        attach or detach ends collection, and a window whose records are not
+ *        known to be complete reports no launch and names the problem. Asked
+ *        for the unified-memory counters, a window configures and reads what
+ *        UnifiedMemoryProfile documents, and nothing without the request.
  *
  * Built against the counting stand-in in fake_cupti/ instead of CUPTI (first on
  * this target's include path), so it runs on any machine: it compiles the real
@@ -80,12 +83,17 @@ protected:
     forgetEndsOfCollection();
   }
 
-  /** @brief Registrations made while building one collector for @p value, or -1 when it threw. */
+  /**
+   * @brief Registrations made while building one collector for @p value and
+   *        running its first window, or -1 when building it threw.
+   */
   static int registrationsFor(const char* value, bool forceDisabled = false) {
     const ScopedEnv SETTING("VERNIER_DISABLE_CUPTI", value);
     fake_cupti::calls() = {};
     try {
-      const CuptiCollector COLLECTOR(forceDisabled);
+      CuptiCollector collector(forceDisabled);
+      collector.start();
+      collector.stop();
       return fake_cupti::calls().registrations;
     } catch (const std::invalid_argument&) {
       return fake_cupti::calls().registrations == 0 ? -1 : -2;
@@ -97,10 +105,17 @@ private:
   int count_ = 0;
 };
 
-/** @test Without a session or an override the collector registers once, and is available. */
+/**
+ * @test Without a session or an override the collector is available and its
+ *       construction makes no CUPTI call; its first window registers once
+ */
 TEST_F(CuptiCollectorDecision, RegistersWithoutASessionOrOverride) {
-  const CuptiCollector COLLECTOR;
-  EXPECT_TRUE(COLLECTOR.isAvailable());
+  CuptiCollector collector;
+  EXPECT_TRUE(collector.isAvailable());
+  EXPECT_TRUE(fake_cupti::calls().log.empty()) << "the constructor called CUPTI";
+  EXPECT_EQ(fake_cupti::calls().detachedCalls, 0) << "the constructor called CUPTI";
+  collector.start();
+  collector.stop();
   EXPECT_EQ(fake_cupti::calls().registrations, 1);
 }
 
@@ -228,18 +243,34 @@ TEST_F(CuptiCollectorDecision, EnablesKernelRecordsOnly) {
   EXPECT_EQ(fake_cupti::calls().configures, 0) << "unified-memory counters configured unasked";
 }
 
-/** @test A refused registration leaves it unavailable, says why, and nothing is switched on. */
+/**
+ * @test A refused registration leaves it unavailable, says why, switches
+ *       nothing on and ends collection: a collector built after it (as the
+ *       next GPU case builds one) is unavailable for the same reason and
+ *       registers nothing. Nothing is detached: the collector attached
+ *       nothing, and the CUPTI that refused may be another tool's
+ */
 TEST_F(CuptiCollectorDecision, ARefusedRegistrationIsStated) {
+  const std::string REFUSED =
+      "CUPTI refused the collector's activity callbacks (CUPTI_ERROR_UNKNOWN)";
   fake_cupti::behaviour().registerResult = CUPTI_ERROR_UNKNOWN;
   deliverLaunches();
   CuptiCollector collector;
   window(collector);
   EXPECT_FALSE(collector.isAvailable());
-  EXPECT_EQ(collector.unavailableReason(),
-            "CUPTI refused the collector's activity callbacks (CUPTI_ERROR_UNKNOWN)");
+  EXPECT_EQ(collector.unavailableReason(), REFUSED);
   EXPECT_EQ(fake_cupti::calls().enables, 0);
+  EXPECT_EQ(fake_cupti::calls().finalizes, 0) << "a refused attach detached CUPTI";
   EXPECT_EQ(collector.stats().kernelLaunches, 0U);
   EXPECT_TRUE(collector.windowProblem().empty()) << "a window it did not collect has no problem";
+
+  fake_cupti::behaviour().registerResult = CUPTI_SUCCESS;
+  CuptiCollector next;
+  window(next);
+  EXPECT_FALSE(next.isAvailable());
+  EXPECT_EQ(next.unavailableReason(), REFUSED);
+  EXPECT_EQ(fake_cupti::calls().registrations, 1) << "a collector built later registered";
+  EXPECT_EQ(fake_cupti::calls().enables, 0);
 }
 
 /**
@@ -250,14 +281,16 @@ TEST_F(CuptiCollectorDecision, ARefusedRegistrationIsStated) {
  */
 TEST_F(CuptiCollectorDecision, AnUnnamedResultIsQuotedByNumber) {
   fake_cupti::behaviour().registerResult = 50;
-  const CuptiCollector COLLECTOR;
-  EXPECT_EQ(COLLECTOR.unavailableReason(),
+  CuptiCollector collector;
+  window(collector);
+  EXPECT_EQ(collector.unavailableReason(),
             "CUPTI refused the collector's activity callbacks (CUPTI result 50)");
 }
 
 /**
- * @test A refused enable leaves it unavailable with the reason; the window and
- *       every later one collect nothing and switch nothing on
+ * @test A refused enable leaves it unavailable with the reason and detaches
+ *       CUPTI again; the window and every later one collect nothing and
+ *       switch nothing on
  */
 TEST_F(CuptiCollectorDecision, ARefusedEnableIsStated) {
   fake_cupti::behaviour().enableResult = CUPTI_ERROR_NOT_COMPATIBLE;
@@ -269,6 +302,10 @@ TEST_F(CuptiCollectorDecision, ARefusedEnableIsStated) {
             "CUPTI refused to record kernel activity (CUPTI_ERROR_NOT_COMPATIBLE)");
   EXPECT_EQ(collector.stats().kernelLaunches, 0U);
   EXPECT_EQ(fake_cupti::calls().flushes, 0) << "a window that never started flushes nothing";
+  EXPECT_EQ(fake_cupti::calls().log,
+            (std::vector<std::string>{"register", "enable 10", "finalize"}))
+      << "the refused window left CUPTI attached";
+  EXPECT_EQ(fake_cupti::calls().detachedCalls, 0);
   window(collector);
   EXPECT_EQ(fake_cupti::calls().enables, 1) << "an unavailable collector asks CUPTI nothing";
   EXPECT_EQ(collector.stats().kernelLaunches, 0U);
@@ -276,7 +313,8 @@ TEST_F(CuptiCollectorDecision, ARefusedEnableIsStated) {
 
 /**
  * @test A failed flush leaves the window without stats, though it delivered
- *       records, names the result, and ends collection with it as the reason
+ *       records, names the result, and ends collection with it as the reason;
+ *       the window still detaches CUPTI, as its last call
  */
 TEST_F(CuptiCollectorDecision, AFailedFlushEmptiesTheWindow) {
   deliverLaunches();
@@ -290,15 +328,19 @@ TEST_F(CuptiCollectorDecision, AFailedFlushEmptiesTheWindow) {
   EXPECT_FALSE(collector.isAvailable());
   EXPECT_EQ(collector.unavailableReason(),
             "CUPTI failed to flush its activity buffers (CUPTI_ERROR_UNKNOWN)");
+  ASSERT_FALSE(fake_cupti::calls().log.empty());
+  EXPECT_EQ(fake_cupti::calls().log.back(), "finalize")
+      << "a window that ended collection left CUPTI attached";
+  EXPECT_EQ(fake_cupti::calls().detachedCalls, 0);
 }
 
 /**
  * @test After a flush that failed and kept its buffer back, nothing of that
- *       window reaches a later one: collection ends and says why, the
- *       collector's next window collects nothing and asks CUPTI nothing, a
- *       collector built after it (as the next GPU case builds one) is
- *       unavailable for the same reason and registers nothing, and when CUPTI
- *       hands the kept buffer over late its records are not read
+ *       window reaches a later one: when CUPTI hands the kept buffer over late,
+ *       at the window's detach, its records are not read; collection ends and
+ *       says why, the collector's next window collects nothing and asks CUPTI
+ *       nothing, and a collector built after it (as the next GPU case builds
+ *       one) is unavailable for the same reason and registers nothing
  */
 TEST_F(CuptiCollectorDecision, AFailedFlushLeavesNothingStale) {
   const std::string FAILED = "CUPTI failed to flush its activity buffers (CUPTI_ERROR_UNKNOWN)";
@@ -311,6 +353,10 @@ TEST_F(CuptiCollectorDecision, AFailedFlushLeavesNothingStale) {
   EXPECT_EQ(collector.stats().kernelLaunches, 0U);
   EXPECT_FALSE(collector.isAvailable());
   EXPECT_EQ(collector.unavailableReason(), FAILED);
+  EXPECT_EQ(fake_cupti::heldBuffer().buffer, nullptr)
+      << "the detach did not hand the kept buffer over";
+  EXPECT_TRUE(fake_cupti::calls().walkEnds.empty())
+      << "a buffer CUPTI handed over after the failed flush was read";
 
   // Each later window would have launches of its own, after the kept buffer.
   fake_cupti::behaviour().flushResult = CUPTI_SUCCESS;
@@ -329,20 +375,16 @@ TEST_F(CuptiCollectorDecision, AFailedFlushLeavesNothingStale) {
   EXPECT_EQ(fake_cupti::calls().registrations, BEFORE.registrations);
   EXPECT_EQ(fake_cupti::calls().enables, BEFORE.enables);
   EXPECT_EQ(fake_cupti::calls().flushes, BEFORE.flushes);
-
-  const std::size_t WALKS = fake_cupti::calls().walkEnds.size();
-  ASSERT_TRUE(fake_cupti::handOverHeldBuffer())
-      << "a later flush had already handed the kept buffer over";
-  EXPECT_EQ(fake_cupti::calls().walkEnds.size(), WALKS)
-      << "a buffer CUPTI handed over after collection ended was read";
+  EXPECT_EQ(fake_cupti::calls().detachedCalls, 0) << "a window after the end called CUPTI";
 }
 
 /**
  * @test A collector built before another one's failed flush ended collection
  *       still reads available, with no reason, as it last found out; its next
- *       start() checks the process's state before it enables anything, so its
- *       window switches nothing on, flushes nothing and counts nothing, and it
- *       then reads unavailable with the failure's reason
+ *       start() checks the process's state before it calls CUPTI, so its
+ *       window attaches nothing, switches nothing on, flushes nothing and
+ *       counts nothing, and it then reads unavailable with the failure's
+ *       reason
  */
 TEST_F(CuptiCollectorDecision, ACollectorBuiltBeforeTheEndRefusesItsNextWindow) {
   const std::string FAILED = "CUPTI failed to flush its activity buffers (CUPTI_ERROR_UNKNOWN)";
@@ -358,6 +400,8 @@ TEST_F(CuptiCollectorDecision, ACollectorBuiltBeforeTheEndRefusesItsNextWindow) 
   fake_cupti::behaviour().flushResult = CUPTI_SUCCESS;
   const fake_cupti::Calls BEFORE = fake_cupti::calls();
   window(earlier);
+  EXPECT_EQ(fake_cupti::calls().registrations, BEFORE.registrations)
+      << "the earlier collector attached";
   EXPECT_EQ(fake_cupti::calls().enables, BEFORE.enables) << "the earlier collector switched on";
   EXPECT_EQ(fake_cupti::calls().flushes, BEFORE.flushes);
   EXPECT_EQ(earlier.stats().kernelLaunches, 0U) << "the earlier collector counted";
@@ -481,6 +525,99 @@ TEST_F(CuptiCollectorDecision, AStoodDownCollectorSaysWhy) {
   EXPECT_EQ(CuptiCollector(true).unavailableReason(), STOOD_DOWN);
   const ScopedEnv SETTING("VERNIER_DISABLE_CUPTI", "1");
   EXPECT_EQ(CuptiCollector(false).unavailableReason(), STOOD_DOWN);
+}
+
+/* ----------------------------- Attach and Detach ----------------------------- */
+
+/**
+ * @test Each window attaches CUPTI before it switches anything on and detaches
+ *       it last: a window's calls are the registration, the kernel records
+ *       on, the flush, the records off and the detach; the collector's second
+ *       window makes the same calls again, and no CUPTI call falls outside the
+ *       two windows
+ */
+TEST_F(CuptiCollectorDecision, EachWindowAttachesFirstAndDetachesLast) {
+  const std::vector<std::string> ONE_WINDOW{"register", "enable 10", "flush", "disable 10",
+                                            "finalize"};
+  deliverLaunches();
+  CuptiCollector collector;
+  window(collector);
+  EXPECT_EQ(fake_cupti::calls().log, ONE_WINDOW);
+  window(collector);
+  std::vector<std::string> twoWindows = ONE_WINDOW;
+  twoWindows.insert(twoWindows.end(), ONE_WINDOW.begin(), ONE_WINDOW.end());
+  EXPECT_EQ(fake_cupti::calls().log, twoWindows);
+  EXPECT_EQ(fake_cupti::calls().registrations, 2);
+  EXPECT_EQ(fake_cupti::calls().finalizes, 2);
+  EXPECT_EQ(fake_cupti::calls().detachedCalls, 0) << "a CUPTI call outside a window";
+  EXPECT_TRUE(collector.isAvailable());
+}
+
+/**
+ * @test A window attached again after a detach gets every record: CUPTI
+ *       forgets the callbacks when it detaches, and each window registers
+ *       them again, so the second and third windows count the launches the
+ *       first did
+ */
+TEST_F(CuptiCollectorDecision, AReattachedWindowCountsEveryRecord) {
+  deliverLaunches();
+  CuptiCollector collector;
+  for (int w = 1; w <= 3; ++w) {
+    window(collector);
+    EXPECT_TRUE(collector.windowProblem().empty())
+        << "window " << w << ": " << collector.windowProblem();
+    EXPECT_EQ(collector.stats().kernelLaunches, LAUNCHES) << "window " << w;
+  }
+}
+
+/**
+ * @test A refused detach keeps the window's stats, read before it, and ends
+ *       collection, quoting the result by its number: a CUPTI call after the
+ *       detach, cuptiGetResultString() included, would attach CUPTI again. The
+ *       collector's next window and a collector built after it (as the next
+ *       GPU case builds one) make no CUPTI call
+ */
+TEST_F(CuptiCollectorDecision, ARefusedDetachEndsCollection) {
+  const std::string NOT_DETACHED = "CUPTI did not detach (CUPTI result 999)";
+  deliverLaunches();
+  fake_cupti::behaviour().finalizeResult = CUPTI_ERROR_UNKNOWN;
+  CuptiCollector collector;
+  window(collector);
+  EXPECT_EQ(collector.stats().kernelLaunches, LAUNCHES);
+  EXPECT_TRUE(collector.windowProblem().empty()) << collector.windowProblem();
+  EXPECT_FALSE(collector.isAvailable());
+  EXPECT_EQ(collector.unavailableReason(), NOT_DETACHED);
+  ASSERT_FALSE(fake_cupti::calls().log.empty());
+  EXPECT_EQ(fake_cupti::calls().log.back(), "finalize");
+
+  const fake_cupti::Calls BEFORE = fake_cupti::calls();
+  window(collector);
+  CuptiCollector next;
+  window(next);
+  EXPECT_FALSE(next.isAvailable());
+  EXPECT_EQ(next.unavailableReason(), NOT_DETACHED);
+  EXPECT_EQ(next.stats().kernelLaunches, 0U) << "a collector built later counted";
+  EXPECT_EQ(fake_cupti::calls().log, BEFORE.log)
+      << "a window after the refused detach called CUPTI";
+}
+
+/**
+ * @test A window whose flush fails and whose detach CUPTI then refuses keeps
+ *       the first reason, the flush's, for the collector and for one built
+ *       after it
+ */
+TEST_F(CuptiCollectorDecision, TheFirstEndOfCollectionStaysItsReason) {
+  const std::string FAILED = "CUPTI failed to flush its activity buffers (CUPTI_ERROR_UNKNOWN)";
+  deliverLaunches();
+  fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN;
+  fake_cupti::behaviour().finalizeResult = CUPTI_ERROR_UNKNOWN;
+  CuptiCollector collector;
+  window(collector);
+  EXPECT_EQ(fake_cupti::calls().finalizes, 1);
+  EXPECT_EQ(collector.unavailableReason(), FAILED);
+  CuptiCollector next;
+  window(next);
+  EXPECT_EQ(next.unavailableReason(), FAILED);
 }
 
 /* ----------------------------- Record Walk ----------------------------- */
@@ -641,8 +778,8 @@ TEST_F(CuptiCollectorDecision, ARequestConfiguresTheFiveCountersThenFlushesFirst
     EXPECT_EQ(CONFIG[i].scope, CUPTI_ACTIVITY_UNIFIED_MEMORY_COUNTER_SCOPE_PROCESS_SINGLE_DEVICE);
   }
   EXPECT_EQ(fake_cupti::calls().log,
-            (std::vector<std::string>{"enable 10", "configure", "enable 25", "flush", "disable 10",
-                                      "disable 25"}));
+            (std::vector<std::string>{"register", "enable 10", "configure", "enable 25", "flush",
+                                      "disable 10", "disable 25", "finalize"}));
   EXPECT_TRUE(asking.collector.unifiedMemoryRefusal().empty())
       << asking.collector.unifiedMemoryRefusal();
 }
@@ -888,8 +1025,8 @@ TEST_F(CuptiCollectorDecision, ACountersOnlyWindowSwitchesOnNoKernelKind) {
   AskingCollector asking;
   asking.collector.collectKernelRecords(false);
   window(asking.collector);
-  EXPECT_EQ(fake_cupti::calls().log,
-            (std::vector<std::string>{"configure", "enable 25", "flush", "disable 25"}));
+  EXPECT_EQ(fake_cupti::calls().log, (std::vector<std::string>{"register", "configure", "enable 25",
+                                                               "flush", "disable 25", "finalize"}));
   EXPECT_EQ(asking.collector.stats().kernelLaunches, 0U)
       << "the window counted kernel records it did not switch on";
   EXPECT_TRUE(asking.collector.windowProblem().empty()) << asking.collector.windowProblem();
@@ -902,7 +1039,7 @@ TEST_F(CuptiCollectorDecision, ACountersOnlyWindowSwitchesOnNoKernelKind) {
   fake_cupti::calls() = {};
   window(asking.collector);
   EXPECT_EQ(fake_cupti::calls().log,
-            (std::vector<std::string>{"enable 10", "flush", "disable 10"}));
+            (std::vector<std::string>{"register", "enable 10", "flush", "disable 10", "finalize"}));
   EXPECT_EQ(asking.collector.stats().kernelLaunches, LAUNCHES);
   EXPECT_FALSE(asking.collector.unifiedMemory().has_value());
 }
@@ -915,4 +1052,56 @@ TEST_F(CuptiCollectorDecision, ResetClearsTheCounters) {
   ASSERT_TRUE(asking.collector.unifiedMemory().has_value());
   asking.collector.reset();
   EXPECT_FALSE(asking.collector.unifiedMemory().has_value());
+}
+
+/* ----------------------------- The Detach Comes Last ----------------------------- */
+
+/**
+ * @test Whatever CUPTI refuses or fails in a window, the collector names it,
+ *       with CUPTI's name for the result, before the window's detach, which
+ *       stays the window's last CUPTI call: no CUPTI call follows it
+ */
+TEST_F(CuptiCollectorDecision, TheDetachFollowsEveryNamedResult) {
+  struct Case {
+    const char* name;
+    bool counters;
+    void (*set)();
+  };
+  const Case CASES[] = {
+      {"a refused kernel kind", false,
+       [] { fake_cupti::behaviour().enableResult = CUPTI_ERROR_NOT_COMPATIBLE; }},
+      {"a failed flush", false, [] { fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN; }},
+      {"an uncounted drop", false,
+       [] { fake_cupti::behaviour().droppedCountResult = CUPTI_ERROR_UNKNOWN; }},
+      {"a walk ended early", false, [] { failWalkAfter(1); }},
+      {"a kernel kind that stays on", false,
+       [] { fake_cupti::behaviour().disableResult = CUPTI_ERROR_UNKNOWN; }},
+      {"a refused configuration", true,
+       [] { fake_cupti::behaviour().configureResult = CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED; }},
+      {"a refused counters kind", true,
+       [] { fake_cupti::behaviour().unifiedMemoryEnableResult = CUPTI_ERROR_NOT_READY; }},
+      {"counters that stay on", true,
+       [] { fake_cupti::behaviour().unifiedMemoryDisableResult = CUPTI_ERROR_UNKNOWN; }},
+  };
+  for (const Case& c : CASES) {
+    fake_cupti::reset();
+    forgetEndsOfCollection(); // a failed flush or a stuck kind ends collection or the counters
+    deliverLaunches();
+    deliverUnifiedMemory();
+    c.set();
+    CuptiCollector collector;
+    collector.collectUnifiedMemory(c.counters);
+    window(collector);
+    std::string named = collector.windowProblem() + collector.unavailableReason() +
+                        collector.unifiedMemoryRefusal();
+    {
+      const std::lock_guard<std::mutex> GUARD(vernier::bench::aggregator().mtx);
+      named += vernier::bench::aggregator().unifiedMemoryStuck;
+    }
+    EXPECT_NE(named.find("(CUPTI_ERROR_"), std::string::npos) << c.name << ": nothing named";
+    ASSERT_FALSE(fake_cupti::calls().log.empty()) << c.name;
+    EXPECT_EQ(fake_cupti::calls().log.back(), "finalize") << c.name;
+    EXPECT_EQ(fake_cupti::calls().finalizes, 1) << c.name;
+    EXPECT_EQ(fake_cupti::calls().detachedCalls, 0) << c.name << ": a CUPTI call after the detach";
+  }
 }
