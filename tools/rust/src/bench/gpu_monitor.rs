@@ -578,6 +578,84 @@ mod tests {
         }
     }
 
+    /// Spellings Rust's float parser takes for a value that is not finite:
+    /// an infinity or NaN in any case, with a sign or without, and a number
+    /// too large for an f64, which it reads as an infinity.
+    const NOT_FINITE: [&str; 9] = [
+        "inf",
+        "-inf",
+        "+Infinity",
+        "INF",
+        "nan",
+        "NaN",
+        "-nan",
+        "1e309",
+        "-1e400",
+    ];
+
+    /// A row of the main query with a different finite number in each of
+    /// its number cells.
+    const FINITE_ROW: &str = "3, G, 41, 42.5, 43.5, 44.5, 1001, 1002, 1003, 1004, 1005, 6, 7, P2";
+
+    /// Each field `number()` reads, by its name in the JSON, with the cells
+    /// of a row of `FIELDS` it is read from: power_limit_w from power.limit,
+    /// or from power.default_limit where power.limit holds no number.
+    const NUMBER_CELLS: [(&str, &[usize]); 10] = [
+        ("temperature_c", &[2]),
+        ("power_draw_w", &[3]),
+        ("power_limit_w", &[4, 5]),
+        ("clock_graphics_mhz", &[6]),
+        ("clock_mem_mhz", &[7]),
+        ("clock_max_graphics_mhz", &[8]),
+        ("memory_used_mib", &[9]),
+        ("memory_total_mib", &[10]),
+        ("gpu_utilization_pct", &[11]),
+        ("memory_utilization_pct", &[12]),
+    ];
+
+    /// Each number of @p device, by its name in the JSON, in the order of
+    /// `NUMBER_CELLS`.
+    fn numbers(device: &DeviceState) -> [(&'static str, Option<f64>); 10] {
+        [
+            ("temperature_c", device.temperature_c),
+            ("power_draw_w", device.power_draw_w),
+            ("power_limit_w", device.power_limit_w),
+            ("clock_graphics_mhz", device.clock_graphics_mhz),
+            ("clock_mem_mhz", device.clock_mem_mhz),
+            ("clock_max_graphics_mhz", device.clock_max_graphics_mhz),
+            ("memory_used_mib", device.memory_used_mib),
+            ("memory_total_mib", device.memory_total_mib),
+            ("gpu_utilization_pct", device.gpu_utilization_pct),
+            ("memory_utilization_pct", device.memory_utilization_pct),
+        ]
+    }
+
+    /// The one device of `FINITE_ROW` with @p text in each of @p cells.
+    fn device_with(cells: &[usize], text: &str) -> DeviceState {
+        let mut row: Vec<&str> = FINITE_ROW.split(", ").collect();
+        for &cell in cells {
+            row[cell] = text;
+        }
+        let mut devices = parse_devices(&row.join(", "));
+        assert_eq!(devices.len(), 1, "{row:?}");
+        devices.remove(0)
+    }
+
+    /// Each entry of @p diffs as (field, before, after, severity).
+    fn entries(diffs: &[FieldDiff]) -> Vec<(String, String, String, DiffSeverity)> {
+        diffs
+            .iter()
+            .map(|d| {
+                (
+                    d.field.clone(),
+                    d.before.clone(),
+                    d.after.clone(),
+                    d.severity,
+                )
+            })
+            .collect()
+    }
+
     /// @test Identical snapshots produce no diffs.
     #[test]
     fn identical_no_diffs() {
@@ -726,6 +804,114 @@ mod tests {
         );
         assert_eq!(reasons_of(&[(event, None), (throttle, None)]), (None, 3));
         assert_eq!(reasons_of(&[(event, Some("0, [N/A]\n"))]), (None, 2));
+    }
+
+    /// @test An answer in brackets from the throttle-reasons field, which a
+    /// driver that refuses the event-reasons field answers instead, is
+    /// null, as one from the event-reasons field is.
+    #[test]
+    fn a_bracketed_answer_from_the_throttle_reasons_field_is_null() {
+        let event = "clocks_event_reasons.active";
+        let throttle = "clocks_throttle_reasons.active";
+        for answer in ["0, [N/A]\n", "0, [Not Supported]\n"] {
+            let (snapshot, asked) =
+                snapshot_of(UNREAD_POWER, &[(event, None), (throttle, Some(answer))]);
+            assert_eq!(asked.len(), 3, "{asked:?}");
+            assert_eq!(snapshot.devices[0].throttle_reasons, None, "{answer:?}");
+        }
+    }
+
+    /// @test A number cell that holds a float Rust's parser takes but that is
+    /// not finite (an infinity, a NaN, a number too large for an f64) is
+    /// null, as `[N/A]` is, in each field `number()` reads; the other fields
+    /// keep their numbers. A power limit in force that is not finite gives
+    /// way to the default limit, as a missing one does.
+    #[test]
+    fn a_number_cell_that_is_not_finite_is_null() {
+        let finite = numbers(&device_with(&[], ""));
+        for text in NOT_FINITE {
+            assert!(
+                text.parse::<f64>().is_ok_and(|value| !value.is_finite()),
+                "{text} is a float that is not finite"
+            );
+            for (field, cells) in NUMBER_CELLS {
+                let read = numbers(&device_with(cells, text));
+                let expected = finite.map(|(f, v)| (f, if f == field { None } else { v }));
+                assert_eq!(read, expected, "{field} = {text}");
+            }
+            assert_eq!(device_with(&[4], text).power_limit_w, Some(44.5), "{text}");
+            assert_eq!(device_with(&[5], text).power_limit_w, Some(43.5), "{text}");
+        }
+    }
+
+    /// @test A snapshot holding a value that was not finite is written with
+    /// null in its field and reads back as it was written, every number the
+    /// same, in each field `number()` reads.
+    #[test]
+    fn a_value_that_is_not_finite_is_written_and_read_back_as_null() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("snapshot.json");
+        for text in NOT_FINITE {
+            for (field, cells) in NUMBER_CELLS {
+                let written = make_snapshot(vec![device_with(cells, text)]);
+                save_snapshot(&written, &path).expect("save");
+                let file: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&path).expect("read"))
+                        .expect("JSON");
+                assert!(file["devices"][0][field].is_null(), "{field} = {text}");
+                let read = load_snapshot(&path).expect("load");
+                assert_eq!(
+                    numbers(&read.devices[0]),
+                    numbers(&written.devices[0]),
+                    "{field} = {text}"
+                );
+            }
+        }
+    }
+
+    /// @test A value that was not finite diffs as any unreadable value does:
+    /// against a number, the entry `[N/A]` gives (info, shown as
+    /// unreadable, in each field the diff compares); against itself, none.
+    #[test]
+    fn a_value_that_is_not_finite_diffs_as_any_unreadable_value() {
+        let finite = make_snapshot(vec![device_with(&[], "")]);
+        let compared = [
+            ("temperature_c", "41.0"),
+            ("power_draw_w", "42.5"),
+            ("clock_graphics_mhz", "1001.0"),
+            ("clock_mem_mhz", "1002.0"),
+            ("memory_used_mib", "1004.0"),
+            ("gpu_utilization_pct", "6.0"),
+        ];
+        for text in NOT_FINITE {
+            for (field, cells) in NUMBER_CELLS {
+                let odd = make_snapshot(vec![device_with(cells, text)]);
+                let unread = make_snapshot(vec![device_with(cells, "[N/A]")]);
+                let diffs = entries(&diff_snapshots(&odd, &finite));
+                assert_eq!(
+                    diffs,
+                    entries(&diff_snapshots(&unread, &finite)),
+                    "{field} = {text}"
+                );
+                let expected = compared
+                    .iter()
+                    .filter(|(f, _)| *f == field)
+                    .map(|(f, value)| {
+                        (
+                            f.to_string(),
+                            UNREADABLE.to_string(),
+                            value.to_string(),
+                            DiffSeverity::Info,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(diffs, expected, "{field} = {text}");
+                assert!(
+                    diff_snapshots(&odd, &odd).is_empty(),
+                    "{field} = {text} against itself"
+                );
+            }
+        }
     }
 
     /// @test A row whose index is not a number, or that has not one cell for
