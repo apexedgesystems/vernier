@@ -2105,8 +2105,12 @@ pub(super) use super::owned_run;
 const NSYS_STATS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Extract the four `nsys stats` summaries beside the report of a wrapped
-/// nsight run, one `<report>.txt` each. The report exists (checked before
-/// this runs). An `nsys stats` that fails, or still runs after
+/// nsight run, one `<report>.txt` each, from one SQLite export: the first
+/// `nsys stats` exports the report anew (`--force-export=true`) beside it,
+/// and the other three read that export itself. Given the report, nsys
+/// refuses an export it does not judge newer than the report, as it does an
+/// export made in the second the report was written. The report exists
+/// (checked before this runs). An `nsys stats` that fails, or still runs after
 /// `NSYS_STATS_TIMEOUT`, is an analysis failure naming the summary, its
 /// status and the end of its error output; the report is kept. A summary
 /// for which nsys printed a `SKIPPED:` line in place of its rows, as it does
@@ -2115,7 +2119,8 @@ const NSYS_STATS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3
 /// summary is an owned run (`run_owned`), as the callgrind annotation is.
 fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
     let rep = dir.join("profile.nsys-rep");
-    for report in super::nsight_report::NSYS_SUMMARIES {
+    let export = dir.join("profile.sqlite");
+    for (index, report) in super::nsight_report::NSYS_SUMMARIES.into_iter().enumerate() {
         let out_path = dir.join(format!("{report}.txt"));
         let cannot_write = |e: std::io::Error| {
             Error::Io(std::io::Error::new(
@@ -2125,9 +2130,13 @@ fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
         };
         fs::File::create(&out_path).map_err(cannot_write)?;
         let mut command = Command::new("nsys");
-        command
-            .args(["stats", "--force-export=true", "--report", report])
-            .arg(&rep);
+        if index == 0 {
+            command
+                .args(["stats", "--force-export=true", "--report", report])
+                .arg(&rep);
+        } else {
+            command.args(["stats", "--report", report]).arg(&export);
+        }
         let name = format!("nsys stats --report {report}");
         let (status, out, err) = match run_owned(&mut command, &name, NSYS_STATS_TIMEOUT) {
             Ok(OwnedEnd::Exited(status, out, err)) => (status, out, err),

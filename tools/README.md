@@ -584,8 +584,11 @@ then every `.ncu-rep`, each sorted by path.
   `en_US` does, it writes `1,383,129,116.01` for `1383129116.01`.
 
 `bench run --profile nsight` writes the same four summaries as text beside the
-report it made, for reading; this command reads saved reports into one CSV,
-for other tools.
+report it made, for reading, from one SQLite export it leaves there,
+`profile.sqlite`: the first `nsys stats` exports the report anew
+(`--force-export=true`) and the other three read that export itself, since
+given the report nsys refuses an export made in the second the report was
+written. This command reads saved reports into one CSV, for other tools.
 
 **What it writes.** For an `.nsys-rep`, one row per row of the four summaries:
 one per kernel name, one per CUDA call name, one per kind of copy, not one per

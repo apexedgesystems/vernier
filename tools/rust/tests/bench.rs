@@ -2755,13 +2755,38 @@ fn run_nsys_alias_wraps_like_nsight() {
         let stats: Vec<&str> = lines.collect();
         assert_eq!(stats.len(), 4, "{spelling}: {log}");
         assert!(
-            stats
-                .iter()
-                .all(|l| l.starts_with("nsys wrap= stats --force-export=true")
-                    && l.ends_with(" bench-out/fake_bench.nsight/profile.nsys-rep")),
+            stats.iter().all(|l| l.starts_with("nsys wrap= stats ")
+                && l.contains(" bench-out/fake_bench.nsight/profile.")),
             "{spelling}: {log}"
         );
     }
+}
+
+/// @test The four summaries come from one SQLite export: the first nsys
+/// stats exports the report anew, the other three read that export itself.
+#[test]
+fn run_nsight_exports_once() {
+    let rig = route_rig(&["nsys"]);
+    let (code, err, log) = run_rig(&rig, &["--profile", "nsight"]);
+    assert_eq!(code, 0, "{err}");
+    let stats: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("nsys wrap= stats "))
+        .collect();
+    let folder = "bench-out/fake_bench.nsight";
+    assert_eq!(
+        stats,
+        vec![
+            format!(
+                "nsys wrap= stats --force-export=true --report cuda_gpu_kern_sum \
+                 {folder}/profile.nsys-rep"
+            ),
+            format!("nsys wrap= stats --report cuda_api_sum {folder}/profile.sqlite"),
+            format!("nsys wrap= stats --report cuda_gpu_mem_size_sum {folder}/profile.sqlite"),
+            format!("nsys wrap= stats --report cuda_gpu_mem_time_sum {folder}/profile.sqlite"),
+        ],
+        "{log}"
+    );
 }
 
 /// @test An explicit --profile-test-timeout 0 reaches the benchmark as 0 (the
