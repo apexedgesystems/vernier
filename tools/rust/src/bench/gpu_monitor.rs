@@ -9,9 +9,14 @@
 //!   - `bench gpu-monitor snapshot -o before.json` --> JSON to file
 //!   - `bench gpu-monitor diff before.json after.json` --> highlights changes
 //!
-//! A value nvidia-smi cannot read (`[N/A]`, `[Not Supported]`: any answer
-//! in brackets) is null in a snapshot, and `diff` reports a value one
-//! snapshot holds and the other could not read as unreadable, at info level.
+//! The readings, each number, the throttle reasons and the performance
+//! state, are null in a snapshot where nvidia-smi could not read them (an
+//! empty cell, an answer in brackets such as `[N/A]` or `[Not Supported]`,
+//! a number that is not finite) and where a snapshot file does not hold
+//! them. For each reading it compares, `diff` reports one that one snapshot
+//! holds and the other could not read as unreadable, at info level, and one
+//! that neither could read not at all. A device's index and name identify
+//! its row and are required.
 
 use std::path::Path;
 use std::process::Command;
@@ -70,8 +75,10 @@ pub struct GpuSnapshot {
     pub devices: Vec<DeviceState>,
 }
 
-/// State of a single GPU device. Each value nvidia-smi could not read is
-/// None, written as null; a field a file does not hold reads as None.
+/// State of a single GPU device. Each reading (the numbers, the throttle
+/// reasons, the performance state) is None where nvidia-smi could not read
+/// it, written as null, and None where a file does not hold it. The index
+/// and the name identify the device and are required.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceState {
     pub index: u32,
@@ -101,8 +108,8 @@ pub struct DeviceState {
     // Throttle: the reasons' bitmask as nvidia-smi prints it (REASON_FIELDS)
     pub throttle_reasons: Option<String>,
 
-    // Performance state (P0-P12)
-    pub pstate: String,
+    // Performance state (P0-P12), as nvidia-smi prints it
+    pub pstate: Option<String>,
 }
 
 /// A single field difference between two snapshots.
@@ -203,7 +210,7 @@ fn parse_devices(text: &str) -> Vec<DeviceState> {
             gpu_utilization_pct: number(cells[11]),
             memory_utilization_pct: number(cells[12]),
             throttle_reasons: None,
-            pstate: cells[13].to_string(),
+            pstate: reading(cells[13]).map(str::to_string),
         });
     }
     devices
@@ -330,37 +337,25 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // P-state change
-        if b_dev.pstate != a_dev.pstate {
-            diffs.push(FieldDiff {
-                device: b_dev.index,
-                field: "pstate".into(),
-                before: b_dev.pstate.clone(),
-                after: a_dev.pstate.clone(),
-                severity: DiffSeverity::Warning,
-            });
-        }
+        diff_text(
+            &mut diffs,
+            b_dev.index,
+            "pstate",
+            b_dev.pstate.as_deref(),
+            a_dev.pstate.as_deref(),
+            |before, after| before == after,
+        );
 
         // Throttle reasons change, the bits that say nothing of a held-back
         // GPU left out (IDLE_REASONS)
-        match (&b_dev.throttle_reasons, &a_dev.throttle_reasons) {
-            (Some(before), Some(after)) if !same_reasons(before, after) => {
-                diffs.push(FieldDiff {
-                    device: b_dev.index,
-                    field: "throttle_reasons".into(),
-                    before: before.clone(),
-                    after: after.clone(),
-                    severity: DiffSeverity::Warning,
-                });
-            }
-            (Some(_), Some(_)) | (None, None) => {}
-            (before, after) => diffs.push(FieldDiff {
-                device: b_dev.index,
-                field: "throttle_reasons".into(),
-                before: before.clone().unwrap_or_else(|| UNREADABLE.into()),
-                after: after.clone().unwrap_or_else(|| UNREADABLE.into()),
-                severity: DiffSeverity::Info,
-            }),
-        }
+        diff_text(
+            &mut diffs,
+            b_dev.index,
+            "throttle_reasons",
+            b_dev.throttle_reasons.as_deref(),
+            a_dev.throttle_reasons.as_deref(),
+            same_reasons,
+        );
     }
 
     // Check for new devices in after
@@ -461,6 +456,33 @@ fn diff_value(
     }
 }
 
+/// Compare a field two snapshots hold as text: values that differ by
+/// @p same are a warning, shown as written; a value one of them could not
+/// read is an info entry, shown as unreadable; a field neither could read is
+/// no entry.
+fn diff_text(
+    diffs: &mut Vec<FieldDiff>,
+    device: u32,
+    field: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+    same: fn(&str, &str) -> bool,
+) {
+    let severity = match (before, after) {
+        (Some(before), Some(after)) if same(before, after) => return,
+        (None, None) => return,
+        (Some(_), Some(_)) => DiffSeverity::Warning,
+        _ => DiffSeverity::Info,
+    };
+    diffs.push(FieldDiff {
+        device,
+        field: field.to_string(),
+        before: before.unwrap_or(UNREADABLE).to_string(),
+        after: after.unwrap_or(UNREADABLE).to_string(),
+        severity,
+    });
+}
+
 /// Whether two throttle-reason bitmasks hold the same reasons once the bits
 /// that say nothing of a held-back GPU (`IDLE_REASONS`) are left out. Masks
 /// that are not hexadecimal numbers are compared as written.
@@ -541,7 +563,7 @@ mod tests {
             gpu_utilization_pct: Some(50.0),
             memory_utilization_pct: Some(25.0),
             throttle_reasons: Some("0x0000000000000000".into()),
-            pstate: pstate.into(),
+            pstate: Some(pstate.into()),
         }
     }
 
@@ -759,8 +781,8 @@ mod tests {
         );
         let d = &snapshot.devices[0];
         assert_eq!(
-            (d.index, d.name.as_str(), d.pstate.as_str()),
-            (3, "G", "P2")
+            (d.index, d.name.as_str(), d.pstate.as_deref()),
+            (3, "G", Some("P2"))
         );
         assert_eq!(
             [
@@ -911,6 +933,151 @@ mod tests {
                     "{field} = {text} against itself"
                 );
             }
+        }
+    }
+
+    /// The answers nvidia-smi gives for a performance state it could not
+    /// read: an empty cell, and answers in brackets.
+    const UNREAD_STATES: [&str; 3] = ["[N/A]", "[Not Supported]", ""];
+
+    /// The performance state of `FINITE_ROW`'s device with @p text in its
+    /// pstate cell, as the snapshot's JSON holds it.
+    fn written_state(text: &str) -> serde_json::Value {
+        serde_json::to_value(device_with(&[13], text)).expect("JSON")["pstate"].clone()
+    }
+
+    /// A diff entry of the performance state, as `entries` gives it.
+    fn state_entry(
+        before: &str,
+        after: &str,
+        severity: DiffSeverity,
+    ) -> (String, String, String, DiffSeverity) {
+        ("pstate".into(), before.into(), after.into(), severity)
+    }
+
+    /// @test A performance state nvidia-smi could not read (an empty cell,
+    /// an answer in brackets) is null in the snapshot, as each number is; a
+    /// state it gives is kept as it gives it.
+    #[test]
+    fn a_performance_state_nvidia_smi_cannot_read_is_null() {
+        for text in UNREAD_STATES {
+            assert!(written_state(text).is_null(), "{text:?}");
+        }
+        assert_eq!(written_state("P8"), "P8");
+        let (snapshot, _) = snapshot_of(&UNREAD_POWER.replace("P8", "[Not Supported]"), &[]);
+        let json = serde_json::to_value(&snapshot).expect("JSON");
+        assert!(json["devices"][0]["pstate"].is_null(), "{json}");
+    }
+
+    /// @test A snapshot whose performance state nvidia-smi could not read is
+    /// written with null in the field, and reads back as it was written.
+    #[test]
+    fn a_performance_state_that_is_null_is_written_and_read_back_as_null() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("snapshot.json");
+        let written = make_snapshot(vec![device_with(&[13], "[Not Supported]")]);
+        save_snapshot(&written, &path).expect("save");
+        let file: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
+        assert!(file["devices"][0]["pstate"].is_null(), "{file}");
+        let read = load_snapshot(&path).expect("load");
+        assert_eq!(
+            serde_json::to_value(&read).expect("JSON"),
+            serde_json::to_value(&written).expect("JSON")
+        );
+    }
+
+    /// @test A performance state one snapshot could not read and the other
+    /// holds is an info entry, shown as unreadable, either way round.
+    #[test]
+    fn a_performance_state_one_snapshot_could_not_read_diffs_as_unreadable() {
+        let held = make_snapshot(vec![device_with(&[], "")]);
+        for text in UNREAD_STATES {
+            let unread = make_snapshot(vec![device_with(&[13], text)]);
+            assert_eq!(
+                entries(&diff_snapshots(&unread, &held)),
+                [state_entry(UNREADABLE, "P2", DiffSeverity::Info)],
+                "{text:?} -> P2"
+            );
+            assert_eq!(
+                entries(&diff_snapshots(&held, &unread)),
+                [state_entry("P2", UNREADABLE, DiffSeverity::Info)],
+                "P2 -> {text:?}"
+            );
+        }
+    }
+
+    /// @test A performance state neither snapshot could read is no entry,
+    /// whatever each answered.
+    #[test]
+    fn a_performance_state_neither_snapshot_could_read_is_no_entry() {
+        for before in UNREAD_STATES {
+            for after in UNREAD_STATES {
+                let diffs = diff_snapshots(
+                    &make_snapshot(vec![device_with(&[13], before)]),
+                    &make_snapshot(vec![device_with(&[13], after)]),
+                );
+                assert!(
+                    diffs.is_empty(),
+                    "{before:?} -> {after:?}: {:?}",
+                    entries(&diffs)
+                );
+            }
+        }
+    }
+
+    /// @test A performance state both snapshots hold is a warning where it
+    /// changed, shown as nvidia-smi gives it, and no entry where it did not.
+    #[test]
+    fn a_performance_state_both_snapshots_hold_diffs_as_a_change() {
+        let p0 = make_snapshot(vec![device_with(&[13], "P0")]);
+        let p2 = make_snapshot(vec![device_with(&[], "")]);
+        assert_eq!(
+            entries(&diff_snapshots(&p0, &p2)),
+            [state_entry("P0", "P2", DiffSeverity::Warning)]
+        );
+        assert!(diff_snapshots(&p2, &p2).is_empty());
+    }
+
+    /// @test A snapshot file that does not hold a device's performance state
+    /// loads with none, written back as null, as a file without a number
+    /// does; one that holds a state loads it as written.
+    #[test]
+    fn a_snapshot_file_without_a_performance_state_loads_with_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (name, state) in [("without", None), ("with", Some("P8"))] {
+            let mut device = serde_json::json!({"index": 0, "name": "G"});
+            if let Some(state) = state {
+                device["pstate"] = state.into();
+            }
+            let path = dir.path().join(format!("{name}.json"));
+            let file = serde_json::json!({"timestamp": "t", "devices": [device]});
+            std::fs::write(&path, file.to_string()).expect("write");
+            let loaded = load_snapshot(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                serde_json::to_value(&loaded.devices[0]).expect("JSON")["pstate"],
+                state.map_or(serde_json::Value::Null, serde_json::Value::from),
+                "{name}"
+            );
+        }
+    }
+
+    /// @test A snapshot file whose device has no index or no name does not
+    /// load: they identify the device, and are no readings.
+    #[test]
+    fn a_snapshot_file_without_an_index_or_a_name_does_not_load() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for missing in ["index", "name"] {
+            let mut device = serde_json::json!({"index": 0, "name": "G", "pstate": "P8"});
+            device.as_object_mut().expect("an object").remove(missing);
+            let path = dir.path().join(format!("{missing}.json"));
+            let file = serde_json::json!({"timestamp": "t", "devices": [device]});
+            std::fs::write(&path, file.to_string()).expect("write");
+            let refused = load_snapshot(&path).expect_err(missing).to_string();
+            assert!(
+                refused.contains(&format!("missing field `{missing}`")),
+                "{refused}"
+            );
         }
     }
 

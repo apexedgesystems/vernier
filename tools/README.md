@@ -887,13 +887,15 @@ bench gpu-monitor diff before.json after.json --json
 **Snapshot fields per device:** temperature, power draw/limit, graphics/memory
 clocks, memory usage, GPU/memory utilization, throttle reasons, P-state.
 
-A value nvidia-smi cannot read (`[N/A]`, `[Not Supported]`) is null in the
-JSON, so a reader of snapshot files takes null for any number and for
-`throttle_reasons`; a field a file does not hold reads as null. `power_limit_w`
-is the limit in force (`power.limit`), or the default limit where nvidia-smi
-gives none in force. `throttle_reasons` is `clocks_event_reasons.active`, or
-`clocks_throttle_reasons.active` on a driver that does not know the first
-name. A row whose index is not a number is left out, and stderr names it.
+The readings, each number, `throttle_reasons` and `pstate`, are null in the
+JSON where nvidia-smi cannot read them (`[N/A]`, `[Not Supported]`, an empty
+cell), and a file that does not hold one reads it as null: a reader of snapshot
+files takes null for any of them. `index` and `name` identify the device and
+are required. `power_limit_w` is the limit in force (`power.limit`), or the
+default limit where nvidia-smi gives none in force. `throttle_reasons` is
+`clocks_event_reasons.active`, or `clocks_throttle_reasons.active` on a driver
+that does not know the first name. A row whose index is not a number is left
+out, and stderr names it.
 
 **Diff severity thresholds:**
 
@@ -911,8 +913,8 @@ name. A row whose index is not a number is left out, and stderr names it.
 (1) A change in the GPU-idle (0x1) or display-clock (0x100) bit alone is no
 change: neither says that the GPU was held back from work.
 
-A value one snapshot holds and the other could not read is reported at info
-level, shown as `unreadable`.
+A reading one snapshot holds and the other could not read is reported at info
+level, shown as `unreadable`; one that neither could read is not reported.
 
 ---
 
