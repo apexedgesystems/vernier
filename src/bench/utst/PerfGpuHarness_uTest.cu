@@ -2643,14 +2643,19 @@ struct OccupancyShape {
 };
 
 /**
- * @brief Block sizes that are not a multiple of a warp, one that is, and two
- *        sizes of dynamic shared memory taken from @p prop, so that on any
- *        device one is decided by the reserve per block and one by the
- *        128-byte unit.
+ * @brief Block sizes that are not a multiple of a warp, one that is, one warp,
+ *        which the SM's block limit decides, and two sizes of dynamic shared
+ *        memory taken from @p prop, so that on any device one is decided by
+ *        the reserve per block and one by the 128-byte unit.
  */
 std::vector<OccupancyShape> occupancyShapes(const cudaDeviceProp& prop) {
   std::vector<OccupancyShape> shapes = {
       {"block 129", 129, 0}, {"block 200", 200, 0}, {"block 256", 256, 0}, {"block 300", 300, 0}};
+  // One-warp blocks: the SM's warps would hold more of them than the SM
+  // takes, so its block limit decides, with no shared memory and with 1024
+  // bytes a block, which would leave room for many more.
+  shapes.push_back({"block 32", 32, 0});
+  shapes.push_back({"block 32, 1024 bytes", 32, 1024});
   // A sixth of the SM's shared memory in whole units: six 256-thread blocks
   // fit by warps and by bytes, five once each block's reserve is counted.
   const size_t SIXTH = prop.sharedMemPerMultiprocessor / 6 / 128 * 128;
@@ -2690,9 +2695,10 @@ double runtimeOccupancy(const cudaDeviceProp& prop, const OccupancyShape& shape)
 
 /**
  * @test The occupancy cell is the runtime's: for block sizes that are not a
- *       multiple of a warp, and for launches dynamic shared memory limits by
- *       its reserve per block or by its 128-byte unit, a kernel row's and a
- *       multi-GPU row's cell is the warps of the blocks
+ *       multiple of a warp, for one-warp blocks the SM's block limit decides,
+ *       and for launches dynamic shared memory limits by its reserve per
+ *       block or by its 128-byte unit, a kernel row's and a multi-GPU row's
+ *       cell is the warps of the blocks
  *       cudaOccupancyMaxActiveBlocksPerMultiprocessor keeps resident on the
  *       case's device, over the SM's maximum
  */
@@ -2700,8 +2706,10 @@ TEST_F(PerfGpuHarnessTest, OccupancyMatchesTheRuntimeCalculator) {
   ub::PerfGpuCase perf{uniqueSuite("GpuOccupancyRuntime") + ".Kernel", cfg_};
   cudaDeviceProp prop{};
   ASSERT_EQ(cudaGetDeviceProperties(&prop, perf.gpuConfig().deviceId), cudaSuccess);
+  ASSERT_GT(prop.maxThreadsPerMultiProcessor / 32, prop.maxBlocksPerMultiProcessor)
+      << "one-warp blocks are not decided by the block limit on this device";
   const std::vector<OccupancyShape> SHAPES = occupancyShapes(prop);
-  ASSERT_EQ(SHAPES.size(), 6U) << "no shared-memory size the unit decides";
+  ASSERT_EQ(SHAPES.size(), 8U) << "no shared-memory size the unit decides";
   for (const OccupancyShape& SHAPE : SHAPES) {
     SCOPED_TRACE(SHAPE.name);
     const double EXPECTED = runtimeOccupancy(prop, SHAPE);
