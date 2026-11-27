@@ -382,6 +382,12 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `*PayloadScaling*`, which name no case of `BenchmarkCPU_PTEST`; it excludes
   the multi-threaded `Contention` and `ThreadScaling` cases instead.
   (pull request pending)
+- **`make format-check` fails when a fixer changes a file git does not track
+  yet** -- pre-commit compares only the files git tracks, so the lane
+  rewrote a new file in place and passed. It keeps a copy of each file in its
+  scope that git neither tracks nor ignores, and fails, showing the change,
+  when a fixer changed one; ignored files stay unwatched.
+  (pull request pending)
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.

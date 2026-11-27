@@ -51,10 +51,30 @@ format:
 	$(call log,format,Running formatters with auto-fix)
 	$(call _run_precommit,)
 
-# Check-only mode (no fixes), show diffs on failure
+# Fail when a fixer changes a file, and show the change; the change stays in
+# place. pre-commit compares the files git tracks; a file git does not track
+# yet is outside what it compares, so the recipe keeps a copy of each file in
+# the scope that git neither tracks nor ignores, and fails, with the change,
+# when a fixer changed one. A file git ignores is not watched.
 format-check:
-	$(call log,format,Checking formatting (no fixes))
-	$(call _run_precommit,--show-diff-on-failure)
+	$(call log,format,Checking formatting (fails when a fixer changes a file))
+	@copy=$$(mktemp -d); trap 'rm -rf "$$copy"' EXIT; \
+	$(PRECOMMIT_FIND) | GIT_LITERAL_PATHSPECS=1 xargs -0 -r git ls-files -z --others --exclude-standard -- \
+	  | tar --null --files-from=- -cf - | tar -C "$$copy" -xf -; \
+	status=0; \
+	$(PRECOMMIT_FIND) | xargs -0 -r pre-commit run --hook-stage manual --show-diff-on-failure --files \
+	  || status=$$?; \
+	changed=0; \
+	while IFS= read -r -d '' file; do \
+	  cmp -s "$$copy/$$file" "$$file" && continue; \
+	  changed=1; \
+	  diff -u --label "$$file (before the hooks)" --label "$$file" "$$copy/$$file" "$$file" || true; \
+	done < <(cd "$$copy" && find . -type f -printf '%P\0'); \
+	if [ "$$changed" -ne 0 ]; then \
+	  echo "format-check: a fixer changed the files above, which git does not track yet; the change is in place"; \
+	  status=1; \
+	fi; \
+	exit $$status
 
 # ------------------------------------------------------------------------------
 # Phony Declarations
