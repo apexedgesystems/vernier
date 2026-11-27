@@ -843,7 +843,7 @@ fn long_record_fails_its_summary() {
 
 /// @test ncu reads the saved report through --import, in base units: one row
 /// per launch shape, section and metric, byte for byte the CSV the command
-/// wrote with the real ncu (fixtures/nsight/README.md).
+/// writes with the real ncu on that report (fixtures/nsight/README.md).
 #[test]
 fn ncu_report_is_imported() {
     let case = Case::new();

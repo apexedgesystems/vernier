@@ -25,10 +25,10 @@ The `expected_*.csv` files are the CSVs the command writes from the outputs
 above: `expected_nsys_summaries.csv` for the Nsight Systems report read as
 `run/profile.nsys-rep` (also what a folder with that report and a truncated
 Nsight Compute report yields), `expected_ncu_metrics.csv` for the Nsight
-Compute report read in base units as `Bin.ncu/kernel_profile.ncu-rep`, which is
-also the CSV the command wrote with the real ncu, in a locale that groups
-thousands, from the report the per-kernel summaries were recorded from, and
-`expected_all_reports.csv` for a folder with both. A row's `file` cell names
-its report as the command was given it, so a test that reads a report under
-another name expects that name there. The command must write them byte for
-byte, CRLF line ends included, which `.gitattributes` keeps.
+Compute report read in base units as `Bin.ncu/kernel_profile.ncu-rep`, the
+same bytes the command writes with the real ncu, in any locale, from the report
+the per-kernel summaries come from, and `expected_all_reports.csv` for a folder
+with both. A row's `file` cell names its report as the command was given it,
+so a test that reads a report under another name expects that name there. The
+command must write them byte for byte, CRLF line ends included, which
+`.gitattributes` keeps.
