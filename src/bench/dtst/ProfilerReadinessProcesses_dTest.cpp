@@ -1622,6 +1622,25 @@ bool callsCanGoOn() {
 #endif
 }
 
+/**
+ * @brief The sub-cases of a table this kernel cannot run, with why: a case
+ * runs every other row, then skips naming these, so that a row the kernel
+ * cannot run is never counted as passed.
+ */
+class RowsNotRun {
+public:
+  /** @brief Record row @p name as not run, because this kernel cannot do @p what. */
+  void add(const char* what, const char* name) {
+    text_ += (text_.empty() ? "" : "; ") + std::string{"this kernel cannot "} + what + ": " + name +
+             " not run";
+  }
+  /** @brief Every row recorded, for GTEST_SKIP(); empty when every row ran. */
+  [[nodiscard]] const std::string& text() const noexcept { return text_; }
+
+private:
+  std::string text_;
+};
+
 /** @brief Where the lock control holds its lock, what fails there, and the limits. */
 enum class LockCase : std::uint8_t {
   NATIVE,               ///< At 65590; close_range.
@@ -2104,7 +2123,9 @@ TEST(ReadinessProbes, StreamThatCannotBeSetFailsTheStart) {
  * at once. With a program's first duplicate onto stdout interrupted, once in
  * each start, both complete as they do with nothing denied: exit 7, the
  * program's output and errors captured apart. Each case in a process of its
- * own, which its parent ends after 30 s with whatever it left.
+ * own, which its parent ends after 30 s with whatever it left. A row this
+ * kernel cannot run (a call held for a listener, or let go on) is not run,
+ * and the case then skips, naming it, once the others have run.
  */
 TEST(ReadinessProbes, StartEndsWithinItsBound) {
   const std::string UNAVAILABLE = keeperTestsUnavailable(64);
@@ -2127,14 +2148,15 @@ TEST(ReadinessProbes, StartEndsWithinItsBound) {
        "a program's first duplicate onto stdout interrupted"},
       {StartHazard::NOTHING_DENIED, "nothing denied"},
   };
+  RowsNotRun notRun;
   for (const auto& c : CASES) {
     if ((c.which == StartHazard::EXEC_HELD || c.which == StartHazard::JOIN_HELD) &&
         !callsCanBeHeld()) {
-      std::fprintf(stderr, "this kernel cannot hold a call for a listener: %s not run\n", c.name);
+      notRun.add("hold a call for a listener", c.name);
       continue;
     }
     if (c.which == StartHazard::DUPLICATE_INTERRUPTED_ONCE && !callsCanGoOn()) {
-      std::fprintf(stderr, "this kernel cannot let a held call go on: %s not run\n", c.name);
+      notRun.add("let a held call go on", c.name);
       continue;
     }
     EXPECT_EXIT(startEndsUnderInterruptions(c.which), ::testing::ExitedWithCode(0),
@@ -2142,6 +2164,9 @@ TEST(ReadinessProbes, StartEndsWithinItsBound) {
         << c.name;
   }
   GTEST_FLAG_SET(death_test_style, SAVED);
+  if (!notRun.text().empty()) {
+    GTEST_SKIP() << notRun.text();
+  }
 }
 
 /**
@@ -2158,7 +2183,9 @@ TEST(ReadinessProbes, StartEndsWithinItsBound) {
  * the result says that it was not reaped within the bound, never that
  * another wait reaped it. No process of the program or of its child is left
  * running. Each case in a process of its own, which its parent ends after
- * 30 s with whatever it left.
+ * 30 s with whatever it left. Where this kernel cannot let a held call go
+ * on, the last row is not run, and the case then skips, naming it, once the
+ * others have run.
  */
 TEST(ReadinessProbes, ProgramWhoseStateCannotBeReadStillEnds) {
   const std::string UNAVAILABLE = keeperTestsUnavailable(64);
@@ -2176,9 +2203,10 @@ TEST(ReadinessProbes, ProgramWhoseStateCannotBeReadStillEnds) {
       {StartHazard::LOOK_AND_WAIT_INTERRUPTED,
        "every waitid and every wait that does not block interrupted"},
   };
+  RowsNotRun notRun;
   for (const auto& c : CASES) {
     if (c.which == StartHazard::LOOK_AND_WAIT_INTERRUPTED && !callsCanGoOn()) {
-      std::fprintf(stderr, "this kernel cannot let a held call go on: %s not run\n", c.name);
+      notRun.add("let a held call go on", c.name);
       continue;
     }
     EXPECT_EXIT(startEndsUnderInterruptions(c.which), ::testing::ExitedWithCode(0),
@@ -2186,6 +2214,9 @@ TEST(ReadinessProbes, ProgramWhoseStateCannotBeReadStillEnds) {
         << c.name;
   }
   GTEST_FLAG_SET(death_test_style, SAVED);
+  if (!notRun.text().empty()) {
+    GTEST_SKIP() << notRun.text();
+  }
 }
 
 /**
