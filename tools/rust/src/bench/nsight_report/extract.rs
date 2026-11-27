@@ -17,12 +17,18 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use super::exec::{run_tool, Interrupt, Interrupts, ToolRun, DRAIN};
+use super::exec::{run_tool, run_tool_with, Interrupt, Interrupts, ToolRun, DRAIN};
 use super::parse::{self, Row};
 use super::{ncu_summary_args, COMMAND, NSYS_SUMMARIES};
 use crate::bench::Error;
 
 /* ----------------------------- Constants ----------------------------- */
+
+/// What every `ncu --import` changes in its environment: the C numeric
+/// locale, in which ncu writes plain numbers (a locale that groups thousands,
+/// as en_US does, puts separators in every value of 1000 or more), and no
+/// LC_ALL, which would override it.
+const NCU_ENV: [(&str, Option<&str>); 2] = [("LC_ALL", None), ("LC_NUMERIC", Some("C"))];
 
 /// The columns every CSV starts with, in this order; the others follow,
 /// sorted by name.
@@ -401,9 +407,10 @@ fn read_export(
     Ok(())
 }
 
-/// Read one `.ncu-rep` through `ncu --import`, each metric in its base unit:
-/// in its own units ncu writes each value in the unit that suits its size, so
-/// one metric's rows can differ in unit.
+/// Read one `.ncu-rep` through `ncu --import`, each metric in its base unit
+/// and every value a plain number: in its own units ncu writes each value in
+/// the unit that suits its size, so one metric's rows can differ in unit, and
+/// it groups thousands as its numeric locale does (`NCU_ENV`).
 fn read_compute(
     report: &Path,
     timeout: Duration,
@@ -412,7 +419,7 @@ fn read_compute(
 ) -> Result<(), Interrupt> {
     let mut args = ncu_summary_args(report).to_vec();
     args.extend([OsStr::new("--print-units"), OsStr::new("base")]);
-    match run_tool("ncu", &args, timeout, interrupts) {
+    match run_tool_with("ncu", &args, &NCU_ENV, timeout, interrupts) {
         ToolRun::Finished {
             status,
             stdout,

@@ -539,10 +539,12 @@ then every `.ncu-rep`, each sorted by path.
   plain `nsys stats` on such a report can refuse it: "Existing SQLite export
   found ... older than input file").
 - `.ncu-rep`:
-  `ncu --import <report> --csv --print-summary per-kernel --print-units base`:
-  every metric in its base unit (`ns`, `hz`, `byte`), so that all of a
-  metric's rows share one unit; in its own units ncu writes each value in the
-  unit that suits its size.
+  `ncu --import <report> --csv --print-summary per-kernel --print-units base`,
+  in the C numeric locale (`LC_NUMERIC=C`, `LC_ALL` removed): every metric in
+  its base unit (`ns`, `hz`, `byte`), so that all of a metric's rows share one
+  unit, and every value a plain number. In its own units ncu writes each value
+  in the unit that suits its size, and in a locale that groups thousands, as
+  `en_US` does, it writes `1,383,129,116.01` for `1383129116.01`.
 
 `bench run --profile nsight` writes the same four summaries as text beside the
 report it made, for reading; this command reads saved reports into one CSV,

@@ -7,8 +7,9 @@
 //! the report: an export `bench run` left there is neither used nor changed,
 //! and `nsys stats` can refuse a report whose export it judges older than the
 //! report. An `.ncu-rep` is read with `ncu --import <report> --csv
-//! --print-summary per-kernel --print-units base`, every metric in its base
-//! unit. A directory stands for every report under it.
+//! --print-summary per-kernel --print-units base` in the C numeric locale,
+//! every metric in its base unit and every value a plain number. A directory
+//! stands for every report under it.
 //!
 //! The CSV is its own format, not a benchmark CSV: one row per row of each
 //! nsys summary (per kernel name, per CUDA call, per kind of copy) and one row
@@ -56,8 +57,9 @@ An .nsys-rep is exported once, into a private temporary directory, and the
 summaries cuda_gpu_kern_sum, cuda_api_sum, cuda_gpu_mem_size_sum and
 cuda_gpu_mem_time_sum are read from that export with `nsys stats --format csv`.
 Nothing is written beside a report. An .ncu-rep is read with
-`ncu --import <report> --csv --print-summary per-kernel --print-units base`,
-every metric in its base unit.
+`ncu --import <report> --csv --print-summary per-kernel --print-units base`
+in the C numeric locale (LC_NUMERIC=C, LC_ALL removed), every metric in its
+base unit and every value a plain number.
 
 The CSV is not a benchmark CSV: one row per row of each nsys summary and per ncu
 launch shape, section and metric, with source, report, file (the report the row

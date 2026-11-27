@@ -91,8 +91,10 @@ exit 2
 "#;
 
 /// ncu as the recordings show it (fixtures/nsight/README.md): an import prints
-/// the per-kernel summary the reference rig's ncu printed, or, asked for
-/// `--print-units base`, the one recorded in base units. It fails without
+/// the per-kernel summary the reference rig's ncu printed, in base units when
+/// asked for `--print-units base`, and with its values' thousands grouped as
+/// en_US groups them unless its numeric locale (LC_ALL, else LC_NUMERIC, else
+/// LANG) is C. It fails without
 /// `--import` and on a report named "damaged"; for one named "slow" it starts
 /// a process under itself and waits, as the launcher on PATH runs the real
 /// binary. For one named "leftover" it starts a process that keeps its
@@ -119,8 +121,13 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-summary="$NSIGHT_FIXTURES/ncu_import_per_kernel.out"
-[ "$units" = base ] && summary="$NSIGHT_FIXTURES/ncu_import_per_kernel_base_units.out"
+summary="$NSIGHT_FIXTURES/ncu_import_per_kernel"
+[ "$units" = base ] && summary="${summary}_base_units"
+case "${LC_ALL:-${LC_NUMERIC:-${LANG:-C}}}" in
+  C | C.* | POSIX) ;;
+  *) summary="${summary}_grouped" ;;
+esac
+summary="$summary.out"
 if [ -z "$rep" ]; then
   "$CAT" "$NSIGHT_FIXTURES/ncu_without_import.out"
   exit 1
@@ -273,10 +280,14 @@ impl Case {
         self.command_from(env, args)
     }
 
-    /// @p cmd with @p args, in this case's directories and environment.
+    /// @p cmd with @p args, in this case's directories and environment, and
+    /// in the locale the reference rig's login sets, which groups thousands.
     fn command_from(&self, mut cmd: Command, args: &[&str]) -> Command {
         cmd.args(args)
             .current_dir(self.path("work"))
+            .env("LANG", "en_US.UTF-8")
+            .env("LC_NUMERIC", "en_US.UTF-8")
+            .env_remove("LC_ALL")
             .env("PATH", fakes())
             .env("TMPDIR", self.path("tmp"))
             .env("NSIGHT_FAKE_LOG", self.path("calls.log"))
@@ -856,6 +867,36 @@ fn ncu_report_is_imported() {
           --print-units base"
         ]
     );
+}
+
+/// @test The Nsight Compute CSV holds plain numbers in any locale bench runs
+/// in, one that groups thousands as LC_NUMERIC or as LC_ALL, which overrides
+/// it: the CSV ncu writes in the C numeric locale, byte for byte.
+#[test]
+fn ncu_values_are_plain_numbers_in_any_locale() {
+    for (name, value) in [("LC_NUMERIC", "en_US.UTF-8"), ("LC_ALL", "en_US.UTF-8")] {
+        let case = Case::new();
+        case.report("Bin.ncu/kernel_profile.ncu-rep");
+
+        let out = case
+            .command(&[
+                COMMAND,
+                "Bin.ncu/kernel_profile.ncu-rep",
+                "--csv",
+                "ncu.csv",
+            ])
+            .env(name, value)
+            .output()
+            .expect("run bench");
+
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{name}={value}: {stderr}");
+        assert_eq!(
+            case.csv("ncu.csv"),
+            ncu_csv("Bin.ncu/kernel_profile.ncu-rep"),
+            "{name}={value}"
+        );
+    }
 }
 
 /// @test Each metric of the Nsight Compute CSV has one unit, and its values

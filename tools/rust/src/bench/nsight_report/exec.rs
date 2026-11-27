@@ -31,8 +31,9 @@
 //! process can share.
 //!
 //! Every operating-system call this needs beyond the standard library is in
-//! this file, behind `run_tool`, `Interrupts` and `Interrupt`. Elsewhere than
-//! on Unix, the tool alone is stopped and its outputs are read on threads.
+//! this file, behind `run_tool`, `run_tool_with`, `Interrupts` and
+//! `Interrupt`. Elsewhere than on Unix, the tool alone is stopped and its
+//! outputs are read on threads.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -556,6 +557,18 @@ pub(crate) fn run_tool(
     timeout: Duration,
     interrupts: &Interrupts<'_>,
 ) -> ToolRun {
+    run_tool_with(program, args, &[], timeout, interrupts)
+}
+
+/// `run_tool`, with the tool's environment this process's changed by @p env:
+/// each variable given a value is set to it, each given none is removed.
+pub(crate) fn run_tool_with(
+    program: &str,
+    args: &[&OsStr],
+    env: &[(&str, Option<&str>)],
+    timeout: Duration,
+    interrupts: &Interrupts<'_>,
+) -> ToolRun {
     if let Some(interrupt) = interrupts.pending() {
         return ToolRun::Interrupted(interrupt);
     }
@@ -565,6 +578,12 @@ pub(crate) fn run_tool(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for &(name, value) in env {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
     own_group(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -652,6 +671,40 @@ mod tests {
             &Interrupts::from_flag(&flag),
         );
         assert!(matches!(run, ToolRun::NotFound), "{run:?}");
+    }
+
+    /// @test The tool's environment is this process's with the changes given:
+    /// a variable given a value is set to it, and one given none, PATH here,
+    /// which every test process has, is removed. `env` prints what it got.
+    #[test]
+    fn environment_changes_reach_the_tool() {
+        assert!(
+            std::env::var_os("PATH").is_some(),
+            "this test needs PATH set"
+        );
+        let env = which("env");
+        let flag = no_interrupt();
+        let run = run_tool_with(
+            env.to_str().expect("a UTF-8 path"),
+            &[],
+            &[("VERNIER_TEST_SET", Some("set")), ("PATH", None)],
+            Duration::from_secs(30),
+            &Interrupts::from_flag(&flag),
+        );
+        match run {
+            ToolRun::Finished { status, stdout, .. } => {
+                assert!(status.success(), "{status:?}");
+                assert!(
+                    stdout.lines().any(|line| line == "VERNIER_TEST_SET=set"),
+                    "{stdout}"
+                );
+                assert!(
+                    !stdout.lines().any(|line| line.starts_with("PATH=")),
+                    "{stdout}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     /// @test A program that exits keeps its status and both outputs apart.
