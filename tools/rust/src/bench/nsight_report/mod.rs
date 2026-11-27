@@ -128,6 +128,19 @@ pub(crate) fn metrics_not_in_summary<'a>(
     Ok(missing)
 }
 
+/// The line `nsys stats` printed in place of a summary's rows, trimmed: the
+/// `SKIPPED:` line it prints for a report that holds no CUDA data of the
+/// summary's kind (`SKIPPED: <export> does not contain CUDA kernel data.`).
+/// @p output is what one `nsys stats --report` printed, in its text or its
+/// CSV format, lines ending at `\n` or `\r`. `None` when it printed no such
+/// line.
+pub(crate) fn nsys_summary_skipped(output: &str) -> Option<&str> {
+    output
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .find(|line| line.starts_with("SKIPPED:"))
+}
+
 /* ----------------------------- Tests ----------------------------- */
 
 #[cfg(test)]
@@ -177,5 +190,33 @@ mod tests {
                     .to_string()
             )
         );
+    }
+
+    /// @test The SKIPPED line nsys 2025.3.2 printed for a summary of a report
+    /// without kernels is found after its banner, after a progress bar drawn
+    /// with carriage returns, and indented; a summary with rows, one whose row
+    /// names it, and output without such a line, have none.
+    #[test]
+    fn a_skipped_summary_names_its_line() {
+        let fixture =
+            |name: &str| std::fs::read_to_string(format!("{FIXTURES}/{name}")).expect("fixture");
+        let skipped = "SKIPPED: /tmp/nsight_fixture/export/no_kernels.sqlite does not contain \
+                       CUDA kernel data.";
+        let no_kernels = fixture("nsys_stats_no_kernels.out");
+        assert_eq!(nsys_summary_skipped(&no_kernels), Some(skipped));
+        let progress = format!("[1/1] [==>   ] 30%\r[1/1] [=====] 100%\r{skipped}\r\n");
+        assert_eq!(nsys_summary_skipped(&progress), Some(skipped));
+        assert_eq!(
+            nsys_summary_skipped(&format!("  {skipped}  \n")),
+            Some(skipped)
+        );
+        let named = "Time (%),Instances,Name\n100.0,1,\"k SKIPPED: x\"\n";
+        assert_eq!(nsys_summary_skipped(named), None);
+        assert_eq!(
+            nsys_summary_skipped(&fixture("nsys_stats_cuda_gpu_kern_sum.out")),
+            None
+        );
+        assert_eq!(nsys_summary_skipped("fake summary\n"), None);
+        assert_eq!(nsys_summary_skipped(""), None);
     }
 }

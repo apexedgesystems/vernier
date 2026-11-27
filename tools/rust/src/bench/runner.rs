@@ -2108,8 +2108,11 @@ const NSYS_STATS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3
 /// nsight run, one `<report>.txt` each. The report exists (checked before
 /// this runs). An `nsys stats` that fails, or still runs after
 /// `NSYS_STATS_TIMEOUT`, is an analysis failure naming the summary, its
-/// status and the end of its error output; the report is kept. Each summary
-/// is an owned run (`run_owned`), as the callgrind annotation is.
+/// status and the end of its error output; the report is kept. A summary
+/// for which nsys printed a `SKIPPED:` line in place of its rows, as it does
+/// for a capture holding no CUDA data of that kind, is one warning naming
+/// the summary, the line and the troubleshooting step; the run goes on. Each
+/// summary is an owned run (`run_owned`), as the callgrind annotation is.
 fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
     let rep = dir.join("profile.nsys-rep");
     for report in super::nsight_report::NSYS_SUMMARIES {
@@ -2148,7 +2151,7 @@ fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
             }
             Err(OwnedError::Wait(e)) => return Err(Error::Io(e)),
         };
-        fs::write(&out_path, out).map_err(cannot_write)?;
+        fs::write(&out_path, &out).map_err(cannot_write)?;
         if !status.success() {
             let tail = err
                 .lines()
@@ -2167,6 +2170,13 @@ fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
                     rep.display()
                 ),
             ));
+        }
+        if let Some(skipped) = super::nsight_report::nsys_summary_skipped(&out) {
+            println!(
+                "[nsight] warning: {report} has no rows for {}: {skipped}; see \"nsys runs but \
+                 the report has no GPU activity\" in TROUBLESHOOTING.md",
+                rep.display()
+            );
         }
     }
     println!(

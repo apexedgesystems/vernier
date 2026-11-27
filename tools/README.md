@@ -365,9 +365,18 @@ A report that cannot be read back that way, or within 300 s, gets one line
 saying that the metrics were not checked, and why. Neither changes the run's
 exit status.
 For nsight, a `nsys stats` summary that fails, or still runs after 300 s,
-fails the run as `analysis:`, and the report is kept. With
-`--profile-analyze` (given to `bench run`, or forwarded after `--`), a
-callgrind run's profile is annotated after valgrind has written it:
+fails the run as `analysis:`, and the report is kept. A summary for which
+nsys prints a `SKIPPED:` line in place of its rows, as it does for a capture
+that holds no CUDA data of that kind, is one warning naming the summary,
+the line and the troubleshooting step; the run's exit status does not
+change:
+
+```text
+[nsight] warning: cuda_gpu_kern_sum has no rows for bench-out/<test>.nsight/profile.nsys-rep: SKIPPED: bench-out/<test>.nsight/profile.sqlite does not contain CUDA kernel data.; see "nsys runs but the report has no GPU activity" in TROUBLESHOOTING.md
+```
+
+With `--profile-analyze` (given to `bench run`, or forwarded after `--`),
+a callgrind run's profile is annotated after valgrind has written it:
 `callgrind_annotate --auto=yes <profile>`, its first 40 lines printed; a
 missing or failing `callgrind_annotate`, or one still running after 120 s,
 fails the run as `analysis:`, and the profile is kept. Each `nsys stats` and
