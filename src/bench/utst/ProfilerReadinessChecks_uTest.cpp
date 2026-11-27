@@ -579,6 +579,31 @@ TEST_F(PerfCheckTest, LaunchKeepsTheTextAfterTheModeWord) {
   }
 }
 
+/* ----------------------------- bpftrace and off-CPU ----------------------------- */
+
+/**
+ * @test bpftrace and offcpu take no mode: a word in --profile-args is refused
+ * as configuration, with the tracer on PATH, before any probe of it runs
+ */
+TEST(TracerModeWordTest, BpftraceAndOffCpuRefuseAModeWord) {
+  for (const std::string BACKEND : {"offcpu", "bpftrace"}) {
+    FakeToolDir dir;
+    ASSERT_TRUE(dir.ok());
+    dir.install("fake_bpftrace.sh", "bpftrace");
+    ReadinessRequest request;
+    request.backend = BACKEND;
+    request.profileArgs = "stacks";
+    request.scope = ReadinessScope::PREFLIGHT;
+    const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+        request, dir.context({{"FAKE_LOG", dir.logPath()}}));
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << BACKEND << ": " << R.report.message;
+    EXPECT_EQ(R.report.message,
+              "configuration: 'stacks' is not a mode of " + BACKEND + ", which takes none");
+    EXPECT_EQ(R.report.hint, "Drop --profile-args: " + BACKEND + " takes no mode.");
+    EXPECT_EQ(dir.log(), "") << BACKEND << ": the tracer was started";
+  }
+}
+
 /* ----------------------------- gperf ----------------------------- */
 
 namespace {

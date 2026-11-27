@@ -13,6 +13,7 @@
 
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/inc/ValgrindTool.hpp"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -1469,6 +1470,11 @@ private:
 // ============================================================================
 
 ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const ReadinessContext& ctx) {
+  // bpftrace takes no mode (--bpf names its scripts): a word in --profile-args
+  // is refused before anything runs.
+  for (const std::string& WORD : valgrind_tool::modeWords(request.profileArgs)) {
+    return valgrind_tool::refusedWord("bpftrace", WORD, {});
+  }
   auto plan = std::make_shared<BpftracePlan>();
   plan->context = std::make_shared<const ReadinessContext>(ctx);
   // PERF_BPF turns tracing on without --profile bpftrace, for a profiler made

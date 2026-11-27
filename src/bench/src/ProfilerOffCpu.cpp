@@ -23,6 +23,7 @@
 
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/inc/ValgrindTool.hpp"
 
 namespace vernier {
 namespace bench {
@@ -489,8 +490,12 @@ std::optional<ReadinessResult> witnessArm(const BpftraceRoute& route, const Read
 
 /* ----------------------------- Readiness ----------------------------- */
 
-ReadinessResult checkOffCpuRequest(const ReadinessRequest& /*request*/,
-                                   const ReadinessContext& ctx) {
+ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const ReadinessContext& ctx) {
+  // offcpu takes no mode: a word in --profile-args is refused before anything
+  // runs, as heaptrack and jemalloc refuse theirs.
+  for (const std::string& WORD : valgrind_tool::modeWords(request.profileArgs)) {
+    return valgrind_tool::refusedWord("offcpu", WORD, {});
+  }
 #ifdef __linux__
   auto plan = std::make_shared<OffCpuPlan>();
   plan->context = std::make_shared<const ReadinessContext>(ctx);
