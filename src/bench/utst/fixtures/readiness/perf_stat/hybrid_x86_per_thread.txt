@@ -1,0 +1,16 @@
+
+ Performance counter stats for process id '259':
+
+     perf_window-259               41045836      cpu_atom/cpu-cycles/                                                    (48.21%)
+     perf_window-259               56183073      cpu_core/cpu-cycles/                                                    (51.80%)
+     perf_window-259              143585347      cpu_atom/instructions/           #    3.50  insn per cycle              (48.20%)
+     perf_window-259              214530758      cpu_core/instructions/           #    3.82  insn per cycle              (51.80%)
+     perf_window-259               31886711      cpu_atom/branches/                                                      (48.20%)
+     perf_window-259               47658719      cpu_core/branches/                                                      (51.80%)
+     perf_window-259                   4135      cpu_atom/branch-misses/          #    0.01% of all branches             (48.20%)
+     perf_window-259                   1947      cpu_core/branch-misses/          #    0.00% of all branches             (51.80%)
+     perf_window-259                   7965      cpu_atom/cache-misses/                                                  (48.20%)
+     perf_window-259                  10634      cpu_core/cache-misses/                                                  (51.80%)
+
+       0.014794970 seconds time elapsed
+

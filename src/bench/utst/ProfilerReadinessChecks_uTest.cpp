@@ -381,6 +381,17 @@ TEST_F(PerfCheckTest, DeniedAccessNamesTheRemedy) {
                            "does not elevate perf.");
 }
 
+/**
+ * @test perf's own words when the kernel refuses the counters are quoted: perf
+ * 6.8.12 names the event it could not enable, not the paranoid setting
+ */
+TEST_F(PerfCheckTest, KernelRefusalQuotesPerf) {
+  const ReadinessResult R = check({{"FAKE_PERF_MODE", "refused"}}, "", 1000);
+  EXPECT_EQ(R.cause, ReadinessCause::DENIED);
+  EXPECT_EQ(R.report.message, "denied: perf stat cannot open the counters as this user: Error: | "
+                              "No permission to enable cpu-cycles event.");
+}
+
 /** @test An event the PMU lacks is a caveat, not a failure. */
 TEST_F(PerfCheckTest, UnsupportedEventIsCaveat) {
   const ReadinessResult R = check({{"FAKE_PERF_MODE", "unsupported"}});

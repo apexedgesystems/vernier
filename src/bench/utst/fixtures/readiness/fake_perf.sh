@@ -13,6 +13,8 @@
 #   signalled    --version ends by SIGUSR1, which it sends itself (a signal
 #                that leaves no core dump)
 #   denied       stat fails with the kernel's counter-access message
+#   refused      stat fails as perf 6.8.12 does when the kernel refuses the
+#                counters (EPERM)
 #   unsupported  stat counts, but one event is <not supported>
 #   no-control   --control is an unknown option, as for a perf without it
 #   no-ack       takes --control and never answers on it
@@ -106,6 +108,11 @@ if [ "${1:-}" = "stat" ] && [ "$probe" = "yes" ]; then
     echo "Error:" >&2
     echo "Access to performance monitoring and observability operations is limited." >&2
     echo "Consider adjusting /proc/sys/kernel/perf_event_paranoid setting to open" >&2
+    exit 255
+    ;;
+  refused)
+    echo "Error:" >&2
+    echo "No permission to enable cpu-cycles event." >&2
     exit 255
     ;;
   unsupported)
