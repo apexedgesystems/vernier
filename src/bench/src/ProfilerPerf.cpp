@@ -97,8 +97,8 @@ bool containsAny(const std::string& text, std::initializer_list<const char*> nee
   return false;
 }
 
-/** @brief The first line of @p text containing @p needle, else its last lines. */
-std::string lineWith(const std::string& text, const char* needle) {
+/** @brief The first line of @p text containing @p needle, else its last @p lines lines. */
+std::string lineWith(const std::string& text, const char* needle, std::size_t lines = 2) {
   std::istringstream in(text);
   std::string line;
   while (std::getline(in, line)) {
@@ -106,7 +106,7 @@ std::string lineWith(const std::string& text, const char* needle) {
       return outputTail(line, 1);
     }
   }
-  return outputTail(text);
+  return outputTail(text, lines);
 }
 
 /** @brief Events `perf stat -x,` marked `<not supported>`, comma-separated. */
@@ -294,7 +294,9 @@ ReadinessResult checkPerfRequest(const ReadinessRequest& request, const Readines
     return *unseen;
   }
   if (!VERSION.succeeded()) {
-    const std::string TAIL = outputTail(VERSION.output, 3);
+    // Ubuntu's launcher names the kernel it has no perf for in its first line,
+    // ahead of eight lines of package advice.
+    const std::string TAIL = lineWith(VERSION.output, "perf not found for kernel", 3);
     return readinessResult(ReadinessCause::UNUSABLE,
                            plan->perf + " --version: " + VERSION.describe() +
                                (TAIL.empty() ? std::string{} : ": " + TAIL),

@@ -308,18 +308,29 @@ TEST_F(PerfCheckTest, CountsWithTheResolvedTool) {
       << dir_.log();
 }
 
-/** @test A perf whose --version fails is unusable, and is never asked to count. */
+/**
+ * @test A perf whose --version fails is unusable, quoting the line in which
+ * Ubuntu's launcher names the kernel it has no perf for, and is never asked to
+ * count
+ */
 TEST_F(PerfCheckTest, BrokenPerfIsNeverRun) {
   const ReadinessResult R = check({{"FAKE_PERF_MODE", "broken"}});
   EXPECT_EQ(R.cause, ReadinessCause::UNUSABLE);
-  EXPECT_EQ(R.report.message.rfind("unusable: " + perf_ +
-                                       " --version: exit status 2: WARNING: "
-                                       "perf not found for kernel 6.8.0-138",
-                                   0),
-            0U)
-      << R.report.message;
+  EXPECT_EQ(R.report.message, "unusable: " + perf_ +
+                                  " --version: exit status 2: WARNING: perf not found for kernel "
+                                  "6.8.0-138")
+      << "the launcher's line that names the kernel, not its package advice";
   EXPECT_NE(R.report.hint.find("linux-tools-$(uname -r)"), std::string::npos);
   EXPECT_TRUE(dir_.logLines("perf " + perf_ + " stat").empty()) << dir_.log();
+}
+
+/** @test A --version that fails without naming a kernel is quoted by its last three lines */
+TEST_F(PerfCheckTest, OtherVersionFailureQuotesItsLastLines) {
+  const ReadinessResult R = check({{"FAKE_PERF_MODE", "version-fails"}});
+  EXPECT_EQ(R.cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(R.report.message, "unusable: " + perf_ +
+                                  " --version: exit status 1: first reason | second reason | "
+                                  "third reason");
 }
 
 /**

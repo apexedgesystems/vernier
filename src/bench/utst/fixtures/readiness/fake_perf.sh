@@ -10,6 +10,7 @@
 #                `--control fifo:<ctl>,<ack>`, it reads the ping waiting in
 #                <ctl> and answers "ack" in <ack>, as perf does once it counts
 #   broken       --version fails the way a wrapper without the kernel's build does
+#   version-fails --version fails with four lines of its own, none naming a kernel
 #   signalled    --version ends by SIGUSR1, which it sends itself (a signal
 #                that leaves no core dump)
 #   denied       stat fails with the kernel's counter-access message
@@ -58,10 +59,24 @@ if [ "${1:-}" = "--version" ]; then
     kill -USR1 $$
   fi
   if [ "$mode" = "broken" ]; then
+    # Ubuntu's launcher's nine lines, as it prints them for a kernel without perf.
     echo "WARNING: perf not found for kernel 6.8.0-138" >&2
+    echo "" >&2
     echo "  You may need to install the following packages for this specific kernel:" >&2
     echo "    linux-tools-6.8.0-138-generic" >&2
+    echo "    linux-cloud-tools-6.8.0-138-generic" >&2
+    echo "" >&2
+    echo "  You may also want to install one of the following packages to keep up to date:" >&2
+    echo "    linux-tools-generic" >&2
+    echo "    linux-cloud-tools-generic" >&2
     exit 2
+  fi
+  if [ "$mode" = "version-fails" ]; then
+    echo "perf: this build cannot start here:" >&2
+    echo "  first reason" >&2
+    echo "  second reason" >&2
+    echo "  third reason" >&2
+    exit 1
   fi
   echo "perf version 6.8.12"
   exit 0
