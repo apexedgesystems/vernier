@@ -44,15 +44,6 @@ namespace bench {
 
 namespace {
 
-bool startsWithTrim(const std::string& s, const char* prefix) {
-  std::size_t i = 0;
-  while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) {
-    ++i;
-  }
-  const std::size_t PLEN = std::strlen(prefix);
-  return (s.size() >= i + PLEN && s.compare(i, PLEN, prefix) == 0);
-}
-
 const char* modeName(PerfMode mode) {
   switch (mode) {
   case PerfMode::RECORD:
@@ -65,6 +56,35 @@ const char* modeName(PerfMode mode) {
     break;
   }
   return "stat";
+}
+
+/// --profile-args as perf reads it: the mode its first word names, and the
+/// text perf is given after the mode's own words.
+struct PerfWords {
+  PerfMode mode = PerfMode::STAT;
+  std::string rest; ///< stat: the whole text; record, mem, c2c: the text after the mode word.
+};
+
+/**
+ * @brief The mode @p profileArgs names and the text that follows it. The first
+ * word, after any spaces and tabs, ends at the next blank or at the end: a
+ * mode's name (modeName()) selects that mode and leaves the text after it; any
+ * other text, a longer word such as "recordx" included, is stat's whole.
+ */
+PerfWords readPerfWords(const std::string& profileArgs) {
+  const std::size_t FROM = profileArgs.find_first_not_of(" \t");
+  if (FROM == std::string::npos) {
+    return {};
+  }
+  // At the end of the text TO is npos, and substr() takes the rest.
+  const std::size_t TO = profileArgs.find_first_of(" \t", FROM);
+  const std::string WORD = profileArgs.substr(FROM, TO - FROM);
+  for (const PerfMode MODE : {PerfMode::RECORD, PerfMode::MEM, PerfMode::C2C}) {
+    if (WORD == modeName(MODE)) {
+      return {MODE, TO == std::string::npos ? std::string{} : profileArgs.substr(TO)};
+    }
+  }
+  return {PerfMode::STAT, profileArgs};
 }
 
 bool containsAny(const std::string& text, std::initializer_list<const char*> needles) {
@@ -248,18 +268,7 @@ private:
 
 } // namespace
 
-PerfMode parsePerfMode(const std::string& profileArgs) {
-  if (startsWithTrim(profileArgs, "record")) {
-    return PerfMode::RECORD;
-  }
-  if (startsWithTrim(profileArgs, "mem")) {
-    return PerfMode::MEM;
-  }
-  if (startsWithTrim(profileArgs, "c2c")) {
-    return PerfMode::C2C;
-  }
-  return PerfMode::STAT;
-}
+PerfMode parsePerfMode(const std::string& profileArgs) { return readPerfWords(profileArgs).mode; }
 
 ReadinessResult checkPerfRequest(const ReadinessRequest& request, const ReadinessContext& ctx) {
 #ifdef __linux__
@@ -780,6 +789,7 @@ void PerfStatProfiler::beforeMeasure() {
   // whatever it contains. --profile-args stays shell text on purpose.
   const std::string PERF = shellQuote(plan_->perf);
   pid_t targetPid = ::getpid();
+  const PerfWords WORDS = readPerfWords(cfg_.profileArgs);
   std::string cmd;
   std::string errPath;
 
@@ -801,22 +811,16 @@ void PerfStatProfiler::beforeMeasure() {
     // perf record mode
     dataPath_ = artifactDir_ + "/perf.data";
     errPath_ = artifactDir_ + "/record.err.txt";
-    // Build: perf record <args> -p PID
-    cmd = PERF + " record ";
-    if (!cfg_.profileArgs.empty()) {
-      // strip leading "record"
-      auto i = cfg_.profileArgs.find_first_not_of(" \t", 6);
-      auto rest = (i == std::string::npos) ? std::string{} : cfg_.profileArgs.substr(i);
-      cmd += rest + " ";
-    }
-    cmd += "-p " + std::to_string(targetPid) + " -o " + shellQuote(dataPath_);
+    // Build: perf record <the text after the mode word> -p PID
+    cmd = PERF + " record" + WORDS.rest + " -p " + std::to_string(targetPid) + " -o " +
+          shellQuote(dataPath_);
     errPath = errPath_;
   } else {
     // perf stat mode (default); perf stat writes its counts to stderr.
     statPath_ = artifactDir_ + "/stat.txt";
     cmd = PERF + " stat -e " + PERF_STAT_EVENTS + " -p " + std::to_string(targetPid);
-    if (!cfg_.profileArgs.empty()) {
-      cmd += " " + cfg_.profileArgs;
+    if (!WORDS.rest.empty()) {
+      cmd += " " + WORDS.rest;
     }
     errPath = statPath_;
   }

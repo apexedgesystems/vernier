@@ -508,9 +508,9 @@ and exited with status 0, so its own status does not tell you either.
 
 ## Adding an Event
 
-In stat mode, `--profile-args` text that does not start with `record` is
-appended to the `perf stat` command, so `-e <event>` adds an event to the
-five. `bench run` takes the value attached with `=`, as below, or after a
+In stat mode, `--profile-args` text whose first word is not `record`, `mem` or
+`c2c` is appended to the `perf stat` command, so `-e <event>` adds an event to
+the five. `bench run` takes the value attached with `=`, as below, or after a
 space:
 
 ```bash

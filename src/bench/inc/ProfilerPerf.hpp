@@ -7,8 +7,8 @@
  * Behavior:
  *  - Default: `perf stat -e cpu-cycles,instructions,branches,branch-misses,cache-misses -p <PID>`
  *             Output is written to `<artifactDir>/stat.txt` (perf writes to stderr; we redirect).
- *  - If `cfg.profileArgs` begins with "record", we run `perf record <args> -p <PID>` instead and
- *    write `<artifactDir>/perf.data` (+ `record.err.txt`); "mem" and "c2c" select
+ *  - If the first word of `cfg.profileArgs` is "record", we run `perf record <the rest> -p <PID>`
+ *    instead and write `<artifactDir>/perf.data` (+ `record.err.txt`); "mem" and "c2c" select
  *    `perf mem record` and `perf c2c record`. With `--threads` among the arguments perf
  *    writes `perf.data` as a directory (a header file `data` and one stream per CPU),
  *    which perf reads back with `-i` as it reads the file.
@@ -60,7 +60,11 @@ namespace bench {
 /** @brief What `--profile-args` selects for perf. */
 enum class PerfMode : std::uint8_t { STAT, RECORD, MEM, C2C };
 
-/** @brief The perf mode @p profileArgs selects (one parser for check and launch). */
+/**
+ * @brief The perf mode @p profileArgs selects: its first word, after any
+ * spaces and tabs, when that word is record, mem or c2c, and stat for any
+ * other text. The check and the launch read the text this one way.
+ */
 PerfMode parsePerfMode(const std::string& profileArgs);
 
 /** @brief The events the stat mode and the access probe count. */

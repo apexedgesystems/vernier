@@ -277,6 +277,15 @@ TEST(PerfModeTest, ParsesTheSelectedMode) {
   EXPECT_EQ(parsePerfMode("  record"), PerfMode::RECORD);
   EXPECT_EQ(parsePerfMode("mem"), PerfMode::MEM);
   EXPECT_EQ(parsePerfMode("c2c"), PerfMode::C2C);
+  EXPECT_EQ(parsePerfMode("\trecord\t-g"), PerfMode::RECORD);
+  EXPECT_EQ(parsePerfMode(" mem --ldlat 30"), PerfMode::MEM);
+  EXPECT_EQ(parsePerfMode("\tc2c -e ldlat-loads"), PerfMode::C2C);
+  // The mode is a whole word: a longer word is stat's text.
+  EXPECT_EQ(parsePerfMode("recordx -g"), PerfMode::STAT);
+  EXPECT_EQ(parsePerfMode("memory"), PerfMode::STAT);
+  EXPECT_EQ(parsePerfMode("c2cx"), PerfMode::STAT);
+  EXPECT_EQ(parsePerfMode("-e record"), PerfMode::STAT);
+  EXPECT_EQ(parsePerfMode(" \t "), PerfMode::STAT);
 }
 
 /** @test Counting access is probed with the resolved perf, which the plan keeps. */
@@ -485,6 +494,67 @@ TEST_F(PerfCheckTest, LaunchKeepsPunctuationInPaths) {
   EXPECT_TRUE(std::filesystem::exists(ROOT + "/Perf.Stat.perf/stat.txt"))
       << "the stat redirect did not reach the artifact folder";
   EXPECT_TRUE(std::filesystem::exists(ROOT + "/Perf.Record.perf/record.err.txt"));
+}
+
+/**
+ * @test The text after record reaches perf whole, whatever blanks come before
+ * the mode word and between it and the rest; text that names no mode is
+ * stat's, appended to its command whole
+ */
+TEST_F(PerfCheckTest, LaunchKeepsTheTextAfterTheModeWord) {
+  ReadinessRequest request;
+  request.backend = "perf";
+  request.scope = ReadinessScope::PREFLIGHT;
+  const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+      request, dir_.context({{"FAKE_LOG", dir_.logPath()}}));
+  ASSERT_EQ(R.report.status, EnvReport::Status::Ok) << R.report.message;
+  const auto CHECKED = std::dynamic_pointer_cast<const PerfPlan>(R.plan);
+  ASSERT_NE(CHECKED, nullptr);
+  const std::string ROOT = dir_.makeDirectory("art");
+  const std::string PID = std::to_string(::getpid());
+  const std::string STAT =
+      "stat -e cpu-cycles,instructions,branches,branch-misses,cache-misses -p ";
+  // Each case: the text, its mode, and perf's words up to the pid and after it
+  // (a record case's own data file follows). The fake logs the words one space
+  // apart, as the shell split them.
+  struct Case {
+    std::string args;
+    PerfMode mode;
+    std::string before;
+    std::string after;
+  };
+  const std::vector<Case> CASES = {
+      {"  record -g", PerfMode::RECORD, "record -g -p ", " -o "},
+      {"\trecord -g", PerfMode::RECORD, "record -g -p ", " -o "},
+      {"record\t-g", PerfMode::RECORD, "record -g -p ", " -o "},
+      {" record", PerfMode::RECORD, "record -p ", " -o "},
+      {"record  -g  --call-graph dwarf", PerfMode::RECORD, "record -g --call-graph dwarf -p ",
+       " -o "},
+      {"-e L1-dcache-load-misses", PerfMode::STAT, STAT, " -e L1-dcache-load-misses "},
+      {"recordx -g", PerfMode::STAT, STAT, " recordx -g "},
+  };
+  for (std::size_t i = 0; i < CASES.size(); ++i) {
+    const Case& C = CASES[i];
+    auto plan = std::make_shared<PerfPlan>(*CHECKED);
+    plan->mode = parsePerfMode(C.args);
+    ASSERT_EQ(plan->mode, C.mode) << C.args;
+    vernier::bench::PerfConfig cfg;
+    cfg.profileTool = "perf";
+    cfg.profileArgs = C.args;
+    cfg.artifactRoot = ROOT;
+    const std::string NAME = "Perf.Words" + std::to_string(i);
+    ScopedEnv log("FAKE_LOG", dir_.logPath());
+    {
+      vernier::bench::PerfStatProfiler profiler(cfg, NAME, plan);
+      profiler.beforeMeasure();
+      profiler.afterMeasure(vernier::bench::Stats{});
+    }
+    const std::string DATA =
+        C.mode == PerfMode::RECORD ? ROOT + "/" + NAME + ".perf/perf.data" : "";
+    EXPECT_EQ(dir_.logLines("perf " + perf_ + " " + C.before + PID + C.after + DATA).size(), 1U)
+        << "--profile-args '" << C.args << "':\n"
+        << dir_.log();
+  }
 }
 
 /* ----------------------------- gperf ----------------------------- */
