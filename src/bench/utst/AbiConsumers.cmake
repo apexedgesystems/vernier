@@ -112,8 +112,9 @@ endforeach ()
 
 # The driver's own check, with stand-in consumers: a sanitizer report in the
 # output fails the run, also when the consumer exits 0 (recovering UBSan); a
-# match that built another profiler than the one requested fails; a mismatch
-# that leaves a plain file passes and one that leaves a folder fails.
+# match that built another profiler than the one requested, or that requested
+# none, fails; a mismatch that writes only where it runs passes and one that
+# leaves an artifact fails.
 add_test(
   NAME AbiConsumerDriverTest
   COMMAND
