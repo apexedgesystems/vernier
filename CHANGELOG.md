@@ -377,6 +377,11 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   CPU at a fixed frequency, the other CPUs idle), it fails when a level costs
   less than 1.5 times the one before; otherwise it skips and says why.
   Re-record a baseline that holds the removed rows. (pull request pending)
+- **The `.bench.yaml` that `bench init` writes shows a filter that matches**
+  -- its commented `gtest_filter` example excluded `*Large*` and
+  `*PayloadScaling*`, which name no case of `BenchmarkCPU_PTEST`; it excludes
+  the multi-threaded `Contention` and `ThreadScaling` cases instead.
+  (pull request pending)
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.

@@ -22,7 +22,7 @@
 //!   repeats: 10
 //!   target_time: 100ms                   # bench run's --target-time
 //!   profile_output_dir: bench-out        # relative to this file's folder
-//!   gtest_filter: "-*Large*:*PayloadScaling*"
+//!   gtest_filter: "-*Contention*:*ThreadScaling*"
 //!   bin_roots: ["build/*"]               # workflow::BinSearch; a relative
 //!                                        # root is relative to this file's folder
 //!   bin_subdirs: ["bin/ptests", "bin/tests"]  # below each root
@@ -95,7 +95,7 @@ profile_output_dir: bench-out
 
 # Default --gtest_filter, given unless a --gtest_filter= follows `--`.
 # Everything after its first minus excludes: skips noisy or blocking tests.
-# gtest_filter: \"-*Large*:*PayloadScaling*\"
+# gtest_filter: \"-*Contention*:*ThreadScaling*\"
 
 # Where the binary lookup walks when you pass `bench run Foo` (short name).
 # Override only when the build layout differs from CMake's default. A
@@ -674,14 +674,10 @@ mod tests {
         assert_eq!(cfg.repeats, Some(4));
     }
 
-    /// @test The scaffold `bench init` writes holds no problem, nor does it
-    /// with each of its commented keys given.
-    #[test]
-    fn the_scaffold_holds_no_problem() {
-        let cfg = read_ok(DEFAULT_TEMPLATE);
-        assert_eq!((cfg.cycles, cfg.repeats), (Some(10000), Some(10)));
-        assert_eq!(cfg.profile_output_dir, Some(PathBuf::from("bench-out")));
-        let given = DEFAULT_TEMPLATE
+    /// The scaffold with each of its commented keys given: the `# ` taken
+    /// from each `# key: value` line of a known key and each `#   - item`.
+    fn scaffold_with_its_examples_given() -> String {
+        DEFAULT_TEMPLATE
             .lines()
             .map(|line| match line.strip_prefix("# ") {
                 Some(rest) if rest.starts_with("  - ") => rest,
@@ -695,12 +691,137 @@ mod tests {
                 _ => line,
             })
             .collect::<Vec<_>>()
-            .join("\n");
-        let cfg = read_ok(&given);
+            .join("\n")
+    }
+
+    /// Whether @p name matches the GoogleTest filter pattern @p pattern, as
+    /// GoogleTest matches it: `*` takes any run of characters, `?` any one.
+    fn pattern_matches(pattern: &[u8], name: &[u8]) -> bool {
+        match (pattern.split_first(), name.split_first()) {
+            (None, None) => true,
+            (Some((b'*', rest)), _) => {
+                pattern_matches(rest, name)
+                    || name
+                        .split_first()
+                        .is_some_and(|(_, tail)| pattern_matches(pattern, tail))
+            }
+            (Some((&p, rest)), Some((&n, tail))) if p == b'?' || p == n => {
+                pattern_matches(rest, tail)
+            }
+            _ => false,
+        }
+    }
+
+    /// The cases of the CPU performance program, read from what builds it:
+    /// the files `CPU_PTEST_SOURCES` lists in `src/bench/ptst/CMakeLists.txt`,
+    /// and in them each `PERF_*` or `TEST*` declaration of a suite and a
+    /// name at the start of a line, `Suite.Name`. A `TEST_P` is named as
+    /// GoogleTest names its first case, `Prefix/Suite.Name/0`, for each
+    /// `INSTANTIATE_TEST_SUITE_P(Prefix, Suite, ...)`.
+    fn performance_program_cases() -> Vec<String> {
+        let ptst = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/bench/ptst");
+        let lists = fs::read_to_string(ptst.join("CMakeLists.txt"))
+            .expect("the performance programs' CMakeLists.txt is readable");
+        let sources: Vec<&str> = lists
+            .split_once("set(CPU_PTEST_SOURCES")
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .map(|(list, _)| list.split_whitespace().collect())
+            .expect("CMakeLists.txt sets CPU_PTEST_SOURCES");
+        let mut cases = Vec::new();
+        for source in sources {
+            let text = fs::read_to_string(ptst.join(source))
+                .unwrap_or_else(|e| panic!("{source} cannot be read: {e}"));
+            let mut prefixes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let mut parameterized = Vec::new();
+            for line in text.lines() {
+                let Some((form, rest)) = line.split_once('(') else {
+                    continue;
+                };
+                if form.is_empty() || !form.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
+                    continue;
+                }
+                let word = |s: &str| {
+                    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                };
+                if form == "INSTANTIATE_TEST_SUITE_P" {
+                    let args: Vec<&str> = rest.split(',').map(str::trim).collect();
+                    if args.len() > 2 && word(args[0]) && word(args[1]) {
+                        let suite = args[1].to_string();
+                        prefixes.entry(suite).or_default().push(args[0].to_string());
+                    }
+                } else if form.starts_with("PERF_") || form.starts_with("TEST") {
+                    let Some((inside, _)) = rest.split_once(')') else {
+                        continue;
+                    };
+                    let args: Vec<&str> = inside.split(',').map(str::trim).collect();
+                    if let [suite, name] = args[..] {
+                        if word(suite) && word(name) && form.ends_with("_P") {
+                            parameterized.push((suite.to_string(), name.to_string()));
+                        } else if word(suite) && word(name) {
+                            cases.push(format!("{suite}.{name}"));
+                        }
+                    }
+                }
+            }
+            for (suite, name) in parameterized {
+                for prefix in prefixes.get(&suite).into_iter().flatten() {
+                    cases.push(format!("{prefix}/{suite}.{name}/0"));
+                }
+            }
+        }
+        cases
+    }
+
+    /// @test Each pattern of the scaffold's example filter matches a case of
+    /// the CPU performance program, and the filter leaves cases to run. The
+    /// cases come from the program's own source list, so the check follows
+    /// the program when a sample is added or removed.
+    #[test]
+    fn the_scaffold_filters_cases_the_performance_program_has() {
+        let cases = performance_program_cases();
+        assert!(
+            !cases.is_empty(),
+            "no case read from the performance program"
+        );
+        let filter = read_ok(&scaffold_with_its_examples_given())
+            .gtest_filter
+            .expect("the scaffold gives an example filter");
+        let (run, skip) = filter.split_once('-').unwrap_or((filter.as_str(), ""));
+        let named = |patterns: &str, case: &str| {
+            patterns
+                .split(':')
+                .any(|p| !p.is_empty() && pattern_matches(p.as_bytes(), case.as_bytes()))
+        };
+        for pattern in run
+            .split(':')
+            .chain(skip.split(':'))
+            .filter(|p| !p.is_empty())
+        {
+            assert!(
+                cases.iter().any(|case| named(pattern, case)),
+                "{pattern} in the scaffold's filter {filter:?} names no case of {cases:?}"
+            );
+        }
+        assert!(
+            cases
+                .iter()
+                .any(|case| (run.is_empty() || named(run, case)) && !named(skip, case)),
+            "the scaffold's filter {filter:?} leaves no case of {cases:?} to run"
+        );
+    }
+
+    /// @test The scaffold `bench init` writes holds no problem, nor does it
+    /// with each of its commented keys given.
+    #[test]
+    fn the_scaffold_holds_no_problem() {
+        let cfg = read_ok(DEFAULT_TEMPLATE);
+        assert_eq!((cfg.cycles, cfg.repeats), (Some(10000), Some(10)));
+        assert_eq!(cfg.profile_output_dir, Some(PathBuf::from("bench-out")));
+        let cfg = read_ok(&scaffold_with_its_examples_given());
         assert_eq!(cfg.target_time.as_deref(), Some("100ms"));
         assert_eq!(
             cfg.gtest_filter.as_deref(),
-            Some("-*Large*:*PayloadScaling*")
+            Some("-*Contention*:*ThreadScaling*")
         );
         assert_eq!(cfg.bin_roots, vec!["build/*"]);
         assert_eq!(
