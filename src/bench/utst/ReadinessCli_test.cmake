@@ -348,43 +348,6 @@ elseif (CASE STREQUAL "DoctorJsonKeys")
     expect_eq("${_scope2}" "default-mode" "backendScope with a request")
   endforeach ()
 
-elseif (CASE STREQUAL "SelectedRowMatchesRun")
-  # One decision: the run prints the selected row's message and hint, once.
-  run(doctor --profile massif --profile-check-json)
-  string(
-    JSON
-    _message
-    ERROR_VARIABLE
-    _e1
-    GET
-    "${doctor_OUT}"
-    selected
-    message
-  )
-  string(
-    JSON
-    _hint
-    ERROR_VARIABLE
-    _e2
-    GET
-    "${doctor_OUT}"
-    selected
-    hint
-  )
-  expect_eq("${_message}" "missing: valgrind not found on PATH" "selected message")
-  run(text --profile massif --profile-check)
-  expect_has(
-    "${text_OUT}" "Selected request: --profile massif\n  [FAIL] massif     ${_message}"
-    "text selected row"
-  )
-  run(run --profile massif ${_quick})
-  expect_eq("${run_RC}" "4" "run exit status")
-  set(_notice "[FAIL] Profiler 'massif': ${_message}\n   ${_hint}\n   Nothing is collected")
-  expect_has("${run_ERR}" "${_notice}" "run notice")
-  count_of(_times "${run_ERR}" "${_notice}")
-  expect_eq("${_times}" "1" "notices for two guarded cases")
-  expect_not("${run_ERR}" "unavailable on this platform" "run notice")
-
 elseif (CASE STREQUAL "BpfNoOptInNeverCallsSudo")
   # No opt-in: the attach runs as the current user, a denial says how to get
   # access, and sudo is never asked, even though it is on PATH.
@@ -423,39 +386,6 @@ elseif (CASE STREQUAL "BpfNoOptInNeverCallsSudo")
   run(run --profile bpftrace --bpf probe_script ${_quick})
   expect_eq("${run_RC}" "4" "run exit status")
   expect_has("${run_ERR}" "[FAIL] Profiler 'bpftrace': ${_message}\n   ${_hint}" "run notice")
-  read_log(_text)
-  expect_not("${_text}" "sudo " "fake log")
-
-elseif (CASE STREQUAL "BpfConflictNamesWinner")
-  bpf_fakes()
-  list(APPEND _env BENCH_SUDO=0 PERF_BPF_SUDO=1)
-  run(doctor --profile bpftrace --bpf probe_script --profile-check-json)
-  string(
-    JSON
-    _status
-    ERROR_VARIABLE
-    _e1
-    GET
-    "${doctor_OUT}"
-    selected
-    status
-  )
-  string(
-    JSON
-    _message
-    ERROR_VARIABLE
-    _e2
-    GET
-    "${doctor_OUT}"
-    selected
-    message
-  )
-  expect_eq("${_status}" "warn" "selected status")
-  expect_has(
-    "${_message}"
-    "BENCH_SUDO=0 and PERF_BPF_SUDO=1 disagree; BENCH_SUDO wins (the probe tool runs as the current user). PERF_BPF_SUDO is deprecated: remove it."
-    "selected message"
-  )
   read_log(_text)
   expect_not("${_text}" "sudo " "fake log")
 

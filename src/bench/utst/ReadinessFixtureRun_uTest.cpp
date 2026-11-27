@@ -623,13 +623,19 @@ TEST_F(ReadinessFixtureRun, CustomMainReturnsTheRunStatus) {
 
 /**
  * @test The request the doctor fails because valgrind is not on PATH fails
- * the run: the notice says nothing is collected and the run will fail, the
- * run-end report repeats the doctor's message, and the run exits 4.
+ * the run as one decision: the doctor's selected row says it, in its text
+ * and its JSON, and the run's notice repeats that message and hint once for
+ * two guarded cases, says nothing is collected and the run will fail, and
+ * never calls the request unavailable on this platform; the run-end report
+ * repeats the message, and the run exits 4.
  */
 TEST_F(ReadinessFixtureRun, MissingToolFailsTheRun) {
   const std::string DOCTOR = doctorJson({"--profile", "massif"});
   const std::string MESSAGE = selectedField(DOCTOR, "message");
   EXPECT_EQ(MESSAGE, "missing: valgrind not found on PATH") << "selected message";
+  EXPECT_THAT(run({"--profile", "massif", "--profile-check"}).out,
+              HasSubstr("Selected request: --profile massif\n  [FAIL] massif     " + MESSAGE))
+      << "text selected row";
   const RunResult RUN = run(quick({"--profile", "massif"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
   const std::string NOTICE = "[FAIL] Profiler 'massif': " + MESSAGE + "\n   " +
@@ -638,6 +644,7 @@ TEST_F(ReadinessFixtureRun, MissingToolFailsTheRun) {
                              "(exit status 4 if the tests pass).";
   EXPECT_THAT(RUN.err, HasSubstr(NOTICE)) << "run notice";
   EXPECT_EQ(countOf(RUN.err, NOTICE), 1U) << "notices for two guarded cases";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("unavailable on this platform"))) << "run notice";
   EXPECT_THAT(RUN.err, HasSubstr("[profile] --profile massif failed; the run exits with status "
                                  "4:\n[profile]   massif: " +
                                  MESSAGE + "\n"))
