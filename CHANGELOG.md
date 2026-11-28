@@ -1147,6 +1147,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   harness's frames, at the profile's total) before it takes its 15 rows, and
   each heading says how many rows it shows, where the view held only the
   harness's frames under a heading that named fewer rows than it printed.
+- **gperf prints no DWARF warning** -- the line
+  `[WARN] gperftools: Clang DWARF v5 detected` is gone: it printed for every
+  clang build of libbench, even one built with `-gdwarf-4`, and for no GCC
+  build, whatever the benchmark's own debug information.
 
 ## v1.0.3 - 2026-06-28
 

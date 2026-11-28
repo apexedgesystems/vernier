@@ -823,6 +823,16 @@ TEST_F(ReadinessFixtureRun, GperfWithoutAnalyzeExitsZero) {
   EXPECT_THAT(RUN.err, Not(HasSubstr("Profiler 'gperf'"))) << "run notice";
 }
 
+/** @test A run's CPU capture prints no warning about DWARF debug information. */
+TEST_F(ReadinessFixtureRun, GperfCapturePrintsNoDwarfWarning) {
+  if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
+    GTEST_SKIP() << WHY;
+  }
+  const RunResult RUN = run(quick({"--profile", "gperf"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("DWARF"))) << "a DWARF warning";
+}
+
 /**
  * @test An analyzer that runs but fails on this profile fails the run: its
  * report says how to run it by hand, and the run-end report names the case.

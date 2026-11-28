@@ -11,7 +11,6 @@
 #include <unistd.h>
 
 #include <array>
-#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -43,26 +42,6 @@ namespace bench {
 /* ----------------------------- Constants ----------------------------- */
 
 namespace {
-
-/**
- * @brief Detect if the current binary was compiled with DWARF v5.
- *
- * gperftools uses libunwind for stack unwinding, which has known issues with
- * DWARF v5 debug info (clang-14+ defaults to v5). Symptoms: 20-50% of samples
- * misattributed to wrong functions.
- *
- * Workaround: compile with -gdwarf-4 -fno-omit-frame-pointer
- */
-bool detectDwarfV5Warning() {
-  // Clang 14+ defaults to DWARF v5; GCC 11+ uses DWARF v5 with -gdwarf-5
-  // We can only detect at compile time whether we're likely to have the issue
-#if defined(__clang_major__) && __clang_major__ >= 14
-#if !defined(__DWARF_VERSION__) || __DWARF_VERSION__ >= 5
-  return true;
-#endif
-#endif
-  return false;
-}
 
 /** @brief The analyzers --profile-analyze may run, in the order they are tried. */
 constexpr const char* ANALYZERS[] = {"google-pprof", "pprof"};
@@ -596,16 +575,6 @@ void GperfProfiler::applyPlan() {
   // hand-made plan from naming one.
   wantCpu_ = plan_->modes.cpu && UB_HAS_GPERF_CPU != 0;
   wantHeap_ = plan_->modes.heap && UB_HAS_GPERF_HEAP != 0;
-
-  // DWARF v5 warning (once per process)
-  static std::atomic<bool> warned{false};
-  if (wantCpu_ && detectDwarfV5Warning() && !warned.exchange(true)) {
-    std::fprintf(stderr,
-                 "\n[WARN] gperftools: Clang DWARF v5 detected. Sample attribution may be "
-                 "inaccurate (20-50%% misattribution).\n"
-                 "   Fix: compile with -gdwarf-4 -fno-omit-frame-pointer\n"
-                 "   Also recommended: setarch -R (disable ASLR) for consistent addresses\n\n");
-  }
 }
 
 GperfProfiler::~GperfProfiler() { stopCapture(); }
