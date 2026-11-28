@@ -802,14 +802,15 @@ scaling efficiency = single_gpu_time / (num_devices * multi_gpu_time) * 100%
 
 A multi-GPU row's `speedupVsCpu` is the CPU baseline over the row's own
 `wallMedian` (the first device's median), as a kernel row's is over its own;
-`MultiGpuResult::totalSpeedupVsCpu` is the devices' speedups summed.
+`MultiGpuResult::totalSpeedupVsCpu` is the devices' speedups summed, each the
+CPU baseline over that device's own time, and the console's `Total speedup:`
+line prints that sum. Both are ratios to the CPU baseline, not speedups over
+one GPU: each device times its own share of the job. `Load imbalance:` is the
+slowest device's kernel time over the fastest's, 1.0 when they match.
 
-**Interpretation:**
-
-- **100%**: Perfect linear scaling (4 GPUs = 4x faster)
-- **80-95%**: Excellent scaling (typical for compute-bound)
-- **50-80%**: Fair (communication overhead present)
-- **<50%**: Poor (investigate bottlenecks)
+An efficiency computed this way is 100% when N devices take 1/N of one
+device's time on the whole job, and lower as the devices lose time to what
+they share or to uneven shares.
 
 **What affects scaling:**
 
