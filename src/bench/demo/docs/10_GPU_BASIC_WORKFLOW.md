@@ -106,12 +106,10 @@ and times the launch with no copies declared.
 
 Each test asserts the effect it demonstrates, with a bound well inside what
 this rig measures: the copies of a round trip cost more than 2.5 times the
-kernel (6.52 to 6.82 over sixteen runs with the clocks locked), and the kernel
-alone beats the CPU loop by more than 3x (8.89x to 9.17x over the same runs).
-Both bounds also hold on a discrete GPU, where the copies cost 294 to
-305 times the kernel and the kernel alone beat the loop roughly 29x to 31x
-(Step 3). The speedup of the round trip with its copies is not asserted,
-because its direction depends on the clocks and on the memory system (below).
+kernel (6.39 to 6.77 over sixteen runs with the clocks locked), and the kernel
+alone beats the CPU loop by more than 3x (8.75x to 9.34x over the same runs).
+The speedup of the round trip with its copies is not asserted, because its
+direction depends on the clocks and on the memory system (below).
 
 ## Step 1: Measure
 
@@ -125,42 +123,40 @@ taskset -c 13 ./build/bin/ptests/BenchDemo_Gpu_01_GpuBasicWorkflow --repeats 10 
 ```
 
 The CSV lands in the working directory, under the name given; the demo writes
-nothing else. Captured output (the reference run; the baseline's progress
-lines are trimmed):
+nothing else. Captured output:
 
 ```
 [==========] Running 3 tests from 1 test suite.
 [----------] Global test environment set-up.
 [----------] 3 tests from GpuBasicWorkflow
 [ RUN      ] GpuBasicWorkflow.CpuBaseline
-...
-[GpuBasicWorkflow.CpuBaseline]  187.265 us/call  CV=0.1%  ~5.3K calls/s  (p10=187.134 p90=187.439 sd=0.144)
-[       OK ] GpuBasicWorkflow.CpuBaseline (20782 ms)
+[GpuBasicWorkflow.CpuBaseline]  184.240 us/call  CV=0.2%  ~5.4K calls/s  (p10=184.119 p90=184.599 sd=0.399)
+[       OK ] GpuBasicWorkflow.CpuBaseline (20465 ms)
 [ RUN      ] GpuBasicWorkflow.GpuWithTransfers
 [gpu] NVML reported no SM clock, maximum SM clock, power draw, power limit or GPU temperature (Not Supported): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
-[GpuBasicWorkflow.GpuWithTransfers]  156.725 us/call  CV=1.6%  ~6.4K calls/s  (p10=155.070 p90=160.120 sd=2.536)
+[GpuBasicWorkflow.GpuWithTransfers]  154.405 us/call  CV=4.4%  ~6.5K calls/s  (p10=152.346 p90=158.404 sd=6.855)
 [       OK ] GpuBasicWorkflow.GpuWithTransfers (2104 ms)
 [ RUN      ] GpuBasicWorkflow.GpuKernelOnly
-[GpuBasicWorkflow.GpuKernelOnly]  20.580 us/call  CV=0.0%  ~48.6K calls/s  (p10=20.571 p90=20.586 sd=0.006)
-[       OK ] GpuBasicWorkflow.GpuKernelOnly (2102 ms)
-[----------] 3 tests from GpuBasicWorkflow (24989 ms total)
+[GpuBasicWorkflow.GpuKernelOnly]  20.573 us/call  CV=0.0%  ~48.6K calls/s  (p10=20.565 p90=20.587 sd=0.009)
+[       OK ] GpuBasicWorkflow.GpuKernelOnly (2101 ms)
+[----------] 3 tests from GpuBasicWorkflow (24671 ms total)
 
 [----------] Global test environment tear-down
-[==========] 3 tests from 1 test suite ran. (24989 ms total)
+[==========] 3 tests from 1 test suite ran. (24671 ms total)
 [  PASSED  ] 3 tests.
 
 ===================================================================================
 Test                                Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------------------------
-GpuBasicWorkflow.CpuBaseline            187.265    0.1%        5.3K  OK
-GpuBasicWorkflow.GpuWithTransfers       156.725    1.6%        6.4K  OK
-GpuBasicWorkflow.GpuKernelOnly           20.580    0.0%       48.6K  OK
+GpuBasicWorkflow.CpuBaseline            184.240    0.2%        5.4K  OK
+GpuBasicWorkflow.GpuWithTransfers       154.405    4.4%        6.5K  OK
+GpuBasicWorkflow.GpuKernelOnly           20.573    0.0%       48.6K  OK
 -----------------------------------------------------------------------------------
 3 tests | 3 stable | 0 unstable
 ```
 
 What to read: the median of each line, then its CV. The round trip with its
-copies reads 156.7 us against 187.3 us for the loop; the kernel alone reads
+copies reads 154.4 us against 184.2 us for the loop; the kernel alone reads
 20.6 us.
 
 ## Step 2: Read the GPU Columns
@@ -175,9 +171,9 @@ bench summary gpu_basic_workflow.csv
 ```
 Test                                Median (us)       P10       P90        CV       Calls/sec  Stable
 ---------------------------------  ------------  --------  --------  --------  --------------  ------
-GpuBasicWorkflow.CpuBaseline          187.26500  187.13400  187.43900      0.1%            5340  yes
-GpuBasicWorkflow.GpuKernelOnly         20.58000  20.57110  20.58640      0.0%           48591  yes
-GpuBasicWorkflow.GpuWithTransfers     156.72500  155.07000  160.12000      1.6%            6381  yes
+GpuBasicWorkflow.CpuBaseline          184.24000  184.11900  184.59900      0.2%            5428  yes
+GpuBasicWorkflow.GpuKernelOnly         20.57290  20.56480  20.58710      0.0%           48608  yes
+GpuBasicWorkflow.GpuWithTransfers     154.40500  152.34600  158.40400      4.4%            6476  yes
 
   3 tests, sorted by name
 ```
@@ -194,30 +190,25 @@ awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print "test kernelTime
 ```
 test                               kernelTimeUs  transferTimeUs  h2dBytes  d2hBytes  speedupVsCpu
 GpuBasicWorkflow.CpuBaseline
-GpuBasicWorkflow.GpuWithTransfers  20.570557     135.503998      8388608   4194304   1.194866
-GpuBasicWorkflow.GpuKernelOnly     20.580043     0.000000        0         0         9.099344
+GpuBasicWorkflow.GpuWithTransfers  20.563509     133.296002      8388608   4194304   1.193225
+GpuBasicWorkflow.GpuKernelOnly     20.572926     0.000000        0         0         8.955451
 ```
 
 The baseline row has no GPU values; its GPU cells are empty, not zero.
 
 ## Step 3: Where the Time Goes
 
-The round trip of `GpuWithTransfers` is its three legs: 135.50 us of copies
-(8 MiB in, `x` and `y`; 4 MiB out, `y`) and 20.57 us of kernel, 156.07 us in
-all, against a wall median of 156.73 us. The two agree without being equal,
+The round trip of `GpuWithTransfers` is its three legs: 133.30 us of copies
+(8 MiB in, `x` and `y`; 4 MiB out, `y`) and 20.56 us of kernel, 153.86 us in
+all, against a wall median of 154.41 us. The two agree without being equal,
 because each is the median of its own ten samples. The copies are 87% of the
 round trip: the kernel is cheap, and moving its data is not.
 
 On this rig the CPU and the GPU share DRAM, so a "transfer" is a copy from one
-place in the same memory to another, at about 93 GB/s here
+place in the same memory to another, at about 94 GB/s here
 (`memBandwidthGBs` in the CSV). **These transfer costs are specific to this
-rig.** A discrete GPU moves the same bytes over PCIe. Three runs of this demo
-on an NVIDIA RTX 5000 Ada laptop GPU (compute capability 8.9), with the GPU
-clocks left to the driver and other work running on the laptop (a load
-average of 5 to 9), so that only its GPU-side figures are exact, read: the
-kernel about 6.6 us, the copies 1.91 to 2.00 ms, 294 to 305 times the kernel.
-The round trip took roughly 9 to 10 times as long as the CPU loop there, while
-the kernel alone was roughly 29x to 31x faster than it.
+rig.** A discrete GPU moves the same bytes over PCIe, at a cost of its own
+against a kernel of its own; this page does not measure one.
 
 ## Step 4: The Kernel on Its Own
 
@@ -227,26 +218,26 @@ With the clocks locked, the reference run reads:
 
 | Test               | `speedupVsCpu`, clocks locked |
 | ------------------ | ----------------------------- |
-| `GpuKernelOnly`    | 9.10x                         |
+| `GpuKernelOnly`    | 8.96x                         |
 | `GpuWithTransfers` | 1.19x                         |
 
 The kernel is nine times faster than the loop; a call that copies its data in
 and out is not. With the clocks left to the governor the kernel alone still
-reads 8.54x to 9.06x (six runs), but the round trip with its copies reads
-0.19x to 0.96x: slower than the CPU loop. Every speedup on this page is stated
+reads 8.86x to 9.03x (six runs), but the round trip with its copies reads
+0.35x to 0.96x: slower than the CPU loop. Every speedup on this page is stated
 with its clock procedure for that reason. The round trip is also the noisiest
-of the three measurements. Across the recorded locked runs, within-run
-round-trip CV reached 28.2%; it was 1.6% in the reference run. A single run can
-therefore land a few percent outside any range stated here.
+of the three measurements. Across the sixteen locked runs, the round trip's
+own CV reached 5.2%; it was 4.4% in Step 1's run. A single run can therefore
+land a few percent outside any range stated here.
 
 ## What Should Reproduce
 
-| Reading                            | On this rig                                                                                                                  | Elsewhere                                                                                          |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| kernel alone vs the CPU loop       | 9.10x, clocks locked (8.89x to 9.17x over sixteen runs)                                                                      | the kernel wins by a wide margin: roughly 29x to 31x on the discrete GPU in Step 3                 |
-| round trip with copies vs the loop | 1.19x, clocks locked (1.13x to 1.21x over sixteen runs, wall 155.8 to 162.6 us); 0.19x to 0.96x, clocks left to the governor | may go either way: on the discrete GPU in Step 3 it took roughly 9 to 10 times as long as the loop |
-| copies / kernel in one round trip  | 6.59 (6.52 to 6.82, clocks locked)                                                                                           | the copies dominate: 294 to 305 over PCIe on the discrete GPU in Step 3                            |
-| absolute times                     | 187.3 / 156.7 / 20.6 us                                                                                                      | will differ                                                                                        |
+| Reading                            | On this rig                                                                                                                  | Elsewhere                                                   |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| kernel alone vs the CPU loop       | 8.96x, clocks locked (8.75x to 9.34x over sixteen runs)                                                                      | the kernel wins by a wide margin                            |
+| round trip with copies vs the loop | 1.19x, clocks locked (1.14x to 1.23x over sixteen runs, wall 153.1 to 159.7 us); 0.35x to 0.96x, clocks left to the governor | may go either way: it depends on what the copies cost there |
+| copies / kernel in one round trip  | 6.48 (6.39 to 6.77, clocks locked)                                                                                           | depends on what moving the bytes costs there                |
+| absolute times                     | 184.2 / 154.4 / 20.6 us                                                                                                      | will differ                                                 |
 
 The demo fails if the copies stop costing 2.5 times the kernel or the kernel
 stops beating the loop by 3x.
@@ -260,9 +251,9 @@ stops beating the loop by 3x.
   ```
   Test                                   Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
   ---------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-  GpuBasicWorkflow.CpuBaseline          187.26500     187.21500    -0.05000     -0.0%      0.1%      0.1%  neutral
-  GpuBasicWorkflow.GpuKernelOnly         20.58000      20.66230    +0.08230     +0.4%      0.0%      0.2%  neutral
-  GpuBasicWorkflow.GpuWithTransfers     156.72500     525.27500  +368.55000   +235.2%      1.6%     38.5%  REGRESSION
+  GpuBasicWorkflow.CpuBaseline          187.23500     184.83500    -2.40000     -1.3%      0.1%      0.3%  neutral
+  GpuBasicWorkflow.GpuKernelOnly         20.57670      20.66780    +0.09110     +0.4%      0.0%      0.2%  neutral
+  GpuBasicWorkflow.GpuWithTransfers     155.86800     198.08800   +42.22000    +27.1%      1.2%     53.8%  REGRESSION
 
     1 regression(s)  2 neutral
 
@@ -271,11 +262,13 @@ stops beating the loop by 3x.
     the CV of each run is its own spread, not the spread between the runs.
   ```
 
-  In that run the round trip's own CV was 38.5% (`Cand CV`). Lock the clocks
-  as the rig document says and run again. With the clocks locked, a round trip
-  a few percent away from the reference is within what this rig produces:
-  across the recorded locked runs, within-run round-trip CV reached 28.2%; it
-  was 1.6% in the reference run.
+  In that run, the first of six with the clocks left to the governor, the
+  round trip's own CV was 53.8% (`Cand CV`); all six read `REGRESSION` for it,
+  from +24.9% to +231.4%. Lock the clocks as the rig document says and run
+  again. With the clocks locked, a round trip a few percent away from the
+  reference is within what this rig produces: across the sixteen locked runs,
+  the round trip's own CV reached 5.2%, and every one of them read `neutral` on
+  all three rows.
 
 - **The speedup check was skipped.** `GpuKernelOnly` takes its speedup from
   `CpuBaseline`, which has to run first in the same process. A run filtered to
@@ -299,7 +292,8 @@ stops beating the loop by 3x.
   C++ exception with description "no CUDA-capable device is detected" thrown in the test body.
   ```
 
-  `TestDemoSaxpy` instead runs its CPU-loop check and skips the GPU cases.
+  The run exits 1. `TestDemoSaxpy` instead runs its CPU-loop checks and skips
+  the GPU cases, and exits 0.
 
 ## Check Against the Reference
 
@@ -307,14 +301,14 @@ stops beating the loop by 3x.
 bench compare src/bench/demo/reference/thor/10_gpu_basic_workflow.csv gpu_basic_workflow.csv
 ```
 
-Another run of Step 1's command on this rig, clocks locked:
+Step 1's run against the reference, clocks locked:
 
 ```
 Test                                   Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ---------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-GpuBasicWorkflow.CpuBaseline          187.26500     184.35800    -2.90700     -1.6%      0.1%      0.1%  neutral
-GpuBasicWorkflow.GpuKernelOnly         20.58000      20.59260    +0.01260     +0.1%      0.0%      0.0%  neutral
-GpuBasicWorkflow.GpuWithTransfers     156.72500     158.20700    +1.48200     +0.9%      1.6%      1.7%  neutral
+GpuBasicWorkflow.CpuBaseline          187.23500     184.24000    -2.99500     -1.6%      0.1%      0.2%  neutral
+GpuBasicWorkflow.GpuKernelOnly         20.57670      20.57290    -0.00380     -0.0%      0.0%      0.0%  neutral
+GpuBasicWorkflow.GpuWithTransfers     155.86800     154.40500    -1.46300     -0.9%      1.2%      4.4%  neutral
 
   3 neutral
 
@@ -330,10 +324,11 @@ labels describe the difference between two runs and are not a significance
 test; the two CV columns are each run's own spread, not the spread between the
 runs.
 
-The reference CSV is one of five runs of Step 1's command with the clocks
-locked: the one whose three medians sit closest to the median of each test
-across the five. Its `gitHash` column reads `unknown`, which the harness
-records when `git describe` fails in the directory the run starts in.
+The reference CSV is a run of Step 1's command with the clocks locked, made
+just before Step 1's run. Its `gitHash` column reads `unknown`, which the
+harness records when `git describe` fails in the directory the run starts in,
+as it does outside a git checkout; its `hostname` column holds `kalex`, this
+board's host name.
 
 ## See Also
 
