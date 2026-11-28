@@ -386,6 +386,10 @@ TEST(Bpftrace, CountsEveryWrite) {
     EXPECT_GE(TOTAL, MADE) << "the tracer missed writes WritePerLine made";
     EXPECT_LT(TOTAL, MADE + static_cast<long>(PART_COUNT))
         << "the tracer counted a call's worth of writes more than WritePerLine made";
+    const std::string OUTSIDE = check::writeLatencyOutsideBound(REPORT);
+    EXPECT_TRUE(OUTSIDE.empty()) << "write_latency.bt's histogram does not read as the cost of "
+                                    "a write to /dev/null in microseconds: "
+                                 << OUTSIDE;
   }
 
   if (HasFailure()) {
@@ -542,6 +546,35 @@ TEST(BpftraceReportTest, UnreadBucketIsBelowNoBound) {
                              "\n";
   EXPECT_EQ(check::histogramTotal(REPORT, "@write_latency_us"), 14);
   EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 1L << 40), 5);
+}
+
+/**
+ * @test The traced check's bound: the rig's and the laptop's reports keep it;
+ * a histogram with 90% of its writes under 8 us keeps it, one with 89% does
+ * not, nor one in nanoseconds, nor one that counts nothing, nor a report
+ * without it (the histograms written for this case in bpftrace's layout)
+ */
+TEST(BpftraceReportTest, WriteLatencyBoundIsNinetyPercentUnderEightMicroseconds) {
+  EXPECT_EQ(check::writeLatencyOutsideBound(RIG_REPORT), "");
+  EXPECT_EQ(check::writeLatencyOutsideBound(LAPTOP_REPORT), "");
+  const auto HISTOGRAM = [](long under, long over) {
+    return "@write_latency_us:\n[4, 8)  " + std::to_string(under) + " |@|\n[8, 16)  " +
+           std::to_string(over) + " |@|\n\n";
+  };
+  EXPECT_EQ(check::writeLatencyOutsideBound(HISTOGRAM(90, 10)), "");
+  EXPECT_EQ(check::writeLatencyOutsideBound(HISTOGRAM(89, 11)),
+            "89 of the 100 writes took under 8 us, fewer than 90%");
+  const std::string NANOSECONDS = "@write_latency_us:\n"
+                                  "[256, 512)          17 |@@@@@                         |\n"
+                                  "[512, 1K)          170 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|\n"
+                                  "[1K, 2K)            12 |@@@                           |\n"
+                                  "\n";
+  EXPECT_EQ(check::writeLatencyOutsideBound(NANOSECONDS),
+            "0 of the 199 writes took under 8 us, fewer than 90%");
+  EXPECT_EQ(check::writeLatencyOutsideBound("\n\n\n"),
+            "the report holds no count in @write_latency_us");
+  EXPECT_EQ(check::writeLatencyOutsideBound(HISTOGRAM(0, 0)),
+            "the report holds no count in @write_latency_us");
 }
 
 /** @test A histogram's text is its name and its bucket lines, nothing after them */

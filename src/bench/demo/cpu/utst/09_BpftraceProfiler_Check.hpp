@@ -29,6 +29,8 @@
  *  - histogramBuckets(): a bpftrace histogram's buckets; histogramTotal(),
  *    histogramBelow() and histogramText(): their counts' sum, the sum of
  *    those below a bound, and their lines
+ *  - writeLatencyOutsideBound(): whether write_latency.bt's histogram reads
+ *    as a write's cost in microseconds
  *
  * Test support for 09_BpftraceProfiler_uTest.cpp; not part of the demo.
  */
@@ -390,6 +392,31 @@ inline std::string histogramText(const std::string& report, const std::string& m
     text += bucket.line + "\n";
   }
   return text;
+}
+
+/**
+ * @brief Why the write latencies in @p report break the traced check's bound,
+ *        or empty when they keep it: at least 90% of the writes the
+ *        @write_latency_us histogram counts took under 8 us.
+ *
+ * A write to /dev/null costs a system call and nothing else, well under a
+ * microsecond: 99.998% of a run's writes on the Pi rig and 99.99% on an
+ * x86-64 laptop took under 8 us (the two reports in the demo's test). The
+ * bound leaves a margin for a loaded machine, whose preemptions slow a few
+ * writes; a script that times in nanoseconds (its division by 1000 dropped),
+ * or times more than the write, puts none or nearly none below 8.
+ */
+inline std::string writeLatencyOutsideBound(const std::string& report) {
+  const long TOTAL = histogramTotal(report, "@write_latency_us");
+  if (TOTAL <= 0) {
+    return "the report holds no count in @write_latency_us";
+  }
+  const long UNDER = histogramBelow(report, "@write_latency_us", 8);
+  if (UNDER * 10 >= TOTAL * 9) {
+    return "";
+  }
+  return std::to_string(UNDER) + " of the " + std::to_string(TOTAL) +
+         " writes took under 8 us, fewer than 90%";
 }
 
 } // namespace bpftrace_check
