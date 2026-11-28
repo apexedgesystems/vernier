@@ -284,10 +284,11 @@ bool waitForTheArm(OwnedHelper& tracer, bpftrace_tool::WindowWatch& watch,
 
 /**
  * @brief The outcome of a tracer that did not arm for this process: in a PID
- * namespace other than the host's, that namespace is why.
+ * namespace other than the host's, as @p plan reads it, that namespace is why.
  */
-ReadinessResult notSeen(const std::string& detail, const std::string& remedy) {
-  const std::string NAMESPACE = bpftrace_tool::foreignPidNamespace();
+ReadinessResult notSeen(const OffCpuPlan& plan, const std::string& detail,
+                        const std::string& remedy) {
+  const std::string NAMESPACE = bpftrace_tool::foreignPidNamespace(plan.pidNamespace());
   if (!NAMESPACE.empty()) {
     return readinessResult(ReadinessCause::UNSUPPORTED,
                            detail + "; this process runs in PID namespace " + NAMESPACE +
@@ -401,15 +402,16 @@ constexpr int CHECK_ARM_WAIT_MS = PROBE_SELF_EXIT_S * 1000 - 1000;
 
 /**
  * @brief The check's witness: a copy of the launch's script with the
- * probe's self-exit and unbuffered output, through @p route, armed by a
+ * probe's self-exit and unbuffered output, through @p plan's route, armed by a
  * thread of this process it starts first. The context is a snapshot of this
  * process, so the thread belongs to the script's target, the context's pid.
  * @return The Error that stops the request, a Warning the check reports, or
  *         nullopt with @p seen saying what the tracer acknowledged.
  */
-std::optional<ReadinessResult> witnessArm(const BpftraceRoute& route, const ReadinessContext& ctx,
+std::optional<ReadinessResult> witnessArm(const OffCpuPlan& plan, const ReadinessContext& ctx,
                                           const std::string& scratchDir,
                                           const std::string& runCommand, std::string& seen) {
+  const BpftraceRoute& route = plan.route;
   const long PID = static_cast<long>(ctx.self());
   std::optional<bpftrace_tool::ArmThread> arm;
   try {
@@ -459,7 +461,8 @@ std::optional<ReadinessResult> witnessArm(const BpftraceRoute& route, const Read
     return bpftrace_tool::classifyAttachFailure(route, WHAT, COMMAND, text, ctx, runCommand);
   }
   if (!ARMED) {
-    return notSeen(std::string{WHAT} + " ran " + route.describe() +
+    return notSeen(plan,
+                   std::string{WHAT} + " ran " + route.describe() +
                        " but did not acknowledge its arm probe within " +
                        std::to_string(CHECK_ARM_WAIT_MS) + " ms",
                    "bpftrace did not see this process's arm thread go to sleep; run the "
@@ -467,7 +470,8 @@ std::optional<ReadinessResult> witnessArm(const BpftraceRoute& route, const Read
                        route.bpftrace + " to see why.");
   }
   if (ARMED->pid != PID || ARMED->tid != ARM_TID) {
-    return notSeen(std::string{WHAT} + " armed for pid " + std::to_string(ARMED->pid) + " thread " +
+    return notSeen(plan,
+                   std::string{WHAT} + " armed for pid " + std::to_string(ARMED->pid) + " thread " +
                        std::to_string(ARMED->tid) + ", not for this process's arm thread (pid " +
                        std::to_string(PID) + " thread " + std::to_string(ARM_TID) + ")",
                    "bpftrace numbers this process's threads differently from the process "
@@ -491,6 +495,12 @@ std::optional<ReadinessResult> witnessArm(const BpftraceRoute& route, const Read
 /* ----------------------------- Readiness ----------------------------- */
 
 ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const ReadinessContext& ctx) {
+  return checkOffCpuRequestWithPidNamespace(request, ctx, nullptr);
+}
+
+ReadinessResult
+checkOffCpuRequestWithPidNamespace(const ReadinessRequest& request, const ReadinessContext& ctx,
+                                   std::function<bpftrace_tool::PidNamespaceId()> pidNamespace) {
   // offcpu takes no mode: a word in --profile-args is refused before anything
   // runs, as heaptrack and jemalloc refuse theirs.
   for (const std::string& WORD : valgrind_tool::modeWords(request.profileArgs)) {
@@ -499,6 +509,9 @@ ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const Readin
 #ifdef __linux__
   auto plan = std::make_shared<OffCpuPlan>();
   plan->context = std::make_shared<const ReadinessContext>(ctx);
+  if (pidNamespace) {
+    plan->pidNamespace = std::move(pidNamespace);
+  }
   if (auto failure = bpftrace_tool::resolveRoute(ctx, {}, plan->route)) {
     return *failure;
   }
@@ -537,7 +550,7 @@ ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const Readin
   // tracer attaches here, or how it ends.
   std::string seen;
   if (!verdict || verdict->cause != ReadinessCause::UNVERIFIED) {
-    auto witness = witnessArm(plan->route, ctx, SCRATCH.path(), RUN_COMMAND, seen);
+    auto witness = witnessArm(*plan, ctx, SCRATCH.path(), RUN_COMMAND, seen);
     if (witness && witness->report.status == EnvReport::Status::Error) {
       return *witness;
     }
@@ -577,6 +590,7 @@ ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const Readin
   return result;
 #else
   (void)ctx;
+  (void)pidNamespace;
   return readinessResult(ReadinessCause::UNSUPPORTED, "off-CPU profiling is Linux-only",
                          "Run on Linux or use a different profiler.");
 #endif
@@ -722,12 +736,14 @@ void OffCpuProfiler::spawnBpftrace() {
                              "offcpu.err.txt there, and run the off-CPU script by hand with " +
                                  plan_->route.bpftrace + "."));
     } else if (!ARMED) {
-      finish(notSeen("no capture: the tracer did not acknowledge its arm probe within " +
+      finish(notSeen(*plan_,
+                     "no capture: the tracer did not acknowledge its arm probe within " +
                          std::to_string(plan_->armWaitMs) + " ms; its output is in " + artifactDir_,
                      "bpftrace ran but did not see this process's arm thread go to sleep; see "
                      "offcpu.err.txt there, and run --profile-check --profile offcpu."));
     } else {
-      finish(notSeen("no capture: the tracer armed for pid " + std::to_string(ARMED->pid) +
+      finish(notSeen(*plan_,
+                     "no capture: the tracer armed for pid " + std::to_string(ARMED->pid) +
                          " thread " + std::to_string(ARMED->tid) +
                          ", not for this process's arm thread (pid " + std::to_string(PID) +
                          " thread " + std::to_string(ARM_TID) + "); its output is in " +

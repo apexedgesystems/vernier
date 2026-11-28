@@ -109,6 +109,7 @@
  *    tracepoint as unsupported.
  */
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -131,6 +132,9 @@ struct OffCpuPlan final : ReadinessPlan {
   int armWaitMs = bpftrace_tool::ARM_WAIT_MS;
   /// How long its stop waits for the tracer to disarm.
   int disarmWaitMs = bpftrace_tool::DISARM_WAIT_MS;
+  /// Where the check and the run read this process's PID namespace when no
+  /// tracer arms for it, to name a foreign one (a test substitutes it).
+  std::function<bpftrace_tool::PidNamespaceId()> pidNamespace = bpftrace_tool::readPidNamespace;
 };
 
 /**
@@ -139,6 +143,15 @@ struct OffCpuPlan final : ReadinessPlan {
  * On success the result's plan is an OffCpuPlan.
  */
 ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
+
+/**
+ * @brief checkOffCpuRequest() reading this process's PID namespace through
+ * @p pidNamespace when it is callable (for tests; the check reads
+ * /proc/self/ns/pid), as the plan then does for the run.
+ */
+ReadinessResult
+checkOffCpuRequestWithPidNamespace(const ReadinessRequest& request, const ReadinessContext& ctx,
+                                   std::function<bpftrace_tool::PidNamespaceId()> pidNamespace);
 
 /* ----------------------------- OffCpuProfiler ----------------------------- */
 

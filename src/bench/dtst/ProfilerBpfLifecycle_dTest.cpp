@@ -3167,11 +3167,53 @@ long ownThreadId() {
 /** @brief True in the host's PID namespace, as the shared capture window reads it. */
 bool hostPidNamespace() { return vernier::bench::bpftrace_tool::foreignPidNamespace().empty(); }
 
-/** @brief The sentence offcpu adds to a report in a PID namespace other than the host's. */
-std::string foreignNamespaceSentence() {
-  return "this process runs in PID namespace " +
-         vernier::bench::bpftrace_tool::foreignPidNamespace() +
+/** @brief The sentence offcpu adds to a report in the PID namespace @p link names. */
+std::string foreignNamespaceSentence(const std::string& link) {
+  return "this process runs in PID namespace " + link +
          ", not the host's, and offcpu traces only from the host's PID view";
+}
+
+/** @brief The remedy offcpu gives in a PID namespace other than the host's. */
+const char* const NAMESPACE_REMEDY =
+    "Run the benchmark on the host, or in a container started with --pid=host.";
+
+/**
+ * @brief A reading of this process's PID namespace a case runs under: the
+ * plan's own reader, or a namespace substituted for it.
+ */
+struct NamespaceReading {
+  const char* name; ///< For the trace and the capture's test name.
+  std::optional<vernier::bench::bpftrace_tool::PidNamespaceId> ns; ///< Empty: the plan's own.
+};
+
+/** @brief The host's PID namespace, whose inode the kernel fixes at 0xEFFFFFFC. */
+const NamespaceReading HOST_READING{
+    "Host", vernier::bench::bpftrace_tool::PidNamespaceId{true, 0xEFFFFFFCUL, "pid:[4026531836]"}};
+
+/** @brief A PID namespace other than the host's, as a container's process reads it. */
+const NamespaceReading CONTAINER_READING{"Container", vernier::bench::bpftrace_tool::PidNamespaceId{
+                                                          true, 4026532284UL, "pid:[4026532284]"}};
+
+/** @brief The plan's own reading of this process's namespace, then the two substituted. */
+const std::vector<NamespaceReading> NAMESPACE_READINGS{
+    {"Read", std::nullopt}, HOST_READING, CONTAINER_READING};
+
+/** @brief True when @p reading is the host's PID namespace. */
+bool hostReading(const NamespaceReading& reading) {
+  return reading.ns ? vernier::bench::bpftrace_tool::foreignPidNamespace(*reading.ns).empty()
+                    : hostPidNamespace();
+}
+
+/** @brief What @p reading links to when it is not the host's namespace. */
+std::string readingLink(const NamespaceReading& reading) {
+  return reading.ns ? vernier::bench::bpftrace_tool::foreignPidNamespace(*reading.ns)
+                    : vernier::bench::bpftrace_tool::foreignPidNamespace();
+}
+
+/** @brief True when @p text ends with @p tail. */
+bool endsWith(const std::string& text, const std::string& tail) {
+  return text.size() >= tail.size() &&
+         text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
 }
 
 /** @brief One acknowledgement line's numbers, or an empty vector when @p output has none. */
@@ -3232,6 +3274,41 @@ protected:
     ReadinessResult changed = decision;
     changed.plan = plan;
     return changed;
+  }
+
+  /**
+   * @brief @p decision with a plan that reads @p reading's PID namespace; a
+   * decision without a plan, or the plan's own reading, as it is.
+   */
+  static ReadinessResult withReading(const ReadinessResult& decision,
+                                     const NamespaceReading& reading) {
+    const auto DECIDED = std::dynamic_pointer_cast<const OffCpuPlan>(decision.plan);
+    if (!DECIDED || !reading.ns) {
+      return decision;
+    }
+    auto plan = std::make_shared<OffCpuPlan>(*DECIDED);
+    plan->pidNamespace = [NS = *reading.ns] { return NS; };
+    ReadinessResult changed = decision;
+    changed.plan = plan;
+    return changed;
+  }
+
+  /**
+   * @brief The branch @p reading takes in @p outcome, a capture's that no
+   * tracer armed for: in the host's PID namespace unusable, its message
+   * ending with @p tail and its remedy @p hostRemedy; in another
+   * unsupported, the sentence naming the namespace after @p tail, and the
+   * namespace's remedy.
+   */
+  static void expectNamespaceBranch(const ReadinessResult& outcome, const NamespaceReading& reading,
+                                    const std::string& tail, const std::string& hostRemedy) {
+    const bool HOST = hostReading(reading);
+    EXPECT_EQ(outcome.cause, HOST ? ReadinessCause::UNUSABLE : ReadinessCause::UNSUPPORTED);
+    EXPECT_TRUE(
+        endsWith(outcome.report.message,
+                 HOST ? tail : tail + "; " + foreignNamespaceSentence(readingLink(reading))))
+        << outcome.report.message;
+    EXPECT_EQ(outcome.report.hint, HOST ? hostRemedy : std::string{NAMESPACE_REMEDY});
   }
 
   /**
@@ -3603,54 +3680,69 @@ TEST_F(OffCpuCaptureTest, TracerEndingBeforeTheArmIsAnAttachFailure) {
 /**
  * @test An arm acknowledged for another thread (the main thread instead of
  * the arm thread) is no capture: the tracer does not see this process's
- * threads as the process does. In a PID namespace other than the host's
- * the report names it; the test reads which before the capture.
+ * threads as the process does. In the host's PID namespace the report says
+ * so with its remedy; in another it names that namespace. The case runs
+ * with the namespace the plan reads here, then with each substituted.
  */
 TEST_F(OffCpuCaptureTest, ArmAckForAnotherThreadIsTheWrongTarget) {
-  const bool INITIAL = hostPidNamespace();
-  const Captured C = capture(
-      decided(), "OffCpu.Wrong",
-      {{"FAKE_WINDOW", "wrong-arm"}, {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
-  ASSERT_TRUE(C.outcome.has_value()) << C.err;
-  EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
-  EXPECT_EQ(C.outcome->cause, INITIAL ? ReadinessCause::UNUSABLE : ReadinessCause::UNSUPPORTED);
-  const std::string PID = std::to_string(::getpid());
-  EXPECT_NE(C.outcome->report.message.find("no capture: the tracer armed for pid " + PID +
-                                           " thread " + PID +
-                                           ", not for this process's arm "
-                                           "thread (pid " +
-                                           PID + " thread "),
-            std::string::npos)
-      << C.outcome->report.message;
-  EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
-  EXPECT_TRUE(gone(lastRunTracer())) << "the unarmed tracer was not stopped";
+  const ReadinessResult DECIDED = decided();
+  for (const NamespaceReading& READING : NAMESPACE_READINGS) {
+    SCOPED_TRACE(READING.name);
+    const Captured C = capture(
+        withReading(DECIDED, READING), std::string{"OffCpu.Wrong"} + READING.name,
+        {{"FAKE_WINDOW", "wrong-arm"}, {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
+    ASSERT_TRUE(C.outcome.has_value()) << C.err;
+    EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
+    const std::string PID = std::to_string(::getpid());
+    EXPECT_NE(C.outcome->report.message.find("no capture: the tracer armed for pid " + PID +
+                                             " thread " + PID +
+                                             ", not for this process's arm "
+                                             "thread (pid " +
+                                             PID + " thread "),
+              std::string::npos)
+        << C.outcome->report.message;
+    expectNamespaceBranch(*C.outcome, READING, "); its output is in " + C.dir,
+                          "bpftrace numbers this process's threads differently from the process "
+                          "itself; offcpu traces only from the host's PID view.");
+    EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
+    EXPECT_TRUE(gone(lastRunTracer())) << "the unarmed tracer was not stopped";
+  }
 }
 
 /**
  * @test A tracer that never acknowledges its arm is no capture, reported
- * after the plan's wait, and stopped; in a PID namespace other than the
- * host's the report says so and names it.
+ * after the plan's wait, and stopped: in the host's PID namespace as
+ * unusable, with the way to see why; in another the report says so and
+ * names it. The case runs with the namespace the plan reads here, then with
+ * each substituted.
  */
 TEST_F(OffCpuCaptureTest, TracerThatNeverArmsIsNoCapture) {
-  const bool INITIAL = hostPidNamespace();
-  const Captured C =
-      capture(withWaits(decided(), 300, 3000), "OffCpu.Unarmed", {{"FAKE_WINDOW", "no-arm"}});
-  ASSERT_TRUE(C.outcome.has_value()) << C.err;
-  EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
-  const std::string DETAIL =
-      "no capture: the tracer did not acknowledge its arm probe within 300 ms; its output is in " +
-      C.dir;
-  if (INITIAL) {
-    EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
-    EXPECT_EQ(C.outcome->report.message, "unusable: " + DETAIL);
-  } else {
-    EXPECT_EQ(C.outcome->cause, ReadinessCause::UNSUPPORTED);
-    EXPECT_EQ(C.outcome->report.message,
-              "unsupported: " + DETAIL + "; " + foreignNamespaceSentence());
-    EXPECT_EQ(C.outcome->report.hint,
-              "Run the benchmark on the host, or in a container started with --pid=host.");
+  const ReadinessResult DECIDED = withWaits(decided(), 300, 3000);
+  for (const NamespaceReading& READING : NAMESPACE_READINGS) {
+    SCOPED_TRACE(READING.name);
+    const Captured C =
+        capture(withReading(DECIDED, READING), std::string{"OffCpu.Unarmed"} + READING.name,
+                {{"FAKE_WINDOW", "no-arm"}});
+    ASSERT_TRUE(C.outcome.has_value()) << C.err;
+    EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
+    const std::string DETAIL =
+        "no capture: the tracer did not acknowledge its arm probe within 300 ms; its output is "
+        "in " +
+        C.dir;
+    if (hostReading(READING)) {
+      EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
+      EXPECT_EQ(C.outcome->report.message, "unusable: " + DETAIL);
+      EXPECT_EQ(C.outcome->report.hint,
+                "bpftrace ran but did not see this process's arm thread go to sleep; see "
+                "offcpu.err.txt there, and run --profile-check --profile offcpu.");
+    } else {
+      EXPECT_EQ(C.outcome->cause, ReadinessCause::UNSUPPORTED);
+      EXPECT_EQ(C.outcome->report.message,
+                "unsupported: " + DETAIL + "; " + foreignNamespaceSentence(readingLink(READING)));
+      EXPECT_EQ(C.outcome->report.hint, NAMESPACE_REMEDY);
+    }
+    EXPECT_TRUE(gone(lastRunTracer())) << "the unarmed tracer was not stopped";
   }
-  EXPECT_TRUE(gone(lastRunTracer())) << "the unarmed tracer was not stopped";
 }
 
 /**
@@ -3697,27 +3789,62 @@ TEST_F(OffCpuCaptureTest, DelayedAttachIsWaitedFor) {
 }
 
 /**
+ * @test The count a capture reports is the sum of its dump's stack entries,
+ * not the count the tracer's stop line carries: count() loses an increment
+ * when two CPUs create one entry at once, which leaves the entries short of
+ * @recorded. The dump is offcpu_dump.txt with its last entry's count
+ * lowered from 10 to 8, 25 in all under "@recorded: 27", and the stop line
+ * counts 27.
+ */
+TEST_F(OffCpuCaptureTest, ReportedCountIsTheStacksSum) {
+  std::string dump = fileText(offCpuFixture("offcpu_dump.txt"));
+  const std::string LAST_ENTRY_END = ", proto2]: 10\n@offcpu_ns[";
+  const std::size_t AT = dump.find(LAST_ENTRY_END);
+  ASSERT_NE(AT, std::string::npos) << "the fixture's last entry does not count 10";
+  dump.replace(AT, LAST_ENTRY_END.size(), ", proto2]: 8\n@offcpu_ns[");
+  ASSERT_NE(dump.find("\n@recorded: 27\n"), std::string::npos) << dump;
+  const std::string SHORT = dir_.writeFile("offcpu_dump_short.txt", dump);
+  const Captured C = capture(decided(), "OffCpu.Short",
+                             {{"FAKE_BPFTRACE_OUTPUT", SHORT}, {"FAKE_OFFCPU_RECORDED", "27"}});
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::READY) << C.err;
+  EXPECT_EQ(C.outcome->report.message,
+            "stacks written to " + C.outputPath + " (25 sleeping switch-outs)");
+  const std::vector<long> STOP = ackNumbers(C.output, "offcpu disarmed ");
+  ASSERT_EQ(STOP.size(), 3U) << C.output;
+  EXPECT_EQ(STOP[2], 27) << "the stop line carries the fake's count";
+}
+
+/**
  * @test An arm acknowledged for the arm thread's id under another pid is no
- * capture: the thread id alone does not identify this process.
+ * capture: the thread id alone does not identify this process. In the
+ * host's PID namespace the report says so with its remedy; in another it
+ * names that namespace. The case runs with the namespace the plan reads
+ * here, then with each substituted.
  */
 TEST_F(OffCpuCaptureTest, ArmAckForAnotherProcessIsTheWrongTarget) {
-  const bool INITIAL = hostPidNamespace();
-  const Captured C = capture(
-      decided(), "OffCpu.Foreign",
-      {{"FAKE_WINDOW", "wrong-pid"}, {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
-  ASSERT_TRUE(C.outcome.has_value()) << C.err;
-  EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
-  EXPECT_EQ(C.outcome->cause, INITIAL ? ReadinessCause::UNUSABLE : ReadinessCause::UNSUPPORTED);
-  std::smatch ids;
-  ASSERT_TRUE(std::regex_search(
-      C.outcome->report.message, ids,
-      std::regex("no capture: the tracer armed for pid " + std::to_string(::getpid() + 1) +
-                 " thread ([0-9]+), not for this process's arm thread \\(pid " +
-                 std::to_string(::getpid()) + " thread ([0-9]+)\\)")))
-      << C.outcome->report.message;
-  EXPECT_EQ(ids[1].str(), ids[2].str()) << "the acknowledged thread is the arm thread";
-  EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
-  EXPECT_TRUE(gone(lastRunTracer())) << "the unarmed tracer was not stopped";
+  const ReadinessResult DECIDED = decided();
+  for (const NamespaceReading& READING : NAMESPACE_READINGS) {
+    SCOPED_TRACE(READING.name);
+    const Captured C = capture(
+        withReading(DECIDED, READING), std::string{"OffCpu.Foreign"} + READING.name,
+        {{"FAKE_WINDOW", "wrong-pid"}, {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
+    ASSERT_TRUE(C.outcome.has_value()) << C.err;
+    EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
+    std::smatch ids;
+    ASSERT_TRUE(std::regex_search(
+        C.outcome->report.message, ids,
+        std::regex("no capture: the tracer armed for pid " + std::to_string(::getpid() + 1) +
+                   " thread ([0-9]+), not for this process's arm thread \\(pid " +
+                   std::to_string(::getpid()) + " thread ([0-9]+)\\)")))
+        << C.outcome->report.message;
+    EXPECT_EQ(ids[1].str(), ids[2].str()) << "the acknowledged thread is the arm thread";
+    expectNamespaceBranch(*C.outcome, READING, "); its output is in " + C.dir,
+                          "bpftrace numbers this process's threads differently from the process "
+                          "itself; offcpu traces only from the host's PID view.");
+    EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
+    EXPECT_TRUE(gone(lastRunTracer())) << "the unarmed tracer was not stopped";
+  }
 }
 
 /**
@@ -4232,46 +4359,70 @@ TEST_F(OffCpuCaptureTest, CheckSeesThisProcessThroughTheArmProbe) {
 
 /**
  * @test Without the arm acknowledgement the check refuses the request,
- * whatever the attach probe showed; in a PID namespace other than the
- * host's it names the namespace. The test reads which before checking.
- * The fake's copy ignores its own self-exit, so the check's bound, and not
- * the fake's clock, ends the wait.
+ * whatever the attach probe showed: in the host's PID namespace as
+ * unusable, with the way to see why; in another naming the namespace. The
+ * check runs under each namespace substituted (the registry's check, which
+ * reads this process's, is CheckAckForAnotherThreadIsRefused's). The fake's
+ * copy ignores its own self-exit, so the check's bound, and not the fake's
+ * clock, ends the wait.
  */
 TEST_F(OffCpuCaptureTest, CheckWithoutAnArmAckIsRefused) {
-  const bool INITIAL = hostPidNamespace();
-  const ReadinessResult R =
-      check("offcpu", ctx({{"FAKE_WINDOW", "no-arm"}, {"FAKE_BPFTRACE_MODE", "ignore-exit"}}));
-  EXPECT_EQ(R.report.status, EnvReport::Status::Error);
-  EXPECT_FALSE(R.collectionReady());
   const std::string DETAIL = "the off-CPU script ran as the current user but did not acknowledge "
                              "its arm probe within 4000 ms";
-  if (INITIAL) {
-    EXPECT_EQ(R.cause, ReadinessCause::UNUSABLE);
-    EXPECT_EQ(R.report.message, "unusable: " + DETAIL);
-    EXPECT_EQ(R.report.hint, "bpftrace did not see this process's arm thread go to sleep; run the "
-                             "off-CPU script by hand with " +
-                                 bpftrace_ + " to see why.");
-  } else {
-    EXPECT_EQ(R.cause, ReadinessCause::UNSUPPORTED);
-    EXPECT_EQ(R.report.message, "unsupported: " + DETAIL + "; " + foreignNamespaceSentence());
-    EXPECT_EQ(R.report.hint,
-              "Run the benchmark on the host, or in a container started with --pid=host.");
+  for (const NamespaceReading& READING : {HOST_READING, CONTAINER_READING}) {
+    SCOPED_TRACE(READING.name);
+    const std::size_t BEFORE = checkCopies(inlineCalls(dir_, "bpftrace")).size();
+    const ReadinessResult R = vernier::bench::checkOffCpuRequestWithPidNamespace(
+        requestFor("offcpu"),
+        ctx({{"FAKE_WINDOW", "no-arm"}, {"FAKE_BPFTRACE_MODE", "ignore-exit"}}),
+        [NS = *READING.ns] { return NS; });
+    EXPECT_EQ(R.report.status, EnvReport::Status::Error);
+    EXPECT_FALSE(R.collectionReady());
+    if (hostReading(READING)) {
+      EXPECT_EQ(R.cause, ReadinessCause::UNUSABLE);
+      EXPECT_EQ(R.report.message, "unusable: " + DETAIL);
+      EXPECT_EQ(R.report.hint,
+                "bpftrace did not see this process's arm thread go to sleep; run the "
+                "off-CPU script by hand with " +
+                    bpftrace_ + " to see why.");
+    } else {
+      EXPECT_EQ(R.cause, ReadinessCause::UNSUPPORTED);
+      EXPECT_EQ(R.report.message,
+                "unsupported: " + DETAIL + "; " + foreignNamespaceSentence(readingLink(READING)));
+      EXPECT_EQ(R.report.hint, NAMESPACE_REMEDY);
+    }
+    const std::vector<InlineCall> WITNESS = checkCopies(inlineCalls(dir_, "bpftrace"));
+    ASSERT_EQ(WITNESS.size(), BEFORE + 1) << dir_.log();
+    EXPECT_TRUE(gone(WITNESS.back().pid)) << "the check's copy outlived the check";
   }
-  const std::vector<InlineCall> WITNESS = checkCopies(inlineCalls(dir_, "bpftrace"));
-  ASSERT_EQ(WITNESS.size(), 1U) << dir_.log();
-  EXPECT_TRUE(gone(WITNESS.front().pid)) << "the check's copy outlived the check";
 }
 
-/** @test An arm acknowledged for another thread refuses the request too, naming both. */
+/**
+ * @test An arm acknowledged for another thread refuses the request too,
+ * naming both: unusable in the host's PID namespace, with its remedy, and
+ * unsupported in another, naming it. The registry's check reads this
+ * process's namespace; the backend's check then runs under each
+ * substituted.
+ */
 TEST_F(OffCpuCaptureTest, CheckAckForAnotherThreadIsRefused) {
-  const ReadinessResult R = check("offcpu", ctx({{"FAKE_WINDOW", "wrong-arm"}}));
-  EXPECT_EQ(R.report.status, EnvReport::Status::Error);
-  EXPECT_FALSE(R.collectionReady());
-  const std::string PID = std::to_string(::getpid());
-  EXPECT_NE(R.report.message.find("the off-CPU script armed for pid " + PID + " thread " + PID +
-                                  ", not for this process's arm thread (pid " + PID + " thread "),
-            std::string::npos)
-      << R.report.message;
+  for (const NamespaceReading& READING : NAMESPACE_READINGS) {
+    SCOPED_TRACE(READING.name);
+    const ReadinessContext CONTEXT = ctx({{"FAKE_WINDOW", "wrong-arm"}});
+    const ReadinessResult R =
+        READING.ns ? vernier::bench::checkOffCpuRequestWithPidNamespace(
+                         requestFor("offcpu"), CONTEXT, [NS = *READING.ns] { return NS; })
+                   : check("offcpu", CONTEXT);
+    EXPECT_EQ(R.report.status, EnvReport::Status::Error);
+    EXPECT_FALSE(R.collectionReady());
+    const std::string PID = std::to_string(::getpid());
+    EXPECT_NE(R.report.message.find("the off-CPU script armed for pid " + PID + " thread " + PID +
+                                    ", not for this process's arm thread (pid " + PID + " thread "),
+              std::string::npos)
+        << R.report.message;
+    expectNamespaceBranch(R, READING, ")",
+                          "bpftrace numbers this process's threads differently from the process "
+                          "itself; offcpu traces only from the host's PID view.");
+  }
 }
 
 /**
