@@ -6823,10 +6823,18 @@ fn bench_json(args: &[&str], code: i32) -> (serde_json::Value, String) {
     (json, err)
 }
 
+/// A summary column, its field in `bench summary --json` and its field in the
+/// row the summary loads.
+type SummaryField = (
+    &'static str,
+    Option<&'static str>,
+    fn(&BenchRow) -> Option<f64>,
+);
+
 /// Where a summary gives each column of SUMMARY_COLUMNS: its field in `bench
 /// summary --json` (none for cvThreshold, which only sets the table's CV
 /// colour) and in the row the summary loads.
-const SUMMARY_FIELDS: [(&str, Option<&str>, fn(&BenchRow) -> Option<f64>); 9] = [
+const SUMMARY_FIELDS: [SummaryField; 9] = [
     ("wallMedian", Some("wall_median"), |r| Some(r.wall_median)),
     ("wallCV", Some("wall_cv"), |r| Some(r.wall_cv)),
     ("callsPerSecond", Some("calls_per_second"), |r| {
