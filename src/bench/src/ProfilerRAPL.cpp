@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/PerfUtils.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
@@ -429,7 +430,8 @@ void RAPLProfiler::afterMeasure(const Stats& s) {
   // statistics, not its count of calls. Under Nsight Compute the harness
   // leaves its calls untimed (its untimeUnderNcu()), so there is no median to
   // multiply by: NaN marks the per-call figure and the median as not computed.
-  const double MEDIAN_US = profiler_env::nsightSessionTool() == "ncu" ? std::nan("") : s.median;
+  // The harness's answer for the process (profiledByNcu()) decides both.
+  const double MEDIAN_US = profiledByNcu() ? std::nan("") : s.median;
   measurement.energyPerOpMillijoules = measurement.avgPowerWatts * MEDIAN_US * 1e-3;
 
   if (!writeWindow(WINDOW, START, END, DELTA, measurement, MEDIAN_US)) {

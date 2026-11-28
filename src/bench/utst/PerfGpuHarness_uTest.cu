@@ -185,6 +185,9 @@ protected:
     ub::ProfilerRegistry::instance().resetFailures();
   }
 
+  /** @brief A multi-GPU row measured under ncu, and what it and its console block hold. */
+  void multiGpuRowUnderNcu();
+
   /** @brief The row the harness published for the measurement just taken. */
   static ub::PerfRow lastRow() {
     auto row = ub::PerfRegistry::instance().take();
@@ -1081,10 +1084,13 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheTimingCellsEmpty) {
   } SESSIONS[] = {{"VERNIER_EXTERNAL_WRAP", "ncu", false},
                   {"NV_NSIGHT_INJECTION_PORT_BASE", "49152", false},
                   {"NSYS_PROFILING_SESSION_ID", "1017521", true}};
-  for (const auto& session : SESSIONS) {
+  // Whether ncu profiles the process is one answer for the process
+  // (profiledByNcu()), taken from the first row: each session is set first,
+  // in a process of its own.
+  const auto ROW_UNDER = [&](const auto& session) {
+    const ScopedEnv SET(session.name, session.value);
     const std::string SUITE = uniqueSuite("GpuUnderSession");
     static_cast<void>(recordBaseline(SUITE, "CpuBaseline", 4));
-    const ScopedEnv SET(session.name, session.value);
     const auto [ROW, PRINTED] = measureUnderSession(cfg_, SUITE, data);
     const std::string WHAT = std::string(session.name) + "=" + session.value;
     EXPECT_EQ(ROW.timed, session.timed) << WHAT;
@@ -1101,7 +1107,19 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheTimingCellsEmpty) {
     EXPECT_TRUE(ROW.occupancy.has_value()) << WHAT;
     EXPECT_EQ(ROW.h2dBytes, std::optional<std::size_t>(SaxpyFixtureData::bytes())) << WHAT;
     EXPECT_EQ(ROW.deviceCount, std::optional<int>(1)) << WHAT;
+  };
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const auto& session : SESSIONS) {
+    EXPECT_EXIT(
+        {
+          ROW_UNDER(session);
+          std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "")
+        << session.name << "=" << session.value;
   }
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 
 /**
@@ -1110,6 +1128,19 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheTimingCellsEmpty) {
  *       is not timed
  */
 TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheMultiGpuCellsEmpty) {
+  // One answer for the process (profiledByNcu()): a process of its own.
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        multiGpuRowUnderNcu();
+        std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+      },
+      ::testing::ExitedWithCode(0), "");
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
+}
+
+void PerfGpuHarnessTest::multiGpuRowUnderNcu() {
   const YieldEnvCleared CLEARED;
   const ScopedEnv NCU("VERNIER_EXTERNAL_WRAP", "ncu");
   const std::string SUITE = uniqueSuite("GpuMultiUnderNcu");

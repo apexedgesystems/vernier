@@ -101,8 +101,11 @@ inline std::unique_ptr<Profiler> Profiler::make(const PerfConfig& cfg,
   // The run's metadata is cached on first use, and that first use runs
   // `git describe` as a child process. Left to the first row, it would run
   // after the first measured loop, while that case's profiler still records;
-  // taken here, it runs before this process starts any profiler.
+  // taken here, it runs before this process starts any profiler. So is the
+  // process's answer to whether Nsight Compute profiles it, which every row
+  // reads, and which its first use takes from a snapshot of the environment.
   (void)captureMetadata(/*cacheMetadata=*/true);
+  (void)profiledByNcu();
   // Dispatch via registry. Backends self-register at static init via
   // VERNIER_REGISTER_PROFILER_BACKEND, VERNIER_REGISTER_READINESS_BACKEND or
   // VERNIER_REGISTER_READINESS_FALLBACK in their translation units.

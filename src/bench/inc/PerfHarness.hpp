@@ -139,9 +139,22 @@ inline void printStatsWithHints(const char* label, const Stats& s, double callsP
  * them), so neither harness times a measurement under it: a CPU case whose
  * work launches kernels is slowed as a GPU case is. Nsight Systems is not ncu.
  *
- * @note NOT RT-safe (reads the environment); called after a measurement.
+ * One answer: ncu profiles a process only when it started it, so the first
+ * call reads a snapshot of the environment and every later call returns
+ * that answer. Profiler::make() asks before it starts a profiler, as it
+ * takes the run's metadata, so a row published inside a profiler's window
+ * reads no environment. A variable that names a session, set or cleared
+ * after the first call, changes nothing in this process;
+ * profiler_env::nsightSessionTool() on a snapshot still reads it.
+ *
+ * @note NOT RT-safe on its first call (reads the environment); RT-safe after.
  */
-inline bool profiledByNcu() { return profiler_env::nsightSessionTool() == "ncu"; }
+inline bool profiledByNcu() {
+  // Magic-static initialization: the first caller decides under the
+  // compiler's init guard, and the answer is immutable afterwards.
+  static const bool UNDER_NCU = profiler_env::nsightSessionTool() == "ncu";
+  return UNDER_NCU;
+}
 
 /**
  * @brief Print the console line of a measurement the harness did not time, in

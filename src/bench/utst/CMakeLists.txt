@@ -146,6 +146,28 @@ target_include_directories(TestBenchCuptiAbsent BEFORE PRIVATE "${PROJECT_SOURCE
 target_compile_definitions(TestBenchCuptiAbsent PRIVATE COMPAT_CUPTI_AVAILABLE=0)
 
 # ------------------------------------------------------------------------------
+# Environment Snapshots in a Measured Window
+# ------------------------------------------------------------------------------
+# A program of its own: it counts the environment snapshots libbench takes
+# through a geteuid() of its own, which no other test should share. The
+# definition is exported by name, as TestBenchGpu's CUPTI ones are: linked
+# with gold or lld, the program would leave it out of its dynamic symbols.
+# ------------------------------------------------------------------------------
+
+vernier_add_gtest(
+  TARGET
+  TestBenchRowSnapshots
+  SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/PerfRowSnapshots_uTest.cpp"
+  LINK
+  bench
+  EXPORT_SYMBOLS
+  geteuid
+  LABELS
+  benchmarking
+)
+
+# ------------------------------------------------------------------------------
 # Host Tests of the NVML Readings (2)
 # ------------------------------------------------------------------------------
 # The GPU harness's NVML readings (src/bench/src/NvmlTelemetry.hpp), compiled

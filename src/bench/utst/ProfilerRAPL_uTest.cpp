@@ -15,6 +15,7 @@
  */
 
 #include "src/bench/inc/PerfConfig.hpp"
+#include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/Profiler.hpp"
 #include "src/bench/inc/ProfilerRAPL.hpp"
@@ -37,6 +38,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -890,14 +892,20 @@ TEST_F(RaplCaptureTest, ReportFollowsItsDefinitions) {
  * the median call time, is not computed, and the median is not reported: the
  * run's calls are not timed (the harness leaves its rows untimed). The
  * energy, the duration and the power, which the counter and the window give,
- * stay; without a session the energy per call and the median are reported.
+ * stay; without a session the energy per call and the median are reported,
+ * and so they are when ncu's variable is set only after the process has its
+ * answer (profiledByNcu()), whose rows the harness times.
  */
 TEST_F(RaplCaptureTest, NsightComputeLeavesTheEnergyPerCallOut) {
-  for (const bool UNDER_NCU : {false, true}) {
+  const auto WINDOW_UNDER = [&](const bool UNDER_NCU, const bool SET_AFTER_THE_ANSWER) {
     const vernier::bench::test::ScopedEnv WRAP("VERNIER_EXTERNAL_WRAP", nullptr);
     const vernier::bench::test::ScopedEnv NSYS("NSYS_PROFILING_SESSION_ID", nullptr);
-    const vernier::bench::test::ScopedEnv NCU("NV_NSIGHT_INJECTION_PORT_BASE",
-                                              UNDER_NCU ? "49152" : nullptr);
+    std::optional<vernier::bench::test::ScopedEnv> ncu;
+    ncu.emplace("NV_NSIGHT_INJECTION_PORT_BASE", UNDER_NCU ? "49152" : nullptr);
+    if (SET_AFTER_THE_ANSWER) {
+      (void)vernier::bench::profiledByNcu();
+      ncu.emplace("NV_NSIGHT_INJECTION_PORT_BASE", "49152");
+    }
     RAPLProfiler profiler(config(), "RaplCaptureTest.Case", plan());
     setCounter(1000);
     profiler.beforeMeasure();
@@ -930,5 +938,26 @@ TEST_F(RaplCaptureTest, NsightComputeLeavesTheEnergyPerCallOut) {
       EXPECT_NE(PRINTED.find(" mJ/call (average power x median call time)\n"), std::string::npos)
           << PRINTED;
     }
+  };
+  // Whether ncu profiles the process is one answer for the process
+  // (profiledByNcu()): each is looked at in a process of its own.
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const bool UNDER_NCU : {false, true}) {
+    EXPECT_EXIT(
+        {
+          WINDOW_UNDER(UNDER_NCU, false);
+          std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "")
+        << (UNDER_NCU ? "under ncu" : "no session");
   }
+  EXPECT_EXIT(
+      {
+        WINDOW_UNDER(false, true);
+        std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+      },
+      ::testing::ExitedWithCode(0), "")
+      << "ncu's variable set after the answer";
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }

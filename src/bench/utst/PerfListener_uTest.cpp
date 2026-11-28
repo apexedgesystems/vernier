@@ -562,7 +562,7 @@ TEST_F(CsvListenerTest, NsightComputeLeavesACasesTimingCellsEmpty) {
                   {"NSYS_PROFILING_SESSION_ID", "1017521", true}};
   const std::array<std::string, 3> TESTS = {"Listener.SessionLoop", "Listener.SessionMeasured",
                                             "Listener.SessionContention"};
-  for (const auto& session : SESSIONS) {
+  const auto ROWS_UNDER = [&](const auto& session) {
     const NoNsightSession CLEARED;
     const ScopedEnv SET(session.name, session.value);
     const std::string WHAT = std::string(session.name) + "=" + session.value;
@@ -604,7 +604,21 @@ TEST_F(CsvListenerTest, NsightComputeLeavesACasesTimingCellsEmpty) {
     if (!session.timed) {
       EXPECT_EQ(lastLine(TABLE), "3 tests | 0 stable | 0 unstable | 3 not timed") << TABLE;
     }
+  };
+  // Whether ncu profiles the process is one answer for the process
+  // (profiledByNcu()): each session is looked at in a process of its own.
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const auto& session : SESSIONS) {
+    EXPECT_EXIT(
+        {
+          ROWS_UNDER(session);
+          std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "")
+        << session.name << "=" << session.value;
   }
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 
 /**
@@ -639,7 +653,7 @@ TEST_F(CsvListenerTest, NsightComputeLeavesTheMemoryBandwidthUnprinted) {
         return perf.throughputLoop([] { spin(2000); }, "read_write", std::size_t{32},
                                    std::size_t{16});
       }};
-  for (const auto& session : SESSIONS) {
+  const auto FIGURES_UNDER = [&](const auto& session) {
     const NoNsightSession CLEARED;
     std::optional<ScopedEnv> set;
     if (session.name != nullptr) {
@@ -663,7 +677,20 @@ TEST_F(CsvListenerTest, NsightComputeLeavesTheMemoryBandwidthUnprinted) {
       EXPECT_EQ(RESULT.memoryProfile->bytesRead, 32U) << WHAT;
       EXPECT_GT(RESULT.stats.median, 0.0) << WHAT;
     }
+  };
+  // One answer for a process (profiledByNcu()): a process for each session.
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const auto& session : SESSIONS) {
+    EXPECT_EXIT(
+        {
+          FIGURES_UNDER(session);
+          std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "")
+        << (session.name != nullptr ? session.name : "no session");
   }
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 
 namespace {
