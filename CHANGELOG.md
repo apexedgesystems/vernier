@@ -357,8 +357,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   gauge's `tag/id::scope (g)`, as the printed table names them, and a scope's
   `tag/id::scope`, so a counter and a scope named alike are summarized apart,
   not as one row of mixed values.
-  **Action needed:** code that reads a counter's or a gauge's entry by key adds
-  ` (c)` or ` (g)`.
+  **Action needed:** code that reads a counter's or a gauge's entry by key
+  ends the key with a space and `(c)` or `(g)`.
 
 ### Fixed
 
