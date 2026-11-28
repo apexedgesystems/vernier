@@ -738,6 +738,29 @@ TEST_F(ReadinessFixtureRun, ReadyPerfReportsNoFailure) {
   expectOwnedAndGone("run");
 }
 
+/**
+ * @test A tool the run starts holds none of the benchmark's files: under
+ * --profile perf --csv, each perf it starts (the check's version and counter
+ * probes, and each guarded case's launch) lists the descriptors it holds as
+ * it starts, and none of them names the results file, which the benchmark
+ * holds open from before the check to its end.
+ */
+TEST_F(ReadinessFixtureRun, LaunchedToolHoldsNoResultsFile) {
+  dir_.install("fake_perf.sh", "perf");
+  const std::string LISTED = dir_.path() + "/perf.fds";
+  env_.emplace_back("FAKE_PERF_FDS=" + LISTED);
+  const RunResult RUN = run(quick({"--profile", "perf", "--csv", "results.csv"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  const std::string FDS = readText(LISTED);
+  EXPECT_EQ(countOf(FDS, "perf --version pid="), 1U) << FDS;
+  EXPECT_EQ(countOf(FDS, "perf stat -x, -e "), 1U) << "the check's counter probe\n" << FDS;
+  EXPECT_EQ(countOf(FDS, "perf stat -e "), 2U) << "one launch for each guarded case\n" << FDS;
+  EXPECT_THAT(FDS, Not(HasSubstr("results.csv"))) << FDS;
+  EXPECT_THAT(readText(work_ + "/results.csv"), HasSubstr("ReadinessFixture.First"))
+      << "the results file the benchmark held";
+  expectOwnedAndGone("run");
+}
+
 /** @test A perf that does not run fails the run before anything is launched: exit 4. */
 TEST_F(ReadinessFixtureRun, BrokenPerfFailsTheRun) {
   dir_.install("fake_perf.sh", "perf");

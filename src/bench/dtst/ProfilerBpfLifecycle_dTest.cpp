@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cctype>
@@ -222,11 +223,14 @@ bool childOfThisProcess(pid_t pid) {
 
 /**
  * @brief Kill a fake tracer that failed a test by outliving its check, when
- * it is this process's child, so a failing run leaves nothing behind.
+ * it is this process's child, and wait for it, so a failing run leaves
+ * nothing behind: a child stays a zombie until it is waited for, which no
+ * signal ends, and the fake's own children that follow it run until then.
  */
 void endIfLeft(pid_t pid) {
   if (!gone(pid) && childOfThisProcess(pid)) {
     (void)::kill(pid, SIGKILL);
+    (void)::waitpid(pid, nullptr, 0);
   }
 }
 
