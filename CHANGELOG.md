@@ -359,6 +359,11 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   not as one row of mixed values.
   **Action needed:** code that reads a counter's or a gauge's entry by key
   ends the key with a space and `(c)` or `(g)`.
+- **The monitor's file sink starts a fresh file at each `start()`** -- the
+  sink truncates the file it opens, so a file holds one run's records, not
+  those of every run that named the path, and two sinks open on one path
+  overwrite each other. **Action needed:** give each run its own path to keep
+  earlier runs' records.
 
 ### Fixed
 

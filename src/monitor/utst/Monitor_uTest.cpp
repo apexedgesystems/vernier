@@ -378,6 +378,36 @@ TEST(MonitorTest, ThresholdMatchesLongScopeName) {
 }
 
 /**
+ * @test Each start() begins a fresh file: after two runs to one path, the file
+ * holds the second run's record alone, and a file there before the first run
+ * holds neither its own text nor that run's
+ */
+TEST(MonitorTest, SecondRunStartsAFreshFile) {
+  const auto TMP_PATH = sinkPath("fresh");
+  {
+    std::ofstream before(TMP_PATH);
+    before << "left by another program\n";
+  }
+  MonitorConfig cfg;
+  cfg.sinks = SINK_FILE;
+  cfg.filePath = TMP_PATH.string();
+  Monitor mon(cfg);
+  const MonitorTag TAG("runs", 22);
+  mon.start();
+  mon.recordScope("first", TAG, 1000, 2000);
+  mon.stop();
+  mon.start();
+  mon.recordScope("second", TAG, 1000, 3000);
+  mon.stop();
+
+  const auto RECORDS = readRecords(TMP_PATH);
+  ASSERT_EQ(RECORDS.size(), 1u);
+  ASSERT_GE(RECORDS[0].size(), 4u);
+  EXPECT_EQ(RECORDS[0][3], "second");
+  std::filesystem::remove(TMP_PATH);
+}
+
+/**
  * @test A running monitor disabled before it records takes no scope, gauge or
  * counter: its drain runs, and the summary stays empty
  */
