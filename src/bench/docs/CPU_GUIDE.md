@@ -136,6 +136,7 @@ default (`--repeats`), not of single calls:
   moves the average of the repeat it falls in by its share of that repeat's
   calls, so the repeat percentiles stay near the median; a tail of single
   calls needs each call timed
+  ([A Slow Call in the Repeat Averages](#a-slow-call-in-the-repeat-averages))
 
 **Coefficient of Variation (CV%):**
 
@@ -266,6 +267,103 @@ A rare slow request barely moves these numbers: it raises the average of the
 one repeat it falls in by its share of that repeat's calls. To see a tail of
 single requests, time each request yourself, a `std::chrono::steady_clock`
 pair around the call, and take the percentiles of those times.
+
+### A Slow Call in the Repeat Averages
+
+The program below makes one set of calls and summarizes it two ways: as the
+harness does, one sample per repeat, and by timing each call. `call()` stands
+in for the code under test: it spins on the clock for 10 us, and on every 500th
+call for 200 us.
+
+```cpp
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdio>
+#include <vector>
+
+#include "Perf.hpp"
+
+namespace ub = vernier::bench;
+using Clock = std::chrono::steady_clock;
+
+// Stands in for the code under test: spins on the clock for 10 us, and on
+// every 500th call for 200 us.
+static void call(long n) {
+  const auto END = Clock::now() + std::chrono::microseconds(n % 500 == 0 ? 200 : 10);
+  while (Clock::now() < END) {
+  }
+}
+
+static double usSince(Clock::time_point t0) {
+  return std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+}
+
+PERF_TEST(SlowCall, RepeatsAndCalls) {
+  PERF_GUARD(perf);
+
+  // The same calls, summarized two ways: by the harness, one sample per
+  // repeat, and here, one time per call.
+  std::vector<double> callUs;
+  callUs.reserve(static_cast<std::size_t>(perf.cycles()) * perf.repeats());
+  long n = 0;
+  auto result = perf.throughputLoop([&] {
+    const auto T0 = Clock::now();
+    call(++n);
+    callUs.push_back(usSince(T0));
+  }, "calls");
+
+  // The timer alone: what it measures around no call at all.
+  std::vector<double> timerUs(callUs.size());
+  for (double& us : timerUs) {
+    us = usSince(Clock::now());
+  }
+
+  const ub::Stats CALLS = ub::summarize(callUs);
+  const ub::Stats TIMER = ub::summarize(timerUs);
+  std::printf("repeat averages: p10=%.3f median=%.3f p90=%.3f max=%.3f us\n",
+              result.stats.p10, result.stats.median, result.stats.p90, result.stats.max);
+  std::printf("single calls:    median=%.3f p99=%.3f p99.9=%.3f max=%.3f us\n",
+              CALLS.median, CALLS.p99, CALLS.p999, CALLS.max);
+  std::printf("timer alone:     median=%.3f us\n", TIMER.median);
+}
+
+PERF_MAIN()
+```
+
+Built as `SlowCall_PTEST`, the way [Build and Run](#build-and-run) builds
+`MyComponent_PTEST`, and run with the default ten repeats of 10,000 calls:
+
+```
+$ ./build/SlowCall_PTEST
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from SlowCall
+[ RUN      ] SlowCall.RepeatsAndCalls
+[SlowCall.RepeatsAndCalls]  10.447 us/call  CV=0.5%  ~95.7K calls/s  (p10=10.444 p90=10.498 sd=0.053)
+repeat averages: p10=10.444 median=10.447 p90=10.498 max=10.627 us
+single calls:    median=10.039 p99=10.076 p99.9=200.041 max=382.160 us
+timer alone:     median=0.012 us
+[       OK ] SlowCall.RepeatsAndCalls (1069 ms)
+[----------] 1 test from SlowCall (1069 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (1069 ms total)
+[  PASSED  ] 1 test.
+```
+
+Each slow call adds 190 us to its repeat, 0.019 us to that repeat's average
+over 10,000 calls, and every repeat holds twenty of them: every repeat average
+carries the same 0.38 us, on top of the 10 us call and the timing around it.
+p10, the median and p90 of the repeats lie within 0.1 us of one another, and
+none of the repeat figures comes near 200 us. Timed one by one, the calls show
+the slow ones: their median and p99 are the 10 us call, their p99.9 the 200 us
+one.
+
+Each single time includes the timer's own cost. Around no call at all, the
+timer measures under 0.1 us in this run, under 1% of the 10 us call. A call
+not much longer than that is better measured as a repeat average: the harness
+reads the clock twice per repeat, not twice per call.
 
 ### Preventing Compiler Optimizations
 

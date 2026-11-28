@@ -180,6 +180,8 @@ struct Stats {
   double median;   // 50th percentile (us per call)
   double p10;      // 10th percentile
   double p90;      // 90th percentile
+  double p99;      // 99th percentile
+  double p999;     // 99.9th percentile
   double min;      // Fastest repeat's average
   double max;      // Slowest repeat's average
   double mean;     // Arithmetic mean
@@ -188,10 +190,11 @@ struct Stats {
 };
 ```
 
-Each value is a statistic of the repeat samples: one per repeat, the
-repeat's wall time divided by its calls, so the average time per call over
-that repeat. With the default ten repeats, `p90` lies between the two slowest
-repeats' averages; none of the fields is a percentile of single calls.
+In a result's `stats`, each value is a statistic of the repeat samples: one per
+repeat, the repeat's wall time divided by its calls, so the average time per
+call over that repeat. With the default ten repeats, `p90` lies between the two slowest
+repeats' averages, and `p99` and `p999` between the same two, nearer the
+slowest; none of the fields is a percentile of single calls.
 
 **CV% interpretation:**
 
@@ -1064,6 +1067,11 @@ Stats summarize(std::vector<double>& samples);
 ```
 
 **Note:** Input vector is modified (sorted for percentile calculation).
+
+The harness passes it the repeat samples; a test can pass it times of its own,
+one per call, as the CPU guide's
+[A Slow Call in the Repeat Averages](CPU_GUIDE.md#a-slow-call-in-the-repeat-averages)
+does.
 
 ### Preventing Compiler Optimization
 
