@@ -139,8 +139,8 @@ the harness's occupancy estimate stops matching its shape: at most 0.5 for one
 thread per block, at least 0.75 for 256. `LaunchShapeSpeedup` times both
 shapes itself with CUDA events, writes no CSV row, and fails unless one thread
 per block is more than 30 times slower. It compares timings, so it stays out of
-a run under Nsight Compute. `G0` against `G1` end to end is not asserted: on a
-discrete GPU, where the copies dominate, the two take about as long.
+a run under Nsight Compute. `G0` against `G1` end to end is not asserted: their
+ratio depends on what the copies cost, which differs from one GPU to another.
 
 ## Step 1: Measure
 
@@ -644,16 +644,16 @@ the same missing column.
 
 ## What Should Reproduce
 
-| Reading                                       | On this rig                                                                                                    | Elsewhere                                                                                                                             |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `G0`'s CUDA calls (Nsight Systems)            | two `cudaMalloc`, two `cudaFree`, three `cudaMemcpy` and one launch per call                                   | the same: they are the code's, and `TestDemoSaxpyDriving` checks them without a GPU                                                   |
-| `G1`'s CUDA calls                             | two `cudaMalloc`, two `cudaHostAlloc`, one stream once; three `cudaMemcpyAsync`, one launch, one wait a call   | the same                                                                                                                              |
-| launch shapes (Nsight Compute)                | `(1048576, 1, 1)x(1, 1, 1)` and `(4096, 1, 1)x(256, 1, 1)`                                                     | the same                                                                                                                              |
-| theoretical occupancy (ncu; the CSV's column) | 50% and 100% (0.5 and 1.0)                                                                                     | depends on the GPU's limits                                                                                                           |
-| achieved occupancy (ncu)                      | 28.54% to 29.93% and 76.53% to 78.56% over 14 launches each                                                    | depends on the GPU                                                                                                                    |
-| kernel alone, one thread vs 256 per block     | 142.0x; 137.9x to 143.2x over six runs, clocks locked; 138.0x to 138.8x over four, clocks left to the governor | one thread per block stays far slower: the demo fails unless it is more than 30 times slower                                          |
-| `G0` vs `G1` end to end                       | 5.4x; 5.3x to 5.4x over six runs, clocks locked (below)                                                        | depends on what the copies cost: on a discrete GPU, where copies over PCIe dominate both, the two take about as long (walkthrough 10) |
-| absolute times                                | 3,432 / 630 / 2,992 / 20.6 us                                                                                  | will differ                                                                                                                           |
+| Reading                                       | On this rig                                                                                                    | Elsewhere                                                                                    |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `G0`'s CUDA calls (Nsight Systems)            | two `cudaMalloc`, two `cudaFree`, three `cudaMemcpy` and one launch per call                                   | the same: they are the code's, and `TestDemoSaxpyDriving` checks them without a GPU          |
+| `G1`'s CUDA calls                             | two `cudaMalloc`, two `cudaHostAlloc`, one stream once; three `cudaMemcpyAsync`, one launch, one wait a call   | the same                                                                                     |
+| launch shapes (Nsight Compute)                | `(1048576, 1, 1)x(1, 1, 1)` and `(4096, 1, 1)x(256, 1, 1)`                                                     | the same                                                                                     |
+| theoretical occupancy (ncu; the CSV's column) | 50% and 100% (0.5 and 1.0)                                                                                     | depends on the GPU's limits                                                                  |
+| achieved occupancy (ncu)                      | 28.54% to 29.93% and 76.53% to 78.56% over 14 launches each                                                    | depends on the GPU                                                                           |
+| kernel alone, one thread vs 256 per block     | 142.0x; 137.9x to 143.2x over six runs, clocks locked; 138.0x to 138.8x over four, clocks left to the governor | one thread per block stays far slower: the demo fails unless it is more than 30 times slower |
+| `G0` vs `G1` end to end                       | 5.4x; 5.3x to 5.4x over six runs, clocks locked (below)                                                        | depends on what the copies cost there                                                        |
+| absolute times                                | 3,432 / 630 / 2,992 / 20.6 us                                                                                  | will differ                                                                                  |
 
 The demo fails if one thread per block stops being 30 times slower than 256,
 or if the occupancy estimate stops being at most 0.5 for one thread per block
