@@ -141,6 +141,17 @@ bench run ./build/VectorAdd_GPU_PTEST --profile ncu --cycles 3 --repeats 1 \
 ./build/VectorAdd_GPU_PTEST --gpu-device 1 --csv results.csv
 ```
 
+### The Examples in This Guide
+
+[Your First GPU Benchmark](#your-first-gpu-benchmark) is a whole file. The
+other C++ blocks are fragments. A GPU test goes in a `.cu` file laid out like
+it: `#include "Perf.hpp"` and `#include "PerfGpu.hpp"`, the standard headers
+for the names it uses, `namespace ub = vernier::bench;`, and
+`PERF_GPU_MAIN()` at the end. A block of statements goes in a test's body,
+after `PERF_GPU_GUARD(perf);`. A name a block uses without defining it, such
+as `myKernel`, `processOnCpu()`, `N`, `grid`, `block` or `d_data`, stands for
+your own kernel, CPU code, size, launch shape and buffers.
+
 ---
 
 ## Understanding GPU Metrics
@@ -734,7 +745,10 @@ column.
 
 ### Basic Multi-GPU Test
 
-Test performance across multiple GPUs:
+Test performance across multiple GPUs. `cudaKernelMultiGpu(n, ...)` measures
+device ids 0 to n-1, each in a thread of its own; an id past the machine's
+devices is measured on device 0, so the example's four devices need a machine
+that has them:
 
 ```cpp
 PERF_GPU_TEST(MyKernel, MultiGpu) {
@@ -821,7 +835,11 @@ they share or to uneven shares.
 
 ### P2P Bandwidth Testing
 
-Test peer-to-peer transfer bandwidth between GPUs:
+Test peer-to-peer transfer bandwidth between GPUs. The example needs two GPUs,
+the first able to reach the second's memory. On a machine with one, nothing is
+copied, so the bandwidth is 0 and the check fails; the console's
+`P2P enabled: yes` says that the test asked for peer access
+(`withP2PAccess()`), not that a pair of devices has it.
 
 ```cpp
 PERF_GPU_TEST(P2P, Bandwidth) {
@@ -856,7 +874,7 @@ Additional columns when using multi-GPU:
 
 | Column               | Type   | Description                          |
 | -------------------- | ------ | ------------------------------------ |
-| `deviceCount`        | int    | Number of GPUs used                  |
+| `deviceCount`        | int    | Devices the measurement asked for    |
 | `multiGpuEfficiency` | double | Not measured: always empty           |
 | `p2pBandwidthGBs`    | double | Peer-to-peer bandwidth (if measured) |
 
