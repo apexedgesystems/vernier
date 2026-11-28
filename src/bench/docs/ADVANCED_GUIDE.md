@@ -586,8 +586,8 @@ The sizing is best effort. Taking the least per-call time among the
 calibration samples reduces isolated scheduling interference, but a
 first call stretched past the target, or consecutive stretched samples,
 can still make the repeats shorter than the target. An operation slower
-than about 1 ms but shorter than the target is called three times to
-calibrate.
+than about 0.25 ms but shorter than the target is called seven times to
+calibrate, in batches of one, two and four calls.
 
 Run `bench doctor <ptest-binary>` (or `<ptest-binary> --profile-check`) to
 see each backend's status on the current host. For CI, the same data is

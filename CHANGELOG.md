@@ -1102,6 +1102,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - **A `PerfCase` refuses fewer than one repeat or cycle** -- `measured()`,
   `throughputLoop()` and `contentionRun()` throw `std::invalid_argument`
   naming the case and the count before they call anything or publish a row.
+- **`--target-time` takes one more calibration sample after a lone first
+  call** -- an operation from about 0.25 ms up to the requested time is called
+  seven times to calibrate, so two stretched calls in a row do not size the
+  repeats short.
 
 ## v1.0.3 - 2026-06-28
 

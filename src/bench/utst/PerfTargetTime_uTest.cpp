@@ -213,6 +213,47 @@ TEST(PerfCaseTargetTimeTest, StretchedFirstCallKeepsTheRoundNearTarget) {
   EXPECT_LT(roundUs, TARGET_US * 4.0) << "cycles=" << perf.cycles();
 }
 
+/**
+ * @test Takes one more calibration sample when the only resolved sample before
+ * the one that spans the sample is the first call, so two stretched calls in a
+ * row do not size the repeats
+ */
+TEST(PerfCaseTargetTimeTest, StretchedFirstTwoCallsKeepTheRoundNearTarget) {
+  constexpr int TARGET_US = 20000;
+  constexpr int REPEATS = 3;
+  vernier::bench::PerfConfig cfg;
+  cfg.targetTimeUs = TARGET_US;
+  cfg.repeats = REPEATS;
+
+  // Each call spins 300 us on the steady clock. The first call sleeps 10 ms
+  // first and the second 5 ms: the batch of 1 (10.3 ms) and the batch of 2
+  // (5.6 ms, 2.8 ms a call) both resolve and span the 1 ms sample, and only
+  // the batch of 4 (1.2 ms) shows the operation's 300 us.
+  constexpr auto CALL = std::chrono::microseconds(300);
+  long long calls = 0;
+  const auto op = [&] {
+    ++calls;
+    if (calls == 1) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    } else if (calls == 2) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto until = std::chrono::steady_clock::now() + CALL;
+    while (std::chrono::steady_clock::now() < until) {
+    }
+  };
+
+  vernier::bench::PerfCase perf{"TargetTime.StretchedFirstTwoCalls", cfg};
+  const vernier::bench::PerfResult result = perf.throughputLoop(op);
+
+  // Sized from the batch of 2, seven cycles, the round would be about 2 ms.
+  const double roundUs = result.stats.median * static_cast<double>(perf.cycles());
+  EXPECT_GT(roundUs, TARGET_US / 4.0) << "cycles=" << perf.cycles();
+  EXPECT_LT(roundUs, TARGET_US * 4.0) << "cycles=" << perf.cycles();
+  // The batches of 1, 2 and 4, then the measured calls.
+  EXPECT_EQ(calls - static_cast<long long>(REPEATS) * perf.cycles(), 1 + 2 + 4);
+}
+
 /** @test Runs one cycle per repeat when a single call already exceeds the requested time */
 TEST(PerfCaseTargetTimeTest, SlowOperationRunsOneCycle) {
   constexpr int REPEATS = 2;

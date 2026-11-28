@@ -1307,8 +1307,10 @@ private:
    * The estimate is best effort. A sample's wall time also counts time the
    * thread did not run, so the estimate is the least per-call time among the
    * samples long enough to resolve it (CALIBRATION_RESOLVED_US), and a sample
-   * that spans the sample span ends the doubling only after a resolved one.
-   * This reduces isolated scheduling interference. A first call stretched
+   * that spans the sample span ends the doubling only after a resolved sample
+   * of two calls or more. A lone first call, the sample a cold start or
+   * another thread's slice stretches most easily, is never the only one before
+   * it. This reduces isolated scheduling interference. A first call stretched
    * past the requested time, or consecutive stretched samples, can still size
    * the repeats short: 300 us of work with a 50 ms interruption on the first
    * call against a 40 ms target selects one cycle, and the repeats then take
@@ -1316,8 +1318,8 @@ private:
    *
    * A single call ends the calibration at once only when it spans the
    * requested time, so a slow operation is called once; an operation between
-   * the sample span and the requested time costs three calibration calls
-   * instead of one.
+   * the resolved span and the requested time costs seven calibration calls
+   * (batches of 1, 2 and 4) instead of one.
    *
    * cfg_ is a per-case copy, so the division in measured(), the CSV row, and
    * the loops all follow automatically. measured() itself does not calibrate
@@ -1360,7 +1362,8 @@ private:
       // A single call that spans the requested time sets a one-cycle window.
       const bool SPANS_THE_TARGET =
           batch == 1 && elapsedUs >= static_cast<double>(cfg_.targetTimeUs);
-      const bool GREW_INTO_IT = previousUs >= CALIBRATION_RESOLVED_US;
+      // The sample before this one resolved and held two calls or more.
+      const bool GREW_INTO_IT = previousUs >= CALIBRATION_RESOLVED_US && batch > 2;
       if (SPANS_THE_TARGET || (elapsedUs >= CALIBRATION_SAMPLE_US && GREW_INTO_IT) ||
           batch >= CALIBRATION_MAX_BATCH) {
         break;
