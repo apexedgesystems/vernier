@@ -870,7 +870,7 @@ std::printf("Running with %d cycles\n", cfg.cycles);
 --gpu-device N      # CUDA device ID (default: 0)
 --gpu-warmup N      # GPU warmup iterations (default: 10)
 --gpu-memory MODE   # Strategy for the tests that read it: explicit|unified|pinned|mapped; others exit 2
---min-speedup F     # Minimum expected speedup vs CPU
+--min-speedup F     # Stored in gpuConfig().minSpeedupVsCpu; nothing compares with it
 --capture-um        # Unified-memory counters from CUPTI (where it records them)
 ```
 

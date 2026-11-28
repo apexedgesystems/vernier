@@ -972,7 +972,7 @@ a run whose tests pass exits with status 4. See the GPU guide's
 | `--gpu-device N`      | int    | 0        | CUDA device ID                                                                                                                                         |
 | `--gpu-warmup N`      | int    | 10       | GPU warmup iterations                                                                                                                                  |
 | `--gpu-memory MODE`   | string | explicit | Memory strategy for the tests that read it (`gpuConfig().memStrategy`): explicit\|unified\|pinned\|mapped; any other value stops the run with status 2 |
-| `--min-speedup FLOAT` | double | 1.0      | Minimum expected GPU speedup                                                                                                                           |
+| `--min-speedup FLOAT` | double | 1.0      | Stored in `gpuConfig().minSpeedupVsCpu`; nothing in Vernier compares a result with it                                                                  |
 | `--capture-um`        | bool   | false    | Unified-memory counters, where CUPTI records them                                                                                                      |
 
 ### GoogleTest Integration
