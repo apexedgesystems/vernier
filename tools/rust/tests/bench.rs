@@ -603,6 +603,33 @@ fn missing_test_column_is_an_error() {
     }
 }
 
+/// @test A CSV whose header names a column twice is refused by summary and
+/// compare, as text and as JSON, naming the column and the file: compared
+/// with a run of the same test, its second wallMedian is not read as a
+/// regression.
+#[test]
+fn repeated_column_is_an_error() {
+    let csv = fixture("compare_repeated_column.csv");
+    let good = fixture("compare_repeated_column_base.csv");
+    let (csv, good) = (csv.as_str(), good.as_str());
+    for args in [
+        vec!["summary", csv],
+        vec!["summary", csv, "--json"],
+        vec!["compare", good, csv],
+        vec!["compare", csv, good, "--json", "--fail-on-regression"],
+    ] {
+        let (code, out, err) = run(&args);
+        assert_eq!(code, 1, "{args:?}: {err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(
+            err.contains(&format!(
+                "column 'wallMedian' appears more than once in the header of {csv}"
+            )),
+            "{args:?}: {err}"
+        );
+    }
+}
+
 /// @test summary and compare refuse the rows of a run under Nsight Compute,
 /// as text and as JSON, saying what such a run leaves: from bench run's
 /// route, whose file has profile columns, and from ncu started by hand

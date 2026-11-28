@@ -1106,6 +1106,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   call** -- an operation from about 0.25 ms up to the requested time is called
   seven times to calibrate, so two stretched calls in a row do not size the
   repeats short.
+- **`bench summary`, `bench compare` and bench-plot refuse a CSV header that
+  names a column twice** -- they exit 1 with nothing on stdout, naming the
+  column and the file, as for a missing column.
 
 ## v1.0.3 - 2026-06-28
 

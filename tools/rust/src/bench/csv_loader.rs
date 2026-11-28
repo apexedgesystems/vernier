@@ -68,13 +68,17 @@ pub enum Need {
 
 /* ----------------------------- Helpers ----------------------------- */
 
-/// Build a column-name-to-index map from the CSV header.
-fn header_map(headers: &csv::StringRecord) -> HashMap<String, usize> {
-    headers
-        .iter()
-        .enumerate()
-        .map(|(i, name)| (name.to_string(), i))
-        .collect()
+/// Build a column-name-to-index map from the CSV header. A name the header
+/// gives more than once is the error: a reader could not tell which of its
+/// columns holds the values.
+fn header_map(headers: &csv::StringRecord) -> Result<HashMap<String, usize>, String> {
+    let mut map = HashMap::new();
+    for (i, name) in headers.iter().enumerate() {
+        if map.insert(name.to_string(), i).is_some() {
+            return Err(name.to_string());
+        }
+    }
+    Ok(map)
 }
 
 /// Get a string field from a record by header name. Returns "" if missing.
@@ -332,7 +336,8 @@ fn parse_row<'a>(
 /// GPU-extended headers). A numeric field that is missing, empty or not a
 /// number gets its default and a NaN or infinity is kept as read;
 /// `load_csv_strict` refuses them in the columns a caller names. A row whose
-/// test name is empty or only whitespace is an error here too.
+/// test name is empty or only whitespace, and a header that names a column
+/// more than once, are errors here too.
 pub fn load_csv(path: &Path) -> Result<Vec<BenchRow>, Error> {
     load_csv_strict(path, &[])
 }
@@ -340,8 +345,9 @@ pub fn load_csv(path: &Path) -> Result<Vec<BenchRow>, Error> {
 /// Load benchmark rows, checking every row against the caller's `needs`.
 ///
 /// A file that is not UTF-8 is an error naming the line of its first byte
-/// that is not. Every row, whatever the needs, must have a test name that is
-/// not empty or only whitespace.
+/// that is not, and a header that names a column more than once an error
+/// naming the column and the file. Every row, whatever the needs, must have a
+/// test name that is not empty or only whitespace.
 ///
 /// A caller that computes from or presents a numeric column cannot tell the
 /// default `load_csv` gives an unreadable field, or a NaN, from a measured
@@ -369,7 +375,12 @@ pub fn load_csv_strict(path: &Path, needs: &[(&str, Need)]) -> Result<Vec<BenchR
         .from_reader(bytes.as_slice());
 
     let headers = rdr.headers()?.clone();
-    let hmap = header_map(&headers);
+    let hmap = header_map(&headers).map_err(|column| {
+        Error::Parse(format!(
+            "column '{column}' appears more than once in the header of {}",
+            path.display()
+        ))
+    })?;
 
     // Validate required headers are present
     let required = ["test", "wallMedian", "wallCV", "callsPerSecond"];
@@ -819,6 +830,26 @@ mod tests {
                     tmp.path().display()
                 )
             );
+        }
+    }
+
+    /// @test A header that names a column more than once is refused, by the
+    /// lenient and the strict loader, naming the column and the file.
+    #[test]
+    fn repeated_column_is_refused() {
+        let tmp = csv_with(
+            "test,wallMedian,wallCV,callsPerSecond,wallMedian",
+            &["A,1,0.1,1,9"],
+        );
+        let expected = format!(
+            "parse error: column 'wallMedian' appears more than once in the header of {}",
+            tmp.path().display()
+        );
+        for err in [
+            load_csv(tmp.path()).unwrap_err(),
+            load_csv_strict(tmp.path(), &[("wallMedian", Need::Required)]).unwrap_err(),
+        ] {
+            assert_eq!(err.to_string(), expected);
         }
     }
 

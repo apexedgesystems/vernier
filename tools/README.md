@@ -85,7 +85,8 @@ by an empty field, and then show their defaults, but where a row gives one it
 must be a finite number of its kind. Anything else exits 1 with nothing on
 stdout, as text and as JSON, and a message naming the file and line and what
 it found there: the test, column and value, or the blank name. Zeros are
-values.
+values. A header that names a column more than once is refused the same way,
+naming the file and the column.
 
 ### compare - Median Change Between Two Runs
 
@@ -134,8 +135,8 @@ exits 1 rather than reporting that nothing regressed.
 **Input it refuses.** The command exits 1 with nothing on stdout, and a
 message naming the file or run, the test, the column and the value involved,
 when given a `--threshold` that is not a finite percentage of zero or more, a
-row whose test name is empty or only whitespace, a test name a CSV reports
-twice, a `wallMedian` or `wallCV` that is missing from its row, empty, not a
+header that names a column more than once, a row whose test name is empty or
+only whitespace, a test name a CSV reports twice, a `wallMedian` or `wallCV` that is missing from its row, empty, not a
 number or not finite, a `wallMedian` of zero or less, a negative `wallCV`, or
 a candidate median so many times its baseline that the percentage change
 overflows.
@@ -929,10 +930,10 @@ Requires `make tools-py`.
 A file is read as `bench summary` reads it, and refused for the same reasons,
 each command stopping with one line that names the file and the reason, exit
 status 1: a file that cannot be read, or is not UTF-8 (naming the line of the
-first byte that is not); one without a `test`, `wallMedian`, `wallCV` or
-`callsPerSecond` column; one with no row; one with a row whose test name is
-empty or only whitespace (in `bench summary`'s words, naming the line the row
-starts on). A column the header names twice is read from its last place.
+first byte that is not); one whose header names a column more than once; one
+without a `test`, `wallMedian`, `wallCV` or `callsPerSecond` column; one with
+no row; one with a row whose test name is empty or only whitespace (in
+`bench summary`'s words, naming the line the row starts on).
 
 Every command plots the rows whose timing cells hold finite numbers. Any other row
 is left out, and stderr names it, saying when its every timing cell is empty,
