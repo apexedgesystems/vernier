@@ -456,6 +456,46 @@ TEST(PerfConfigTest, MultipleFlagsParsedTogether) {
   EXPECT_TRUE(cfg.console);
 }
 
+/* ----------------------------- CSV Path Warning ----------------------------- */
+
+/**
+ * @test The container warning follows where a --csv path resolves: a
+ * relative path is judged from the working directory, a path is normalised
+ * first, and outside a container nothing warns
+ */
+TEST(PerfConfigTest, CsvContainerWarningFollowsTheResolvedPath) {
+  using vernier::bench::detail::warnsOfContainerCsv;
+  struct Case {
+    const char* path;
+    const char* workingDir;
+    bool warns;
+  };
+  const Case CASES[] = {
+      {"rows.csv", "/home/dev/workspace", false},
+      {"out/../rows.csv", "/workspace/repo", false},
+      {"/home/dev/rows.csv", "/tmp", false},
+      {"/tmp/rows.csv", "/home/dev/workspace", true},
+      {"rows.csv", "/tmp", true},
+      {"../../tmp/rows.csv", "/home/dev", true},
+      {"/home/../tmp/rows.csv", "/home/dev", true},
+  };
+  for (const Case& c : CASES) {
+    SCOPED_TRACE(std::string(c.path) + " from " + c.workingDir);
+    EXPECT_EQ(warnsOfContainerCsv(true, c.path, c.workingDir), c.warns);
+    EXPECT_FALSE(warnsOfContainerCsv(false, c.path, c.workingDir));
+  }
+
+  // The parser asks it: CONTAINER=yes marks the process as in a container.
+  const ScopedEnv inContainer("CONTAINER", "yes");
+  PerfConfig cfg;
+  ArgvBuilder args{"prog", "--csv", "/tmp/rows.csv"};
+  StderrCapture capture;
+  parsePerfFlags(cfg, args.argc(), args.argv());
+  const std::string err = capture.text();
+  EXPECT_NE(err.find("[csv] writing to '/tmp/rows.csv' inside a container"), std::string::npos)
+      << err;
+}
+
 /* ----------------------------- Unknown Option Tests ----------------------------- */
 
 /** @test Names a mistyped option in exactly one stderr line and still passes it through */

@@ -10,8 +10,9 @@
 #include <cstdio>    // std::fprintf
 #include <cstdlib>   // std::atoi, std::exit
 #include <cstring>   // std::strstr
-#include <fstream>   // profile-check file reads
-#include <limits>    // std::numeric_limits
+#include <filesystem>
+#include <fstream> // profile-check file reads
+#include <limits>  // std::numeric_limits
 #include <optional>
 #include <system_error> // std::errc
 #include <string>
@@ -166,6 +167,24 @@ inline bool isUnclaimedOption(std::string_view arg) {
   return true;
 }
 
+/**
+ * @brief Whether a `--csv` path earns the container warning: inside a
+ * container (@p inContainer), a file outside the mounted workspace, under
+ * `/home/` or `/workspace`, stays in the container's filesystem and goes with
+ * it. A relative @p path is resolved against @p workingDir, and the path is
+ * normalised (`.` and `..` folded, no link followed) before it is judged.
+ */
+inline bool warnsOfContainerCsv(bool inContainer, std::string_view path,
+                                std::string_view workingDir) {
+  if (!inContainer) {
+    return false;
+  }
+  const std::string WHERE =
+      (std::filesystem::path(workingDir) / std::filesystem::path(path)).lexically_normal().string();
+  const bool IN_WORKSPACE = WHERE.rfind("/home/", 0) == 0 || WHERE.rfind("/workspace", 0) == 0;
+  return !IN_WORKSPACE;
+}
+
 } // namespace detail
 
 /**
@@ -281,20 +300,18 @@ inline void parsePerfFlags(PerfConfig& cfg, int* argc, char** argv) {
     } else if (a == "--csv") {
       cfg.csv = std::string(NEED_ARG("--csv", i, *argc, argv));
       ++i;
-      // Inside a container, a relative or /tmp CSV path writes to the
+      // Inside a container, a CSV outside the mounted workspace writes to the
       // container fs and disappears on exit; warn the user before they
       // discover that the file isn't visible on the host.
-      if (profiler_env::isInContainer()) {
-        const std::string& p = *cfg.csv;
-        const bool inWorkspace = p.find("/home/") == 0 || p.find("/workspace") == 0;
-        if (!inWorkspace) {
-          std::fprintf(stderr,
-                       "\n[csv] writing to '%s' inside a container; this path is unlikely to be\n"
-                       "[csv] visible on the host. Prefer a path under /home/$USER/workspace/\n"
-                       "[csv] (or wherever your dev volume is mounted) so the file survives the\n"
-                       "[csv] container exit.\n\n",
-                       p.c_str());
-        }
+      std::error_code cwdError;
+      const std::filesystem::path CWD = std::filesystem::current_path(cwdError);
+      if (detail::warnsOfContainerCsv(profiler_env::isInContainer(), *cfg.csv, CWD.string())) {
+        std::fprintf(stderr,
+                     "\n[csv] writing to '%s' inside a container; this path is unlikely to be\n"
+                     "[csv] visible on the host. Prefer a path under /home/$USER/workspace/\n"
+                     "[csv] (or wherever your dev volume is mounted) so the file survives the\n"
+                     "[csv] container exit.\n\n",
+                     cfg.csv->c_str());
       }
     }
 

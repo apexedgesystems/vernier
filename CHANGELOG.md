@@ -1117,6 +1117,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - **`bench summary`, `bench compare` and bench-plot refuse a CSV header that
   names a column twice** -- they exit 1 with nothing on stdout, naming the
   column and the file, as for a missing column.
+- **The `--csv` container warning judges where the path resolves** -- a
+  relative path is resolved from the working directory and the path
+  normalised, so `--csv run1.csv` in the mounted workspace does not warn and
+  `/home/../tmp/rows.csv` does.
 
 ## v1.0.3 - 2026-06-28
 
