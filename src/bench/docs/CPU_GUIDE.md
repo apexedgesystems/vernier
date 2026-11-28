@@ -702,14 +702,14 @@ with exit status 4 and prints the command. The
 
 ```bash
 # Full timeline, time counted in bytes allocated and freed; the join
-# example's two versions took 2.3 and 6.2 times as long (walkthrough 14, Pi 4).
+# example's two versions took 2.1 and 6.2 times as long (walkthrough 14, Pi 4).
 # --fair-sched=try, as bench run passes it, lets a benchmark's threads take
 # turns under valgrind
 valgrind --tool=massif --fair-sched=try --time-unit=B --massif-out-file=run.massif \
     ./MyComponent_PTEST --profile massif --cycles 1
 ms_print run.massif | head -40
 
-# Allocation sites; the same two versions took 4.3 and 1.4 times as long
+# Allocation sites; the same two versions took 4.2 and 1.5 times as long
 # (walkthrough 21's steps, Pi 4). heaptrack writes run.heaptrack.zst or .gz
 heaptrack -o run.heaptrack ./MyComponent_PTEST --profile heaptrack
 heaptrack_print run.heaptrack.* | head -40
