@@ -472,6 +472,15 @@ enum class ProbeStreams : std::uint8_t {
                                           ProbeStreams streams = ProbeStreams::MERGED);
 
 /**
+ * @brief runBoundedProbe() as above, its program's start report (the exec,
+ * or the step that failed) awaited @p startReportMs where the call above
+ * waits 5 s: neither reported within it fails the call with ETIMEDOUT.
+ */
+[[nodiscard]] ProbeResult runBoundedProbe(const std::vector<std::string>& argv, int timeoutMs,
+                                          const ReadinessContext& ctx, ProbeStreams streams,
+                                          int startReportMs);
+
+/**
  * @brief The last @p maxLines non-empty lines of @p text, joined with " | ".
  *
  * For one-line reports of a tool's output.
@@ -655,6 +664,15 @@ public:
   HelperStart start(const std::vector<std::string>& argv, const std::string& stdoutPath,
                     const std::string& stderrPath, int graceMs,
                     const ReadinessContext* probeEnv = nullptr);
+
+  /**
+   * @brief start() as above, the child's start report (its exec, or the
+   * step that failed) awaited @p startReportMs where the call above waits
+   * 5 s: neither reported within it fails the start with ETIMEDOUT.
+   */
+  HelperStart start(const std::vector<std::string>& argv, const std::string& stdoutPath,
+                    const std::string& stderrPath, int graceMs, const ReadinessContext* probeEnv,
+                    int startReportMs);
 
   /**
    * @brief Stop through the policy's route; bounded. Safe to call more than

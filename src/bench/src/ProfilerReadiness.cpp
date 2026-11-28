@@ -385,7 +385,10 @@ enum KeeperReport : int {
 /** @brief How long a probe waits for its keeper's report. */
 constexpr int KEEPER_REPORT_MS = 5000;
 
-/** @brief How long a parent waits for its child's start report: the exec, or what failed. */
+/**
+ * @brief How long a parent waits for its child's start report (the exec, or
+ * what failed) where the call names no bound of its own.
+ */
 constexpr int START_REPORT_MS = 5000;
 
 /**
@@ -516,17 +519,17 @@ void writeAll(int fd, const void* data, std::size_t len) {
 }
 
 /**
- * @brief Read the child's start report from @p fd, START_REPORT_MS at the
- * most: EOF means the exec succeeded (the close-on-exec end went away); two
+ * @brief Read the child's start report from @p fd, @p boundMs at the most:
+ * EOF means the exec succeeded (the close-on-exec end went away); two
  * ints mean the step that failed and its errno. Returns true with them, or
  * with step 0 and ETIMEDOUT when nothing came in time, or the errno of a
  * poll or read that failed: then whether the child started is unknown, and
  * the caller ends it.
  */
-bool readSpawnFailure(int fd, int& step, int& err) {
+bool readSpawnFailure(int fd, int boundMs, int& step, int& err) {
   int report[2] = {0, 0};
   std::size_t got = 0;
-  const auto UNTIL = Clock::now() + std::chrono::milliseconds(START_REPORT_MS);
+  const auto UNTIL = Clock::now() + std::chrono::milliseconds(boundMs);
   while (got < sizeof(report)) {
     const auto LEFT =
         std::chrono::duration_cast<std::chrono::milliseconds>(UNTIL - Clock::now()).count();
@@ -1109,8 +1112,13 @@ std::optional<ReadinessResult> unobservedProbe(const std::string& what, const Pr
                          CHILD_STATUS_REMEDY, stage);
 }
 
-ProbeResult runBoundedProbe(const std::vector<std::string>& argvIn, int timeoutMs,
+ProbeResult runBoundedProbe(const std::vector<std::string>& argv, int timeoutMs,
                             const ReadinessContext& ctx, ProbeStreams streams) {
+  return runBoundedProbe(argv, timeoutMs, ctx, streams, START_REPORT_MS);
+}
+
+ProbeResult runBoundedProbe(const std::vector<std::string>& argvIn, int timeoutMs,
+                            const ReadinessContext& ctx, ProbeStreams streams, int startReportMs) {
   ProbeResult result;
   if (argvIn.empty() || argvIn.front().empty()) {
     result.spawnErrno = EINVAL;
@@ -1325,7 +1333,7 @@ ProbeResult runBoundedProbe(const std::vector<std::string>& argvIn, int timeoutM
 
   int step = 0;
   int execErrno = 0;
-  const bool SPAWN_FAILED = readSpawnFailure(report[0], step, execErrno);
+  const bool SPAWN_FAILED = readSpawnFailure(report[0], startReportMs, step, execErrno);
   if (SPAWN_FAILED) {
     // A failure report is no proof that anything is still this call's, and
     // neither is a report that did not come. A child that reported ends by
@@ -1697,9 +1705,15 @@ pid_t toolUnderSudo(pid_t started, const std::string& sudoPath) {
 
 bool OwnedHelper::running() { return child_ > 0 && !tryReap(child_, reaped_, waitStatus_, loss_); }
 
+HelperStart OwnedHelper::start(const std::vector<std::string>& argv, const std::string& stdoutPath,
+                               const std::string& stderrPath, int graceMs,
+                               const ReadinessContext* probeEnv) {
+  return start(argv, stdoutPath, stderrPath, graceMs, probeEnv, START_REPORT_MS);
+}
+
 HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
                                const std::string& stdoutPath, const std::string& stderrPath,
-                               int graceMs, const ReadinessContext* probeEnv) {
+                               int graceMs, const ReadinessContext* probeEnv, int startReportMs) {
   HelperStart outcome;
   if (child_ > 0 && !reaped_) {
     (void)stop();
@@ -1820,7 +1834,7 @@ HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
   ::close(report[1]);
   int step = 0;
   int err = 0;
-  const bool FAILED = readSpawnFailure(report[0], step, err);
+  const bool FAILED = readSpawnFailure(report[0], startReportMs, step, err);
   ::close(report[0]);
   if (FAILED) {
     // A child that reported what failed ends by itself and is only reaped;

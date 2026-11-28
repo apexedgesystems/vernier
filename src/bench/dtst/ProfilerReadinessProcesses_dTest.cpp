@@ -1185,6 +1185,13 @@ enum class StartHazard : std::uint8_t {
 };
 
 /**
+ * @brief The start-report bound the interruption cases give a start whose
+ * report they keep from coming, but where every exec is held: those wait out
+ * the library's own, 5 s, through the calls that name no bound.
+ */
+constexpr int SHORT_START_REPORT_MS = 500;
+
+/**
  * @brief In a child of the death test's process, with @p which denied there
  * alone: an owned helper and a probe are started, and each must end within
  * its bound, its children reaped (the reaps here do not block). Where every
@@ -1222,8 +1229,10 @@ enum class StartHazard : std::uint8_t {
  * state unread: the exec held, both fail with ETIMEDOUT, the probe's group
  * (the keeper shown running by their link) killed once and the helper's held
  * child left running; the exec refused, both fail with ENOENT and only the
- * probe's keeper is killed, at its end. Prints how each ended and exits 0
- * when every one did so.
+ * probe's keeper is killed, at its end. Every start but those where every
+ * exec is held, which take the library's bound, is given a start-report
+ * bound of SHORT_START_REPORT_MS, and a wait for a report that does not come
+ * lasts that bound. Prints how each ended and exits 0 when every one did so.
  */
 [[noreturn]] void startsUnderInterruptions(StartHazard which) {
   const bool LOST = which == StartHazard::HELPER_LOST_FIRST ||
@@ -1258,6 +1267,12 @@ enum class StartHazard : std::uint8_t {
     program = {dir->install("fake_helper.sh", "helper"), "orphan", "quiet", "stay"};
     timeoutMs = 300;
   }
+  const bool LIBRARY_BOUND = which == StartHazard::EXEC_HELD;
+  // A wait for a report that does not come, given SHORT_START_REPORT_MS: its
+  // 500 ms less a tenth, and the reaping that follows it. The window is
+  // stated, not drawn from the bound given, so that a start given another
+  // bound, or one that waits another, falls outside it.
+  const auto WAITED_OUT = [](long long ms) { return ms >= 450 && ms < 4500; };
   switch (which) {
   case StartHazard::DUPLICATE_INTERRUPTED:
     denied.replace = STDOUT_FILENO;
@@ -1334,15 +1349,18 @@ enum class StartHazard : std::uint8_t {
       which != StartHazard::KEEPER_LOST_REPORTED && which != StartHazard::KEEPER_LOST_UNREPORTED;
   if (HELPER_RUNS) {
     OwnedHelper owned(quickPolicy());
-    helper = owned.start(program, "", "", 200, nullptr);
+    helper = LIBRARY_BOUND ? owned.start(program, "", "", 200, nullptr)
+                           : owned.start(program, "", "", 200, nullptr, SHORT_START_REPORT_MS);
     helperInterrupted = duplicatesInterrupted.load();
     (void)owned.stop();
     helperMs = MS(since);
   }
   since = Clock::now();
-  const ProbeResult PROBE = which == StartHazard::HELPER_LOST_FIRST
-                                ? ProbeResult{}
-                                : runBoundedProbe(program, timeoutMs, CTX, ProbeStreams::SEPARATE);
+  const ProbeResult PROBE =
+      which == StartHazard::HELPER_LOST_FIRST ? ProbeResult{}
+      : LIBRARY_BOUND
+          ? runBoundedProbe(program, timeoutMs, CTX, ProbeStreams::SEPARATE)
+          : runBoundedProbe(program, timeoutMs, CTX, ProbeStreams::SEPARATE, SHORT_START_REPORT_MS);
   const long long PROBE_MS = MS(since);
   const int PROBE_INTERRUPTED = duplicatesInterrupted.load() - helperInterrupted;
   const std::vector<pid_t> LEFT = childProcesses(::getpid());
@@ -1378,13 +1396,13 @@ enum class StartHazard : std::uint8_t {
             PROBE.exitCode == 127 && PROBE_MS < 2000;
     break;
   case StartHazard::EXEC_HELD:
+    // The library's own bound, 5 s, waited out by both.
     asDue = asDue && !helper.started && helper.spawnErrno == ETIMEDOUT && helperMs >= 4500 &&
             helperMs < 9000 && !PROBE.started && PROBE.spawnErrno == ETIMEDOUT &&
             PROBE_MS >= 4500 && PROBE_MS < 9000;
     break;
   case StartHazard::JOIN_HELD:
-    asDue = asDue && !PROBE.started && PROBE.spawnErrno == ETIMEDOUT && PROBE_MS >= 4500 &&
-            PROBE_MS < 9000;
+    asDue = asDue && !PROBE.started && PROBE.spawnErrno == ETIMEDOUT && WAITED_OUT(PROBE_MS);
     break;
   case StartHazard::REAP_INTERRUPTED:
     asDue = asDue && !helper.started && helper.spawnErrno == ENOENT && helperMs < 2000 &&
@@ -1423,7 +1441,7 @@ enum class StartHazard : std::uint8_t {
     break;
   case StartHazard::KEEPER_LOST_UNREPORTED:
     asDue = asDue && keeperEnded.load() > 0 && !PROBE.started && PROBE.spawnErrno == ETIMEDOUT &&
-            PROBE_MS >= 4500 && PROBE_MS < 9000 && killsOnLost.load() == 0 && killsSeen.load() == 1;
+            WAITED_OUT(PROBE_MS) && killsOnLost.load() == 0 && killsSeen.load() == 1;
     break;
   case StartHazard::UNREAD_EXEC_HELD:
     // No child's state can be read: none is signalled. The probe's group,
@@ -1432,11 +1450,10 @@ enum class StartHazard : std::uint8_t {
     // child, in no group of the call's, is left running to this fixture's
     // parent. What was killed stays unreaped (no wait can be read).
     asDue = !helper.started && helper.spawnErrno == ETIMEDOUT &&
-            helper.statusLoss == StatusLoss::NONE && helperMs >= 4500 && helperMs < 9000 &&
-            !PROBE.started && PROBE.spawnErrno == ETIMEDOUT &&
-            PROBE.statusLoss == StatusLoss::NONE && PROBE_MS >= 4500 && PROBE_MS < 9500 &&
-            killsAtChild.load() == 0 && killsAtGroup.load() == 1 && killsAtLeader.load() == 0 &&
-            RUNNING_LEFT == 1;
+            helper.statusLoss == StatusLoss::NONE && WAITED_OUT(helperMs) && !PROBE.started &&
+            PROBE.spawnErrno == ETIMEDOUT && PROBE.statusLoss == StatusLoss::NONE &&
+            PROBE_MS >= 450 && PROBE_MS < 5000 && killsAtChild.load() == 0 &&
+            killsAtGroup.load() == 1 && killsAtLeader.load() == 0 && RUNNING_LEFT == 1;
     break;
   case StartHazard::UNREAD_EXEC_REFUSED:
     // The children reported their exec failing and ended by themselves:
@@ -2227,8 +2244,8 @@ TEST(ReadinessProbes, ProgramWhoseStateCannotBeReadStillEnds) {
  * before its report is read, fails the start with ENOENT and is sent no
  * signal; the probe's keeper, ended and reaped at the program's exec, leaves
  * a start that fails with ENOENT (the exec then refused) and sends no signal,
- * or with ETIMEDOUT after 5 s (the exec left held), its program, still its
- * own, killed once and nothing sent to the keeper's pid or group. With
+ * or with ETIMEDOUT after its 500 ms bound (the exec left held), its program,
+ * still its own, killed once, nothing sent to the keeper's pid or group. With
  * SIGCHLD at its default action and every look and every wait that does not
  * block interrupted, no child's state can be read and no child is signalled:
  * the exec held, both starts fail with ETIMEDOUT, the probe's group, its id
