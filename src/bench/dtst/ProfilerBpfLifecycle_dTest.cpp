@@ -922,6 +922,35 @@ TEST_F(BpfCheckTest, BpftraceBuiltDirectlyCaptures) {
   }
 }
 
+/**
+ * @test endMeasure() waits for the tracer's stop acknowledgement and stops
+ * it, recording nothing: afterMeasure() records the capture's outcome. A
+ * second endMeasure() changes nothing.
+ */
+TEST_F(BpfCheckTest, BpftraceEndMeasureStopsAndAfterMeasureRecords) {
+  const ReadinessResult DECIDED = check("bpftrace", ctx());
+  ASSERT_TRUE(DECIDED.collectionReady()) << DECIDED.report.message;
+  vernier::bench::PerfConfig cfg;
+  cfg.artifactRoot = captures();
+  cfg.bpfScripts = {"probe_script"};
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  StderrCapture captured;
+  BpftraceProfiler profiler(cfg, "Bpf.Ended",
+                            std::dynamic_pointer_cast<const BpftracePlan>(DECIDED.plan));
+  profiler.beforeMeasure();
+  const std::vector<pid_t> TRACERS = launchedFor("Bpf.Ended");
+  ASSERT_EQ(TRACERS.size(), 1U) << dir_.log();
+  profiler.endMeasure();
+  EXPECT_TRUE(gone(TRACERS.front())) << "the tracer still runs after endMeasure()";
+  EXPECT_FALSE(profiler.captureOutcome().has_value()) << "endMeasure() recorded the capture";
+  profiler.endMeasure();
+  profiler.afterMeasure(vernier::bench::Stats{});
+  ASSERT_TRUE(profiler.captureOutcome().has_value()) << captured.text();
+  EXPECT_EQ(profiler.captureOutcome()->cause, ReadinessCause::READY)
+      << profiler.captureOutcome()->report.message;
+  endIfLeft(TRACERS.front());
+}
+
 /** @test An invalid setting is a configuration error and launches nothing. */
 TEST_F(BpfCheckTest, BpftraceInvalidSettingLaunchesNothing) {
   installSudoAndKill();
@@ -3367,6 +3396,84 @@ TEST_F(OffCpuCaptureTest, AbortEndsTheCaptureUnpublished) {
                       captures() + "/OffCpu.Aborted.offcpu is not published\n"),
             std::string::npos)
       << TEXT;
+}
+
+/**
+ * @test endMeasure() waits for the tracer's stop acknowledgement and stops
+ * it, judging and printing nothing: afterMeasure() judges the capture and
+ * says where its stacks are. A second endMeasure() changes nothing. An
+ * abortMeasure() after endMeasure() publishes nothing and prints how that
+ * stop went, as an abortMeasure() in the window does: nothing more for a
+ * clean stop, how the tracer ended for one that exited with status 3.
+ */
+TEST_F(OffCpuCaptureTest, EndMeasureStopsAndAfterMeasureJudges) {
+  const ReadinessResult DECISION = decided();
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ScopedEnv DUMP("FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt"));
+  const auto PLAN = std::dynamic_pointer_cast<const OffCpuPlan>(DECISION.plan);
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.Ended", PLAN);
+    StderrCapture ending;
+    profiler.beforeMeasure();
+    const pid_t TRACER = lastRunTracer();
+    profiler.endMeasure();
+    const std::string AT_THE_END = ending.text();
+    EXPECT_TRUE(gone(TRACER)) << "the tracer still runs after endMeasure()";
+    EXPECT_FALSE(profiler.captureOutcome().has_value()) << "endMeasure() judged the capture";
+    EXPECT_EQ(AT_THE_END.find("stacks written"), std::string::npos) << AT_THE_END;
+    StderrCapture judging;
+    profiler.endMeasure();
+    profiler.afterMeasure(vernier::bench::Stats{});
+    const std::string JUDGED = judging.text();
+    ASSERT_TRUE(profiler.captureOutcome().has_value()) << JUDGED;
+    const std::string OUTPUT = captures() + "/OffCpu.Ended.offcpu/offcpu.txt";
+    EXPECT_EQ(profiler.captureOutcome()->report.message,
+              "stacks written to " + OUTPUT + " (27 sleeping switch-outs)");
+    EXPECT_NE(JUDGED.find("[offcpu] stacks written to " + OUTPUT), std::string::npos) << JUDGED;
+    endIfLeft(TRACER);
+  }
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.EndedAborted", PLAN);
+    StderrCapture err;
+    profiler.beforeMeasure();
+    const pid_t TRACER = lastRunTracer();
+    profiler.endMeasure();
+    profiler.abortMeasure();
+    profiler.afterMeasure(vernier::bench::Stats{});
+    EXPECT_FALSE(profiler.captureOutcome().has_value()) << "an aborted capture was judged";
+    const std::string TEXT = err.text();
+    EXPECT_EQ(TEXT.find("stacks written to " + captures() + "/OffCpu.EndedAborted"),
+              std::string::npos)
+        << TEXT;
+    EXPECT_NE(TEXT.find("[offcpu] the measured window ended by an exception: the tracer was "
+                        "stopped, and its capture in " +
+                        captures() + "/OffCpu.EndedAborted.offcpu is not published\n"),
+              std::string::npos)
+        << TEXT;
+    EXPECT_EQ(TEXT.find("[offcpu]"), TEXT.rfind("[offcpu]")) << "more than that line:\n" << TEXT;
+    endIfLeft(TRACER);
+  }
+  {
+    const ScopedEnv BAD_STOP("FAKE_BPFTRACE_MODE", "silent-status");
+    OffCpuProfiler profiler(cfg, "OffCpu.EndedBadlyAborted", PLAN);
+    StderrCapture err;
+    profiler.beforeMeasure();
+    const pid_t TRACER = lastRunTracer();
+    profiler.endMeasure();
+    profiler.abortMeasure();
+    const std::string TEXT = err.text();
+    EXPECT_FALSE(profiler.captureOutcome().has_value()) << "an aborted capture was judged";
+    EXPECT_NE(TEXT.find("[offcpu] the off-CPU script: the tracer exited with status 3 after "
+                        "SIGINT, with nothing on its stderr; its output may be incomplete\n"),
+              std::string::npos)
+        << TEXT;
+    endIfLeft(TRACER);
+  }
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
 }
 
 /**

@@ -850,6 +850,7 @@ public:
   using BeforeHook = std::function<void(const PerfCase&)>;
   using AfterHook = std::function<void(const PerfCase&, const Stats&)>;
   using AbortHook = std::function<void(const PerfCase&)>;
+  using EndHook = std::function<void(const PerfCase&)>;
 
   PerfCase(std::string testName, PerfConfig cfg)
       : testName_(std::move(testName)), cfg_(std::move(cfg)) {}
@@ -896,9 +897,22 @@ public:
     }
   }
 
-  /** @brief Install hooks bracketing the measured phase (optional). */
+  /**
+   * @brief Install hooks bracketing the measured phase (optional): the before
+   * hook runs ahead of the first measured call, the after hook once the
+   * measurement's row is published, with its statistics.
+   */
   void setBeforeMeasureHook(BeforeHook h) { beforeHook_ = std::move(h); }
   void setAfterMeasureHook(AfterHook h) { afterHook_ = std::move(h); }
+
+  /**
+   * @brief Install the hook that ends the measured window (optional): it runs
+   * once the last measured call has returned, before anything is summarized,
+   * printed or published, so what the before hook started covers the
+   * measured calls alone. An exception it throws ends the measurement as one
+   * from the measured callback does.
+   */
+  void setEndMeasureHook(EndHook h) { endHook_ = std::move(h); }
 
   /**
    * @brief Install the hook measured() runs in place of the after hook when
@@ -922,12 +936,17 @@ public:
    *
    * Progress is printed to stderr every ~2 seconds for long-running measurements.
    *
-   * An exception from @p fn, or from starting the watchdog's thread under
-   * --profile, ends the measurement: the watchdog is turned off, the abort
-   * hook runs (attachProfilerHooks(): the profiler ends what its before hook
-   * started, without analysis), nothing is summarized or published, the after
-   * hook does not run, and the exception reaches the caller unchanged. The
-   * case can then measure again.
+   * The hooks run in this order: the before hook, the measured calls, the end
+   * hook once the last call has returned (attachProfilerHooks(): the profiler
+   * ends its collection), then the summary, the row's line and the row, and
+   * the after hook (the profiler's verdict, and the row's profile cells).
+   *
+   * An exception from @p fn, from the end hook, or from starting the
+   * watchdog's thread under --profile, ends the measurement: the watchdog is
+   * turned off, the abort hook runs (attachProfilerHooks(): the profiler ends
+   * what its before hook started, without analysis), nothing is summarized or
+   * published, the after hook does not run, and the exception reaches the
+   * caller unchanged. The case can then measure again.
    */
   PerfResult measured(Fn fn, std::string label = "measured") {
     if (beforeHook_) {
@@ -971,6 +990,10 @@ public:
           lastProgressTime = now;
           showedProgress = true;
         }
+      }
+      // The window ends with the last call: nothing below is in it.
+      if (endHook_) {
+        endHook_(*this);
       }
     } catch (...) {
       // Left armed, the watchdog would end the process during a later case.
@@ -1122,12 +1145,14 @@ public:
    * The `worker` lambda is invoked in each thread. Caller is free to compute extras (e.g., drop%).
    * This returns only timing stats (per-call across all operations). For drop%, derive externally.
    * Publishes its own row, which records the workers it started, named as measured() names its
-   * rows.
+   * rows. The hooks run as measured() runs them: the end hook once the last repeat's workers are
+   * joined, before the summary.
    *
-   * An exception from a worker, or a worker thread that cannot be started, ends the run as an
-   * exception from measured()'s callback ends that: the workers started are joined, the abort
-   * hook runs, nothing is summarized or published, the after hook does not run, and the first
-   * exception reaches the caller on the calling thread. The case can then measure again.
+   * An exception from a worker, from the end hook, or a worker thread that cannot be started,
+   * ends the run as an exception from measured()'s callback ends that: the workers started are
+   * joined, the abort hook runs, nothing is summarized or published, the after hook does not
+   * run, and the first exception reaches the caller on the calling thread. The case can then
+   * measure again.
    */
   PerfResult contentionRun(const std::function<void()>& worker, std::string label = "contention") {
     // Calibrates from one uncontended call; contention only lengthens the
@@ -1158,6 +1183,10 @@ public:
           lastProgressTime = now;
           showedProgress = true;
         }
+      }
+      // The window ends with the last repeat, as measured()'s does.
+      if (endHook_) {
+        endHook_(*this);
       }
     } catch (...) {
       if (showedProgress) {
@@ -1364,6 +1393,7 @@ private:
   BeforeHook beforeHook_{};
   AfterHook afterHook_{};
   AbortHook abortHook_{};
+  EndHook endHook_{};
 };
 
 } // namespace bench

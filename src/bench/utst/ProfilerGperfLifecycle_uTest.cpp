@@ -487,6 +487,83 @@ TEST_F(GperfLifecycleTest, CaptureWritesItsFileAndIsAnalyzed) {
 }
 
 /**
+ * @test endMeasure() ends the captures, the CPU profile flushed and stopped
+ * and the heap profile dumped and stopped, and checks and analyzes nothing:
+ * afterMeasure() checks both and analyzes the profile. A second endMeasure()
+ * changes nothing.
+ */
+TEST_F(GperfLifecycleTest, EndMeasureEndsTheCapturesAndAfterMeasureChecksThem) {
+  ScopedEnv log("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  auto both = std::make_shared<GperfPlan>(*plan(true));
+  both->modes.heap = UB_HAS_GPERF_HEAP != 0;
+  GperfProfiler profiler(config(), "Gperf.Ended", both);
+  profiler.beforeMeasure();
+  work();
+  profiler.endMeasure();
+  EXPECT_EQ(runningCpuProfile(), "") << "endMeasure() left the CPU profile running";
+  EXPECT_FALSE(heapProfileRuns()) << "endMeasure() left the heap profile running";
+  EXPECT_GT(fileSize(cpuProf("Gperf.Ended")), 0) << "endMeasure() left no CPU profile";
+  if (UB_HAS_GPERF_HEAP != 0) {
+    EXPECT_FALSE(heapDumpsIn(dir_.path() + "/Gperf.Ended.gperf").empty())
+        << "endMeasure() left no heap dump";
+  }
+  EXPECT_FALSE(analyzed("Gperf.Ended")) << "endMeasure() analyzed the profile";
+  profiler.endMeasure();
+  profiler.afterMeasure(Stats{});
+  EXPECT_TRUE(analyzed("Gperf.Ended")) << dir_.log();
+  EXPECT_TRUE(failures().empty()) << failures().front();
+}
+
+/**
+ * @test abortMeasure() after endMeasure() checks nothing: an empty CPU
+ * profile, which afterMeasure() fails, records no failure, and
+ * afterMeasure() then has nothing to check.
+ */
+TEST_F(GperfLifecycleTest, AbortAfterTheEndChecksNothing) {
+  StderrCapture quiet;
+  GperfProfiler profiler(config(false), "Gperf.EndedAborted", plan(false));
+  profiler.beforeMeasure();
+  profiler.endMeasure();
+  std::ofstream(cpuProf("Gperf.EndedAborted"), std::ios::trunc).close();
+  profiler.abortMeasure();
+  profiler.afterMeasure(Stats{});
+  EXPECT_TRUE(failures().empty()) << failures().front();
+
+  // The control: the same empty profile, checked by afterMeasure().
+  GperfProfiler checked(config(false), "Gperf.EndedChecked", plan(false));
+  checked.beforeMeasure();
+  checked.endMeasure();
+  std::ofstream(cpuProf("Gperf.EndedChecked"), std::ios::trunc).close();
+  checked.afterMeasure(Stats{});
+  ASSERT_EQ(failures().size(), 1U);
+  EXPECT_NE(failures()[0].find("Gperf.EndedChecked.gperf/cpu.prof is empty"), std::string::npos)
+      << failures()[0];
+}
+
+/**
+ * @test A window endMeasure() ended that no afterMeasure() checked is no
+ * part of the next: the next window's checks are its own.
+ */
+TEST_F(GperfLifecycleTest, EndedWindowLeftUncheckedIsNotTheNextOnes) {
+#if UB_HAS_GPERF_CPU
+  StderrCapture quiet;
+  GperfProfiler profiler(config(false), "Gperf.Unchecked", plan(false));
+  profiler.beforeMeasure();
+  profiler.endMeasure();
+  std::ofstream(cpuProf("Gperf.Unchecked"), std::ios::trunc).close();
+  // The next window is refused its start (another CPU profile runs), so it
+  // has no capture to check, and the first window's empty profile is not its.
+  ASSERT_NE(ProfilerStart((dir_.path() + "/other.prof").c_str()), 0);
+  profiler.beforeMeasure();
+  ProfilerStop();
+  profiler.afterMeasure(Stats{});
+  ASSERT_EQ(failures().size(), 1U);
+  EXPECT_NE(failures()[0].find("did not start a CPU profile"), std::string::npos) << failures()[0];
+#endif
+}
+
+/**
  * @test The writable-reuse control: a previous run's CPU profile in a folder
  * this user can write is removed first, and this capture's file takes its
  * place and is analyzed.

@@ -1,12 +1,12 @@
 # ==============================================================================
-# AbiBeforeAbortSlotHeaders.cmake - Header tree of a bench library built
-# before Profiler had its abortMeasure() slot
+# AbiBeforeLastSlotHeaders.cmake - Header tree of a bench library built
+# before Profiler had its last added slot, endMeasure()
 #
-# Run with: cmake -DSRC=<vernier root> -DDST=<output root> -P AbiBeforeAbortSlotHeaders.cmake
+# Run with: cmake -DSRC=<vernier root> -DDST=<output root> -P AbiBeforeLastSlotHeaders.cmake
 #
 # Copies src/bench/inc to <output root>/src/bench/inc, takes the
-# abortMeasure() slot out of Profiler (and the hook that calls it), and sets
-# BENCH_ABI_VERSION to 2, the version every library built before the slot
+# endMeasure() slot out of Profiler (and the hook that calls it), and sets
+# BENCH_ABI_VERSION to 8, the version every library built before the slot
 # carries: the library a benchmark built from this tree's headers may still
 # find installed.
 # ==============================================================================
@@ -30,10 +30,10 @@ function (replace_once file old new)
 endfunction ()
 
 set(_inc "${DST}/src/bench/inc")
-replace_once("${_inc}/Profiler.hpp" "  virtual void abortMeasure() noexcept {}\n" "")
+replace_once("${_inc}/Profiler.hpp" "  virtual void endMeasure() noexcept {}\n" "")
 replace_once(
   "${_inc}/Profiler.hpp"
-  "  pc.setAbortMeasureHook([prof](const PerfCase&) { prof->abortMeasure(); });\n" ""
+  "  pc.setEndMeasureHook([prof](const PerfCase&) { prof->endMeasure(); });\n" ""
 )
 
 file(READ "${_inc}/PerfAbi.hpp" _abi)
@@ -46,6 +46,6 @@ if (NOT _count EQUAL 1)
   message(FATAL_ERROR "expected exactly one BENCH_ABI_VERSION definition in PerfAbi.hpp")
 endif ()
 string(REGEX REPLACE "inline constexpr std::uint32_t BENCH_ABI_VERSION = [0-9]+;"
-                     "inline constexpr std::uint32_t BENCH_ABI_VERSION = 2;" _abi "${_abi}"
+                     "inline constexpr std::uint32_t BENCH_ABI_VERSION = 8;" _abi "${_abi}"
 )
 file(WRITE "${_inc}/PerfAbi.hpp" "${_abi}")

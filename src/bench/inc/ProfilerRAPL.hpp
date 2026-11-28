@@ -113,6 +113,18 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+
+  /**
+   * @brief The last measured call returned: read the window's end. A read
+   * that fails is reported when it happens, as the start's is.
+   */
+  void endMeasure() noexcept override;
+
+  /**
+   * @brief Compute the window's energy from its two readings and median call
+   * time, write its section and print its summary; reads the end first if
+   * endMeasure() did not.
+   */
   void afterMeasure(const Stats& s) override;
 
   /** @brief True when a default rapl request is ready here: the check's decision. */
@@ -140,6 +152,7 @@ private:
   std::optional<Reading> start_; ///< The open window's start; empty outside one.
   int windows_ = 0;              ///< Windows ended so far: the next section's number - 1.
   bool reportStarted_ = false;   ///< This profiler created the case's energy.txt.
+  std::optional<Reading> end_;   ///< The window's end, from endMeasure() to afterMeasure().
 };
 
 /* --------------------------------- API --------------------------------- */

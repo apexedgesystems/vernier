@@ -300,8 +300,7 @@ For each case the backend read the counter before the first repeat and after
 the last, printed its summary, and wrote `RaplProfiler.JoinV0.rapl/energy.txt`
 and `RaplProfiler.JoinV1.rapl/energy.txt` in the working directory. Run with
 `sudo`, the folders and the CSV belong to root. The window spans the measured
-repeats and the harness's summary and row for the case, which end before the
-second reading: JoinV0's window is 1.971 seconds of the test's 1985 ms.
+repeats: JoinV0's window is 1.971 seconds of the test's 1985 ms.
 
 The report's energy per call is an estimate for a call of median duration at
 the window's average package power: that power times the median time per

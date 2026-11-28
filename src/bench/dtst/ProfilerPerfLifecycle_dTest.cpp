@@ -1084,3 +1084,115 @@ TEST_F(PerfLifecycleTest, CheckLearnsWhetherPerfAnswers) {
             "unverified: perf stat counts this process; perf mem itself is not probed before the "
             "run, and the measured phase starts after a fixed 200 ms");
 }
+
+/* ----------------------------- The Window's End ----------------------------- */
+
+namespace {
+
+/** @brief A perf profiler of the fake in @p mode, stat mode, writing under @p root. */
+std::unique_ptr<PerfStatProfiler> fakePerfProfiler(const std::string& perf, const std::string& root,
+                                                   const std::string& testName) {
+  auto plan = std::make_shared<PerfPlan>();
+  plan->perf = perf;
+  plan->answersPing = true;
+  PerfConfig cfg;
+  cfg.profileTool = "perf";
+  cfg.artifactRoot = root;
+  return std::make_unique<PerfStatProfiler>(cfg, testName, plan);
+}
+
+} // namespace
+
+/**
+ * @test endMeasure() stops perf, which has written its report when it
+ * returns, and judges nothing: afterMeasure() does. A perf that ends after
+ * SIGINT with exit status 42 is stopped by endMeasure() and failed by
+ * afterMeasure(); a second endMeasure() changes nothing.
+ */
+TEST_F(PerfLifecycleTest, EndMeasureStopsPerfAndAfterMeasureJudges) {
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  for (const std::string MODE : {"ok", "error-exit"}) {
+    const ScopedEnv FAKE_MODE("FAKE_PERF_MODE", MODE);
+    ProfilerRegistry::instance().resetFailures();
+    StderrCapture quiet;
+    const std::unique_ptr<PerfStatProfiler> PROFILER =
+        fakePerfProfiler(perf_, dir_.path(), "Perf.End");
+    PROFILER->beforeMeasure();
+    PROFILER->endMeasure();
+    EXPECT_TRUE(fakesGone()) << MODE << ": perf still runs after endMeasure()\n" << dir_.log();
+    EXPECT_NE(readText(PROFILER->artifactDir() + "/stat.txt").find("Performance counter stats"),
+              std::string::npos)
+        << MODE << ": endMeasure() returned before perf wrote its report";
+    EXPECT_TRUE(ProfilerRegistry::instance().failures().empty()) << MODE << ": endMeasure() judged";
+    PROFILER->endMeasure();
+    PROFILER->afterMeasure(vernier::bench::Stats{});
+    const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+    if (MODE == "ok") {
+      EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
+    } else {
+      ASSERT_EQ(FAILED.size(), 1U);
+      EXPECT_EQ(FAILED[0].result.report.message.rfind(
+                    "completion: unusable: perf ended (exit status 42) after SIGINT", 0),
+                0U)
+          << FAILED[0].result.report.message;
+    }
+  }
+}
+
+/**
+ * @test abortMeasure() after endMeasure() judges nothing and sets perf's
+ * output aside, as it does for a window it ends itself; afterMeasure() then
+ * has nothing to judge.
+ */
+TEST_F(PerfLifecycleTest, AbortAfterTheEndSetsTheOutputAside) {
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ScopedEnv FAKE_MODE("FAKE_PERF_MODE", "error-exit");
+  StderrCapture err;
+  const std::unique_ptr<PerfStatProfiler> PROFILER =
+      fakePerfProfiler(perf_, dir_.path(), "Perf.EndedAborted");
+  const std::string FOLDER = PROFILER->artifactDir();
+  PROFILER->beforeMeasure();
+  PROFILER->endMeasure();
+  PROFILER->abortMeasure();
+  PROFILER->afterMeasure(vernier::bench::Stats{});
+
+  EXPECT_FALSE(std::filesystem::exists(FOLDER + "/stat.txt"));
+  EXPECT_NE(readText(FOLDER + "/stat.aborted.txt").find("Performance counter stats"),
+            std::string::npos);
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
+  EXPECT_NE(err.text().find("[perf] the measured window ended by an exception: perf was stopped; "
+                            "its output was set aside as " +
+                            FOLDER + "/stat.aborted.txt\n"),
+            std::string::npos)
+      << err.text();
+}
+
+/**
+ * @test A window endMeasure() ended that no afterMeasure() judged is no part
+ * of the next: when the next window's perf ends before the measured phase,
+ * its afterMeasure() records that failure alone.
+ */
+TEST_F(PerfLifecycleTest, EndedWindowLeftUnjudgedIsNotTheNextOnes) {
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  const std::unique_ptr<PerfStatProfiler> PROFILER =
+      fakePerfProfiler(perf_, dir_.path(), "Perf.Unjudged");
+  {
+    const ScopedEnv FAKE_MODE("FAKE_PERF_MODE", "ok");
+    PROFILER->beforeMeasure();
+    PROFILER->endMeasure();
+  }
+  const ScopedEnv FAKE_MODE("FAKE_PERF_MODE", "exit-early");
+  PROFILER->beforeMeasure();
+  PROFILER->afterMeasure(vernier::bench::Stats{});
+
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  ASSERT_EQ(FAILED.size(), 1U);
+  EXPECT_EQ(FAILED[0].result.stage, ReadinessStage::COLLECTION);
+  EXPECT_EQ(FAILED[0].result.report.message.rfind("unusable: perf ended (exit status 1) before the "
+                                                  "measured phase",
+                                                  0),
+            0U)
+      << FAILED[0].result.report.message;
+}

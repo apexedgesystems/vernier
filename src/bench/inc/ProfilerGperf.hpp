@@ -220,6 +220,10 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+  /** @brief Ends the captures beforeMeasure() started: the CPU profile flushed, the heap dumped. */
+  void endMeasure() noexcept override;
+  /** @brief Checks the window's captures and analyzes the CPU profile; ends them first if needed.
+   */
   void afterMeasure(const Stats& s) override;
   /** @brief Stops the captures beforeMeasure() started, unanalyzed. */
   void abortMeasure() noexcept override;
@@ -247,11 +251,18 @@ private:
   bool wantHeap_{false};
 
   // True while a capture beforeMeasure() started runs, so it is stopped
-  // exactly once: by afterMeasure(); with no analysis, by abortMeasure() when
-  // the measured window ended by an exception, or, when a window ended
-  // through neither, by the next beforeMeasure() or the destructor.
+  // exactly once: by endMeasure(), or by afterMeasure() when endMeasure() did
+  // not; with no analysis, by abortMeasure() when the measurement ended by an
+  // exception, or, when a window ended through none of them, by the next
+  // beforeMeasure() or the destructor.
   bool cpuActive_{false};
   bool heapActive_{false};
+
+  // True once endMeasure() has ended a capture of this window, until
+  // afterMeasure() checks it; abortMeasure() and the next beforeMeasure()
+  // drop it unchecked.
+  bool cpuEnded_{false};
+  bool heapEnded_{false};
 
   std::string cpuPath_;
   std::string heapPrefix_;

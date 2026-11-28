@@ -111,6 +111,7 @@ PerfResult contentionRun(const std::function<void()>& worker,
 
 // Hooks (optional)
 void setBeforeMeasureHook(std::function<void(const PerfCase&)> hook);
+void setEndMeasureHook(std::function<void(const PerfCase&)> hook); // after the last measured call, before the summary and the row
 void setAfterMeasureHook(std::function<void(const PerfCase&, const Stats&)> hook);
 void setAbortMeasureHook(std::function<void(const PerfCase&)> hook); // runs instead of the after hook when the callback throws
 
@@ -136,9 +137,17 @@ const std::string& testName() const noexcept;
 - Framework calls `fn()` once (you do the loop inside)
 - Use for: Batch measurements, custom loop logic
 - Your lambda should perform exactly `cycles()` operations
-- If `fn()` throws, the abort hook runs in place of the after hook, nothing
-  is published, and the exception reaches you unchanged; the case can measure
-  again. With `attachProfilerHooks()`, the abort hook calls the profiler's
+- The hooks run in this order: the before hook ahead of the first call; the
+  end hook once the last call has returned, before the summary, the printed
+  line and the row; the after hook once the row is published. With
+  `attachProfilerHooks()` they call the profiler's `beforeMeasure()`,
+  `endMeasure()`, which ends its collection, so that it holds the measured
+  calls and not the harness's work after them, and `afterMeasure()`, which
+  judges what was collected; the row then names the profiler and its folder
+- If `fn()` throws, the abort hook runs in place of the end and after hooks,
+  nothing is published, and the exception reaches you unchanged; the case
+  can measure again. An end hook that throws ends the measurement the same
+  way. With `attachProfilerHooks()`, the abort hook calls the profiler's
   `abortMeasure()`, which ends the collection at once, without analysis, so
   this case and others can collect again: gperf stops its CPU and heap
   captures, perf stops and renames its output (`stat.aborted.txt`,
@@ -552,8 +561,9 @@ public:
   virtual std::string toolName() const noexcept = 0;
   virtual std::string artifactDir() const noexcept = 0;
   virtual void beforeMeasure() {}
-  virtual void afterMeasure(const Stats& s) {}
+  virtual void afterMeasure(const Stats& s) {} // the row is published: judge what endMeasure() collected
   virtual void abortMeasure() noexcept {} // the measured window threw; each collecting backend ends it (Nsight pops its range)
+  virtual void endMeasure() noexcept {}   // the last measured call returned: end the collection, before the summary and the row
 
   // Factory: returns a concrete profiler or no-op based on cfg.profileTool
   static std::unique_ptr<Profiler> make(const PerfConfig& cfg, const std::string& testName);

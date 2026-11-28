@@ -59,10 +59,10 @@ namespace bench {
  * @brief Valgrind Callgrind profiler implementation.
  *
  * Under a wrap started by hand, switches instrumentation on before each
- * measured window and off after it, also when the window ends by an exception
- * (abortMeasure()), so the profile valgrind writes at exit
- * holds the measured calls and the harness's own work between the two hooks,
- * and not the rest of the process. It switches it from inside the process with
+ * measured window and off as its last measured call returns (endMeasure()),
+ * also when the window ends by an exception (abortMeasure()), so the profile
+ * valgrind writes at exit holds the measured calls, not the harness's summary
+ * and row after them, and not the rest of the process. It switches it from inside the process with
  * callgrind's client requests, dropping what was counted before the first
  * window, so the profile is the windows with or without --instr-atstart=no and
  * with valgrind's gdbserver off; a libbench built with NVALGRIND, which has no
@@ -93,11 +93,17 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+
+  /** @brief The last measured call returned: switch the recording off. */
+  void endMeasure() noexcept override;
+
+  /** @brief Say where the profile goes; switches the recording off first if endMeasure() did not.
+   */
   void afterMeasure(const Stats& s) override;
 
   /**
-   * @brief The measured window ended by an exception: switch the recording
-   * off, as afterMeasure() does, so the caller's code after it is not counted.
+   * @brief The measurement ended by an exception: switch the recording off,
+   * as endMeasure() does, so the caller's code after it is not counted.
    */
   void abortMeasure() noexcept override;
 

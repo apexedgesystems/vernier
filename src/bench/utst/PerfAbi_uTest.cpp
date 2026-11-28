@@ -115,7 +115,10 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // toggles; their sizes are pinned with the others.
 // Version 8 made GperfProfiler's members the same whatever headers a
 // benchmark is compiled with; its size is pinned with the others.
-static_assert(BENCH_ABI_VERSION == 8,
+// Version 9 added Profiler's endMeasure() slot (AbiProfilerInterface.cmake
+// holds that change) and members to PerfStatProfiler, GperfProfiler and
+// RAPLProfiler; the pinned sizes are this version's.
+static_assert(BENCH_ABI_VERSION == 9,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");
 
@@ -203,7 +206,7 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   // moves its size fails here: raise BENCH_ABI_VERSION, then pin the new
   // size. A member that fits into padding leaves the size alone; only the
   // version shows that.
-  EXPECT_EQ(sizeof(RAPLProfiler), 120U);
+  EXPECT_EQ(sizeof(RAPLProfiler), 144U);
   // A benchmark can construct a GperfProfiler itself, as it can the two
   // above. Its members are the same whatever headers the benchmark is
   // compiled with (AbiGperfLayoutTest compiles one without gperftools'). A

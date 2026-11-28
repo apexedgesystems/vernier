@@ -59,8 +59,9 @@ NsightProfiler::~NsightProfiler() { popRange(); }
 void NsightProfiler::beforeMeasure() {
   // Name the measured window after the test: a labeled range in the nsys
   // timeline, and a range ncu's --nvtx filters can select. Popped in
-  // afterMeasure(), or in abortMeasure() when the window ends by an
-  // exception; never pushed twice.
+  // endMeasure() as the last measured call returns (by afterMeasure() when
+  // endMeasure() did not), or in abortMeasure() when the measurement ends by
+  // an exception; never pushed twice.
 #if VERNIER_NVTX_USABLE
   if (!nvtxRangePush_) {
     ::nvtxRangePushA(testName_.c_str());
@@ -68,6 +69,8 @@ void NsightProfiler::beforeMeasure() {
   }
 #endif
 }
+
+void NsightProfiler::endMeasure() noexcept { popRange(); }
 
 void NsightProfiler::afterMeasure(const Stats& /*s*/) { popRange(); }
 

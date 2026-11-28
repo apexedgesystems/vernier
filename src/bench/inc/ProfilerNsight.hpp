@@ -118,6 +118,8 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+  /** @brief The last measured call returned: pop the window's range. */
+  void endMeasure() noexcept override;
   void afterMeasure(const Stats& s) override;
   void abortMeasure() noexcept override;
 
@@ -133,8 +135,8 @@ private:
   NsightMode mode_ = NsightMode::Systems;
 
   // True while the NVTX range pushed by beforeMeasure() is open, so it is
-  // popped exactly once: by afterMeasure(), by abortMeasure() when the window
-  // ends by an exception, or by the destructor.
+  // popped exactly once: by endMeasure() or afterMeasure(), by abortMeasure()
+  // when the measurement ends by an exception, or by the destructor.
   bool nvtxRangePush_ = false;
 };
 

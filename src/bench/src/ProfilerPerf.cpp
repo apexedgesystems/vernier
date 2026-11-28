@@ -772,6 +772,9 @@ void PerfStatProfiler::fail(ReadinessCause cause, const std::string& detail, Rea
 
 void PerfStatProfiler::beforeMeasure() {
 #ifdef __linux__
+  // A window endMeasure() ended that neither afterMeasure() nor abortMeasure()
+  // took is no part of this one.
+  stopped_.reset();
   if (!plan_) {
     return;
   }
@@ -880,14 +883,37 @@ void PerfStatProfiler::beforeMeasure() {
 #endif
 }
 
-void PerfStatProfiler::afterMeasure(const Stats& /*s*/) {
+void PerfStatProfiler::endMeasure() noexcept {
 #ifdef __linux__
   if (!started_) {
     return;
   }
   started_ = false;
+  try {
+    stopped_ = helper_.stop();
+  } catch (...) {
+    // Out of memory while the stop recorded its deliveries: how perf ended is
+    // not known, so its output does not count. A report that cannot be made
+    // either is dropped, as reportFailure() drops one.
+    try {
+      fail(ReadinessCause::UNUSABLE,
+           "perf's stop could not be completed, so its output does not count",
+           ReadinessStage::COMPLETION);
+    } catch (...) {
+    }
+  }
+#endif
+}
+
+void PerfStatProfiler::afterMeasure(const Stats& /*s*/) {
+#ifdef __linux__
+  endMeasure();
+  if (!stopped_) {
+    return;
+  }
+  const HelperStopResult STOP = std::move(*stopped_);
+  stopped_.reset();
   const std::string OUTPUT = statPath_.empty() ? errPath_ : statPath_;
-  const HelperStopResult STOP = helper_.stop();
   if (!STOP.wasRunning) {
     fail(ReadinessCause::UNUSABLE,
          "perf ended (" + endText(STOP.waitStatus, STOP.statusObtained, STOP.statusLoss) +
@@ -937,15 +963,18 @@ void PerfStatProfiler::afterMeasure(const Stats& /*s*/) {
 
 void PerfStatProfiler::abortMeasure() noexcept {
 #ifdef __linux__
-  if (!started_) {
+  if (!started_ && !stopped_) {
     return;
   }
+  const bool RUNNING = started_;
   started_ = false;
   try {
-    // Stopped as afterMeasure() stops it, and judged by nothing: what perf
-    // wrote covers part of a window that did not complete, so it is set
-    // aside under a name of its own instead of left as the case's output.
-    const HelperStopResult STOP = helper_.stop();
+    // Stopped as endMeasure() stops it, unless endMeasure() already did, and
+    // judged by nothing: what perf wrote belongs to a measurement that did
+    // not complete, so it is set aside under a name of its own instead of
+    // left as the case's output.
+    const HelperStopResult STOP = RUNNING ? helper_.stop() : *stopped_;
+    stopped_.reset();
     const std::filesystem::path OUTPUT{statPath_.empty() ? dataPath_ : statPath_};
     const std::filesystem::path ASIDE =
         OUTPUT.parent_path() / (OUTPUT.stem().string() + ".aborted" + OUTPUT.extension().string());

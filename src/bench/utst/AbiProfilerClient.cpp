@@ -1,10 +1,11 @@
 /**
  * @file AbiProfilerClient.cpp
  * @brief A benchmark built from this tree's headers that runs the start-up
- * check, then calls Profiler::abortMeasure() on a profiler its library built.
+ * check, then calls Profiler::endMeasure(), the last slot added, on a
+ * profiler its library built.
  *
  * Linked once against a library built from the same headers (the matching
- * pair) and once against one built before the abortMeasure() slot existed
+ * pair) and once against one built before the endMeasure() slot existed
  * (the mixed pair), which the check must refuse before the profiler is built:
  * past the check, the call goes through a slot the library's profiler does
  * not have. A crash in that call is caught and reported as such.
@@ -41,8 +42,8 @@ int main() {
   std::fprintf(stderr, "client: the start-up check passed\n");
   vernier::bench::Profiler* profiler = abiLibraryProfiler();
   std::fprintf(stderr, "client: constructed '%s'\n", profiler->toolName().c_str());
-  profiler->abortMeasure();
-  std::fprintf(stderr, "client: abortMeasure() returned\n");
+  profiler->endMeasure();
+  std::fprintf(stderr, "client: endMeasure() returned\n");
   delete profiler;
   return 0;
 }

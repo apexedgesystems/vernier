@@ -186,6 +186,7 @@ public:
   using BeforeHook = std::function<void(const PerfGpuCase&)>;
   using AfterHook = std::function<void(const PerfGpuCase&, const GpuStats&)>;
   using AbortHook = std::function<void(const PerfGpuCase&)>;
+  using EndHook = std::function<void(const PerfGpuCase&)>;
 
   PerfGpuCase(std::string testName, PerfConfig cpuCfg);
   ~PerfGpuCase();
@@ -276,6 +277,19 @@ public:
    */
   void setAbortMeasureHook(AbortHook h);
 
+  /**
+   * @brief The hook that ends a measurement's window (optional): it runs once
+   * the measurement's timed work is done, before anything is summarized,
+   * printed or published: in cpuBaseline() after the last measured call, in
+   * a kernel measurement after the timed repeats and their NVML reading,
+   * ahead of the untimed CUPTI batch, and in a multi-GPU measurement once
+   * every device's thread is joined. An exception it throws ends the
+   * measurement through the abort hook, as any other does from there on, and
+   * the abort hook also runs when the measurement fails after it.
+   * attachGpuProfilerHooks() installs the profiler's endMeasure() here.
+   */
+  void setEndMeasureHook(EndHook h);
+
   [[nodiscard]] int cycles() const noexcept;
   [[nodiscard]] int repeats() const noexcept;
   [[nodiscard]] const PerfConfig& cpuConfig() const noexcept;
@@ -354,16 +368,20 @@ MultiGpuKernelBuilder::measureP2PBandwidth(int srcDevice, int dstDevice, size_t 
  * Dispatches through the registry so any GPU-aware backend
  * (nsight, compute-sanitizer, future additions) plugs in automatically
  * via VERNIER_REGISTER_PROFILER_BACKEND. No backend special-cases here. The
- * profiler lives through the before, after and abort hooks: a measurement
- * that ends by an exception calls its abortMeasure(), which ends what the
- * before hook started in a backend that implements it: gperf stops its
- * capture, Nsight pops the window's NVTX range, and perf, bpftrace, offcpu
- * and callgrind under a wrap started by hand end their collections.
+ * profiler lives through the before, end, after and abort hooks: its
+ * endMeasure() ends the window once the measurement's timed work is done,
+ * and a measurement that ends by an exception calls its abortMeasure(),
+ * which ends what the before hook started in a backend that implements it:
+ * gperf stops its capture, Nsight pops the window's NVTX range, and perf,
+ * bpftrace, offcpu and callgrind under a wrap started by hand end their
+ * collections.
  */
 inline void attachGpuProfilerHooks(PerfGpuCase& pc, const PerfConfig& cfg) {
   auto prof = std::shared_ptr<Profiler>(Profiler::make(cfg, pc.testName()).release());
 
   pc.setBeforeMeasureHook([prof](const PerfGpuCase&) { prof->beforeMeasure(); });
+
+  pc.setEndMeasureHook([prof](const PerfGpuCase&) { prof->endMeasure(); });
 
   pc.setAfterMeasureHook([prof](const PerfGpuCase&, const GpuStats& s) {
     prof->afterMeasure(s.cpuStats);

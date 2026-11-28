@@ -728,6 +728,80 @@ TEST_F(RaplCaptureTest, EndReadFailureFailsTheRun) {
 }
 
 /**
+ * @test endMeasure() takes the window's end: a counter that moves after it
+ * is not the window's. afterMeasure() then writes the section from the two
+ * readings; a second endMeasure() reads nothing.
+ */
+TEST_F(RaplCaptureTest, EndReadingIsTakenByEndMeasure) {
+  RAPLProfiler profiler(config(), "RaplCaptureTest.Case", plan());
+  setCounter(0);
+  profiler.beforeMeasure();
+  setCounter(16384);
+  profiler.endMeasure();
+  setCounter(49152);
+  profiler.endMeasure();
+  testing::internal::CaptureStdout();
+  profiler.afterMeasure(window(10.0));
+  (void)testing::internal::GetCapturedStdout();
+
+  const std::string REPORT = report();
+  EXPECT_NE(REPORT.find("\nEnd counter: 16384\n"), std::string::npos) << REPORT;
+  EXPECT_NE(REPORT.find("\nDelta counter: 16384\n"), std::string::npos) << REPORT;
+  EXPECT_EQ(failures(), std::vector<std::string>{});
+}
+
+/**
+ * @test A window endMeasure() ended that no afterMeasure() wrote is no part
+ * of the next: the next window's section is read from its own two readings.
+ */
+TEST_F(RaplCaptureTest, EndedWindowLeftUnwrittenIsNotTheNextOnes) {
+  RAPLProfiler profiler(config(), "RaplCaptureTest.Case", plan());
+  setCounter(0);
+  profiler.beforeMeasure();
+  setCounter(100);
+  profiler.endMeasure();
+  setCounter(1000);
+  profiler.beforeMeasure();
+  setCounter(1500);
+  testing::internal::CaptureStdout();
+  profiler.afterMeasure(window(10.0));
+  (void)testing::internal::GetCapturedStdout();
+
+  const std::string REPORT = report();
+  EXPECT_NE(REPORT.find("\nStart counter: 1000\n"), std::string::npos) << REPORT;
+  EXPECT_NE(REPORT.find("\nEnd counter: 1500\n"), std::string::npos) << REPORT;
+  EXPECT_EQ(failures(), std::vector<std::string>{});
+}
+
+/**
+ * @test A failed end reading is reported by endMeasure(), as it happens;
+ * afterMeasure() reads nothing again and writes no section.
+ */
+TEST_F(RaplCaptureTest, EndReadFailureIsReportedByEndMeasure) {
+  RAPLProfiler profiler(config(), "RaplCaptureTest.Case", plan());
+  setCounter(100);
+  profiler.beforeMeasure();
+  ASSERT_TRUE(std::filesystem::remove(device()));
+  StderrCapture capture;
+  profiler.endMeasure();
+  const std::vector<std::string> AT_THE_END = failures();
+  setCounter(200);
+  testing::internal::CaptureStdout();
+  profiler.afterMeasure(window(10.0));
+  const std::string PRINTED = testing::internal::GetCapturedStdout();
+  (void)capture.text();
+
+  EXPECT_EQ(AT_THE_END,
+            std::vector<std::string>{"RaplCaptureTest.Case|" + COLLECTION +
+                                     "|missing: window 1's end: cannot open " + device() +
+                                     ": No such file or directory; the msr driver "
+                                     "provides it"});
+  EXPECT_EQ(failures(), AT_THE_END) << "afterMeasure() read the end again";
+  EXPECT_EQ(report(), "");
+  EXPECT_EQ(PRINTED.find("=== Energy"), std::string::npos) << PRINTED;
+}
+
+/**
  * @test A report that cannot be written (the output root is a regular file)
  * fails the run at the completion stage, naming the file; no summary is
  * printed for it.

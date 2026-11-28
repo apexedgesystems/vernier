@@ -118,6 +118,9 @@ const char* const WHAT = "the off-CPU script";
 /// what it wrote is missing, cut short or not shown to be this run's whole.
 constexpr ReadinessStage CAPTURE_STAGE = ReadinessStage::COMPLETION;
 
+/// How a failure that leaves the capture's window unproven begins.
+const char* const VALIDITY_UNPROVEN = "capture validity could not be established: ";
+
 const char* const NAMESPACE_REMEDY =
     "Run the benchmark on the host, or in a container started with --pid=host.";
 
@@ -586,6 +589,11 @@ struct OffCpuProfiler::Capture {
   OwnedHelper tracer;
   bpftrace_tool::WindowWatch watch;
   long stopTid; ///< The thread that started the capture, which the script's stop names.
+
+  // Set by endCapture(), for judgeCapture().
+  bool ended = false;                   ///< The window ended and the tracer was stopped.
+  std::optional<ReadinessResult> early; ///< The window's stop came out of order or elsewhere.
+  HelperStopResult stopped;             ///< How the tracer's stop went.
 };
 
 OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName)
@@ -622,6 +630,15 @@ void OffCpuProfiler::beforeMeasure() {
   }
 }
 
+void OffCpuProfiler::endMeasure() noexcept {
+  try {
+    endCapture();
+  } catch (...) {
+    // Out of memory while the window ended: afterMeasure() judges what the
+    // capture kept, and a tracer still running is stopped with it.
+  }
+}
+
 void OffCpuProfiler::afterMeasure(const Stats& /*s*/) { stopBpftrace(); }
 
 void OffCpuProfiler::abortMeasure() noexcept {
@@ -629,11 +646,12 @@ void OffCpuProfiler::abortMeasure() noexcept {
     return;
   }
   try {
-    // Stopped as afterMeasure() stops it, with a stop that went wrong printed,
-    // but nothing read or published: the outcome stays unset, and the case's
-    // destructor finds no capture to publish.
+    // Stopped as endMeasure() stops it, unless endMeasure() already did, with
+    // a stop that went wrong printed, but nothing read or published: the
+    // outcome stays unset, and the case's destructor finds no capture to
+    // publish.
     const std::unique_ptr<Capture> CAPTURE = std::move(capture_);
-    const HelperStopResult STOPPED = CAPTURE->tracer.stop();
+    const HelperStopResult STOPPED = CAPTURE->ended ? CAPTURE->stopped : CAPTURE->tracer.stop();
     (void)bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
     std::fprintf(stderr,
                  "[offcpu] the measured window ended by an exception: the tracer was stopped, "
@@ -736,19 +754,24 @@ void OffCpuProfiler::spawnBpftrace() {
 }
 
 void OffCpuProfiler::stopBpftrace() {
-  if (!capture_) {
+  endCapture();
+  judgeCapture();
+}
+
+void OffCpuProfiler::endCapture() {
+  if (!capture_ || capture_->ended) {
     return;
   }
-  const std::unique_ptr<Capture> CAPTURE = std::move(capture_);
-  const long PID = static_cast<long>(::getpid());
+  Capture& capture = *capture_;
+  capture.ended = true;
   const long STOPPING = bpftrace_tool::currentThreadId();
-  const std::string VALIDITY = "capture validity could not be established: ";
+  const std::string VALIDITY = VALIDITY_UNPROVEN;
   // What the tracer wrote during the measured repeats: a stop line there came
   // before the stop was asked for. The stop is bound to the thread that
   // started the capture, and only that thread can take its name.
-  (void)CAPTURE->watch.poll();
-  std::optional<ReadinessResult> early;
-  if (const std::optional<bpftrace_tool::WindowAck>& EARLY = CAPTURE->watch.disarmed()) {
+  (void)capture.watch.poll();
+  std::optional<ReadinessResult>& early = capture.early;
+  if (const std::optional<bpftrace_tool::WindowAck>& EARLY = capture.watch.disarmed()) {
     early = readinessResult(ReadinessCause::UNUSABLE,
                             VALIDITY +
                                 "the tracer acknowledged a stop before the measured repeats "
@@ -760,11 +783,11 @@ void OffCpuProfiler::stopBpftrace() {
                                 bpftrace_tool::STOP_THREAD +
                                 ", which the capture reserves; give it another.",
                             CAPTURE_STAGE);
-  } else if (STOPPING != CAPTURE->stopTid) {
+  } else if (STOPPING != capture.stopTid) {
     early = readinessResult(ReadinessCause::UNUSABLE,
                             VALIDITY + "the measured repeats ended on thread " +
                                 std::to_string(STOPPING) + ", not on thread " +
-                                std::to_string(CAPTURE->stopTid) +
+                                std::to_string(capture.stopTid) +
                                 ", where they started and which the script's stop names; its "
                                 "output is in " +
                                 artifactDir_,
@@ -772,35 +795,45 @@ void OffCpuProfiler::stopBpftrace() {
                             "thread, as the harness does.",
                             CAPTURE_STAGE);
   }
-  if (early) {
-    finish(*early);
-    const HelperStopResult STOPPED = CAPTURE->tracer.stop();
-    (void)bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
-    return;
-  }
-  {
+  if (!early) {
     const bpftrace_tool::ThreadNameScope STOPPING_NAME(bpftrace_tool::STOP_THREAD);
     (void)bpftrace_tool::waitUntil(
-        [&CAPTURE] {
-          const bool RUNNING = CAPTURE->tracer.running();
-          (void)CAPTURE->watch.poll();
-          return CAPTURE->watch.disarmed().has_value() || !RUNNING;
+        [&capture] {
+          const bool RUNNING = capture.tracer.running();
+          (void)capture.watch.poll();
+          return capture.watch.disarmed().has_value() || !RUNNING;
         },
         plan_->disarmWaitMs);
   }
   // SIGINT makes bpftrace print its maps and exit with status 0. The stop
   // escalates through the plan's route and reports every delivery it could
-  // not make; reportStop() judges how the tracer ended, at the stop or before
-  // it, and prints every end but one seen to be status 0, whose stacks are
-  // not claimed. An end this process could not observe is never status 0.
-  const HelperStopResult STOPPED = CAPTURE->tracer.stop();
-  const std::optional<ReadinessResult> INCOMPLETE =
-      bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
+  // not make; judgeCapture() has reportStop() judge how the tracer ended.
+  capture.stopped = capture.tracer.stop();
   // At the stop bpftrace prints the lines it still had queued, then its
   // maps: a disarm line that did not arrive in time can arrive there.
-  if (!CAPTURE->watch.disarmed()) {
-    (void)CAPTURE->watch.poll();
+  if (!early && !capture.watch.disarmed()) {
+    (void)capture.watch.poll();
   }
+}
+
+void OffCpuProfiler::judgeCapture() {
+  if (!capture_ || !capture_->ended) {
+    return;
+  }
+  const std::unique_ptr<Capture> CAPTURE = std::move(capture_);
+  const long PID = static_cast<long>(::getpid());
+  const std::string VALIDITY = VALIDITY_UNPROVEN;
+  const HelperStopResult& STOPPED = CAPTURE->stopped;
+  if (CAPTURE->early) {
+    finish(*CAPTURE->early);
+    (void)bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
+    return;
+  }
+  // reportStop() judges how the tracer ended, at the stop or before it, and
+  // prints every end but one seen to be status 0, whose stacks are not
+  // claimed. An end this process could not observe is never status 0.
+  const std::optional<ReadinessResult> INCOMPLETE =
+      bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
   const std::optional<bpftrace_tool::WindowAck>& DISARMED = CAPTURE->watch.disarmed();
   const bool SUDO = plan_->route.privilege.route == PrivilegeRoute::SCOPED_SUDO;
   const StopDelivery* const REFUSED = refusedDelivery(STOPPED);

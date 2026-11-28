@@ -441,7 +441,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `bench summary`, `bench compare` and `bench doctor` say so, and `--analyze`
   is refused under ncu. **Action needed:** measure performance in a run
   without ncu, and rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 8).
+  (`BENCH_ABI_VERSION` is 9).
   ([#73](https://github.com/apexedgesystems/vernier/pull/73))
 - The CSV tools keep test names as written: `bench summary` and
   `bench compare` name the line a refused row starts on, as an editor counts
@@ -996,7 +996,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   and a test that measures once keeps its name. **Migration:** re-record a
   baseline taken from a test that measured more than once, since
   `bench compare --fail-on-regression` reports its single old row missing, and
-  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 8).
+  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 9).
 - **The end-of-run table counts rows and tests apart** -- when a test published
   more than one row the footer reads like
   `17 rows from 8 tests | 15 stable | 2 unstable`, the stable and unstable
@@ -1089,7 +1089,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   missing. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - A benchmark compiled without gperftools' headers lays out `GperfProfiler` as
   libbench does. **Action needed:** rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 8).
+  (`BENCH_ABI_VERSION` is 9).
   ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose
   benchmark failed or crashed, with the benchmark's exit status, instead of
@@ -1115,6 +1115,23 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   environment to ask it (since #73). Under callgrind a steady window of a
   short case in a debug build counts 51,863 instructions, where it counted
   227,280.
+- A profiler's window ends with the last measured call: `measured()`,
+  `contentionRun()` and the GPU harness's measurements run a new end hook
+  (`PerfCase::setEndMeasureHook()`, `PerfGpuCase::setEndMeasureHook()`)
+  before they summarize the window, print its line and publish its row, and
+  the profiler guard and `attachProfilerHooks()` install
+  `Profiler::endMeasure()` there. perf stops, gperf ends its captures,
+  bpftrace and offcpu stop their tracers, callgrind under a wrap started by
+  hand switches its recording off, rapl reads the window's end and Nsight
+  pops its range at that hook; `afterMeasure()` still judges the capture
+  once the row is published, and ends the window itself for a profiler
+  driven by hand. A GPU kernel measurement's window ends before its untimed
+  CUPTI batch. Under callgrind a steady window of a short case in a debug
+  build counts 7,443 instructions, where the summary, the line and the row
+  added about 45,000. **Action needed:** rebuild benchmarks, and profiler
+  backends of your own, against these headers (`BENCH_ABI_VERSION` is 9); a
+  backend whose collection should cover the measured calls alone overrides
+  `endMeasure()`.
 
 ## v1.0.3 - 2026-06-28
 

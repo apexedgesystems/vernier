@@ -563,8 +563,11 @@ void GperfProfiler::beforeMeasure() {
   // alone: a capture is stopped only by the profiler that started it. A
   // previous run's files are removed first, so what is there afterwards is
   // this run's; a capture whose previous files cannot all be removed does
-  // not start, since what it wrote could not be told from them.
+  // not start, since what it wrote could not be told from them. A window
+  // endMeasure() ended that afterMeasure() did not check is dropped.
   stopCapture();
+  cpuEnded_ = false;
+  heapEnded_ = false;
   if (wantHeap_) {
 #if UB_HAS_GPERF_HEAP
     // HeapProfilerStart uses a prefix (it creates <prefix>.<N>.heap files)
@@ -621,13 +624,21 @@ void GperfProfiler::beforeMeasure() {
 #endif
 }
 
-void GperfProfiler::afterMeasure(const Stats& /*s*/) {
+void GperfProfiler::endMeasure() noexcept {
   // Both captures end before anything reads, checks or analyzes them: that
   // work is then in neither, and a failure of it, an exception included,
   // leaves neither on.
-  [[maybe_unused]] const bool CPU_STARTED = cpuActive_;
-  [[maybe_unused]] const bool HEAP_STARTED = heapActive_;
+  cpuEnded_ = cpuEnded_ || cpuActive_;
+  heapEnded_ = heapEnded_ || heapActive_;
   stopCapture(/*finish=*/true);
+}
+
+void GperfProfiler::afterMeasure(const Stats& /*s*/) {
+  endMeasure();
+  [[maybe_unused]] const bool CPU_STARTED = cpuEnded_;
+  [[maybe_unused]] const bool HEAP_STARTED = heapEnded_;
+  cpuEnded_ = false;
+  heapEnded_ = false;
 
   bool analyze = false;
 #if UB_HAS_GPERF_CPU
@@ -665,7 +676,11 @@ void GperfProfiler::afterMeasure(const Stats& /*s*/) {
   }
 }
 
-void GperfProfiler::abortMeasure() noexcept { stopCapture(); }
+void GperfProfiler::abortMeasure() noexcept {
+  stopCapture();
+  cpuEnded_ = false;
+  heapEnded_ = false;
+}
 
 bool GperfProfiler::checkCapture() const {
 // Only ever called from the UB_HAS_GPERF_CPU branch of afterMeasure().

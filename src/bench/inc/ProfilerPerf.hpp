@@ -13,7 +13,9 @@
  *    writes `perf.data` as a directory (a header file `data` and one stream per CPU),
  *    which perf reads back with `-i` as it reads the file.
  *  - Only the measured window is profiled: perf starts in beforeMeasure() and is
- *    stopped in afterMeasure(), which returns once perf has finished writing.
+ *    stopped in endMeasure(), as the last measured call returns, which returns
+ *    once perf has finished writing; afterMeasure() then judges the stop and
+ *    the output.
  *  - The measured phase starts once perf answers a `ping` on its `--control`
  *    fifo, which it does from its main loop after its counters are on
  *    (bounded at PERF_ACK_WAIT_MS; no answer fails the request). `perf mem`,
@@ -46,6 +48,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "src/bench/inc/PerfConfig.hpp"
@@ -90,12 +93,13 @@ ReadinessResult checkPerfRequest(const ReadinessRequest& request, const Readines
  * Supports both `perf stat` (default) and `perf record` modes.
  * Attaches to running process via `-p <PID>`. perf is started as
  * `/bin/sh -c "exec <perf command>"`, so `--profile-args` stays shell text and
- * perf itself is the owned child that afterMeasure() stops: SIGINT, with
+ * perf itself is the owned child that endMeasure() stops: SIGINT, with
  * PERF_WRITE_WAIT_MS for perf to write, then SIGTERM, then SIGKILL. When the
- * measured window ends by an exception, abortMeasure() stops perf the same
- * way, judges nothing and sets what it wrote aside: stat.txt becomes
- * stat.aborted.txt, a data file or directory <name>.aborted.data, replacing
- * what an earlier window set aside there, and one line says so.
+ * measurement ends by an exception, abortMeasure() stops perf the same way
+ * where endMeasure() has not, judges nothing and sets what it wrote aside:
+ * stat.txt becomes stat.aborted.txt, a data file or directory
+ * <name>.aborted.data, replacing what an earlier window set aside there, and
+ * one line says so.
  */
 class PerfStatProfiler final : public Profiler {
 public:
@@ -117,9 +121,14 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+
+  /** @brief The last measured call returned: stop perf, which then writes its output. */
+  void endMeasure() noexcept override;
+
+  /** @brief Judge how perf stopped and what it wrote; stops it first if endMeasure() did not. */
   void afterMeasure(const Stats& s) override;
 
-  /** @brief The measured window ended by an exception: stop perf, set its output aside. */
+  /** @brief The measurement ended by an exception: stop perf, set its output aside. */
   void abortMeasure() noexcept override;
 
   /** @brief How long perf may take to write its output after SIGINT. */
@@ -151,6 +160,8 @@ private:
   std::string statPath_;
   std::string dataPath_;
   std::string errPath_;
+  /// How endMeasure() stopped perf, until afterMeasure() or abortMeasure() takes it.
+  std::optional<HelperStopResult> stopped_;
 #endif
 };
 

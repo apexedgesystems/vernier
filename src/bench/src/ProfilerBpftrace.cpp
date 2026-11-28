@@ -1725,12 +1725,14 @@ public:
   }
 
   /**
-   * @brief On the thread that started the capture: read what each armed
-   * tracer wrote during the measured repeats, then wait, as the capture
-   * window's STOP_THREAD, until every armed tracer has acknowledged the stop
-   * or ended, up to the plan's disarmWaitMs; then stop and judge each.
+   * @brief On the thread that started the capture, once the last measured
+   * call has returned: read what each armed tracer wrote during the measured
+   * repeats, then wait, as the capture window's STOP_THREAD, until every
+   * armed tracer has acknowledged the stop or ended, up to the plan's
+   * disarmWaitMs; then stop and judge each. The outcomes are recorded by
+   * afterMeasure(). A second call finds each runner done and does nothing.
    */
-  void afterMeasure() {
+  void endMeasure() {
     if (runners_.empty()) {
       return;
     }
@@ -1757,6 +1759,13 @@ public:
     }
     for (auto& runner : runners_) {
       runner->finish(TARGET, STOPPING);
+    }
+  }
+
+  /** @brief Record how each tracer's capture ended, the window ended first where it is not. */
+  void afterMeasure() {
+    endMeasure();
+    for (auto& runner : runners_) {
       record(runner->outcome());
     }
     runners_.clear();
@@ -1900,6 +1909,20 @@ void BpftraceProfiler::beforeMeasure() {
 #ifdef __linux__
   if (impl_) {
     impl_->beforeMeasure();
+  }
+#endif
+}
+
+void BpftraceProfiler::endMeasure() noexcept {
+#ifdef __linux__
+  if (impl_) {
+    try {
+      impl_->endMeasure();
+    } catch (...) {
+      // Out of memory while a tracer was stopped or judged: afterMeasure()
+      // records what the runners kept, and each tracer still running is
+      // stopped when its runner goes.
+    }
   }
 #endif
 }

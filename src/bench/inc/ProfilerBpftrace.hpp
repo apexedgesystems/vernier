@@ -521,17 +521,25 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+
+  /**
+   * @brief The last measured call returned: wait for each tracer's stop
+   * acknowledgement, then stop it and judge what it left.
+   */
+  void endMeasure() noexcept override;
+
+  /** @brief Record the capture's outcome; ends the window first if endMeasure() did not. */
   void afterMeasure(const Stats& s) override;
 
   /**
-   * @brief The measured window ended by an exception: stop its tracers, judge
+   * @brief The measurement ended by an exception: stop its tracers, judge
    * nothing and record nothing (see the class's behaviour).
    */
   void abortMeasure() noexcept override;
 
   /**
-   * @brief The capture's outcome: empty until a tracer fails to start or the
-   * measured repeats end. Then READY when every tracer captured them and
+   * @brief The capture's outcome: empty until a tracer fails to start or
+   * afterMeasure() records how the window ended. Then READY when every tracer captured them and
    * printed data of its own; CAVEAT when one captured them but printed only
    * the capture window's lines; or the Error that leaves the capture
    * incomplete: a tracer that could not start, ended before its arm or its

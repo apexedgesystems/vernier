@@ -7,7 +7,7 @@
 include(vernier/All)
 
 # ------------------------------------------------------------------------------
-# Sources (25 files)
+# Sources (26 files)
 # ------------------------------------------------------------------------------
 
 set(UNIT_TEST_SOURCES
@@ -17,6 +17,7 @@ set(UNIT_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfTargetTime_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfMeasuredTime_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfContention_uTest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PerfCaseHooks_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfCsv_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfConfig_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfRegistry_uTest.cpp"
@@ -473,7 +474,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/AbiGperfLayout.cmake")
 # Virtual Interface Check (2)
 # ------------------------------------------------------------------------------
 # A benchmark built from these headers against a library built before
-# Profiler's abortMeasure() slot, and against one built with it.
+# Profiler's endMeasure() slot, and against one built with it.
 # ------------------------------------------------------------------------------
 
 include("${CMAKE_CURRENT_LIST_DIR}/AbiProfilerInterface.cmake")

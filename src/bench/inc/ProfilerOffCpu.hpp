@@ -160,9 +160,17 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+
+  /**
+   * @brief The last measured call returned: wait for the tracer's stop
+   * acknowledgement on the thread the capture names, then stop the tracer.
+   */
+  void endMeasure() noexcept override;
+
+  /** @brief Judge and publish the capture; ends the window first if endMeasure() did not. */
   void afterMeasure(const Stats& s) override;
 
-  /** @brief The measured window ended by an exception: stop the tracer, publish nothing. */
+  /** @brief The measurement ended by an exception: stop the tracer, publish nothing. */
   void abortMeasure() noexcept override;
 
   /**
@@ -179,7 +187,12 @@ private:
   struct Capture; ///< One running capture: its tracer and what was read of its output.
 
   void spawnBpftrace();
+  /// End the capture's window, then judge and publish it.
   void stopBpftrace();
+  /// The window's end: the stop's acknowledgement awaited, the tracer stopped.
+  void endCapture();
+  /// How the ended capture's tracer stopped and what it wrote: the outcome.
+  void judgeCapture();
   void finish(ReadinessResult outcome, const std::string& context = {});
   void record(ReadinessResult outcome);
 

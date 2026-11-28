@@ -44,18 +44,40 @@ public:
   /** Called immediately before the measured window begins. */
   virtual void beforeMeasure() {}
 
-  /** Called immediately after the measured window ends; receives summary stats. */
+  /**
+   * Called once the window's published row is in the registry, with the
+   * window's statistics: judge what endMeasure() collected and report it. A
+   * backend that overrides endMeasure() ends the window here first when
+   * endMeasure() has not, so a profiler driven by hand with beforeMeasure()
+   * and afterMeasure() alone collects as it did.
+   */
   virtual void afterMeasure(const Stats& /*s*/) {}
 
   /**
-   * Called in place of afterMeasure() when the measured window ends by an
-   * exception: end what beforeMeasure() started, with no analysis and nothing
-   * published or recorded, so the collection does not run on past the window
-   * and the case can measure again and another case can collect. gperf,
-   * perf, bpftrace, offcpu, callgrind under a wrap started by hand, and
-   * nsight override it; the default does nothing.
+   * Called in place of afterMeasure() when the measurement ends by an
+   * exception, before endMeasure() or after it (a GPU measurement whose work
+   * after its timed launches fails): end what beforeMeasure() started where
+   * endMeasure() has not, with no analysis and nothing published or recorded,
+   * so the collection does not run on past the window and the case can
+   * measure again and another case can collect. gperf, perf, bpftrace,
+   * offcpu, callgrind under a wrap started by hand, and nsight override it;
+   * the default does nothing.
    */
   virtual void abortMeasure() noexcept {}
+
+  /**
+   * Called when the window's last measured call has returned, before the
+   * harness summarizes the window, prints its line and publishes its row: end
+   * what beforeMeasure() started, so that the collection holds the measured
+   * calls and none of that work. afterMeasure() follows with the verdict, or
+   * abortMeasure() when the measurement still ends by an exception. perf
+   * stops, gperf stops its captures, bpftrace and offcpu stop their tracers,
+   * callgrind under a wrap started by hand switches its recording off, rapl
+   * reads the window's end and Nsight pops its range; a backend that collects
+   * for the whole process has nothing to end, and the default does nothing.
+   * A second call does nothing.
+   */
+  virtual void endMeasure() noexcept {}
 
   /**
    * @brief Factory: returns a concrete profiler or a no-op based on cfg.
@@ -114,8 +136,8 @@ inline std::unique_ptr<Profiler> Profiler::make(const PerfConfig& cfg,
 
 /**
  * @brief Helper to attach profiler hooks to a PerfCase.
- * Creates a profiler instance that lives through the before, after and abort
- * hooks.
+ * Creates a profiler instance that lives through the before, end, after and
+ * abort hooks.
  * @note NOT RT-safe (heap allocation via shared_ptr).
  */
 inline void attachProfilerHooks(PerfCase& pc, const PerfConfig& cfg) {
@@ -123,6 +145,7 @@ inline void attachProfilerHooks(PerfCase& pc, const PerfConfig& cfg) {
   auto prof = std::shared_ptr<Profiler>(Profiler::make(cfg, pc.testName()).release());
 
   pc.setBeforeMeasureHook([prof](const PerfCase&) { prof->beforeMeasure(); });
+  pc.setEndMeasureHook([prof](const PerfCase&) { prof->endMeasure(); });
   pc.setAfterMeasureHook([prof](const PerfCase&, const Stats& s) {
     prof->afterMeasure(s);
     // Stamp the row this measurement just published from this thread

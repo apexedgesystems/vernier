@@ -4,7 +4,7 @@
 #
 # Run with: cmake -DCLIENT=<exe> -DEXPECT=accepted|rejected -P AbiProfilerClient_test.cmake
 #
-# accepted: exit 0, the profiler constructed and its abortMeasure() returned.
+# accepted: exit 0, the profiler constructed and its endMeasure() returned.
 # rejected: the mismatch exit status 3 with the start-up check's message
 #           naming the ABI versions, before any profiler is constructed.
 # A sanitizer report fails either expectation.
@@ -28,15 +28,15 @@ if (EXPECT STREQUAL "accepted")
   if (NOT _rc EQUAL 0)
     string(APPEND _problems " expected exit 0;")
   endif ()
-  if (NOT _out MATCHES "client: abortMeasure\\(\\) returned")
-    string(APPEND _problems " abortMeasure() did not return;")
+  if (NOT _out MATCHES "client: endMeasure\\(\\) returned")
+    string(APPEND _problems " endMeasure() did not return;")
   endif ()
 elseif (EXPECT STREQUAL "rejected")
   if (NOT _rc EQUAL 3)
     string(APPEND _problems " expected the mismatch exit status 3;")
   endif ()
-  if (NOT _out MATCHES "\\[bench\\] ABI mismatch: .*ABI version: benchmark [0-9]+, library 2")
-    string(APPEND _problems " no ABI mismatch message naming the library's version 2;")
+  if (NOT _out MATCHES "\\[bench\\] ABI mismatch: .*ABI version: benchmark [0-9]+, library 8")
+    string(APPEND _problems " no ABI mismatch message naming the library's version 8;")
   endif ()
   if (_out MATCHES "client: constructed")
     string(APPEND _problems " a profiler was constructed past the check;")

@@ -223,13 +223,27 @@ void CallgrindProfiler::beforeMeasure() {
 #endif
 }
 
+// Switching off a recording that is off changes nothing, so a second call
+// leaves it as the first did.
+void CallgrindProfiler::endMeasure() noexcept {
+#ifdef __linux__
+  if (!canToggle_) {
+    return;
+  }
+  try {
+    switchInstrumentation(false);
+  } catch (...) {
+    // Out of memory building callgrind_control's command line: the recording
+    // stays on, and nothing here may end the measurement.
+  }
+#endif
+}
+
 void CallgrindProfiler::afterMeasure(const Stats& /*s*/) {
 #ifdef __linux__
+  endMeasure();
   if (!runningUnderValgrind_) {
     return; // Not wrapped at all -- nothing to do.
-  }
-  if (canToggle_) {
-    switchInstrumentation(false);
   }
 
   // Valgrind writes the profile when the process exits, to the file its
@@ -252,19 +266,9 @@ void CallgrindProfiler::afterMeasure(const Stats& /*s*/) {
 #endif
 }
 
-void CallgrindProfiler::abortMeasure() noexcept {
-#ifdef __linux__
-  if (!canToggle_) {
-    return;
-  }
-  try {
-    switchInstrumentation(false);
-  } catch (...) {
-    // Called while an exception is on its way to the caller: nothing here
-    // may replace it.
-  }
-#endif
-}
+// Switched off as endMeasure() switches it; called while an exception is on
+// its way to the caller, which endMeasure() never replaces.
+void CallgrindProfiler::abortMeasure() noexcept { endMeasure(); }
 
 /* --------------------------------- API --------------------------------- */
 

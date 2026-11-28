@@ -373,9 +373,10 @@ bool RAPLProfiler::isAvailable() noexcept {
 
 void RAPLProfiler::beforeMeasure() {
   // Each window's start is its own: a window ended by an exception gets no
-  // after hook, and its reading goes here. Nothing else outlives a window:
+  // after hook, and its readings go here. Nothing else outlives a window:
   // the device is opened for each read.
   start_.reset();
+  end_.reset();
   if (!plan_) {
     return;
   }
@@ -391,28 +392,48 @@ void RAPLProfiler::beforeMeasure() {
   start_ = Reading{static_cast<uint32_t>(*READ.value & 0xFFFFFFFFULL), TIME_US};
 }
 
+void RAPLProfiler::endMeasure() noexcept {
+  if (!plan_ || !start_ || end_) {
+    return;
+  }
+  try {
+    // The end reading comes first: nothing else is counted in the window.
+    const MsrRead READ = readMsr(plan_->device, MSR_PKG_ENERGY_STATUS);
+    const double END_US = nowUs();
+    if (!READ.value) {
+      // The window has no end, so it gets no section.
+      start_.reset();
+      const Refusal REFUSAL = refusalFor(READ);
+      fail(REFUSAL.cause, "window " + std::to_string(windows_ + 1) + "'s end: " + REFUSAL.detail,
+           REFUSAL.remedy, ReadinessStage::COLLECTION);
+      return;
+    }
+    end_ = Reading{static_cast<uint32_t>(*READ.value & 0xFFFFFFFFULL), END_US};
+  } catch (...) {
+    // Out of memory while the read or its failure was worded: the window has
+    // no end, so it gets no section.
+    start_.reset();
+  }
+}
+
 void RAPLProfiler::afterMeasure(const Stats& s) {
   if (!plan_) {
     return;
   }
-  // The end reading comes first: nothing else is counted in the window.
-  const MsrRead READ = readMsr(plan_->device, MSR_PKG_ENERGY_STATUS);
-  const double END_US = nowUs();
+  endMeasure();
 
   // Every window that ends published a row: the sections follow the rows.
   const int WINDOW = ++windows_;
-  if (!start_) {
-    return; // The start's failure was reported when it happened.
-  }
-  const Reading START = *start_;
-  start_.reset();
-  if (!READ.value) {
-    const Refusal REFUSAL = refusalFor(READ);
-    fail(REFUSAL.cause, "window " + std::to_string(WINDOW) + "'s end: " + REFUSAL.detail,
-         REFUSAL.remedy, ReadinessStage::COLLECTION);
+  if (!start_ || !end_) {
+    // A failed read was reported when it happened.
+    start_.reset();
+    end_.reset();
     return;
   }
-  const Reading END{static_cast<uint32_t>(*READ.value & 0xFFFFFFFFULL), END_US};
+  const Reading START = *start_;
+  const Reading END = *end_;
+  start_.reset();
+  end_.reset();
 
   // Unsigned 32-bit subtraction gives the counter's advance modulo 2^32: the
   // advance itself, across a wrap or not, only when it is less than 2^32

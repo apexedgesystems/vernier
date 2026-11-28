@@ -8,15 +8,15 @@
 # without changing the size of any struct the check compares. Two small
 # shared libraries stand for libbench's side (the check, PerfAbi.cpp, and a
 # profiler it builds, AbiProfilerLibrary.cpp): one built from this tree's
-# headers, one from a copy as they were before Profiler had its
-# abortMeasure() slot. One client, built from this tree's headers, is linked
+# headers, one from a copy as they were before Profiler had its last added
+# slot, endMeasure(). One client, built from this tree's headers, is linked
 # against each.
 #
 # Targets:
 #   AbiProfilerLibraryCurrent, AbiProfilerLibraryBeforeSlot  - the libraries
 #   AbiProfilerClientMatched, AbiProfilerClientMixed         - the clients
 # Tests:
-#   AbiProfilerMatchedTest  - the matching pair runs, abortMeasure() included
+#   AbiProfilerMatchedTest  - the matching pair runs, endMeasure() included
 #   AbiProfilerMixedTest    - the mixed pair stops at the check (status 3)
 # ==============================================================================
 
@@ -27,15 +27,15 @@
 # Profiler.hpp is a source of AbiProfilerLibraryBeforeSlot alone.
 # ------------------------------------------------------------------------------
 
-set(_slot_headers_root "${CMAKE_CURRENT_BINARY_DIR}/abi_before_abort_slot")
+set(_slot_headers_root "${CMAKE_CURRENT_BINARY_DIR}/abi_before_last_slot")
 set(_slot_edited_header "${_slot_headers_root}/src/bench/inc/Profiler.hpp")
 file(GLOB _slot_bench_headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/bench/inc/*")
 add_custom_command(
   OUTPUT "${_slot_edited_header}"
   COMMAND "${CMAKE_COMMAND}" -DSRC=${PROJECT_SOURCE_DIR} -DDST=${_slot_headers_root} -P
-          "${CMAKE_CURRENT_LIST_DIR}/AbiBeforeAbortSlotHeaders.cmake"
-  DEPENDS ${_slot_bench_headers} "${CMAKE_CURRENT_LIST_DIR}/AbiBeforeAbortSlotHeaders.cmake"
-  COMMENT "Generating the header tree from before Profiler's abortMeasure() slot"
+          "${CMAKE_CURRENT_LIST_DIR}/AbiBeforeLastSlotHeaders.cmake"
+  DEPENDS ${_slot_bench_headers} "${CMAKE_CURRENT_LIST_DIR}/AbiBeforeLastSlotHeaders.cmake"
+  COMMENT "Generating the header tree from before Profiler's endMeasure() slot"
   VERBATIM
 )
 
