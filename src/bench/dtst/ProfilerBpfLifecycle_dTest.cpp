@@ -831,27 +831,95 @@ TEST_F(BpfCheckTest, BpftraceSudoRouteNeedsItsHelpers) {
 }
 
 /**
- * @test PERF_BPF is read with the grammar of every boolean setting: yes or On
- * turn tracing on without --profile bpftrace, off leaves it off, and any other
- * value is a configuration error that launches nothing.
+ * @test PERF_BPF has no effect: set to any value (a true one, a false one,
+ * one that is no boolean, an empty one), the request stays ready and carries
+ * a note that it is deprecated, a caveat, after a warning of the privilege
+ * decision and after a caveat of the probe's own; unset, the request is
+ * ready and says nothing of it.
  */
-TEST_F(BpfCheckTest, BpftracePerfBpfIsABooleanSetting) {
-  for (const auto& [VALUE, ON] :
-       std::map<std::string, bool>{{"yes", true}, {"On", true}, {"off", false}}) {
+TEST_F(BpfCheckTest, BpftracePerfBpfHasNoEffect) {
+  installSudoAndKill();
+  const std::string NOTE = "PERF_BPF='1' has no effect: a bpftrace profiler captures once its "
+                           "check passes. PERF_BPF is deprecated: remove it.";
+  const ReadinessResult WARNED =
+      check("bpftrace", ctx({{"BENCH_SUDO", "0"}, {"PERF_BPF_SUDO", "1"}, {"PERF_BPF", "1"}}));
+  EXPECT_EQ(WARNED.cause, ReadinessCause::CAVEAT) << WARNED.report.message;
+  EXPECT_TRUE(WARNED.report.message.ends_with(
+      "; BENCH_SUDO=0 and PERF_BPF_SUDO=1 disagree; BENCH_SUDO wins (the probe tool runs as the "
+      "current user). PERF_BPF_SUDO is deprecated: remove it. " +
+      NOTE))
+      << WARNED.report.message;
+  const ReadinessResult PROBE_CAVEAT =
+      check("bpftrace",
+            ctx({{"BENCH_SUDO", "1"}, {"FAKE_BPFTRACE_MODE", "ignore-int"}, {"PERF_BPF", "1"}}));
+  EXPECT_EQ(PROBE_CAVEAT.cause, ReadinessCause::CAVEAT) << PROBE_CAVEAT.report.message;
+  EXPECT_EQ(PROBE_CAVEAT.report.message,
+            "the probe tracer ignored SIGINT and stopped on SIGTERM; the run's output may be "
+            "incomplete; " +
+                NOTE);
+  for (const std::string VALUE : {"off", "maybe", ""}) {
     const ReadinessResult R = check("bpftrace", ctx({{"PERF_BPF", VALUE}}));
     ASSERT_TRUE(R.collectionReady()) << "PERF_BPF='" << VALUE << "': " << R.report.message;
-    const auto PLAN = std::dynamic_pointer_cast<const BpftracePlan>(R.plan);
-    ASSERT_NE(PLAN, nullptr);
-    EXPECT_EQ(PLAN->envEnabled, ON) << "PERF_BPF='" << VALUE << "'";
+    EXPECT_EQ(R.cause, ReadinessCause::CAVEAT) << "PERF_BPF='" << VALUE << "'";
+    EXPECT_EQ(R.report.status, EnvReport::Status::Warning) << "PERF_BPF='" << VALUE << "'";
+    EXPECT_TRUE(R.report.message.ends_with(
+        "; PERF_BPF='" + VALUE +
+        "' has no effect: a bpftrace profiler captures once its check passes. PERF_BPF is "
+        "deprecated: remove it."))
+        << R.report.message;
   }
-  const std::string LOG = dir_.log();
-  const ReadinessResult INVALID = check("bpftrace", ctx({{"PERF_BPF", "maybe"}}));
-  EXPECT_EQ(INVALID.cause, ReadinessCause::CONFIGURATION);
-  EXPECT_EQ(INVALID.report.message, "configuration: PERF_BPF='maybe' is not a boolean");
-  EXPECT_EQ(INVALID.report.hint,
-            "Use 1, true, yes or on to trace with bpftrace without --profile bpftrace; 0, false, "
-            "no, off or an empty value to trace only with it.");
-  EXPECT_EQ(dir_.log(), LOG) << "a configuration error must launch nothing";
+  const ReadinessResult UNSET = check("bpftrace", ctx());
+  EXPECT_EQ(UNSET.cause, ReadinessCause::READY) << UNSET.report.message;
+  EXPECT_EQ(UNSET.report.message.find("PERF_BPF='"), std::string::npos) << UNSET.report.message;
+}
+
+/**
+ * @test A bpftrace profiler that a benchmark builds itself captures as one
+ * the profiler guard builds: with the configuration's profileTool left
+ * empty, as a direct construction leaves it, both constructors start one
+ * tracer for the script, which arms and is stopped, and the capture is
+ * ready; the one that decides for itself decides once.
+ */
+TEST_F(BpfCheckTest, BpftraceBuiltDirectlyCaptures) {
+  const ReadinessResult DECIDED = check("bpftrace", ctx());
+  ASSERT_TRUE(DECIDED.collectionReady()) << DECIDED.report.message;
+  vernier::bench::PerfConfig cfg;
+  cfg.artifactRoot = captures();
+  cfg.bpfScripts = {"probe_script"};
+  // The profiler that decides for itself reads this process's environment:
+  // it gets what ctx() gives the check.
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ScopedEnv SCRIPTS("PERF_BPF_SCRIPTS", dir_.path() + "/scripts");
+  const ScopedEnv FAKES_ONLY("PATH", dir_.path());
+  const auto RUN_LAUNCHES = [this](const std::string& testName) {
+    return dir_.logLines("bpftrace -q -B none " + captures() + "/" + testName + ".bpf/").size();
+  };
+  for (const bool PLANNED : {true, false}) {
+    const std::string TEST = PLANNED ? "Bpf.DirectPlanned" : "Bpf.DirectDecided";
+    SCOPED_TRACE(TEST);
+    const std::size_t VERSIONS = dir_.logLines("bpftrace --version").size();
+    std::optional<ReadinessResult> outcome;
+    std::string err;
+    {
+      StderrCapture captured;
+      std::unique_ptr<BpftraceProfiler> profiler =
+          PLANNED ? std::make_unique<BpftraceProfiler>(
+                        cfg, TEST, std::dynamic_pointer_cast<const BpftracePlan>(DECIDED.plan))
+                  : std::make_unique<BpftraceProfiler>(cfg, TEST);
+      profiler->beforeMeasure();
+      profiler->afterMeasure(vernier::bench::Stats{});
+      outcome = profiler->captureOutcome();
+      err = captured.text();
+    }
+    EXPECT_EQ(RUN_LAUNCHES(TEST), 1U) << dir_.log();
+    if (!outcome.has_value()) {
+      ADD_FAILURE() << "no capture outcome\n" << err;
+      continue;
+    }
+    EXPECT_EQ(outcome->cause, ReadinessCause::READY) << outcome->report.message;
+    EXPECT_EQ(dir_.logLines("bpftrace --version").size(), VERSIONS + (PLANNED ? 0U : 1U))
+        << "decisions made";
+  }
 }
 
 /** @test An invalid setting is a configuration error and launches nothing. */

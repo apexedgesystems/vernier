@@ -464,7 +464,7 @@ struct BpftracePlan final : ReadinessPlan {
   std::vector<std::string> scriptPaths; ///< Their resolved files, same order.
   std::string format = "text";          ///< Output format (PERF_BPF_FMT).
   std::string outputDir;                ///< PERF_BPF_OUT, or empty.
-  bool envEnabled = false;              ///< PERF_BPF asked for bpftrace.
+  bool envEnabled = false;              ///< Not read: PERF_BPF has no effect.
   std::shared_ptr<const ReadinessContext> context;
   int armWaitMs = bpftrace_tool::ARM_WAIT_MS;       ///< Bound of the wait for every arm.
   int disarmWaitMs = bpftrace_tool::DISARM_WAIT_MS; ///< Bound of the wait for every stop.
@@ -476,8 +476,10 @@ struct BpftracePlan final : ReadinessPlan {
 /**
  * @brief The bpftrace backend's readiness decision for @p request in @p ctx.
  *
- * Reads BENCH_SUDO, PERF_BPF_SUDO, PERF_BPF_SCRIPTS, PERF_BPF_FMT, PERF_BPF and
- * PERF_BPF_OUT from the snapshot. A script name without a '/' is looked up as
+ * Reads BENCH_SUDO, PERF_BPF_SUDO, PERF_BPF_SCRIPTS, PERF_BPF_FMT and
+ * PERF_BPF_OUT from the snapshot. PERF_BPF has no effect: set, to any value,
+ * it is noted as deprecated beside a ready result, which makes it a caveat.
+ * A script name without a '/' is looked up as
  * <name>.bt in PERF_BPF_SCRIPTS, or, when that is unset or empty, in the bpf/
  * directory of the source tree this library was built from, by absolute path;
  * a name with a '/' is a path to the script file, absolute or from the working

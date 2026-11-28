@@ -1471,17 +1471,15 @@ private:
 ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const ReadinessContext& ctx) {
   auto plan = std::make_shared<BpftracePlan>();
   plan->context = std::make_shared<const ReadinessContext>(ctx);
-  // PERF_BPF turns tracing on without --profile bpftrace, for a profiler made
-  // directly; read with the grammar of every boolean setting.
-  const std::optional<std::string> ENABLE_RAW = ctx.get("PERF_BPF");
-  const EnvBool ENABLE = parseEnvBool(ENABLE_RAW);
-  if (ENABLE == EnvBool::INVALID) {
-    return readinessResult(ReadinessCause::CONFIGURATION,
-                           "PERF_BPF='" + *ENABLE_RAW + "' is not a boolean",
-                           "Use 1, true, yes or on to trace with bpftrace without --profile "
-                           "bpftrace; 0, false, no, off or an empty value to trace only with it.");
-  }
-  plan->envEnabled = ENABLE == EnvBool::TRUE_VALUE;
+  // PERF_BPF has no effect: a bpftrace profiler captures once its check has
+  // passed, whether the profiler guard built it or a benchmark did. Set, to
+  // any value, it is noted as deprecated beside a ready result.
+  const std::optional<std::string> PERF_BPF = ctx.get("PERF_BPF");
+  const std::string PERF_BPF_NOTE =
+      PERF_BPF ? "PERF_BPF='" + *PERF_BPF +
+                     "' has no effect: a bpftrace profiler captures once its check passes. "
+                     "PERF_BPF is deprecated: remove it."
+               : std::string{};
   const std::string SCRIPTS_DIR = scriptsDirectory(ctx);
   plan->outputDir = ctx.get("PERF_BPF_OUT").value_or("");
   plan->format = ctx.get("PERF_BPF_FMT").value_or("text");
@@ -1633,15 +1631,20 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
                          "), SIGTERM and SIGKILL through sudo, and "
                    : std::string{}) +
              "the run's capture";
+  // What a ready result says beside it: the privilege decision's warning and
+  // a deprecated setting's note, each whole sentences.
+  std::string notes = plan->route.privilege.warning;
+  if (!PERF_BPF_NOTE.empty()) {
+    notes += (notes.empty() ? "" : " ") + PERF_BPF_NOTE;
+  }
   ReadinessResult result;
   if (caveat) {
     result = *caveat;
-    if (!plan->route.privilege.warning.empty()) {
-      result.report.message += "; " + plan->route.privilege.warning;
+    if (!notes.empty()) {
+      result.report.message += "; " + notes;
     }
-  } else if (!plan->route.privilege.warning.empty()) {
-    result =
-        readinessResult(ReadinessCause::CAVEAT, message + "; " + plan->route.privilege.warning, "");
+  } else if (!notes.empty()) {
+    result = readinessResult(ReadinessCause::CAVEAT, message + "; " + notes, "");
   } else {
     result = readinessResult(ReadinessCause::READY, message, "");
   }
@@ -1657,7 +1660,6 @@ class BpftraceProfiler::Impl {
 public:
   Impl(const PerfConfig& cfg, const std::string& testName, std::shared_ptr<const BpftracePlan> plan)
       : plan_(std::move(plan)), testName_(testName) {
-    enabled_ = cfg.profileTool == "bpftrace" || plan_->envEnabled;
     std::string outputDir = plan_->outputDir;
     if (!cfg.artifactRoot.empty()) {
       outputDir = cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
@@ -1682,9 +1684,6 @@ public:
    * acknowledgements begins.
    */
   void beforeMeasure() {
-    if (!enabled_) {
-      return;
-    }
     // A window that ended through neither afterMeasure() nor abortMeasure()
     // (hooks attached without the abort hook) left its tracers: they are no
     // part of this capture.
@@ -1812,7 +1811,6 @@ private:
 
   std::shared_ptr<const BpftracePlan> plan_;
   std::string testName_; ///< The case whose capture this is, as the run's record names it.
-  bool enabled_ = false;
   std::string artifactDir_;
   std::vector<std::unique_ptr<BpfRunner>> runners_;
   long stopTid_ = -1; ///< The thread that started the capture, which the window's stop names.

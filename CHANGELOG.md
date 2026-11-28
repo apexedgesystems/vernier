@@ -344,6 +344,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   (a summary with no data is a warning; `--timeout` bounds each tool command).
   Scripts put `bench` in front and drop the word `parse`; one that relied on
   exit 0 after a failed read now sees 1.
+- **A bpftrace profiler a benchmark builds itself traces, and `PERF_BPF` has
+  no effect** -- such a profiler captures once its check passes, as one the
+  profiler guard builds; a set `PERF_BPF` makes the check's row a caveat that
+  says it is deprecated. **Action needed:** remove `PERF_BPF`.
 
 ### Fixed
 
@@ -515,15 +519,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   [the capture window](src/bench/docs/BPF_SCRIPTS.md#the-capture-window));
   `wakeup_latency.bt` histograms do not compare with earlier ones, and copies of
   the bundled scripts should filter `sched_process_exit` on `tid == {{PID}}`.
-- **bpftrace finds its scripts from any directory and reads `PERF_BPF` as a
-  boolean** -- `--bpf-scripts DIR` selects another directory, `--bpf` takes a
-  path with or without `.bt` (see
-  [selecting scripts](src/bench/docs/BPF_SCRIPTS.md#selecting-scripts)), a run's
-  files land in its capture folder, and `yes` and `on` turn `PERF_BPF` on.
-  **Action needed:** a `--bpf` name containing `/` is a path from the working
-  directory, an installed library whose source tree is gone needs
-  [`--bpf-scripts`](src/bench/docs/BPF_SCRIPTS.md#scripts), and an invalid
-  `PERF_BPF` value is a configuration error, not off.
+- **bpftrace finds its scripts from any directory** -- `--bpf-scripts DIR`
+  selects another directory, `--bpf` takes a path with or without `.bt` (see
+  [selecting scripts](src/bench/docs/BPF_SCRIPTS.md#selecting-scripts)), and a
+  run's files land in its capture folder. **Action needed:** a `--bpf` name
+  containing `/` is a path from the working directory, and an installed library
+  whose source tree is gone needs
+  [`--bpf-scripts`](src/bench/docs/BPF_SCRIPTS.md#scripts).
 - **bpftrace and offcpu trust only a tracer seen to exit cleanly** -- a capture
   is complete only when its tracer is seen to exit with status 0 after the stop;
   otherwise the run says how the tracer ended or why that could not be observed,
