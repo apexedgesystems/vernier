@@ -630,6 +630,12 @@ google-pprof --text ./MyComponent_PTEST MyComponent.Throughput.gperf/cpu.prof
 google-pprof --pdf ./MyComponent_PTEST MyComponent.Throughput.gperf/cpu.prof > profile.pdf
 ```
 
+With `--profile-analyze` the backend runs that analyzer on each case's
+capture and prints two views: the 15 rows with the most cumulative samples,
+leaving out the rows every sample holds (the frames of the harness that runs
+the case), then the 10 rows with the most self samples; each heading says how
+many rows it shows.
+
 **Sampling rate:** gperftools samples 100 times a second by default and reads
 its rate once, from the `CPUPROFILE_FREQUENCY` environment variable, when the
 process starts

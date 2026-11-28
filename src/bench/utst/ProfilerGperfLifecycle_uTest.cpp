@@ -43,6 +43,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -464,6 +465,72 @@ TEST_F(GperfLifecycleTest, CaptureWritesItsFileAndIsAnalyzed) {
   EXPECT_GT(fileSize(cpuProf("Gperf.Kept")), 0);
   EXPECT_TRUE(analyzed("Gperf.Kept")) << dir_.log();
   EXPECT_TRUE(failures().empty()) << failures().front();
+}
+
+/**
+ * @test The analysis prints the rows below the frames every sample holds:
+ * from google-pprof's report of demo 03, the cumulative view leaves out the
+ * 21 rows at the profile's total of 108 samples and shows the first 15 below
+ * it, joinV0's first; the self view shows its first 10 rows. Each heading says
+ * how many rows it shows, and the first how many it left out, when it left
+ * out any
+ */
+TEST_F(GperfLifecycleTest, AnalysisLeavesOutTheRowsOnEverySample) {
+  ScopedEnv log("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  const auto ANALYSIS = [this](const std::string& mode) {
+    ScopedEnv fake("FAKE_PPROF_MODE", mode);
+    testing::internal::CaptureStdout();
+    {
+      GperfProfiler profiler(config(), "Gperf.Rows", plan(true));
+      profiler.beforeMeasure();
+      work();
+      profiler.afterMeasure(Stats{});
+    }
+    return testing::internal::GetCapturedStdout();
+  };
+  // A report without a total: its first rows, all of them shown.
+  const std::string NO_TOTAL = ANALYSIS("ok");
+  EXPECT_NE(NO_TOTAL.find("=== gperftools Auto-Analysis (top 15 by cumulative) ===\n"),
+            std::string::npos)
+      << NO_TOTAL;
+  EXPECT_NE(
+      NO_TOTAL.find("fake pprof line 15\n\n--- Self time (top 10) ---\n\nfake pprof line 1\n"),
+      std::string::npos)
+      << NO_TOTAL;
+  const std::string NONE = ANALYSIS("empty");
+  EXPECT_NE(NONE.find("=== gperftools Auto-Analysis (top 0 by cumulative) ===\n"),
+            std::string::npos)
+      << NONE;
+  EXPECT_NE(NONE.find("--- Self time (top 0) ---"), std::string::npos) << NONE;
+
+  const std::string OUT = ANALYSIS("every-sample");
+  const std::size_t CUMULATIVE = OUT.find("=== gperftools Auto-Analysis (top 15 by cumulative; 21 "
+                                          "rows on every sample left out) ===\n");
+  const std::size_t SELF = OUT.find("\n--- Self time (top 10) ---\n\n");
+  ASSERT_NE(CUMULATIVE, std::string::npos) << OUT;
+  ASSERT_NE(SELF, std::string::npos) << OUT;
+  const std::string BY_CUMULATIVE = OUT.substr(CUMULATIVE, SELF - CUMULATIVE);
+  const std::string BY_SELF = OUT.substr(SELF);
+  const auto ROWS = [](const std::string& text) {
+    std::size_t rows = 0;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+      rows += line.find("% ") != std::string::npos ? 1 : 0;
+    }
+    return rows;
+  };
+  EXPECT_EQ(ROWS(BY_CUMULATIVE), 15U) << BY_CUMULATIVE;
+  EXPECT_NE(BY_CUMULATIVE.find("Total: 108 samples\n       0   0.0%   0.0%      106  98.1% "
+                               "vernier::bench::demo::joinV0 "),
+            std::string::npos)
+      << BY_CUMULATIVE;
+  EXPECT_EQ(BY_CUMULATIVE.find(" 100.0% "), std::string::npos) << "a row at the total";
+  EXPECT_EQ(ROWS(BY_SELF), 10U) << BY_SELF;
+  EXPECT_NE(BY_SELF.find("Total: 108 samples\n      17  15.7%  15.7%       17  15.7% "
+                         "__memcpy_avx_unaligned_erms "),
+            std::string::npos)
+      << BY_SELF;
 }
 
 /**

@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -74,15 +75,55 @@ constexpr int ANALYZER_PROBE_TIMEOUT_MS = 10000;
 /** @brief Bound on one analyzer run; symbolizing a large binary takes a while. */
 constexpr int ANALYZER_TIMEOUT_MS = 120000;
 
-/** @brief The first @p lines lines of @p text. */
-std::string firstLines(const std::string& text, std::size_t lines) {
-  std::istringstream in(text);
-  std::string line;
-  std::string out;
-  for (std::size_t i = 0; i < lines && std::getline(in, line); ++i) {
-    out += line + "\n";
+/** @brief The part of an analyzer's report the analysis prints, and its rows. */
+struct PprofCut {
+  std::string text;        ///< The lines printed.
+  std::size_t shown = 0;   ///< Rows among them.
+  std::size_t leftOut = 0; ///< Rows at the profile's total that were left out.
+};
+
+/**
+ * @brief google-pprof's --text report as the analysis prints it: its lines
+ * up to its "Total: <N> samples" line, then its first @p rows rows after the
+ * rows whose cumulative count (the fourth column) is that total are left
+ * out, since every sample holds them (the harness that runs each case). A
+ * report without a "Total:" line is all rows.
+ */
+PprofCut cutPprofReport(const std::string& report, std::size_t rows) {
+  std::vector<std::string> lines;
+  std::istringstream in(report);
+  for (std::string line; std::getline(in, line);) {
+    lines.push_back(line);
   }
-  return out;
+  std::size_t first = 0;
+  std::string total;
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    std::istringstream words(lines[i]);
+    std::string word;
+    std::string count;
+    if (words >> word >> count && word == "Total:") {
+      total = count;
+      first = i + 1;
+    }
+  }
+  PprofCut cut;
+  for (std::size_t i = 0; i < first; ++i) {
+    cut.text += lines[i] + "\n";
+  }
+  for (std::size_t i = first; i < lines.size(); ++i) {
+    std::istringstream words(lines[i]);
+    std::vector<std::string> columns;
+    for (std::string word; words >> word;) {
+      columns.push_back(word);
+    }
+    if (columns.size() > 3 && columns[3] == total) {
+      ++cut.leftOut;
+    } else if (cut.shown < rows) {
+      cut.text += lines[i] + "\n";
+      ++cut.shown;
+    }
+  }
+  return cut;
 }
 #endif
 
@@ -786,9 +827,9 @@ void GperfProfiler::runPprofAnalysis() const {
   const ReadinessContext CTX = ReadinessContext::capture();
 
   // Runs one view with the resolved analyzer, directly (no shell, no head),
-  // prints its first lines, and reports a failure without touching the raw
-  // profile. Returns false on failure.
-  const auto VIEW = [&](const std::vector<std::string>& args, std::size_t lines) {
+  // and returns its report; a failure is reported without touching the raw
+  // profile, and returns nullopt.
+  const auto VIEW = [&](const std::vector<std::string>& args) -> std::optional<std::string> {
     std::vector<std::string> argv{plan_->analyzer};
     argv.insert(argv.end(), args.begin(), args.end());
     argv.push_back(EXE);
@@ -798,7 +839,7 @@ void GperfProfiler::runPprofAnalysis() const {
                                           cpuPath_ + ")",
                                       RUN, ReadinessStage::ANALYSIS)) {
       ProfilerRegistry::instance().reportFailure("gperf", testName_, *unseen);
-      return false;
+      return std::nullopt;
     }
     if (!RUN.succeeded()) {
       const std::string TAIL = outputTail(RUN.errorOutput);
@@ -810,25 +851,36 @@ void GperfProfiler::runPprofAnalysis() const {
            plan_->analyzer + " failed on the profile: " + RUN.describe() +
                (TAIL.empty() ? "" : ": " + TAIL) + "; raw profile kept at " + cpuPath_,
            "Run it by hand to see why: " + command, ReadinessStage::ANALYSIS);
-      return false;
+      return std::nullopt;
     }
-    const std::string REPORT = firstLines(RUN.output, lines);
-    // google-pprof prints nothing at all for a profile without samples.
-    std::fputs(REPORT.empty() ? "(the analyzer printed no report; a very short run may hold no "
-                                "samples)\n"
-                              : REPORT.c_str(),
+    return RUN.output;
+  };
+  // google-pprof prints nothing at all for a profile without samples.
+  const auto PRINT = [](const PprofCut& cut) {
+    std::fputs(cut.text.empty() ? "(the analyzer printed no report; a very short run may hold no "
+                                  "samples)\n"
+                                : cut.text.c_str(),
                stdout);
-    return true;
   };
 
-  std::printf("\n=== gperftools Auto-Analysis (top 15 by cumulative) ===\n");
-  std::printf("Profile: %s\nAnalyzer: %s\n\n", cpuPath_.c_str(), plan_->analyzer.c_str());
-  // Cumulative view: the most useful for finding hotspots.
-  if (!VIEW({"--text", "--cum", "--lines"}, 20)) {
+  // Cumulative view: the most useful for finding hotspots, below the frames
+  // every sample holds.
+  const std::optional<std::string> CUMULATIVE = VIEW({"--text", "--cum", "--lines"});
+  if (!CUMULATIVE) {
     return;
   }
-  std::printf("\n--- Self time (top 10) ---\n\n");
-  (void)VIEW({"--text", "--lines"}, 15);
+  const PprofCut BY_CUMULATIVE = cutPprofReport(*CUMULATIVE, 15);
+  std::printf("\n=== gperftools Auto-Analysis (top %zu by cumulative", BY_CUMULATIVE.shown);
+  if (BY_CUMULATIVE.leftOut > 0) {
+    std::printf("; %zu rows on every sample left out", BY_CUMULATIVE.leftOut);
+  }
+  std::printf(") ===\nProfile: %s\nAnalyzer: %s\n\n", cpuPath_.c_str(), plan_->analyzer.c_str());
+  PRINT(BY_CUMULATIVE);
+  if (const std::optional<std::string> SELF = VIEW({"--text", "--lines"})) {
+    const PprofCut BY_SELF = cutPprofReport(*SELF, 10);
+    std::printf("\n--- Self time (top %zu) ---\n\n", BY_SELF.shown);
+    PRINT(BY_SELF);
+  }
   std::printf("\n");
   std::fflush(stdout);
 #endif

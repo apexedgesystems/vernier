@@ -1142,6 +1142,11 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   and nothing more give the selected row its backend's own row, decided in
   the same snapshot, so a backend's check, perf's probes among them, runs
   once per doctor run instead of twice.
+- **gperf's analysis names the measured code** -- the cumulative view that
+  `--profile-analyze` prints leaves out the rows every sample holds (the
+  harness's frames, at the profile's total) before it takes its 15 rows, and
+  each heading says how many rows it shows, where the view held only the
+  harness's frames under a heading that named fewer rows than it printed.
 
 ## v1.0.3 - 2026-06-28
 
