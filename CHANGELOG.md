@@ -9,6 +9,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`PERF_BPF_FMT` is `text` or `json`** -- the bpftrace backend reads the
+  variable in any case, and an empty value as `text`; any other value fails
+  `--profile-check` and the run at the check, naming it, before anything runs,
+  where `JSON` wrote text output to `<name>.out.JSON`, an empty value to
+  `<name>.out.`, and `yaml` passed as text. **Action needed:** set
+  `PERF_BPF_FMT` to `text` or `json`, or unset it.
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.

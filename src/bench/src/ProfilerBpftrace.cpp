@@ -1488,9 +1488,26 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
                            "bpftrace; 0, false, no, off or an empty value to trace only with it.");
   }
   plan->envEnabled = ENABLE == EnvBool::TRUE_VALUE;
+  // PERF_BPF_FMT picks what bpftrace prints: text (also for an empty value)
+  // or json, in any case, which names each script's report <name>.out.text
+  // or <name>.out.json.
+  const std::optional<std::string> FORMAT_RAW = ctx.get("PERF_BPF_FMT");
+  std::string format = FORMAT_RAW.value_or("");
+  for (char& ch : format) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  if (format.empty()) {
+    format = "text";
+  }
+  if (format != "text" && format != "json") {
+    return readinessResult(ReadinessCause::CONFIGURATION,
+                           "PERF_BPF_FMT='" + *FORMAT_RAW + "' is not an output format",
+                           "Set PERF_BPF_FMT to text or json, in any case, or leave it unset or "
+                           "empty for text.");
+  }
+  plan->format = format;
   const std::string SCRIPTS_DIR = scriptsDirectory(ctx);
   plan->outputDir = ctx.get("PERF_BPF_OUT").value_or("");
-  plan->format = ctx.get("PERF_BPF_FMT").value_or("text");
   plan->scripts = request.bpfScripts.empty()
                       ? std::vector<std::string>{"write_latency", "fsync_latency"}
                       : request.bpfScripts;

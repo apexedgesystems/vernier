@@ -832,6 +832,39 @@ TEST(TracerModeWordTest, BpftraceAndOffCpuRefuseAModeWord) {
   }
 }
 
+/**
+ * @test PERF_BPF_FMT is text or json in any case, and an empty value is text:
+ * any other value is refused as configuration, naming it, with bpftrace on
+ * PATH and before anything runs; the values taken go on to look for
+ * bpftrace (here not on PATH)
+ */
+TEST(BpftraceSettingsTest, FormatIsTextOrJson) {
+  ReadinessRequest request;
+  request.backend = "bpftrace";
+  request.scope = ReadinessScope::PREFLIGHT;
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  dir.install("fake_bpftrace.sh", "bpftrace");
+  for (const std::string VALUE : {"yaml", "YAML", "jsonl", " json", "text "}) {
+    const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+        request, dir.context({{"FAKE_LOG", dir.logPath()}, {"PERF_BPF_FMT", VALUE}}));
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << VALUE << ": " << R.report.message;
+    EXPECT_EQ(R.report.message,
+              "configuration: PERF_BPF_FMT='" + VALUE + "' is not an output format");
+    EXPECT_EQ(R.report.hint,
+              "Set PERF_BPF_FMT to text or json, in any case, or leave it unset or empty for "
+              "text.");
+  }
+  EXPECT_EQ(dir.log(), "") << "the tracer was started";
+  FakeToolDir withoutBpftrace;
+  ASSERT_TRUE(withoutBpftrace.ok());
+  for (const std::string VALUE : {"", "text", "TEXT", "json", "Json", "JSON"}) {
+    const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+        request, withoutBpftrace.context({{"PERF_BPF_FMT", VALUE}}));
+    EXPECT_EQ(R.cause, ReadinessCause::MISSING) << "'" << VALUE << "': " << R.report.message;
+  }
+}
+
 /* ----------------------------- gperf ----------------------------- */
 
 namespace {

@@ -1168,6 +1168,28 @@ TEST_F(BpfCheckTest, BpftraceBundledScriptsFromAnyDirectory) {
 }
 
 /**
+ * @test PERF_BPF_FMT=JSON is json, as is any case of it: the plan carries
+ * json, the run's tracer gets -f json, and the report is <name>.out.json
+ */
+TEST_F(BpfCheckTest, BpftraceJsonFormatInAnyCase) {
+  const ReadinessResult R = check("bpftrace", ctx({{"PERF_BPF_FMT", "JSON"}}));
+  ASSERT_TRUE(R.collectionReady()) << R.report.message;
+  const auto PLAN = std::dynamic_pointer_cast<const BpftracePlan>(R.plan);
+  ASSERT_NE(PLAN, nullptr);
+  EXPECT_EQ(PLAN->format, "json");
+  const BpftraceRun RUN = runPlannedBpftrace(R, "Bpf.Json");
+  ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
+  EXPECT_EQ(RUN.outcome->cause, ReadinessCause::READY) << RUN.outcome->report.message;
+  const std::string FOLDER = captures() + "/Bpf.Json.bpf/";
+  EXPECT_EQ(
+      dir_.logLines("bpftrace -q -B none -f json " + FOLDER + "probe_script.tmp.bt pid=").size(),
+      1U)
+      << dir_.log();
+  EXPECT_TRUE(std::filesystem::is_regular_file(FOLDER + "probe_script.out.json"));
+  EXPECT_FALSE(std::filesystem::exists(FOLDER + "probe_script.out.JSON"));
+}
+
+/**
  * @test A real report is the script's own data. bpftrace 0.14.0's report of
  * demo 09's traced check on a laptop (its maps, after the capture window's
  * two lines), whose histogram's name ends with a space, is what the fake

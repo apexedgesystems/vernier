@@ -65,6 +65,19 @@ a probe the kernel lacks) starts no tracer and writes no capture folder. Two
 selected scripts whose file names match would overwrite each other's files, so
 such a request is refused before anything runs.
 
+## Settings
+
+The environment variables the bpftrace backend reads, each decided before
+anything runs:
+
+| Variable           | Values                                                                                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BENCH_SUDO`       | `1`, `true`, `yes` or `on`, in any case, runs bpftrace and its `kill` through `sudo -n`; `0`, `false`, `no`, `off` or empty does not; another value is a configuration error (see Requirements) |
+| `PERF_BPF_SUDO`    | the deprecated alias of `BENCH_SUDO` (see Requirements)                                                                                                                                         |
+| `PERF_BPF_SCRIPTS` | the scripts directory, which `--bpf-scripts` sets; empty selects the bundled one (see Scripts)                                                                                                  |
+| `PERF_BPF_FMT`     | `text` or `json`, in any case: each report is `<name>.out.text` or `<name>.out.json`; unset or empty is `text`; another value is a configuration error                                          |
+| `PERF_BPF`         | a boolean, read as `BENCH_SUDO` is: on, a `BpftraceProfiler` made directly traces without `--profile bpftrace`; another value is a configuration error                                          |
+
 ## The capture window
 
 A run measures only while its tracers show that they see the benchmark. Each
