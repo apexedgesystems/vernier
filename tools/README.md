@@ -671,9 +671,11 @@ each problem, its line and what was expected there (for a value of the wrong
 kind, the key and what it takes). A problem is a line
 that is not a top-level `key: value`, a `- item` below a `key:` line or a
 comment; a quote left open; a key given twice; or a value of the wrong kind:
-`cycles` and `repeats` take a whole number above 0, `target_time` a duration
-the binary reads (at least `1us`), `profile_output_dir` a path, `gtest_filter`
-one value, `bin_roots` and `bin_subdirs` a list. `config-validate` checks the
+`cycles` and `repeats` take a whole number from 1 to 2147483647 in digits and
+`target_time` a duration from `1us` to `2000s`, as the binary's `--cycles`,
+`--repeats` and `--target-time` read them; `profile_output_dir` takes a path,
+`gtest_filter` one value, `bin_roots` and `bin_subdirs` a list.
+`config-validate` checks the
 file the same way: it lists each problem as `[FAIL]` and exits 1 with the
 error `run` would print. Its warnings do not stop a run: a key it does not
 know is the project's own (kept, read by nothing in bench; a misspelt key

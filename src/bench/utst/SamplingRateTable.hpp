@@ -2,12 +2,14 @@
 #define VERNIER_BENCH_UTST_SAMPLINGRATETABLE_HPP
 /**
  * @file SamplingRateTable.hpp
- * @brief Reads the sampling-rate table both languages are tested against
- * (tools/rust/tests/fixtures/profile_frequency.tsv, which the Rust tools
- * read in place): the rates a request may give, the variable it is applied
- * through, and how a request and the environment agree.
+ * @brief Reads the tables both languages are tested against, in
+ * tools/rust/tests/fixtures, which the Rust tools read in place: the
+ * sampling-rate table (profile_frequency.tsv: the rates a request may give,
+ * the variable it is applied through, and how a request and the environment
+ * agree) and the numeric-flag table (numeric_flags.tsv: the values the
+ * benchmark's flags and the CLI's .bench.yaml reader both take).
  *
- * Test support, private to the bench unit tests. The table's own header
+ * Test support, private to the bench unit tests. Each table's own header
  * comment states its kinds and fields.
  */
 
@@ -24,12 +26,13 @@ namespace bench {
 namespace test {
 
 /**
- * @brief The rows of @p kind in the table, each split at every tab, the kind
- * first; a '-' field is returned as it is. Empty when the table cannot be
- * read, which a caller checks by the number of rows it expects.
+ * @brief The rows of @p kind in the shared table @p file, each split at every
+ * tab, the kind first; a '-' field is returned as it is. Empty when the table
+ * cannot be read, which a caller checks by the number of rows it expects.
  */
-inline std::vector<std::vector<std::string>> samplingRateRows(const std::string& kind) {
-  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/profile_frequency.tsv");
+inline std::vector<std::vector<std::string>> sharedTableRows(const std::string& file,
+                                                             const std::string& kind) {
+  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/" + file);
   std::vector<std::vector<std::string>> rows;
   std::string line;
   while (std::getline(in, line)) {
@@ -48,6 +51,11 @@ inline std::vector<std::vector<std::string>> samplingRateRows(const std::string&
     }
   }
   return rows;
+}
+
+/** @brief The rows of @p kind in the sampling-rate table (sharedTableRows()). */
+inline std::vector<std::vector<std::string>> samplingRateRows(const std::string& kind) {
+  return sharedTableRows("profile_frequency.tsv", kind);
 }
 
 /** @brief A field as the text it stands for: '-' is the empty text. */

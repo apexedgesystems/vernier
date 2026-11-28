@@ -190,10 +190,11 @@ pub fn write_template(path: &Path, overwrite: bool) -> Result<(), Error> {
 /// top-level key is a project's own field, kept in `extras`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// A whole number greater than 0: `cycles`, `repeats`.
+    /// A whole number from 1 to 2147483647, as the benchmark's `--cycles`
+    /// and `--repeats` read it: `cycles`, `repeats`.
     Count,
-    /// A duration of at least 1us, as the benchmark's `--target-time` reads
-    /// it: `target_time`.
+    /// A duration from 1us to 2000s, as the benchmark's `--target-time`
+    /// reads it: `target_time`.
     Duration,
     /// A path: `profile_output_dir`.
     Path,
@@ -219,9 +220,9 @@ impl Kind {
     /// What a value of this kind looks like, for a problem's message.
     fn expected(self) -> &'static str {
         match self {
-            Kind::Count => "a whole number greater than 0",
+            Kind::Count => "a whole number from 1 to 2147483647",
             Kind::Duration => {
-                "a duration of at least 1us (a number followed by us, ms or s; a bare number \
+                "a duration from 1us to 2000s (a number with us, ms or s after it; a bare number \
                  is milliseconds)"
             }
             Kind::Path => "a path",
@@ -403,10 +404,10 @@ impl Reader {
         }
         let config = &mut self.config;
         match kind {
-            Kind::Count => match text.parse::<u32>() {
-                Ok(count) if count > 0 && key == "cycles" => config.cycles = Some(count),
-                Ok(count) if count > 0 => config.repeats = Some(count),
-                _ => return Err(format!("'{text}'")),
+            Kind::Count => match count(&text) {
+                Some(count) if key == "cycles" => config.cycles = Some(count),
+                Some(count) => config.repeats = Some(count),
+                None => return Err(format!("'{text}'")),
             },
             Kind::Duration if duration_us(&text).is_some() => config.target_time = Some(text),
             Kind::Path => config.profile_output_dir = Some(PathBuf::from(text)),
@@ -417,10 +418,32 @@ impl Reader {
     }
 }
 
-/// @p text as the benchmark's `--target-time` reads it (`parseDurationUs` in
-/// `PerfConfig.hpp`): a number followed by `us`, `ms` or `s`, or a bare
-/// number of milliseconds, that comes to at least one whole microsecond.
-/// Those whole microseconds, or `None` when the benchmark would not take it.
+/// The largest count the benchmark's count flags take: an int's maximum.
+const MAX_COUNT: u32 = i32::MAX as u32;
+
+/// The longest `--target-time` the benchmark takes, in microseconds: 2000 s
+/// (`MAX_TARGET_TIME_US` in `PerfConfig.hpp`).
+const MAX_TARGET_TIME_US: f64 = 2_000_000_000.0;
+
+/// @p text as the benchmark's `--cycles` and `--repeats` read it
+/// (`parseWholeNumber` in `PerfConfig.hpp`): ASCII digits only, leading
+/// zeros among them, a whole number from 1 to MAX_COUNT. The count, or `None`
+/// when the benchmark would refuse it, a sign included.
+fn count(text: &str) -> Option<u32> {
+    if !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse()
+        .ok()
+        .filter(|count| (1..=MAX_COUNT).contains(count))
+}
+
+/// @p text as the benchmark's `--target-time` reads it (`parseDurationUs`
+/// and the flag's range in `PerfConfig.hpp`): ASCII digits with at most one
+/// `.`, then `us`, `ms` or `s`, or nothing for milliseconds, that come to
+/// 1us to 2000s once cut to whole microseconds. Those microseconds, or
+/// `None` when the benchmark would refuse it (a sign, an exponent, `inf`,
+/// `nan` and a space included).
 fn duration_us(text: &str) -> Option<u64> {
     let (number, scale) = if let Some(number) = text.strip_suffix("us") {
         (number, 1.0)
@@ -431,8 +454,15 @@ fn duration_us(text: &str) -> Option<u64> {
     } else {
         (text, 1_000.0)
     };
-    let us = number.parse::<f64>().ok()? * scale;
-    (us.is_finite() && us >= 1.0).then_some(us as u64)
+    // What f64's reading takes beyond the benchmark's is refused first; a
+    // second point, or no digit, f64 refuses as the benchmark does.
+    if !number.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    let us = (number.parse::<f64>().ok()? * scale).trunc();
+    (1.0..=MAX_TARGET_TIME_US)
+        .contains(&us)
+        .then_some(us as u64)
 }
 
 /// What a quoted key or value must do, for a problem's message.
@@ -594,6 +624,7 @@ pub fn print_validation(report: &ValidationReport) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fixture_rows;
     use super::*;
 
     /// The configuration @p text holds, which must hold no problem.
@@ -744,9 +775,9 @@ mod tests {
     /// names its line, the key, what the key takes and what was given.
     #[test]
     fn a_value_of_the_wrong_kind_is_a_problem_naming_line_key_and_expectation() {
-        let count = "a whole number greater than 0";
-        let duration = "a duration of at least 1us (a number followed by us, ms or s; a bare \
-                        number is milliseconds)";
+        let count = "a whole number from 1 to 2147483647";
+        let duration = "a duration from 1us to 2000s (a number with us, ms or s after it; a \
+                        bare number is milliseconds)";
         let list = "a list ([\"a\", \"b\"], or one '- item' line each)";
         let cases = [
             (
@@ -902,27 +933,77 @@ mod tests {
         }
     }
 
-    /// @test A duration is read as the benchmark's `--target-time` reads it.
+    /// @test Each value of the numeric-flag table
+    /// (`tests/fixtures/numeric_flags.tsv`, which the benchmark's flags are
+    /// tested against too), given to the key that stands for its flag, is
+    /// read as the flag reads it: a value the flag takes is set, a count as
+    /// its number and a duration as written, coming to the table's
+    /// microseconds; a value the flag refuses is the key's one problem,
+    /// naming what the table says the flag takes and the value. Each value
+    /// read otherwise is listed.
     #[test]
-    fn durations_are_read_as_the_benchmark_reads_them() {
-        let read = [
-            ("500us", 500),
-            ("100ms", 100_000),
-            ("2s", 2_000_000),
-            ("1.5s", 1_500_000),
-            ("250", 250_000),
-            ("1e3us", 1_000),
-            ("1.9us", 1),
-        ];
-        for (text, us) in read {
-            assert_eq!(duration_us(text), Some(us), "for {text:?}");
+    fn numeric_keys_follow_the_shared_table() {
+        let table = "numeric_flags.tsv";
+        let flags = fixture_rows(table, "flag");
+        assert_eq!(flags.len(), 3, "the shared table was not read");
+        let takes = fixture_rows(table, "takes");
+        let (mut read_otherwise, mut said_otherwise) = (Vec::new(), Vec::new());
+        for flag in &flags {
+            let (key, kind) = (flag[2].as_str(), flag[3].as_str());
+            let takes = &takes
+                .iter()
+                .find(|row| row[1] == kind)
+                .unwrap_or_else(|| panic!("the shared table does not say what {kind} takes"))[2];
+            let rows = fixture_rows(table, kind);
+            assert!(rows.len() >= 15, "{kind}: the shared table lost its values");
+            for row in rows {
+                let input = row[1].as_str();
+                let wanted: Option<u64> =
+                    (row[2] == "ok").then(|| row[3].parse().expect("a value"));
+                let (config, found) = parse(&format!("{key}: \"{input}\"\n"));
+                let read = match key {
+                    "cycles" => config.cycles.map(u64::from),
+                    "repeats" => config.repeats.map(u64::from),
+                    "target_time" => config.target_time.map(|kept| {
+                        assert_eq!(kept, input, "target_time is kept as written");
+                        duration_us(&kept).expect("the microseconds of a duration it took")
+                    }),
+                    _ => panic!("the shared table names {key}, which this test does not read"),
+                };
+                let said = |value: Option<u64>| {
+                    value.map_or("refuses it".into(), |v| format!("reads {v}"))
+                };
+                if read != wanted {
+                    read_otherwise.push(format!(
+                        "{key}: '{input}': the flag {}, the reader {}",
+                        said(wanted),
+                        said(read)
+                    ));
+                    continue;
+                }
+                let got = if input.is_empty() {
+                    "an empty value".to_string()
+                } else {
+                    format!("'{input}'")
+                };
+                let problem = format!("line 1: {key}: expected {takes}, got {got}");
+                let expected = if wanted.is_some() {
+                    vec![]
+                } else {
+                    vec![problem]
+                };
+                if found != expected {
+                    said_otherwise.push(format!("{key}: '{input}': {found:?}"));
+                }
+            }
         }
-        let refused = [
-            "0", "0ms", "0.5us", "-1s", "us", "ms", "s", "5 ms", "5MS", "fast", "inf", "nan",
-        ];
-        for text in refused {
-            assert_eq!(duration_us(text), None, "for {text:?}");
-        }
+        assert!(
+            read_otherwise.is_empty() && said_otherwise.is_empty(),
+            "read otherwise than the flags read them:\n{}\nrefused without the problem the \
+             table says:\n{}",
+            read_otherwise.join("\n"),
+            said_otherwise.join("\n")
+        );
     }
 
     /// @test `validate` reports as errors exactly the problems `load`

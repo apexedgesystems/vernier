@@ -5198,9 +5198,9 @@ fn run_stops_on_a_bench_yaml_it_cannot_use() {
         "cycles: many\ngtest_filter: \"Join.*\"\nbin_roots: out\n",
     );
     let expected = format!(
-        "Error: {} cannot be used: line 1: cycles: expected a whole number greater than 0, \
-         got 'many'; line 3: bin_roots: expected a list ([\"a\", \"b\"], or one '- item' line \
-         each), got 'out'\n",
+        "Error: {} cannot be used: line 1: cycles: expected a whole number from 1 to \
+         2147483647, got 'many'; line 3: bin_roots: expected a list ([\"a\", \"b\"], or one \
+         '- item' line each), got 'out'\n",
         rig_file(&rig).display()
     );
     let (code, err, log) = run_rig(&rig, &[]);
@@ -5212,7 +5212,7 @@ fn run_stops_on_a_bench_yaml_it_cannot_use() {
     assert_eq!(code, 1, "{out}{err}");
     assert_eq!(err, expected);
     for line in [
-        "  [FAIL] line 1: cycles: expected a whole number greater than 0, got 'many'\n",
+        "  [FAIL] line 1: cycles: expected a whole number from 1 to 2147483647, got 'many'\n",
         "  [FAIL] line 3: bin_roots: expected a list ([\"a\", \"b\"], or one '- item' line each), \
          got 'out'\n",
         "  2 fail(s).\n",
@@ -5254,8 +5254,8 @@ fn profile_all_stops_on_a_bench_yaml_it_cannot_use() {
     assert_eq!(
         err,
         format!(
-            "Error: {} cannot be used: line 1: repeats: expected a whole number greater than \
-             0, got '0'\n",
+            "Error: {} cannot be used: line 1: repeats: expected a whole number from 1 to \
+             2147483647, got '0'\n",
             rig_file(&rig).display()
         )
     );

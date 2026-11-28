@@ -1157,9 +1157,13 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   text, a number too large, an empty value or a negative (`--cycles abc` ran 1
   cycle and `--cycles 12abc` 12), and `--target-time` for NaN, infinity, an
   exponent, 0 or more than 2000 s. `parseDurationUs()` checks the number
-  before it converts it. **Action needed:** a script that gave a count below
-  its minimum (`--cycles 0`, `--gpu-warmup 0`), which ran on the minimum, or
-  a `--target-time` it ignored, exits 2.
+  before it converts it. `.bench.yaml`'s `cycles`, `repeats` and
+  `target_time` take what those flags take: `bench run`, `bench profile-all`
+  and `bench config-validate` refuse a file giving them a sign, an exponent, a
+  count above 2147483647 or a duration above 2000 s, naming the line, the key
+  and the value. **Action needed:** a script that gave a count below its
+  minimum (`--cycles 0`, `--gpu-warmup 0`), which ran on the minimum, or a
+  `--target-time` it ignored, exits 2.
 - **A monitor threshold fires for a scope name of 32 characters or more** --
   `recordScope()` compares the name on the 31 characters a scope keeps, as
   the threshold table stores it, so a long name finds its threshold.

@@ -30,7 +30,9 @@ using vernier::bench::parseWholeNumber;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfGpuConfig;
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::sharedTableRows;
 using vernier::bench::test::StderrCapture;
+using vernier::bench::test::tableText;
 
 namespace {
 
@@ -142,9 +144,21 @@ void parseEachAlone(const std::vector<FlagCase>& cases) {
   parseThenExit({"prog", flag, value});
 }
 
+/** @brief A regular expression that matches @p text as written. */
+std::string literally(const std::string& text) {
+  std::string pattern;
+  for (const char CH : text) {
+    if (CH != '\0' && std::strchr("\\^$.|?*+()[{", CH) != nullptr) {
+      pattern += '\\';
+    }
+    pattern += CH;
+  }
+  return pattern;
+}
+
 /**
  * @brief Each value in @p values given to @p flag exits 2 with the line
- * "<flag>: '<value>' is not <takes>" (@p takes a regular expression).
+ * "<flag>: '<value>' is not <takes>", each part as written.
  */
 void expectEachRefused(const std::string& flag, const std::vector<std::string>& values,
                        const std::string& takes) {
@@ -152,7 +166,7 @@ void expectEachRefused(const std::string& flag, const std::vector<std::string>& 
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   for (const std::string& value : values) {
     EXPECT_EXIT(parseFlagThenExit(flag, value), ::testing::ExitedWithCode(2),
-                flag + ": '" + value + "' is not " + takes)
+                literally(flag + ": '" + value + "' is not " + takes))
         << flag << " '" << value << "'";
   }
   GTEST_FLAG_SET(death_test_style, SAVED);
@@ -160,6 +174,29 @@ void expectEachRefused(const std::string& flag, const std::vector<std::string>& 
 
 /// One more digit than a double's largest finite value has.
 const std::string PAST_A_DOUBLE = "1" + std::string(309, '0');
+
+/// The table of the numeric flags a .bench.yaml key stands for, which the
+/// CLI's reader of the file is tested against too.
+const char* const NUMERIC_FLAG_TABLE = "numeric_flags.tsv";
+
+/**
+ * @brief The field of @p cfg that the numeric-flag table's @p flag sets; -1
+ * and a failure for a flag whose field this test does not read.
+ */
+long long numericField(const PerfConfig& cfg, const std::string& flag) {
+  if (flag == "--cycles") {
+    return cfg.cycles;
+  }
+  if (flag == "--repeats") {
+    return cfg.repeats;
+  }
+  if (flag == "--target-time") {
+    return cfg.targetTimeUs;
+  }
+  ADD_FAILURE() << "the numeric-flag table names " << flag
+                << ", whose field this test does not read";
+  return -1;
+}
 
 } // namespace
 
@@ -213,8 +250,6 @@ TEST(PerfConfigTest, EachFlagSetsItsField) {
       {"--profile-output-dir", "/tmp/out", fieldText<&PerfConfig::artifactRoot>, "/tmp/out"},
       {"--profile-analyze", nullptr, fieldText<&PerfConfig::profileAnalyze>, "true"},
       {"--target-time", "40ms", fieldText<&PerfConfig::targetTimeUs>, "40000"},
-      {"--target-time", "1us", fieldText<&PerfConfig::targetTimeUs>, "1"},
-      {"--target-time", "2000s", fieldText<&PerfConfig::targetTimeUs>, "2000000000"},
   };
   parseEachAlone(FLAGS);
 }
@@ -346,10 +381,11 @@ TEST(PerfConfigNumericFlagTest, DecimalIsDigitsWithAnOptionalFraction) {
 }
 
 /**
- * @test Every count flag refuses a value that is not a whole number in its
- * range (text, trailing text, a number past an int, an empty value, a
- * negative, and 0 where the count starts at 1): exit 2, naming the flag, the
- * value and the range
+ * @test Every count flag no .bench.yaml key stands for refuses a value that
+ * is not a whole number in its range (text, trailing text, a number past an
+ * int, an empty value, a negative, and 0 where the count starts at 1): exit
+ * 2, naming the flag, the value and the range. --cycles and --repeats refuse
+ * the numeric-flag table's values (RefusesTheSharedTablesValues).
  */
 TEST(PerfConfigNumericFlagTest, CountFlagsRefuseWhatIsNotACount) {
   struct Count {
@@ -358,9 +394,7 @@ TEST(PerfConfigNumericFlagTest, CountFlagsRefuseWhatIsNotACount) {
     const char* note;
   };
   const Count COUNTS[] = {
-      {"--cycles", 1, ""},
-      {"--repeats", 1, ""},
-      {"--warmup", 0, " \\(0 scales the warmup to --cycles\\)"},
+      {"--warmup", 0, " (0 scales the warmup to --cycles)"},
       {"--threads", 1, ""},
       {"--msg-bytes", 1, ""},
       {"--gpu-warmup", 1, ""},
@@ -378,27 +412,64 @@ TEST(PerfConfigNumericFlagTest, CountFlagsRefuseWhatIsNotACount) {
 }
 
 /**
- * @test --target-time refuses what is not a duration from 1 us to 2000 s
- * (text, trailing text, a number past a long long's microseconds, an empty
- * value, a negative, NaN and infinity with or without a unit, an exponent,
- * 0, under a microsecond, over 2000 s): exit 2, naming the value and the range
- */
-TEST(PerfConfigNumericFlagTest, TargetTimeRefusesWhatIsNotADuration) {
-  expectEachRefused("--target-time",
-                    {"abc", "12abc", "99999999999999999999s", "", "-5ms", "nan", "inf", "nanms",
-                     "infs", "1e3ms", "0", "0.5us", "2001s"},
-                    "a duration from 1us to 2000s \\(a number with us, ms or s after it; a bare "
-                    "number is milliseconds\\)");
-}
-
-/**
  * @test --min-speedup refuses what is not a number of 0 or more (text,
  * trailing text, a number past a double, an empty value, a negative, NaN,
  * infinity): exit 2, naming the value
  */
 TEST(PerfConfigNumericFlagTest, MinSpeedupRefusesWhatIsNotANumber) {
   expectEachRefused("--min-speedup", {"abc", "12abc", PAST_A_DOUBLE, "", "-1", "nan", "inf"},
-                    "a number of 0 or more \\(digits with an optional fraction\\)");
+                    "a number of 0 or more (digits with an optional fraction)");
+}
+
+/**
+ * @test Each value the numeric-flag table accepts
+ * (tools/rust/tests/fixtures/numeric_flags.tsv, which the CLI's .bench.yaml
+ * reader is tested against too), given alone to each flag of its kind, sets
+ * the flag's field to the table's value, and the flag is consumed with it
+ */
+TEST(PerfConfigNumericFlagTest, AcceptsTheSharedTablesValues) {
+  const auto FLAGS = sharedTableRows(NUMERIC_FLAG_TABLE, "flag");
+  ASSERT_EQ(FLAGS.size(), 3U) << "the shared table was not read";
+  for (const auto& flag : FLAGS) {
+    ASSERT_EQ(flag.size(), 4U);
+    const auto ROWS = sharedTableRows(NUMERIC_FLAG_TABLE, flag[3]);
+    ASSERT_GE(ROWS.size(), 15U) << flag[3] << ": the shared table lost its values";
+    for (const auto& row : ROWS) {
+      ASSERT_EQ(row.size(), 4U);
+      if (row[2] != "ok") {
+        continue;
+      }
+      PerfConfig cfg;
+      ArgvBuilder args(std::vector<std::string>{"prog", flag[1], tableText(row[1])});
+      parsePerfFlags(cfg, args.argc(), args.argv());
+      EXPECT_EQ(numericField(cfg, flag[1]), std::stoll(row[3])) << flag[1] << " '" << row[1] << "'";
+      EXPECT_EQ(*args.argc(), 1) << flag[1] << " '" << row[1] << "' was not consumed";
+    }
+  }
+}
+
+/**
+ * @test Each value the numeric-flag table refuses, given to each flag of its
+ * kind, exits 2 with the line naming the flag, the value and what the table
+ * says the kind takes
+ */
+TEST(PerfConfigNumericFlagTest, RefusesTheSharedTablesValues) {
+  const auto FLAGS = sharedTableRows(NUMERIC_FLAG_TABLE, "flag");
+  ASSERT_EQ(FLAGS.size(), 3U) << "the shared table was not read";
+  const auto TAKES = sharedTableRows(NUMERIC_FLAG_TABLE, "takes");
+  for (const auto& flag : FLAGS) {
+    const auto KIND = std::find_if(TAKES.begin(), TAKES.end(),
+                                   [&](const auto& row) { return row[1] == flag[3]; });
+    ASSERT_NE(KIND, TAKES.end()) << "the shared table does not say what " << flag[3] << " takes";
+    std::vector<std::string> refused;
+    for (const auto& row : sharedTableRows(NUMERIC_FLAG_TABLE, flag[3])) {
+      if (row[2] == "refused") {
+        refused.push_back(tableText(row[1]));
+      }
+    }
+    ASSERT_GE(refused.size(), 15U) << flag[3] << ": the shared table lost its values";
+    expectEachRefused(flag[1], refused, (*KIND)[2]);
+  }
 }
 
 /* ----------------------------- Profile Test Timeout ----------------------------- */
@@ -462,7 +533,6 @@ TEST(PerfConfigTest, InvalidTimeoutExits) {
 /* ----------------------------- Profile Frequency ----------------------------- */
 
 using vernier::bench::test::samplingRateRows;
-using vernier::bench::test::tableText;
 
 /** @test Every rate the shared table accepts is kept as its value; the flag is consumed. */
 TEST(PerfConfigFrequencyTest, AcceptsTheSharedTablesRates) {

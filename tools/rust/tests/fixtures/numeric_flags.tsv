@@ -1,0 +1,78 @@
+# The numeric flags a .bench.yaml key stands for: the values the benchmark's
+# flags and the CLI's reader of the file both accept and refuse. Read by the
+# Rust tests (config.rs) and the C++ tests (PerfConfig_uTest.cpp, through
+# VERNIER_SHARED_FIXTURE_DIR).
+#
+# Tab-separated; only a tab separates fields, so a field may hold a space.
+# '#' starts a comment line. A '-' field is empty.
+#
+# flag      <flag> <key> <kind>: the .bench.yaml key <key> stands for the
+#           benchmark's flag <flag>, and both take the values of <kind>
+# takes     <kind> <what a value of <kind> is, as both refusals say it>
+# count     <input> <ok|refused> <the count read>
+# duration  <input> <ok|refused> <the whole microseconds read>
+flag	--cycles	cycles	count
+flag	--repeats	repeats	count
+flag	--target-time	target_time	duration
+takes	count	a whole number from 1 to 2147483647
+takes	duration	a duration from 1us to 2000s (a number with us, ms or s after it; a bare number is milliseconds)
+count	1	ok	1
+count	10000	ok	10000
+count	007	ok	7
+count	2147483647	ok	2147483647
+count	0	refused	-
+count	2147483648	refused	-
+count	4294967295	refused	-
+count	4294967296	refused	-
+count	99999999999	refused	-
+count	+5	refused	-
+count	-5	refused	-
+count	5.0	refused	-
+count	1e3	refused	-
+count	0x10	refused	-
+count	 5	refused	-
+count	5 	refused	-
+count	5x	refused	-
+count	abc	refused	-
+count	-	refused	-
+duration	1us	ok	1
+duration	1.9us	ok	1
+duration	0.001	ok	1
+duration	500us	ok	500
+duration	100ms	ok	100000
+duration	007ms	ok	7000
+duration	250	ok	250000
+duration	2s	ok	2000000
+duration	1.5s	ok	1500000
+duration	.5s	ok	500000
+duration	5.s	ok	5000000
+duration	2000s	ok	2000000000
+duration	2000000ms	ok	2000000000
+duration	2000000000.9us	ok	2000000000
+duration	0	refused	-
+duration	0.5us	refused	-
+duration	2000000001us	refused	-
+duration	2001s	refused	-
+duration	99999999999999999999s	refused	-
+duration	+100ms	refused	-
+duration	-5ms	refused	-
+duration	1e3ms	refused	-
+duration	1E3ms	refused	-
+duration	5e-1s	refused	-
+duration	0x10ms	refused	-
+duration	nan	refused	-
+duration	inf	refused	-
+duration	nanms	refused	-
+duration	infs	refused	-
+duration	5MS	refused	-
+duration	us	refused	-
+duration	ms	refused	-
+duration	s	refused	-
+duration	.	refused	-
+duration	1.2.3s	refused	-
+duration	 5ms	refused	-
+duration	5 ms	refused	-
+duration	5ms 	refused	-
+duration	abc	refused	-
+duration	12abc	refused	-
+duration	-	refused	-
