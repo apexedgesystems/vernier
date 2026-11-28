@@ -5,21 +5,19 @@ built with profiling (the rig document's
 [one-time setup](../../docs/rigs/RIG_PI4.md#2-one-time-setup) builds it)
 **Build:** Release
 **Example:** [`join`](../examples/join/inc/Join.hpp) (see [Shared Workloads](../README.md#5-shared-workloads))
-**Captured:** 2026-10-17 (UTC), written for the Vernier 1.0.4 release; captured
-from the development tree at project version 1.0.3, whose CLI reported
-`bench 1.0.3`; jemalloc 5.3.0 built from the project's release with
-`--enable-prof`; `jeprof` from Debian's `libjemalloc-dev` 5.3.0-3. The
-reference CSV in [Check Against the Reference](#check-against-the-reference)
-is the first step-1 run of the same session.
+**Tools:** jemalloc 5.3.0 built with `--enable-prof`, and Debian's
+`libjemalloc2` 5.3.0-3 without; `jeprof` from Debian's `libjemalloc-dev`
+5.3.0-3; heaptrack 1.5.0
 
 ## Overview
 
 A timer says how long a function takes. jemalloc's heap profiler says which
 functions the allocated bytes come from, by sampling allocations inside the
 allocator while the program runs. This walkthrough profiles the `join` example
-from [Demo 01](01_BASIC_WORKFLOW.md): on this rig `joinV0` takes about 46 times
+from [Demo 01](01_BASIC_WORKFLOW.md): on this rig `joinV0` takes about 47 times
 as long as `joinV1`, and jemalloc puts all of the bytes `joinV0`'s run
-allocates under `joinV0`, about 11.8 MB per call, and none under `joinV1`.
+allocates under `joinV0` but the start-up's, about 11.4 MB per call, and a
+sample or a few, about 0.5 MB each, under `joinV1`.
 
 ## What is jemalloc's heap profiler?
 
@@ -62,7 +60,8 @@ LD_LIBRARY_PATH=$JEMALLOC_PROF/lib bench doctor ./build/bin/ptests/BenchDemo_16_
   --profile jemalloc
 ```
 
-prints, in its selected row, with the folder shortened (`...`):
+prints, in its selected row, with the folder that holds the profiling build
+written `...`:
 
 ```
   [OK]   jemalloc   .../jemalloc-5.3.0-prof/lib/libjemalloc.so.2 profiles: preloaded with bench run's options, it wrote its final heap dump at exit (probe: /bin/cat /proc/self/maps); analyzer /usr/bin/jeprof
@@ -146,33 +145,35 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from Jemalloc
 [ RUN      ] Jemalloc.JoinV0
-[target-time] 50.000 ms -> cycles=54 (calibrated 922.0000 us/call, batch of 2)
-[Jemalloc.JoinV0]  925.407 us/call  CV=0.1%  ~1.1K calls/s  (p10=925.331 p90=926.435 sd=0.583)
-[       OK ] Jemalloc.JoinV0 (517 ms)
+[target-time] 50.000 ms -> cycles=50 (calibrated 992.2370 us/call, batch of 2)
+[Jemalloc.JoinV0]  984.448 us/call  CV=0.1%  ~1.0K calls/s  (p10=983.944 p90=985.460 sd=0.654)
+[       OK ] Jemalloc.JoinV0 (510 ms)
 [ RUN      ] Jemalloc.JoinV1
-[target-time] 50.000 ms -> cycles=2519 (calibrated 19.8438 us/call, batch of 64)
-[Jemalloc.JoinV1]  19.745 us/call  CV=0.3%  ~50.6K calls/s  (p10=19.722 p90=19.861 sd=0.057)
-[       OK ] Jemalloc.JoinV1 (500 ms)
-[----------] 2 tests from Jemalloc (1018 ms total)
+[target-time] 50.000 ms -> cycles=2528 (calibrated 19.7733 us/call, batch of 64)
+[Jemalloc.JoinV1]  20.890 us/call  CV=1.7%  ~47.9K calls/s  (p10=20.397 p90=20.925 sd=0.353)
+[       OK ] Jemalloc.JoinV1 (526 ms)
+[----------] 2 tests from Jemalloc (1037 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1018 ms total)
+[==========] 2 tests from 1 test suite ran. (1037 ms total)
 [  PASSED  ] 2 tests.
 
 =================================================================
 Test              Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------
-Jemalloc.JoinV0       925.407    0.1%        1.1K  OK
-Jemalloc.JoinV1        19.745    0.3%       50.6K  OK
+Jemalloc.JoinV0       984.448    0.1%        1.0K  OK
+Jemalloc.JoinV1        20.890    1.7%       47.9K  OK
 -----------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
 This is Demo 01's measurement under this demo's test names, with the C
-library's allocator: `joinV0` takes 925.4 us per call and `joinV1` 19.7 us, 47
-times less. Over the session's seven runs `joinV0` took 925 to 965 us and
-`joinV1` 19.7 to 21.2 us, 45 to 47 times less. Nothing in these lines says
-where the difference goes. The next step asks the allocator.
+library's allocator, the governor pinned and the test on core 3 as the rig's
+[measurement procedure](../../docs/rigs/RIG_PI4.md#4-running-a-measurement)
+runs it: `joinV0` takes 984.4 us per call and `joinV1` 20.9 us, 47 times less.
+Over seven runs of this command `joinV0` took 960 to 1,066 us and `joinV1` 18.9
+to 21.0 us, 46.5 to 52.0 times less. Nothing in these lines says where the
+difference goes. The next step asks the allocator.
 
 ## Step 2: Profile
 
@@ -195,17 +196,17 @@ Note: Google Test filter = Jemalloc.JoinV0
 [----------] 1 test from Jemalloc
 [ RUN      ] Jemalloc.JoinV0
 [jemalloc] jemalloc profiles this process and writes its heap dump when the
-[jemalloc] process exits, as jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35135.<n>.f.heap.
+[jemalloc] process exits, as jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.182707.<n>.f.heap.
 [jemalloc] bench run checks that dump after the exit.
-[Jemalloc.JoinV0]  1468.610 us/call  CV=0.0%  ~681 calls/s  (p10=1468.610 p90=1468.610 sd=0.000)
-[       OK ] Jemalloc.JoinV0 (164 ms)
-[----------] 1 test from Jemalloc (164 ms total)
+[Jemalloc.JoinV0]  1511.564 us/call  CV=0.0%  ~662 calls/s  (p10=1511.564 p90=1511.564 sd=0.000)
+[       OK ] Jemalloc.JoinV0 (169 ms)
+[----------] 1 test from Jemalloc (169 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (165 ms total)
+[==========] 1 test from 1 test suite ran. (169 ms total)
 [  PASSED  ] 1 test.
-[bench] jemalloc wrote jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35135.0.f.heap (7328 bytes) when the benchmark exited: 2394 allocations sampled over the run, 1 of them in use at exit
-[bench] Read it: jeprof --text --alloc_space ./build/bin/ptests/BenchDemo_16_JemallocProfiler jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35135.0.f.heap
+[bench] jemalloc wrote jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.182707.0.f.heap (7293 bytes) when the benchmark exited
+[bench] Read it: jeprof --text --alloc_space ./build/bin/ptests/BenchDemo_16_JemallocProfiler jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.182707.0.f.heap
 ```
 
 The `Running:` line is the command `bench run` built: the preload and
@@ -214,19 +215,16 @@ asked the allocator it runs on whether it profiles, and says where jemalloc
 will write its dump, when the process exits; it never says a dump was
 written, because jemalloc writes it after everything else in the process has
 ended. The last two lines are `bench run`'s, after the exit: it found the dump
-named after the benchmark's own process (35135), checked that it is a heap
+named after the benchmark's own process (182707), checked that it is a heap
 profile of the benchmark, and printed its name and size and the command that
-reads it. The two counts after `exited:` are copied from the dump's totals
-line, which jemalloc writes in an encoding of its own for `jeprof`: they are
-not the number of samples taken, and `bench run` in this release prints the
-line without them. `jeprof` estimates the bytes from each stack's own record,
-in step 3. The dump is the only file the run writes:
+reads it. `jeprof` estimates the bytes from each stack's own record, in
+step 3. The dump is the only file the run writes:
 
 ```
-jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35135.0.f.heap
+jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.182707.0.f.heap
 ```
 
-The time on the result line is one repeat under the profiler, 1.6 times
+The time on the result line is one repeat under the profiler, 1.5 times
 step 1's; it is not a measurement of `joinV0`.
 
 ## Step 3: Read the Report
@@ -242,39 +240,41 @@ jeprof --text --alloc_space --cum ./build/bin/ptests/BenchDemo_16_JemallocProfil
   jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.*.f.heap
 ```
 
-Captured output, the program's own rows kept and the rest cut (`...`):
+Captured output, trimmed to the rows read below; each `...` cuts the frames
+between them (jemalloc's allocation path, the program's start-up, GoogleTest's
+test runner and the string's allocation helpers):
 
 ```
 Using local file ./build/bin/ptests/BenchDemo_16_JemallocProfiler.
-Using local file jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35135.0.f.heap.
-Total: 1203.5 MB
-     0.0   0.0%   0.0%   1203.5 100.0% _start
+Using local file jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.182707.0.f.heap.
+Total: 1165.6 MB
+     0.0   0.0%   0.0%   1165.6 100.0% _start
 ...
-  1203.5 100.0% 100.0%   1203.5 100.0% prof_backtrace_impl
-     0.0   0.0% 100.0%   1202.9 100.0% Jemalloc_JoinV0_Test::TestBody
+  1165.6 100.0% 100.0%   1165.6 100.0% prof_backtrace_impl
+     0.0   0.0% 100.0%   1165.1 100.0% Jemalloc_JoinV0_Test::TestBody
 ...
-     0.0   0.0% 100.0%   1202.9 100.0% std::operator+ (inline)
+     0.0   0.0% 100.0%   1165.1 100.0% std::operator+ (inline)
 ...
-     0.0   0.0% 100.0%   1202.9 100.0% vernier::bench::demo::joinV0
-     0.0   0.0% 100.0%   1202.9 100.0% void* fallback_impl
-     0.0   0.0% 100.0%   1187.3  98.7% std::_Function_handler::_M_invoke
-     0.0   0.0% 100.0%   1173.2  97.5% vernier::bench::PerfCase::measured
-     0.0   0.0% 100.0%    787.8  65.5% std::__cxx11::basic_string::_M_mutate (inline)
-     0.0   0.0% 100.0%    787.8  65.5% std::__cxx11::basic_string::_M_replace_aux (inline)
-     0.0   0.0% 100.0%    787.8  65.5% std::__cxx11::basic_string::append (inline)
-     0.0   0.0% 100.0%    415.1  34.5% std::__cxx11::basic_string::reserve (inline)
-     0.0   0.0% 100.0%    415.1  34.5% std::__str_concat (inline)
+     0.0   0.0% 100.0%   1165.1 100.0% vernier::bench::demo::joinV0
+     0.0   0.0% 100.0%   1165.1 100.0% void* fallback_impl
+     0.0   0.0% 100.0%   1153.0  98.9% std::_Function_handler::_M_invoke
+     0.0   0.0% 100.0%   1139.4  97.8% vernier::bench::PerfCase::measured
+     0.0   0.0% 100.0%    772.6  66.3% std::__cxx11::basic_string::_M_mutate (inline)
+     0.0   0.0% 100.0%    772.6  66.3% std::__cxx11::basic_string::_M_replace_aux (inline)
+     0.0   0.0% 100.0%    772.6  66.3% std::__cxx11::basic_string::append (inline)
+     0.0   0.0% 100.0%    392.5  33.7% std::__cxx11::basic_string::reserve (inline)
+     0.0   0.0% 100.0%    392.5  33.7% std::__str_concat (inline)
      0.0   0.0% 100.0%      0.5   0.0% _dl_init
 ...
 ```
 
-Read the cumulative column. `joinV0` holds 1,202.9 MB of the 1,203.5 MB
+Read the cumulative column. `joinV0` holds 1,165.1 MB of the 1,165.6 MB
 sampled in the process: all of it but the start-up's 0.5 MB (`_dl_init`), and
-11.8 MB per call over the 102 calls. Below it, the two
+11.4 MB per call over the 102 calls. Below it, the two
 allocations per part show as the two ways the standard library grows a
-string: 787.8 MB (65.5%) under `append`, where `+ sep` needs a bigger buffer,
-and 415.1 MB (34.5%) under `__str_concat`, the new string `out + part`
-reserves. `PerfCase::measured`, the 100 measured calls, holds 1,173.2 MB; the
+string: 772.6 MB (66.3%) under `append`, where `+ sep` needs a bigger buffer,
+and 392.5 MB (33.7%) under `__str_concat`, the new string `out + part`
+reserves. `PerfCase::measured`, the 100 measured calls, holds 1,139.4 MB; the
 check and the warmup hold the rest.
 
 The flat column does not point at `joinV0`: all of it lands on
@@ -285,12 +285,13 @@ its symbols give that spot instead. Either way the program's functions appear
 only in the cumulative column, which is the one to read.
 
 The numbers are estimates from samples: five runs of these 102 calls on this
-rig put between 1,164.5 and 1,218.8 MB under `joinV0`. They are also above
+rig put between 1,154.3 and 1,234.9 MB under `joinV0`. They are also above
 what `joinV0` asks for. heaptrack, which counts every allocation, counted
-1,145,083,603 bytes asked for by the whole process in the same 102 calls on
-this rig (1,092 of `jeprof`'s MB, which are MiB); jemalloc counts each
-sampled allocation by the size class it served, which rounds the size asked
-up.
+1,145,197,516 bytes asked for by the whole process in the same 102 calls on
+this rig (each size in its allocation-size histogram,
+`heaptrack_print --print-histogram`, times its count; 1,092 of `jeprof`'s MB,
+which are MiB); jemalloc counts each sampled allocation by the size class it
+served, which rounds the size asked up.
 
 Without `--alloc_space`, `jeprof` reads the bytes still in use when the dump
 was written, and `joinV0`'s strings are all freed by then:
@@ -300,9 +301,11 @@ jeprof --text ./build/bin/ptests/BenchDemo_16_JemallocProfiler \
   jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.*.f.heap
 ```
 
+Captured output, with the start-up allocation's other frames cut (`...`):
+
 ```
 Using local file ./build/bin/ptests/BenchDemo_16_JemallocProfiler.
-Using local file jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35135.0.f.heap.
+Using local file jemalloc-v0/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.182707.0.f.heap.
 Total: 0.5 MB
      0.5 100.0% 100.0%      0.5 100.0% prof_backtrace_impl
      0.0   0.0% 100.0%      0.5 100.0% _dl_init
@@ -327,36 +330,52 @@ jeprof --text --alloc_space --cum ./build/bin/ptests/BenchDemo_16_JemallocProfil
   jemalloc-v1/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.*.f.heap
 ```
 
-Captured output of the run, trimmed to its last lines:
+Captured output of the run, with the lines before its result line and
+GoogleTest's lines after it cut (`...`):
 
 ```
 ...
-[Jemalloc.JoinV1]  22.900 us/call  CV=0.0%  ~43.7K calls/s  (p10=22.900 p90=22.900 sd=0.000)
+[Jemalloc.JoinV1]  25.163 us/call  CV=0.0%  ~39.7K calls/s  (p10=25.163 p90=25.163 sd=0.000)
 ...
-[bench] jemalloc wrote jemalloc-v1/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35414.0.f.heap (5580 bytes) when the benchmark exited: 1 allocation sampled over the run, 1 of them in use at exit
-[bench] Read it: jeprof --text --alloc_space ./build/bin/ptests/BenchDemo_16_JemallocProfiler jemalloc-v1/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35414.0.f.heap
+[bench] jemalloc wrote jemalloc-v1/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.183660.0.f.heap (6613 bytes) when the benchmark exited
+[bench] Read it: jeprof --text --alloc_space ./build/bin/ptests/BenchDemo_16_JemallocProfiler jemalloc-v1/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.183660.0.f.heap
 ```
 
-and of the report:
+and of the report, trimmed to the rows read below; each `...` cuts the frames
+between them (jemalloc's allocation path, the program's start-up, GoogleTest's
+test runner, and standard-library and harness calls):
 
 ```
 Using local file ./build/bin/ptests/BenchDemo_16_JemallocProfiler.
-Using local file jemalloc-v1/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.35414.0.f.heap.
-Total: 0.5 MB
-     0.0   0.0%   0.0%      0.5 100.0% _dl_init
+Using local file jemalloc-v1/BenchDemo_16_JemallocProfiler.jemalloc/jeprof.183660.0.f.heap.
+Total: 3.6 MB
 ...
-     0.5 100.0% 100.0%      0.5 100.0% prof_backtrace_impl
-     0.0   0.0% 100.0%      0.5 100.0% std::__to_chars_bfloat16_t@@GLIBCXX_3.4.31
+     3.6 100.0% 100.0%      3.6 100.0% prof_backtrace_impl
+     0.0   0.0% 100.0%      3.0  84.8% Jemalloc_JoinV1_Test::TestBody
+...
+     0.0   0.0% 100.0%      2.0  56.6% vernier::bench::PerfCase::measured
+     0.0   0.0% 100.0%      2.0  56.6% vernier::bench::demo::joinV1
+     0.0   0.0% 100.0%      1.0  28.2% vernier::bench::attachProfilerHooks
+     0.0   0.0% 100.0%      0.5  15.2% _dl_init
+...
+     0.0   0.0% 100.0%      0.5  14.2% vernier::bench::::decideJemalloc
+...
+     0.0   0.0% 100.0%      0.5  14.0% vernier::bench::captureGitHash[abi:cxx11]
+...
 ```
 
-The report holds the start-up's 0.5 MB and nothing under `joinV1`: its 102
-calls allocate about 7.5 KB each, under 1 MB in all, where jemalloc samples
-once per 512 KiB on average, so no sample, or one or two, is the ordinary
-outcome (one, about 0.5 MB, in one of the check's runs on this rig). From
-1,202.9 MB under `joinV0` to nothing under `joinV1`: the reading changed the
-way the timing did, and for the reason the report named. (The last row names
-the start-up allocation's frame after the nearest symbol the C++ library
-exports; it is that library's own start-up allocation, the same in every run.)
+The report holds 3.6 MB: 2.0 MB under `joinV1`, all of it in the measured
+calls (`PerfCase::measured`); 1.0 MB under `attachProfilerHooks`, the
+harness's own allocations as the test starts, where it decides the jemalloc
+request (`decideJemalloc`, which reads the process's memory map) and takes the
+run's metadata (`captureGitHash`, which looks for `git`); and the start-up's
+0.5 MB (`_dl_init`). jemalloc samples once per 512 KiB on average, and each
+sample of a small allocation stands for about 0.5 MB in the report.
+`joinV1`'s 102 calls allocate about 7.5 KB each, under 1 MB in all, so a
+sample or two under `joinV1` is the ordinary outcome: five runs of these
+commands on this rig put between 0.5 and 2.0 MB under it, the most in the run
+above. From 1,165.1 MB under `joinV0` to 2.0 MB under `joinV1`: the reading
+changed the way the timing did, and for the reason the report named.
 
 ## What Sampling Costs
 
@@ -368,21 +387,29 @@ five times each, alternating:
 LD_LIBRARY_PATH=$JEMALLOC_PROF/lib LD_PRELOAD=libjemalloc.so.2 \
   taskset -c 3 ./build/bin/ptests/BenchDemo_16_JemallocProfiler \
   --target-time 50ms --repeats 10 --csv cost_off_1.csv
+mkdir cost_on_1
 LD_LIBRARY_PATH=$JEMALLOC_PROF/lib LD_PRELOAD=libjemalloc.so.2 \
   MALLOC_CONF=prof:true,prof_final:true,prof_accum:true,prof_prefix:cost_on_1/jeprof \
   taskset -c 3 ./build/bin/ptests/BenchDemo_16_JemallocProfiler \
   --target-time 50ms --repeats 10 --csv cost_on_1.csv
 ```
 
+jemalloc writes the profiling run's dump into the folder `prof_prefix` names
+and does not create it, hence the `mkdir`: without it, the run prints
+`<jemalloc>: failed to open "cost_on_1/jeprof.<pid>.0.f.heap"` as it exits
+and keeps no dump. The dump is written as the process exits, after the timed
+repeats, so it takes no part in the times.
+
 | Median of five runs, us per call | Profiling off | Profiling on | On / off            |
 | -------------------------------- | ------------- | ------------ | ------------------- |
-| `joinV0`, 11.8 MB per call       | 841.9         | 1,458.3      | 1.73 (1.70 to 1.73) |
-| `joinV1`, 7.5 KB per call        | 22.3          | 22.6         | 1.01 (0.99 to 1.08) |
+| `joinV0`, 11.4 MB per call       | 847.3         | 1,478.0      | 1.74 (1.72 to 1.75) |
+| `joinV1`, 7.5 KB per call        | 21.9          | 23.0         | 1.05 (0.99 to 1.06) |
 
 The ratios in brackets are the five pairs' range. The cost follows the bytes
-allocated: at one sample per 512 KiB on average, `joinV0`'s 11.8 MB per call
+allocated: at one sample per 512 KiB on average, `joinV0`'s 11.4 MB per call
 is sampled many times in every call, while `joinV1`'s 7.5 KB per call adds up
-to 512 KiB only every 70 calls or so, and `joinV1` runs within its own spread.
+to 512 KiB only every 70 calls or so, and `joinV1`'s profiled runs, 22.6 to
+23.2 us, lie inside its unprofiled runs' 21.8 to 23.3 us.
 Sampling is cheap for code that allocates at a modest rate and costly for code
 that allocates megabytes per millisecond; measure it on your own workload
 before leaving it on for a long run. This is the profiling cost alone, both
@@ -391,29 +418,32 @@ allocator and is not part of the comparison.
 
 ## What Should Reproduce
 
-| Reading                         | On this rig                                                        | Elsewhere                                                                                                    |
-| ------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| bytes under `joinV0`            | 100% of the run's; 1,164.5 to 1,218.8 MB in five runs of 102 calls | 100%; the bytes follow the standard library's string growth, not the machine (x86-64: 1,146.7 to 1,246.9 MB) |
-| bytes under `joinV1`            | nothing, or one sample of about 0.5 MB                             | the same                                                                                                     |
-| `joinV0` / `joinV1` time        | 47x here; 45x to 47x over seven runs                               | tens of times in an optimized build                                                                          |
-| time with profiling, same build | `joinV0` 1.73x, `joinV1` 1.01x                                     | grows with the bytes allocated per second; depends on the core and the unwinder                              |
-| absolute times                  | 925.4 and 19.7 us/call (925 to 965 and 19.7 to 21.2, seven runs)   | will differ                                                                                                  |
+| Reading                         | On this rig                                                                  | Elsewhere                                                                                       |
+| ------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| bytes under `joinV0`            | 99.9% to 100% of the run's; 1,154.3 to 1,234.9 MB in five runs of 102 calls  | nearly all of the run's; the bytes follow the standard library's string growth, not the machine |
+| bytes under `joinV1`            | 0.5 to 2.0 MB in five runs of 102 calls: one to four samples of about 0.5 MB | the same                                                                                        |
+| `joinV0` / `joinV1` time        | 47x here; 46.5x to 52.0x over seven runs                                     | tens of times in an optimized build                                                             |
+| time with profiling, same build | `joinV0` 1.74x, `joinV1` 1.05x                                               | grows with the bytes allocated per second; depends on the core and the unwinder                 |
+| absolute times                  | 984.4 and 20.9 us/call (959.6 to 1,066.3 and 18.9 to 21.0, seven runs)       | will differ                                                                                     |
 
-The share under `joinV0` and the collapse to nothing under `joinV1` are the
-readings to carry elsewhere. The x86-64 figures are from a Debug build in
-the project's development container, whose Ubuntu jemalloc 5.3.0 is built
-with profiling.
+The share under `joinV0` and the collapse under `joinV1` are the readings to
+carry elsewhere.
 
 ## If It Does Not Match
 
 - **The run fails at its start, "built without profiling".** The loader
-  preloaded a jemalloc built without profiling, here this rig's own:
+  preloaded a jemalloc built without profiling, here this rig's own. Step 2's
+  command without `LD_LIBRARY_PATH`, writing into `jemalloc-stock`, prints,
+  with GoogleTest's opening lines, the test's lines and the run's closing
+  summary of the failure cut (`...`):
 
   ```
+  Running: LD_PRELOAD=libjemalloc.so.2 MALLOC_CONF=prof:true,prof_final:true,prof_accum:true,prof_prefix:jemalloc-stock/BenchDemo_16_JemallocProfiler.jemalloc/jeprof ./build/bin/ptests/BenchDemo_16_JemallocProfiler --cycles 100 --repeats 1 --profile jemalloc --profile-output-dir jemalloc-stock --gtest_filter=Jemalloc.JoinV0
   <jemalloc>: Invalid conf pair: prof:true
   <jemalloc>: Invalid conf pair: prof_final:true
   <jemalloc>: Invalid conf pair: prof_accum:true
   <jemalloc>: Invalid conf pair: prof_prefix:jemalloc-stock/BenchDemo_16_JemallocProfiler.jemalloc/jeprof
+  ...
   [FAIL] Profiler 'jemalloc': missing: the jemalloc this process runs on, /usr/lib/aarch64-linux-gnu/libjemalloc.so.2 (5.3.0-0-g54eaed1d8b56b1aa528be3bdd1877e59c56fa90c), is built without profiling
      Use a jemalloc built with profiling (configure --enable-prof; Debian's and Ubuntu's libjemalloc2 have it on amd64 and i386, not on arm64), with its library folder first on LD_LIBRARY_PATH when it is not the system's; or profile the heap with --profile heaptrack.
      Nothing is collected for this request; the run will fail (exit status 4 if the tests pass).
@@ -422,7 +452,7 @@ with profiling.
   ```
 
   The doctor says the same before any run
-  (`bench doctor <binary> --profile jemalloc`):
+  (`bench doctor <binary> --profile jemalloc`), in its selected row:
 
   ```
     [FAIL] jemalloc   missing: /usr/lib/aarch64-linux-gnu/libjemalloc.so.2 is built without profiling: preloaded with bench run's options, it rejects them ("<jemalloc>: Invalid conf pair: prof:true")
@@ -440,7 +470,7 @@ with profiling.
 
   The loader cannot preload what `LD_LIBRARY_PATH` and the system's folders
   give it for `libjemalloc.so.2`; the part in brackets is the loader's own
-  reason. This capture put an empty file of that name first on
+  reason. Here an empty file of that name is first on
   `LD_LIBRARY_PATH`; with no jemalloc at all the reason reads
   `cannot open shared object file`. Nothing is created and the benchmark does
   not run. Point `LD_LIBRARY_PATH` at the profiling build's `lib` folder.
@@ -459,7 +489,8 @@ with profiling.
 - **The report's `Total` is a fraction of a MB.** `jeprof` read the bytes in
   use at exit (no `--alloc_space`), as in step 3's last block; or the run did
   not keep the bytes allocated over it. A wrap made by hand without
-  `prof_accum:true` collects with a warning:
+  `prof_accum:true` collects with a warning, here with the folder that holds
+  the profiling build written `...`:
 
   ```
   [WARN] Profiler 'jemalloc': jemalloc profiles this process (.../jemalloc-5.3.0-prof/lib/libjemalloc.so.2 (5.3.0-0-g54eaed1d8b56b1aa528be3bdd1877e59c56fa90c)), with limits: its dumps hold the bytes in use when they are written, not those allocated over the run (prof_accum is off), which jeprof --alloc_space reads
@@ -472,33 +503,33 @@ with profiling.
 
 ## Check Against the Reference
 
-The first step-1 run of the session is committed with the demo:
+Step 1's run above, `run1.csv`, is committed with the demo:
 
 ```bash
 bench compare src/bench/demo/reference/pi4/22_jemalloc_profiler.csv run2.csv
 ```
 
-Output for the session's second step-1 run, from the `bench` CLI built from
-this tree:
+Output for another run of step 1's command, written with `--csv run2.csv`:
 
 ```
 Test                 Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ---------------  ------------  ------------  ----------  --------  --------  --------  ------------
-Jemalloc.JoinV0     925.40700     960.99000   +35.58300     +3.8%      0.1%      0.0%  neutral
-Jemalloc.JoinV1      19.74490      21.23500    +1.49010     +7.5%      0.3%      3.0%  REGRESSION
+Jemalloc.JoinV0     984.44800    1018.85000   +34.40200     +3.5%      0.1%      0.6%  neutral
+Jemalloc.JoinV1      20.89020      20.81750    -0.07270     -0.3%      1.7%      1.6%  neutral
 
-  1 regression(s)  1 neutral
+  2 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
   the CV of each run is its own spread, not the spread between the runs.
 ```
 
-Nothing changed between the two runs: they are the same binary a second
-apart. The reference is the session's first run, chosen so before it ran, and
-it was the session's fastest for `joinV1`: the other six put `joinV1` between
-5.0% and 7.5% above it, past the 5% threshold, and `joinV0` between 1.3% and
-4.3% above. As the note under the table says, a label only compares the
+The two runs are the same build under the same settings, and both medians
+moved by less than the 5% threshold, so both rows read `neutral`. Another
+pair can read otherwise: against the reference, the other six of step 1's
+seven runs put `joinV0` between 2.5% below and 8.3% above it and `joinV1`
+between 9.6% below and 0.5% above, and three of those twelve medians are past
+the threshold. As the note under the table says, a label only compares the
 median change with the threshold: read the medians and the CV columns
 yourself. The reference holds times, not the profile; the profile is checked
 by the test below.
@@ -517,6 +548,8 @@ by the test below.
   LD_LIBRARY_PATH=$JEMALLOC_PROF/lib ctest --test-dir build -L jemalloc
   ```
 
+  The summary line of its output:
+
   ```
   100% tests passed, 0 tests failed out of 2
   ```
@@ -531,11 +564,8 @@ by the test below.
   jemalloc, options that write nothing, and the doctor and the run agreeing
   for the same request.
 
-This repository has no continuous-integration lane on the reference board.
-`TestDemoJemalloc` is a component test: `make test-component` runs it in the
-project's development container, whose jemalloc profiles; on the rig the
-steps above, and the test with the profiling build selected, are run by hand
-before a release, and the reference CSV is re-captured when the numbers move.
+`TestDemoJemalloc` is a component test: `make test-component` runs it in this
+project's container, whose jemalloc profiles.
 
 ## See Also
 
