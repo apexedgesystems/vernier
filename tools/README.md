@@ -600,12 +600,13 @@ report, as the command was given it or found it under a directory), `kernel`
 count in `Count`), `time_total_ns`, `time_avg_ns`, `time_pct`, then every other
 column the summaries print, under their own names (`Med (ns)`, `Min (ns)`,
 `Max (ns)`, `StdDev (ns)`, `Count`, `Total (MB)` and so on), in alphabetical
-order. For a report of walkthrough 11's `G0` test, 13 rows:
+order. For a report of walkthrough 11's `G0` test (an RTX 5000 Ada laptop GPU,
+nsys 2026.3.1), 13 rows:
 
 ```
-source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
-nsys,cuda_gpu_kern_sum,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,178481856,2925932.1,100.0,,,,3774688,,2890848.0,,2852032,,,149253.5,
-nsys,cuda_api_sum,cudaMemcpy,183,199253613,1088817.6,58.5,,,,3841722,,131481.0,,46630,,,1397635.5,
+source,report,file,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
+nsys,cuda_gpu_kern_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,41109779,673930.8,100.0,,,,674479,,673904.0,,673807,,,101.0,
+nsys,cuda_api_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,cudaMemcpy,183,164996026,901617.6,56.1,,,,1658775,,689716.0,,418601,,,438086.2,
 ...
 ```
 
