@@ -107,9 +107,10 @@ vernier_add_gtest(
 # ------------------------------------------------------------------------------
 # The real CuptiCollector.cu, compiled into each test, so every configuration,
 # CPU-only included, checks it. TestBenchCuptiDecision builds it with CUPTI,
-# against a counting stand-in for the CUPTI calls it makes (fake_cupti/): the
-# collector applies the CUPTI decision before it registers, and a setting that
-# stands it down, or one that is rejected, registers nothing.
+# against a counting stand-in for the CUPTI calls it makes and the CUDA runtime
+# calls around a detach (fake_cupti/): the collector applies the CUPTI
+# decision before it registers, and a setting that stands it down, or one that
+# is rejected, registers nothing.
 # TestBenchCuptiAbsent builds it as a GPU build without CUPTI does
 # (COMPAT_CUPTI_AVAILABLE=0): it compiles, never collects and takes the same
 # decision. Both link bench, which defines what the decision is built from:

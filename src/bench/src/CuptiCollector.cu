@@ -5,11 +5,14 @@
  * Buffer-based model, one attach per window: start() registers two callbacks
  * before it switches anything on, which attaches CUPTI to the process; CUPTI
  * fills our buffers with activity records from kernel-launch threads; stop()
- * walks the records to populate the aggregate metrics and ends with
- * cuptiFinalize(), which detaches CUPTI, so a launch made between two windows
- * runs without it. Every CUPTI call's result is checked: a refusal to
- * register, or to detach, ends collection for every collector of the
- * process; a refusal to switch kernel records on leaves the collector
+ * waits for the current device's work, walks the records to populate the
+ * aggregate metrics and ends with cuptiFinalize(), which detaches CUPTI, so a
+ * launch made between two windows runs without it. Work CUDA did not finish
+ * ends collection for every collector of the process and is not followed by
+ * the detach, which CUPTI asks to come after it. Every CUPTI call's result is
+ * checked: a refusal to register, or to detach, ends collection for every
+ * collector of the process; a refusal to switch kernel records on leaves the
+ * collector
  * unavailable with the reason; a refusal of the unified-memory counters
  * leaves the window without them, with the reason; a failed flush, dropped
  * records, records CUPTI could not read or, in a window recording kernels, no
@@ -39,13 +42,12 @@
 // The build decides (src/bench/CMakeLists.txt): COMPAT_CUPTI_AVAILABLE is 1
 // only when libcupti is linked. The presence of cupti.h decides nothing; it
 // sits in the CUDA toolkit's main include directory with or without the
-// library.
+// library. The CUPTI stand-in's tests (utst/fake_cupti/) give both headers
+// their own, with the runtime calls made outside a device build's code.
 #if defined(COMPAT_CUPTI_AVAILABLE) && COMPAT_CUPTI_AVAILABLE
 #define VERNIER_HAS_CUPTI 1
 #include <cupti.h>
-#if defined(__CUDACC__)
 #include <cuda_runtime.h>
-#endif
 #else
 #define VERNIER_HAS_CUPTI 0
 #endif
@@ -266,6 +268,25 @@ std::string detach() {
                            std::to_string(static_cast<long long>(DETACHED)) + ")";
   endCollection(ENDS);
   return ENDS;
+}
+
+/**
+ * @brief Waits for the current device's work (cudaDeviceSynchronize()), which
+ *        CUPTI asks to have finished, with the activity buffers flushed,
+ *        before a detach made outside a CUDA call (cupti_activity.h): the
+ *        launches of a window an exception ended may still be running. A
+ *        failure is read back from cudaGetLastError(), so that no later CUDA
+ *        call reports it as its own.
+ * @return Empty when the work finished; otherwise why the window's records,
+ *         and collection, end.
+ */
+std::string finishDeviceWork() {
+  const cudaError_t FINISHED = cudaDeviceSynchronize();
+  if (FINISHED == cudaSuccess) {
+    return {};
+  }
+  static_cast<void>(cudaGetLastError());
+  return std::string("CUDA did not finish the window's work (") + cudaGetErrorName(FINISHED) + ")";
 }
 
 /** @brief CUPTI's name for @p result, or its number when CUPTI gives none. */
@@ -583,6 +604,10 @@ void CuptiCollector::stop() {
     return;
 
 #if VERNIER_HAS_CUPTI
+  // The device's work first: the flush hands over the records of finished
+  // work, and the detach below needs that work finished.
+  const std::string UNFINISHED = finishDeviceWork();
+
   // 1 = force: partly filled buffers are handed over too. The flush comes
   // before either kind is switched off: switched off first, the
   // unified-memory kind loses the window's device-side records (the
@@ -621,12 +646,16 @@ void CuptiCollector::stop() {
     walkError = aggregator().walkError;
   }
 
-  // Kernel records still on would arrive after this window, and a buffer a
-  // failed flush did not hand over may come later: either would be read into
-  // the next window of any collector of this process, so collection ends for
-  // the process, and every collector says why.
+  // Records of work CUDA did not finish, kernel records still on, or a
+  // buffer a failed flush did not hand over may arrive after this window:
+  // each would be read into the next window of any collector of this
+  // process, so collection ends for the process, and every collector says
+  // why. Unfinished work is the first reason: CUPTI's own failures can
+  // follow from it.
   std::string ends;
-  if (DISABLED != CUPTI_SUCCESS) {
+  if (!UNFINISHED.empty()) {
+    ends = UNFINISHED;
+  } else if (DISABLED != CUPTI_SUCCESS) {
     ends = "CUPTI did not stop recording kernel activity (" + resultName(DISABLED) + ")";
   } else if (FLUSHED != CUPTI_SUCCESS) {
     ends = "CUPTI failed to flush its activity buffers (" + resultName(FLUSHED) + ")";
@@ -651,7 +680,9 @@ void CuptiCollector::stop() {
 
   // A count or a median from part of a window is not published: the window
   // reports no launch and no counter, and names what went wrong.
-  if (FLUSHED != CUPTI_SUCCESS) {
+  if (!UNFINISHED.empty()) {
+    impl_->windowProblem = UNFINISHED;
+  } else if (FLUSHED != CUPTI_SUCCESS) {
     impl_->windowProblem =
         "CUPTI failed to flush its activity buffers (" + resultName(FLUSHED) + ")";
   } else if (droppedCount != CUPTI_SUCCESS) {
@@ -717,11 +748,16 @@ void CuptiCollector::stop() {
 
   // The detach, the window's last CUPTI call, also after a window that ended
   // collection, so that CUPTI stays attached to no later launch. A refusal
-  // ends collection; the window's records are already read.
-  const std::string NOT_DETACHED = detach();
-  if (!NOT_DETACHED.empty() && available_) {
-    available_ = false;
-    impl_->unavailableReason = NOT_DETACHED;
+  // ends collection; the window's records are already read. After work CUDA
+  // did not finish there is no detach, which CUPTI asks to follow it: CUPTI
+  // stays attached, with the window's kinds off, and no later window of the
+  // process attaches it again, collection having ended.
+  if (UNFINISHED.empty()) {
+    const std::string NOT_DETACHED = detach();
+    if (!NOT_DETACHED.empty() && available_) {
+      available_ = false;
+      impl_->unavailableReason = NOT_DETACHED;
+    }
   }
 #endif
 

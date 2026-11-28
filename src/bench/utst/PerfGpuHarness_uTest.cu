@@ -2490,6 +2490,60 @@ TEST_F(PerfGpuHarnessTest, TheCuptiCellsComeFromABatchAfterTheRepeats) {
 }
 
 /**
+ * @test A callable that throws at its first call in the CUPTI batch, inside a
+ *       window that records kernels: the exception reaches the caller, no row
+ *       is published, and the harness's window closer stops the window, so
+ *       the kernel records are switched off and CUPTI detached after the
+ *       throw; the case's next measurement counts only its own batch
+ */
+TEST_F(PerfGpuHarnessTest, AThrowInTheCuptiBatchClosesItsWindow) {
+  const YieldEnvCleared CLEARED;
+  if (!ub::CuptiCollector(false).isAvailable()) {
+    GTEST_SKIP() << "this build collects no CUPTI records";
+  }
+  const DeviceFloats OUT(STORE_BLOCKS * BLOCK);
+  ASSERT_NE(OUT.data, nullptr);
+  float* out = OUT.data;
+  ub::PerfConfig cfg = cfg_;
+  cfg.cycles = 10;
+  cfg.repeats = 3;
+  const long TIMED = static_cast<long>(cfg.cycles) * cfg.repeats;
+  const char* const THROWN = "the batch's first call threw";
+
+  const CuptiSteps STEPS;
+  ub::PerfGpuCase perf{uniqueSuite("GpuThrowInBatch") + ".Case", cfg};
+  long calls = 0;
+  try {
+    static_cast<void>(perf.cudaKernel(
+                              [out, &calls, TIMED, THROWN](cudaStream_t s) {
+                                CuptiSteps::countCall();
+                                if (++calls == TIMED + 1) {
+                                  throw std::runtime_error(THROWN);
+                                }
+                                storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out);
+                              },
+                              "store")
+                          .measure());
+    ADD_FAILURE() << "the batch's exception did not reach the caller";
+  } catch (const std::runtime_error& e) {
+    EXPECT_STREQ(e.what(), THROWN);
+  }
+  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value())
+      << "the failed measurement published a row";
+  EXPECT_EQ(STEPS.steps(), (std::vector<CuptiStep>{
+                               attachedAfter(TIMED), onAfter(KERNEL_RECORDS, TIMED),
+                               offAfter(KERNEL_RECORDS, TIMED + 1), detachedAfter(TIMED + 1)}));
+
+  const ub::PerfGpuResult NEXT =
+      perf.cudaKernel([out](cudaStream_t s) { storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out); },
+                      "store")
+          .measure();
+  static_cast<void>(lastRow());
+  EXPECT_EQ(NEXT.stats.cupti.kernelLaunches, batchCalls(cfg.cycles))
+      << "the next batch counted launches it did not make";
+}
+
+/**
  * @test Under --capture-um the counters' window spans the timed repeats and
  *       records no kernel: measure() attaches CUPTI and switches the
  *       unified-memory counters on before its first timed call, switches them

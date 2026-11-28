@@ -109,8 +109,9 @@ public:
    *         build links CUPTI, the decision did not stand it down, and none
    *         of its start() or stop() calls has since found collection
    *         impossible. A start() of any collector of the process whose
-   *         callbacks CUPTI refused, or a stop() whose kernel records did not
-   *         switch off, whose flush failed or whose detach CUPTI refused, ends
+   *         callbacks CUPTI refused, or a stop() whose device work CUDA did
+   *         not finish, whose kernel records did not switch off, whose flush
+   *         failed or whose detach CUPTI refused, ends
    *         collection for all of them (CUPTI's buffers and records are the
    *         process's, so what CUPTI still holds or records would reach a
    *         later window); a collector built before that still reads true
@@ -124,10 +125,11 @@ public:
    *         a phrase a message can quote (this build has no CUPTI; the
    *         collector stood down; CUPTI refused to record kernel activity; in
    *         a window of this collector or of an earlier one in the process,
-   *         CUPTI refused the collector's callbacks, did not stop recording
-   *         kernel activity, failed to flush its activity buffers, with
-   *         CUPTI's name for the result, or did not detach, with the result's
-   *         number). Empty while isAvailable() reads true, which includes a
+   *         CUDA did not finish the window's work, with CUDA's name for the
+   *         error, CUPTI refused the collector's callbacks, did not stop
+   *         recording kernel activity, failed to flush its activity buffers,
+   *         with CUPTI's name for the result, or did not detach, with the
+   *         result's number). Empty while isAvailable() reads true, which includes a
    *         collector built before another one ended collection, until its
    *         next start().
    */
@@ -170,14 +172,19 @@ public:
   void start();
 
   /**
-   * Stop collection: flush the activity buffers, then switch off the kinds
-   * the window switched on (switched off before the flush, the
+   * Stop collection: wait for the current device's work
+   * (cudaDeviceSynchronize()), flush the activity buffers, then switch off
+   * the kinds the window switched on (switched off before the flush, the
    * unified-memory kind loses the window's device-side records), aggregate
    * into stats() and unifiedMemory(), and detach CUPTI (cuptiFinalize(), the
-   * window's last CUPTI call). CUPTI asks that a detach come after the
-   * window's work has finished on the GPU: the GPU harness synchronizes the
-   * work it measured before it stops a window, except when an exception ends
-   * the window early.
+   * window's last CUPTI call). CUPTI asks that a detach made outside a CUDA
+   * call come after the work it recorded has finished and its buffers are
+   * flushed; a window an exception ended may still have launches running.
+   * When CUDA does not finish the work, the window has no stats and names
+   * CUDA's error (windowProblem()), read back so that no later CUDA call
+   * reports it; its kinds are switched off and its buffers flushed as on any
+   * stop; collection ends for the process; and CUPTI is not detached: it stays
+   * attached, with nothing switched on, and no later window attaches it.
    */
   void stop();
 
@@ -213,14 +220,16 @@ public:
 
   /**
    * @return What kept the last start/stop window's records from being
-   *         complete, as a phrase a message can quote (the flush failed; CUPTI
-   *         dropped records or could not count them; CUPTI could not read all
-   *         of its records, with its error's name; CUPTI recorded a
-   *         unified-memory transfer that ends before it starts), or that a
-   *         window recording kernels had no kernel launch. stats() is empty
-   *         for such a window, and so is unifiedMemory() unless the problem
-   *         is only the missing launch. A failed flush also ends collection
-   *         (isAvailable()); the other problems do not. Empty when the
+   *         complete, as a phrase a message can quote (CUDA did not finish
+   *         the window's work, with CUDA's name for the error; the flush
+   *         failed; CUPTI dropped records or could not count them; CUPTI
+   *         could not read all of its records, with its error's name; CUPTI
+   *         recorded a unified-memory transfer that ends before it starts),
+   *         or that a window recording kernels had no kernel launch. stats()
+   *         is empty for such a window, and so is unifiedMemory() unless the
+   *         problem is only the missing launch. Unfinished work and a failed
+   *         flush also end collection (isAvailable()); the other problems do
+   *         not. Empty when the
    *         window's records are complete and it had a launch or recorded
    *         the counters alone, or when the collector did not collect (see
    *         unavailableReason()).

@@ -4,12 +4,13 @@
  *        a setting that stands it down, or that is rejected, registers nothing
  *        (one value of each kind here; every spelling of the grammar is
  *        ProfilerEnv_uTest.cpp's to test). Each window attaches CUPTI first,
- *        registering the callbacks before it switches anything on, and
- *        detaches it last (cuptiFinalize()); the constructor and the time
- *        between windows make no CUPTI call. And it checks what CUPTI
- *        answers: a refusal leaves it unavailable with the reason, a refused
- *        attach or detach ends collection, and a window whose records are not
- *        known to be complete reports no launch and names the problem. Asked
+ *        registering the callbacks before it switches anything on, waits for
+ *        the device's work before its flush, and detaches it last
+ *        (cuptiFinalize()); the constructor and the time between windows make
+ *        no CUPTI call. And it checks what CUPTI and CUDA answer: a refusal
+ *        leaves it unavailable with the reason, a refused attach or detach, or
+ *        work CUDA did not finish, ends collection, and a window whose records
+ *        are not known to be complete reports no launch and names the problem. Asked
  *        for the unified-memory counters, a window configures and reads what
  *        UnifiedMemoryProfile documents, and nothing without the request.
  *
@@ -24,6 +25,7 @@
 
 #include "src/bench/utst/ScopedEnv.hpp"
 
+#include <cuda_runtime.h> // the runtime stand-in in fake_cupti/
 #include <gtest/gtest.h>
 
 #include <cstddef>
@@ -525,13 +527,13 @@ TEST_F(CuptiCollectorDecision, AStoodDownCollectorSaysWhy) {
 /**
  * @test Each window attaches CUPTI before it switches anything on and detaches
  *       it last: a window's calls are the registration, the kernel records
- *       on, the flush, the records off and the detach; the collector's second
- *       window makes the same calls again, and no CUPTI call falls outside the
- *       two windows
+ *       on, the wait for the device's work, the flush, the records off and the
+ *       detach; the collector's second window makes the same calls again, and
+ *       no CUPTI call falls outside the two windows
  */
 TEST_F(CuptiCollectorDecision, EachWindowAttachesFirstAndDetachesLast) {
-  const std::vector<std::string> ONE_WINDOW{"register", "enable 10", "flush", "disable 10",
-                                            "finalize"};
+  const std::vector<std::string> ONE_WINDOW{"register", "enable 10",  "synchronize",
+                                            "flush",    "disable 10", "finalize"};
   deliverLaunches();
   CuptiCollector collector;
   window(collector);
@@ -611,6 +613,100 @@ TEST_F(CuptiCollectorDecision, TheFirstEndOfCollectionStaysItsReason) {
   CuptiCollector next;
   window(next);
   EXPECT_EQ(next.unavailableReason(), FAILED);
+}
+
+/* ----------------------------- Device Work Before the Detach ----------------------------- */
+
+namespace {
+
+/**
+ * @brief Stops a collector's window when the scope ends, by return or by
+ *        exception, as the GPU harness's window closer does.
+ */
+class WindowCloser {
+public:
+  explicit WindowCloser(CuptiCollector& collector) : collector_(collector) {}
+  ~WindowCloser() { collector_.stop(); }
+
+  WindowCloser(const WindowCloser&) = delete;
+  WindowCloser& operator=(const WindowCloser&) = delete;
+
+private:
+  CuptiCollector& collector_;
+};
+
+/// What a window reports, and ends collection with, when its synchronize fails.
+constexpr const char* UNFINISHED =
+    "CUDA did not finish the window's work (cudaErrorIllegalAddress)";
+
+} // namespace
+
+/**
+ * @test A window an exception ends, stopped during the unwinding as the GPU
+ *       harness's window closer stops it, waits for the device's work before
+ *       its flush and its detach: the launches the exception cut short may
+ *       still be running, and CUPTI asks that a detach made outside a CUDA
+ *       call come after the work it recorded has finished
+ *       (cupti_activity.h). A synchronize that succeeds reads no error, and
+ *       the collector goes on collecting
+ */
+TEST_F(CuptiCollectorDecision, AnExceptionInAWindowIsFollowedByASynchronizeThenTheDetach) {
+  deliverLaunches();
+  CuptiCollector collector;
+  try {
+    const WindowCloser CLOSE_ON_EXIT(collector);
+    collector.start();
+    throw std::runtime_error("the measured callable threw");
+  } catch (const std::runtime_error&) {
+  }
+  EXPECT_EQ(fake_cupti::calls().log,
+            (std::vector<std::string>{"register", "enable 10", "synchronize", "flush", "disable 10",
+                                      "finalize"}));
+  EXPECT_TRUE(collector.isAvailable()) << collector.unavailableReason();
+  window(collector);
+  EXPECT_EQ(collector.stats().kernelLaunches, LAUNCHES) << "the next window did not count";
+}
+
+/**
+ * @test A synchronize that fails leaves the window without stats and names
+ *       CUDA's error; the collector reads that error, so no later CUDA call
+ *       reports it as its own, switches the window's kind off and flushes,
+ *       and ends collection: records of work CUDA did not finish could reach
+ *       a later window. It does not detach, since CUPTI asks for the work to
+ *       finish first; no later window of the process attaches. The failure
+ *       stays the first reason when the flush then fails as well
+ */
+TEST_F(CuptiCollectorDecision, ASynchronizeThatFailsEndsCollectionAndLeavesCuptiAttached) {
+  deliverLaunches();
+  fake_cupti::behaviour().synchronizeResult = cudaErrorIllegalAddress;
+  CuptiCollector collector;
+  window(collector);
+  EXPECT_EQ(fake_cupti::calls().log,
+            (std::vector<std::string>{"register", "enable 10", "synchronize", "last error", "flush",
+                                      "disable 10"}));
+  EXPECT_EQ(fake_cupti::waitingCudaError(), cudaSuccess)
+      << "the synchronize's error was left waiting for a later CUDA call";
+  EXPECT_EQ(collector.windowProblem(), UNFINISHED);
+  EXPECT_EQ(collector.stats().kernelLaunches, 0U);
+  EXPECT_FALSE(collector.isAvailable());
+  EXPECT_EQ(collector.unavailableReason(), UNFINISHED);
+
+  const fake_cupti::Calls BEFORE = fake_cupti::calls();
+  CuptiCollector next;
+  window(next);
+  EXPECT_FALSE(next.isAvailable());
+  EXPECT_EQ(next.unavailableReason(), UNFINISHED);
+  EXPECT_EQ(fake_cupti::calls().log, BEFORE.log) << "a window after the failed synchronize ran";
+
+  fake_cupti::reset();
+  forgetEndsOfCollection();
+  deliverLaunches();
+  fake_cupti::behaviour().synchronizeResult = cudaErrorIllegalAddress;
+  fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN;
+  CuptiCollector failing;
+  window(failing);
+  EXPECT_EQ(failing.windowProblem(), UNFINISHED);
+  EXPECT_EQ(failing.unavailableReason(), UNFINISHED);
 }
 
 /* ----------------------------- Record Walk ----------------------------- */
@@ -769,9 +865,10 @@ TEST_F(CuptiCollectorDecision, ARequestConfiguresTheFiveCountersThenFlushesFirst
     EXPECT_EQ(CONFIG[i].enable, 1U) << "configuration entry " << i;
     EXPECT_EQ(CONFIG[i].scope, CUPTI_ACTIVITY_UNIFIED_MEMORY_COUNTER_SCOPE_PROCESS_SINGLE_DEVICE);
   }
-  EXPECT_EQ(fake_cupti::calls().log,
-            (std::vector<std::string>{"register", "enable 10", "configure", "enable 25", "flush",
-                                      "disable 10", "disable 25", "finalize"}));
+  EXPECT_EQ(
+      fake_cupti::calls().log,
+      (std::vector<std::string>{"register", "enable 10", "configure", "enable 25", "synchronize",
+                                "flush", "disable 10", "disable 25", "finalize"}));
   EXPECT_TRUE(asking.collector.unifiedMemoryRefusal().empty())
       << asking.collector.unifiedMemoryRefusal();
 }
@@ -1017,8 +1114,9 @@ TEST_F(CuptiCollectorDecision, ACountersOnlyWindowSwitchesOnNoKernelKind) {
   AskingCollector asking;
   asking.collector.collectKernelRecords(false);
   window(asking.collector);
-  EXPECT_EQ(fake_cupti::calls().log, (std::vector<std::string>{"register", "configure", "enable 25",
-                                                               "flush", "disable 25", "finalize"}));
+  EXPECT_EQ(fake_cupti::calls().log,
+            (std::vector<std::string>{"register", "configure", "enable 25", "synchronize", "flush",
+                                      "disable 25", "finalize"}));
   EXPECT_EQ(asking.collector.stats().kernelLaunches, 0U)
       << "the window counted kernel records it did not switch on";
   EXPECT_TRUE(asking.collector.windowProblem().empty()) << asking.collector.windowProblem();
@@ -1031,7 +1129,8 @@ TEST_F(CuptiCollectorDecision, ACountersOnlyWindowSwitchesOnNoKernelKind) {
   fake_cupti::calls() = {};
   window(asking.collector);
   EXPECT_EQ(fake_cupti::calls().log,
-            (std::vector<std::string>{"register", "enable 10", "flush", "disable 10", "finalize"}));
+            (std::vector<std::string>{"register", "enable 10", "synchronize", "flush", "disable 10",
+                                      "finalize"}));
   EXPECT_EQ(asking.collector.stats().kernelLaunches, LAUNCHES);
   EXPECT_FALSE(asking.collector.unifiedMemory().has_value());
 }

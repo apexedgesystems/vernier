@@ -23,7 +23,10 @@
  * again. Any CUPTI call attaches CUPTI to the process, so every call
  * other than a registration made while CUPTI is not attached (before any
  * call, or after an accepted detach) is counted: each attaches CUPTI outside
- * a window.
+ * a window. The two CUDA runtime calls the collector makes around a detach,
+ * the synchronize and the reading of the error a failed one leaves, are
+ * cuda_runtime.h's, beside this file: they join this call log, and their
+ * behaviour and the error waiting for cudaGetLastError() are kept here.
  *
  * Checked against CUPTI 13.1 (CUPTI_API_VERSION 130100, CUDA 13.1, driver
  * 580.178.04, an RTX 5000 Ada laptop GPU): each result below has CUPTI's value
@@ -144,7 +147,8 @@ struct Calls {
   std::vector<CUpti_ActivityKind> disabled; ///< Kinds asked of cuptiActivityDisable, in order
   std::vector<CUpti_ActivityUnifiedMemoryCounterConfig> configuration; ///< The last one asked for
   std::vector<CUptiResult> walkEnds; ///< cuptiActivityGetNextRecord answers with no record
-  /// "register", "enable 10", "configure", "flush", "disable 25", "finalize", ...
+  /// "register", "enable 10", "configure", "synchronize", "last error", "flush",
+  /// "disable 25", "finalize", ...
   std::vector<std::string> log;
 };
 
@@ -166,6 +170,9 @@ struct Behaviour {
   CUptiResult configureResult = CUPTI_SUCCESS;    ///< cuptiActivityConfigureUnifiedMemoryCounter
   CUptiResult unifiedMemoryEnableResult = CUPTI_SUCCESS;  ///< ...Enable, the unified-memory kind
   CUptiResult unifiedMemoryDisableResult = CUPTI_SUCCESS; ///< ...Disable, the unified-memory kind
+  /// cudaDeviceSynchronize (cuda_runtime.h's stand-in): a cudaError_t value,
+  /// cudaSuccess (0) by default.
+  int synchronizeResult = 0;
   /// Kernel records one flush delivers, in this order, each with its own
   /// registers and shared memory, whether or not a kernel kind is on:
   /// the collector must read them only in a window that switched one on.
@@ -249,6 +256,17 @@ inline bool& attached() {
 }
 
 /**
+ * @brief The error a failed CUDA runtime call left waiting for
+ *        cudaGetLastError() (cuda_runtime.h's stand-in), as the runtime keeps
+ *        one for the calling thread: a cudaError_t value, cudaSuccess (0) when
+ *        none waits.
+ */
+inline int& waitingCudaError() {
+  static int error = 0;
+  return error;
+}
+
+/**
  * @brief Notes one call: counted in detachedCalls when it is not a
  *        registration and CUPTI is not attached; CUPTI is attached after it.
  */
@@ -276,7 +294,7 @@ inline void handOverHeldBuffer() {
 
 /**
  * @brief No call counted, the default behaviour, no callbacks, nothing dropped
- *        or held, and CUPTI not attached.
+ *        or held, CUPTI not attached and no CUDA error waiting.
  */
 inline void reset() {
   calls() = {};
@@ -288,6 +306,7 @@ inline void reset() {
   std::free(heldBuffer().buffer);
   heldBuffer() = {};
   attached() = false;
+  waitingCudaError() = 0;
 }
 
 /** @brief A unified-memory record of @p kind with @p value, from @p start to @p end ns. */
