@@ -1267,8 +1267,11 @@ private:
   }
 
   /**
-   * @brief --target-time auto-sizing: estimate one call's cost, then set
-   * this instance's cycle count so a repeat targets the requested wall time.
+   * @brief --target-time auto-sizing: estimate one call's cost of the
+   * operation about to be measured, then set the case's cycle count so a
+   * repeat targets the requested wall time. throughputLoop() and
+   * contentionRun() calibrate at each call, so each measurement of a case is
+   * sized for its own operation and its row records the cycles it ran.
    *
    * A single call of a sub-microsecond operation costs little more than the
    * two clock reads around it, and a call of a few nanoseconds can be
@@ -1293,14 +1296,14 @@ private:
    * instead of one.
    *
    * cfg_ is a per-case copy, so the division in measured(), the CSV row, and
-   * the loops all follow automatically; raw measured() users keep explicit
-   * --cycles (they own their loop bodies).
+   * the loops all follow automatically. measured() itself does not calibrate
+   * (its callers own their loop bodies): it runs the case's cycles, --cycles
+   * or the last calibration's.
    */
   void maybeCalibrate(const std::function<void()>& op) {
-    if (cfg_.targetTimeUs <= 0 || calibrated_) {
+    if (cfg_.targetTimeUs <= 0) {
       return;
     }
-    calibrated_ = true;
 
     // 1 ms sample.
     constexpr double CALIBRATION_SAMPLE_US = 1000.0;
@@ -1351,7 +1354,6 @@ private:
 
   std::string testName_;
   PerfConfig cfg_{};
-  bool calibrated_ = false;
   int actualWarmup_ = 0; ///< Warmup calls since the last published row
 
   // Optional hooks (no-ops unless set)

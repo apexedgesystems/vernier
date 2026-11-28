@@ -7,10 +7,12 @@
 
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/PerfHarness.hpp"
+#include "src/bench/inc/PerfRegistry.hpp"
 
 #include <chrono>
 #include <cstdint>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -230,4 +232,55 @@ TEST(PerfCaseTargetTimeTest, SlowOperationRunsOneCycle) {
   EXPECT_EQ(perf.cycles(), 1);
   // One calibration call, then one call per repeat.
   EXPECT_EQ(calls, 1 + REPEATS);
+}
+
+/**
+ * @test Sizes each measurement of a case for its own operation: a 20 us and a
+ * 1 us operation, then a 5 us worker, each get a round near the target, and
+ * each row records the cycles it ran
+ */
+TEST(PerfCaseTargetTimeTest, SecondMeasurementGetsItsOwnWindow) {
+  constexpr int TARGET_US = 20000;
+  vernier::bench::PerfConfig cfg;
+  cfg.targetTimeUs = TARGET_US;
+  cfg.repeats = 3;
+  cfg.threads = 1;
+  const auto spinFor = [](std::chrono::microseconds duration) {
+    const auto UNTIL = std::chrono::steady_clock::now() + duration;
+    while (std::chrono::steady_clock::now() < UNTIL) {
+    }
+  };
+
+  (void)vernier::bench::PerfRegistry::instance().takeAll();
+  vernier::bench::PerfCase perf{"TargetTime.ThreeOperations", cfg};
+  const vernier::bench::PerfResult TWENTY =
+      perf.throughputLoop([&] { spinFor(std::chrono::microseconds(20)); }, "20us");
+  const int TWENTY_CYCLES = perf.cycles();
+  const vernier::bench::PerfResult ONE =
+      perf.throughputLoop([&] { spinFor(std::chrono::microseconds(1)); }, "1us");
+  const int ONE_CYCLES = perf.cycles();
+  const vernier::bench::PerfResult FIVE =
+      perf.contentionRun([&] { spinFor(std::chrono::microseconds(5)); }, "5us");
+  const int FIVE_CYCLES = perf.cycles();
+  const std::vector<vernier::bench::PerfRow> ROWS =
+      vernier::bench::PerfRegistry::instance().takeAll();
+
+  // Each round within the suite's factor of four of the target. Sized by the
+  // first operation, the 1 us one would run a twentieth of the target; sized by
+  // the one before it, the worker would run five times the target.
+  const struct {
+    const char* name;
+    double medianUs;
+    int cycles;
+  } MEASURED[] = {{"20us", TWENTY.stats.median, TWENTY_CYCLES},
+                  {"1us", ONE.stats.median, ONE_CYCLES},
+                  {"5us", FIVE.stats.median, FIVE_CYCLES}};
+  ASSERT_EQ(ROWS.size(), 3U);
+  for (std::size_t i = 0; i < 3; ++i) {
+    SCOPED_TRACE(MEASURED[i].name);
+    const double ROUND_US = MEASURED[i].medianUs * static_cast<double>(MEASURED[i].cycles);
+    EXPECT_GT(ROUND_US, TARGET_US / 4.0) << "cycles=" << MEASURED[i].cycles;
+    EXPECT_LT(ROUND_US, TARGET_US * 4.0) << "cycles=" << MEASURED[i].cycles;
+    EXPECT_EQ(ROWS[i].cycles, MEASURED[i].cycles);
+  }
 }
