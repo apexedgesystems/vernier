@@ -81,12 +81,13 @@ bench summary results.csv --json
 only whitespace, and a finite number in `wallMedian`, `wallCV` and
 `callsPerSecond`. `wallP10`, `wallP90`, `stable`, `cvThreshold`, `cycles` and
 `repeats` may be left out, by the CSV's layout, by a row that stops early or
-by an empty field, and then show their defaults, but where a row gives one it
-must be a finite number of its kind. Anything else exits 1 with nothing on
-stdout, as text and as JSON, and a message naming the file and line and what
-it found there: the test, column and value, or the blank name. Zeros are
-values. A header that names a column more than once is refused the same way,
-naming the file and the column.
+by an empty field, and then show as `-` in the table and `null` in the JSON (a
+CV is coloured only against a `cvThreshold` the row gives), but where a row
+gives one it must be a finite number of its kind. Anything else exits 1 with
+nothing on stdout, as text and as JSON, and a message naming the file and line
+and what it found there: the test, column and value, or the blank name. Zeros
+are values. A header that names a column more than once is refused the same
+way, naming the file and the column.
 
 ### compare - Median Change Between Two Runs
 

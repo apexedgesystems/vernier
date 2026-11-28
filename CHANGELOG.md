@@ -344,6 +344,14 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   (a summary with no data is a warning; `--timeout` bounds each tool command).
   Scripts put `bench` in front and drop the word `parse`; one that relied on
   exit 0 after a failed read now sees 1.
+- **`bench summary` shows an optional column a CSV leaves out as `-`, and
+  `--json` writes it as `null`** -- `wallP10`, `wallP90`, `stable`,
+  `cvThreshold`, `cycles` and `repeats`, left out by the file's layout, an
+  empty field or a row that stops early, are told apart from a 0 and from a
+  stable row, and a CV is coloured only against a threshold the row gives.
+  **Action needed:** a consumer of `bench summary --json` reads `wall_p10`,
+  `wall_p90`, `stable`, `cycles` and `repeats` as a number (or a boolean) or
+  `null`.
 
 ### Fixed
 

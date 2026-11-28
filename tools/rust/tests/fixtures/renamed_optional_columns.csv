@@ -1,0 +1,3 @@
+test,cycles,repeats,warmup,threads,msgBytes,console,nonBlocking,minLevel,wallMedian,wallQ10,wallP90,wallP99,wallP999,wallMin,wallMax,wallMean,wallStddev,wallCV,callsPerSecond,isStable,cvThreshold,timestamp,gitHash,hostname,platform
+Edge.At,10000,10,1,1,64,0,0,INFO,1,0.99,1.01,1.02,1.03,0.98,1.04,1.0,0.01,0.01,1e+06,1,0.1,t,g,h,p
+Edge.Past,10000,10,1,1,64,0,0,INFO,1,0.99,1.01,1.02,1.03,0.98,1.04,1.0,0.01,0.01,1e+06,1,0.1,t,g,h,p

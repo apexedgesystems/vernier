@@ -287,8 +287,9 @@ fn summary_unreadable_measurement_is_an_error() {
     }
 }
 
-/// @test Zeros are values, and optional columns a layout or a row leaves out
-/// take their defaults, as do the columns a GPU CSV's CPU rows stop before.
+/// @test Zeros are values, and a file whose layout or rows leave optional
+/// columns out is summarized, as are a GPU CSV's CPU rows, which stop before
+/// its GPU columns.
 #[test]
 fn summary_accepts_zeros_and_left_out_columns() {
     let rows = summary_json(&fixture("compare_cv_zero.csv"));
@@ -305,23 +306,65 @@ fn summary_accepts_zeros_and_left_out_columns() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("3 tests"), "{out}");
 
-    // No cycles, repeats or cvThreshold column; an empty wallP10; a row that
-    // stops before stable.
-    let rows = summary_json(&fixture("summary_left_out.csv"));
-    let latency = &rows["Queue.Latency"];
-    assert_eq!(latency["wall_p10"], 0.0);
-    assert_eq!(latency["wall_p90"], 0.013);
-    assert_eq!(latency["stable"], true);
-    assert_eq!(latency["cycles"], 0);
-    assert_eq!(rows["Queue.Throughput"]["wall_p10"], 0.042);
+    assert_eq!(summary_json(&fixture("summary_left_out.csv")).len(), 3);
 
     let rows = summary_json(&fixture("summary_gpu_rows.csv"));
     assert_eq!(rows["Saxpy.Cpu"]["wall_median"], 0.045);
     assert_eq!(rows["Saxpy.Gpu"]["wall_median"], 0.015);
 
+    assert_eq!(
+        summary_json(&fixture("sample_bench_old_format.csv")).len(),
+        2
+    );
+}
+
+/// @test An optional column a file leaves out, by its layout (no such
+/// column, or the column under another name), by an empty field or by a row
+/// that stops before it, shows as "-" in the table and as null in the JSON;
+/// a CV is not coloured where the row gives no cvThreshold. A value a file
+/// gives is shown.
+#[test]
+fn summary_marks_absent_optional_columns() {
+    // wallQ10 and isStable in place of wallP10 and stable.
+    let renamed = fixture("renamed_optional_columns.csv");
+    let rows = summary_json(&renamed);
+    let at = &rows["Edge.At"];
+    assert_eq!(at["wall_p10"], serde_json::Value::Null);
+    assert_eq!(at["stable"], serde_json::Value::Null);
+    assert_eq!(at["wall_p90"], 1.01);
+    assert_eq!(at["cycles"], 10000);
+    let (code, out, err) = run(&["summary", &renamed]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        table_row(&out, "Edge.At"),
+        "Edge.At 1.00000 - 1.01000 1.0% 1000000 -"
+    );
+
+    // No cycles, repeats or cvThreshold column; Queue.Latency leaves wallP10
+    // empty and stops before stable; Queue.Spread's CV is 25%.
+    let left_out = fixture("summary_left_out.csv");
+    let rows = summary_json(&left_out);
+    let latency = &rows["Queue.Latency"];
+    for field in ["wall_p10", "stable", "cycles", "repeats"] {
+        assert_eq!(latency[field], serde_json::Value::Null, "{field}");
+    }
+    assert_eq!(latency["wall_p90"], 0.013);
+    assert_eq!(rows["Queue.Throughput"]["wall_p10"], 0.042);
+    assert_eq!(rows["Queue.Throughput"]["stable"], true);
+    let (code, out, err) = run(&["summary", &left_out]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        table_row(&out, "Queue.Latency"),
+        "Queue.Latency 0.01200 - 0.01300 8.3% 83333333 -"
+    );
+    let spread = out.lines().find(|line| line.starts_with("Queue.Spread "));
+    assert!(
+        spread.is_some_and(|line| !line.contains("\x1b[93m")),
+        "{spread:?}"
+    );
+
     let rows = summary_json(&fixture("sample_bench_old_format.csv"));
-    assert_eq!(rows["Queue.Latency"]["stable"], true);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows["Queue.Latency"]["stable"], serde_json::Value::Null);
 }
 
 /// A test name that is empty or only whitespace, and what the loader says.
@@ -6630,18 +6673,18 @@ fn bench_json(args: &[&str], code: i32) -> (serde_json::Value, String) {
 /// Where a summary gives each column of SUMMARY_COLUMNS: its field in `bench
 /// summary --json` (none for cvThreshold, which only sets the table's CV
 /// colour) and in the row the summary loads.
-const SUMMARY_FIELDS: [(&str, Option<&str>, fn(&BenchRow) -> f64); 9] = [
-    ("wallMedian", Some("wall_median"), |r| r.wall_median),
-    ("wallCV", Some("wall_cv"), |r| r.wall_cv),
+const SUMMARY_FIELDS: [(&str, Option<&str>, fn(&BenchRow) -> Option<f64>); 9] = [
+    ("wallMedian", Some("wall_median"), |r| Some(r.wall_median)),
+    ("wallCV", Some("wall_cv"), |r| Some(r.wall_cv)),
     ("callsPerSecond", Some("calls_per_second"), |r| {
-        r.calls_per_second
+        Some(r.calls_per_second)
     }),
     ("wallP10", Some("wall_p10"), |r| r.wall_p10),
     ("wallP90", Some("wall_p90"), |r| r.wall_p90),
-    ("stable", Some("stable"), |r| f64::from(r.stable)),
+    ("stable", Some("stable"), |r| r.stable.map(f64::from)),
     ("cvThreshold", None, |r| r.cv_threshold),
-    ("cycles", Some("cycles"), |r| f64::from(r.cycles)),
-    ("repeats", Some("repeats"), |r| f64::from(r.repeats)),
+    ("cycles", Some("cycles"), |r| r.cycles.map(f64::from)),
+    ("repeats", Some("repeats"), |r| r.repeats.map(f64::from)),
 ];
 
 /// The strings of a JSON array, or the `member` of each of its objects, sorted.
@@ -6732,7 +6775,7 @@ fn measurement_rows_cli_agreement() {
                 .parse()
                 .unwrap_or_else(|e| panic!("{test}'s {name} cell {:?}: {e}", &record[at]));
             assert_eq!(row.test, *test, "rows loaded out of order");
-            assert_eq!(field(row), cell, "{test}'s {name} as loaded");
+            assert_eq!(field(row), Some(cell), "{test}'s {name} as loaded");
             if let Some(json_field) = json_field {
                 let entry = summary
                     .as_array()
