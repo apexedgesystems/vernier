@@ -843,16 +843,16 @@ off and detaches after them
 ([CUPTI in-process kernel metrics](#cupti-in-process-kernel-metrics)), adds
 about 58 ms to each measurement on the laptop GPU, outside the timed interval,
 with the launching thread on a performance core or an efficiency core (57.5 to
-58.5 ms: medians of ten rounds in each of three sessions, every run pinned to
-one CPU). While the repeats run, CUPTI is attached and records every migration
+58.5 ms: the medians of three sets of ten rounds, every run pinned to one
+CPU). While the repeats run, CUPTI is attached and records every migration
 and fault and no kernel record (the CUPTI cells come from a batch after the
 repeats), and its host time reaches the shortest kernels: on that GPU the
 sample's kernel medians with and without the request agreed within 0.6% (two
-sessions), while a 16 x 256 store through a one-device multi-GPU measurement
-read 2 to 3% more a launch with the request than without on a performance
-core, and 8 to 14% more on an efficiency core (the settings alternating; the
-store's own figure moved by up to 0.4 us a launch from one session to
-another). Compare timings from runs made the same way.
+sets of ten rounds), while a 16 x 256 store through a one-device multi-GPU
+measurement read 2 to 3% more a launch with the request than without on a
+performance core, and 8 to 14% more on an efficiency core (the settings
+alternating; the store's own figure moved by up to 0.4 us a launch from one
+set to another). Compare timings from runs made the same way.
 
 `--gpu-memory unified` asks for no counters. It selects managed memory for
 the tests that allocate by the selected strategy, such as
@@ -1112,8 +1112,8 @@ with one launch in the window; then a few milliseconds for the launches of a
 16 x 256 store (a microsecond kernel; 2.5 to 3.5 ms and 5.5 to 6.5 ms for 999
 launches, spreading by several milliseconds) and 1.0 s for a 1 ms kernel,
 whose 1000 calls run once more; less in proportion at fewer cycles. The ranges
-are the medians of ten rounds in each of three sessions, every run pinned to
-one CPU.
+are those of the medians of three sets of ten rounds, every run pinned to one
+CPU.
 
 **What CUPTI leaves on the timed launches.** Each CUPTI window attaches
 CUPTI to the process when it starts, the collector registering its callbacks
