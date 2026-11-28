@@ -278,12 +278,15 @@ vernier_add_gtest(
 # Nsight Range Test (1)
 # ------------------------------------------------------------------------------
 # TestBenchNsightRange: the Nsight backend's NVTX range opens and closes with
-# each measurement the guard makes, kernel, baseline, multi-GPU and CPU alike.
-# It records the ranges through NvtxRangeRecorder, a stand-in NVTX tool built as
-# a shared library of its own, which the test names in NVTX_INJECTION64_PATH
-# before anything calls NVTX, as Nsight Systems names its own. Built where
+# each measurement the guard makes, kernel, baseline, multi-GPU and CPU alike,
+# and the NVTX macros a benchmark annotates itself with (BENCH_NVTX_SCOPE,
+# BENCH_NVTX_MARK) push, pop and mark what they name. It records the ranges and
+# marks through NvtxRangeRecorder, a stand-in NVTX tool built as a shared
+# library of its own, which the test names in NVTX_INJECTION64_PATH before
+# anything calls NVTX, as Nsight Systems names its own. Built where
 # libbench_cuda and the toolkit's nvtx3 headers are: without the headers the
-# backend's push and pop compile to nothing, and there is no range to record.
+# backend's push and pop and the macros compile to nothing, and there is
+# nothing to record.
 # Its GPU cases skip without a device: component tests, labelled rig.
 # ------------------------------------------------------------------------------
 

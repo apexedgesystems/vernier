@@ -175,7 +175,9 @@ public:
    * unified-memory kind loses the window's device-side records), aggregate
    * into stats() and unifiedMemory(), and detach CUPTI (cuptiFinalize(), the
    * window's last CUPTI call). CUPTI asks that a detach come after the
-   * window's work has finished on the GPU: the GPU harness synchronizes first.
+   * window's work has finished on the GPU: the GPU harness synchronizes the
+   * work it measured before it stops a window, except when an exception ends
+   * the window early.
    */
   void stop();
 

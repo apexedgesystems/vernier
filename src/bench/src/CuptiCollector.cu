@@ -195,8 +195,9 @@ struct Aggregator {
   bool enabled{false};
   bool countsKernels{false};       ///< The window recording kernels reads their records
   bool countsUnifiedMemory{false}; ///< The window recording the counters reads their records
-  /// Why no window of this process collects any more (a flush failed, or
-  /// kernel records did not switch off); empty while windows collect.
+  /// Why no later window of this process collects (CUPTI refused the
+  /// callbacks or the detach, a flush failed, or kernel records did not
+  /// switch off); empty while windows collect.
   std::string collectionEnded;
   /// Why no window of this process records the unified-memory counters any
   /// more (their kind did not switch off); empty while windows can.

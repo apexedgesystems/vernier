@@ -85,7 +85,8 @@ protected:
 
   /**
    * @brief Registrations made while building one collector for @p value and
-   *        running its first window, or -1 when building it threw.
+   *        running its first window, or -1 when building it threw before any
+   *        registration (-2 when after one).
    */
   static int registrationsFor(const char* value, bool forceDisabled = false) {
     const ScopedEnv SETTING("VERNIER_DISABLE_CUPTI", value);
@@ -243,8 +244,8 @@ TEST_F(CuptiCollectorDecision, EnablesKernelRecordsOnly) {
  * @test A refused registration leaves it unavailable, says why, switches
  *       nothing on and ends collection: a collector built after it (as the
  *       next GPU case builds one) is unavailable for the same reason and
- *       registers nothing. Nothing is detached: the collector attached
- *       nothing, and the CUPTI that refused may be another tool's
+ *       registers nothing. Nothing is detached: the CUPTI that refused may be
+ *       another tool's
  */
 TEST_F(CuptiCollectorDecision, ARefusedRegistrationIsStated) {
   const std::string REFUSED =
@@ -309,8 +310,8 @@ TEST_F(CuptiCollectorDecision, ARefusedEnableIsStated) {
 
 /**
  * @test A failed flush leaves the window without stats, though it delivered
- *       records, names the result, and ends collection with it as the reason;
- *       the window still detaches CUPTI, as its last call
+ *       records, names the result, and ends collection with it as the reason
+ *       (TheDetachFollowsEveryNamedResult: the window's detach comes last)
  */
 TEST_F(CuptiCollectorDecision, AFailedFlushEmptiesTheWindow) {
   deliverLaunches();
@@ -324,10 +325,6 @@ TEST_F(CuptiCollectorDecision, AFailedFlushEmptiesTheWindow) {
   EXPECT_FALSE(collector.isAvailable());
   EXPECT_EQ(collector.unavailableReason(),
             "CUPTI failed to flush its activity buffers (CUPTI_ERROR_UNKNOWN)");
-  ASSERT_FALSE(fake_cupti::calls().log.empty());
-  EXPECT_EQ(fake_cupti::calls().log.back(), "finalize")
-      << "a window that ended collection left CUPTI attached";
-  EXPECT_EQ(fake_cupti::calls().detachedCalls, 0);
 }
 
 /**
@@ -1054,7 +1051,8 @@ TEST_F(CuptiCollectorDecision, ResetClearsTheCounters) {
 /**
  * @test Whatever CUPTI refuses or fails in a window, the collector names it,
  *       with CUPTI's name for the result, before the window's detach, which
- *       stays the window's last CUPTI call: no CUPTI call follows it
+ *       stays the window's last CUPTI call: no CUPTI call follows it (a
+ *       refused kernel kind: ARefusedEnableIsStated)
  */
 TEST_F(CuptiCollectorDecision, TheDetachFollowsEveryNamedResult) {
   struct Case {
@@ -1063,8 +1061,6 @@ TEST_F(CuptiCollectorDecision, TheDetachFollowsEveryNamedResult) {
     void (*set)();
   };
   const Case CASES[] = {
-      {"a refused kernel kind", false,
-       [] { fake_cupti::behaviour().enableResult = CUPTI_ERROR_NOT_COMPATIBLE; }},
       {"a failed flush", false, [] { fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN; }},
       {"an uncounted drop", false,
        [] { fake_cupti::behaviour().droppedCountResult = CUPTI_ERROR_UNKNOWN; }},

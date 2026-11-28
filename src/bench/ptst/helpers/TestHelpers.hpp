@@ -161,6 +161,29 @@ inline void reuseAndFill(std::vector<std::uint8_t>& buf, std::size_t size) {
   observeBuffer(buf.data());
 }
 
+/**
+ * @brief 1, 2, ..., @p n: every element its own value (exact in a float up to
+ *        2^24), so a copy or a read that misses or misplaces an element shows,
+ *        and none is 0, the value a cleared buffer holds.
+ */
+inline std::vector<float> indexPattern(int n) {
+  std::vector<float> values(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    values[static_cast<std::size_t>(i)] = static_cast<float>(i + 1);
+  }
+  return values;
+}
+
+/** @brief Index of the first element where @p got differs from @p want, or -1 when all agree. */
+inline int firstMismatch(const std::vector<float>& got, const std::vector<float>& want) {
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    if (got[i] != want[i]) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
 } // namespace test
 
 } // namespace bench

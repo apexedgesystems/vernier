@@ -1431,9 +1431,10 @@ private:
 
   // Whether this case's CUPTI collection stands down (profiler_env::
   // cuptiMustYield(): an nsys/ncu session, or the explicit override). Decided
-  // once, before the collector below is built, because registering the
-  // collector already keeps an nsys session from recording kernels; the
-  // collector, the measurement and its diagnostic all follow this value. An
+  // once, before the collector below is built, which takes it as its
+  // decision: a collector that stands down registers with CUPTI at no window,
+  // and a registration already keeps an nsys session from recording kernels;
+  // the collector, the measurement and its diagnostic all follow this value. An
   // invalid VERNIER_DISABLE_CUPTI throws here, a configuration error, before
   // the collector registers and before the constructor touches the device.
   const bool cuptiYields_ = profiler_env::cuptiMustYield();

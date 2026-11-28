@@ -543,8 +543,9 @@ fn export_path(call: &str) -> PathBuf {
 /* ----------------------------- Nsight Systems ----------------------------- */
 
 /// @test One export, `report.sqlite` in a private directory, then the four
-/// summaries read from it: 13 rows, the CSV byte for byte the reference rig's
-/// (fixtures/nsight/README.md), and the private directory gone afterwards.
+/// summaries read from it: 13 rows, the CSV byte for byte
+/// `expected_nsys_summaries.csv` (fixtures/nsight/README.md), and the private
+/// directory gone afterwards.
 #[test]
 fn nsys_report_yields_every_summary_row() {
     let case = Case::new();
@@ -593,7 +594,8 @@ fn nsys_report_yields_every_summary_row() {
 const NAMES_WITH_COMMAS: [&str; 2] = ["a,b,c", "a,b,c,d,e,f,g,h,i"];
 
 /// @test A report whose name holds commas reads like any other: 13 rows, the
-/// CSV byte for byte the reference rig's, and nothing on stderr.
+/// CSV byte for byte `expected_nsys_summaries.csv` for that name, and nothing
+/// on stderr.
 #[test]
 fn report_named_with_commas_reads_like_any_other() {
     for name in NAMES_WITH_COMMAS {
@@ -615,7 +617,8 @@ fn report_named_with_commas_reads_like_any_other() {
 }
 
 /// @test A temporary directory whose name holds commas, where the export and
-/// so the file nsys's first line names are: the CSV is the reference rig's.
+/// so the file nsys's first line names are: the CSV is
+/// `expected_nsys_summaries.csv`.
 #[test]
 fn temporary_directory_named_with_commas_reads_like_any_other() {
     for name in NAMES_WITH_COMMAS {
@@ -869,38 +872,37 @@ fn ncu_report_is_imported() {
     );
 }
 
-/// @test The Nsight Compute CSV holds plain numbers in any locale bench runs
-/// in, one that groups thousands as LC_NUMERIC or as LC_ALL, which overrides
-/// it: the CSV ncu writes in the C numeric locale, byte for byte.
+/// @test The Nsight Compute CSV holds plain numbers when LC_ALL, which
+/// overrides LC_NUMERIC, is a locale that groups thousands: the CSV ncu writes
+/// in the C numeric locale, byte for byte. Every case runs with LC_NUMERIC in
+/// such a locale (`command_from`), so `ncu_report_is_imported` holds that one.
 #[test]
 fn ncu_values_are_plain_numbers_in_any_locale() {
-    for (name, value) in [("LC_NUMERIC", "en_US.UTF-8"), ("LC_ALL", "en_US.UTF-8")] {
-        let case = Case::new();
-        case.report("Bin.ncu/kernel_profile.ncu-rep");
+    let case = Case::new();
+    case.report("Bin.ncu/kernel_profile.ncu-rep");
 
-        let out = case
-            .command(&[
-                COMMAND,
-                "Bin.ncu/kernel_profile.ncu-rep",
-                "--csv",
-                "ncu.csv",
-            ])
-            .env(name, value)
-            .output()
-            .expect("run bench");
+    let out = case
+        .command(&[
+            COMMAND,
+            "Bin.ncu/kernel_profile.ncu-rep",
+            "--csv",
+            "ncu.csv",
+        ])
+        .env("LC_ALL", "en_US.UTF-8")
+        .output()
+        .expect("run bench");
 
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(0), "{name}={value}: {stderr}");
-        assert_eq!(
-            case.csv("ncu.csv"),
-            ncu_csv("Bin.ncu/kernel_profile.ncu-rep"),
-            "{name}={value}"
-        );
-    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        case.csv("ncu.csv"),
+        ncu_csv("Bin.ncu/kernel_profile.ncu-rep")
+    );
 }
 
 /// @test Each metric of the Nsight Compute CSV has one unit, and its values
-/// hold no thousands separator.
+/// hold no thousands separator: checked on the CSV itself, whatever recording
+/// `expected_ncu_metrics.csv` holds.
 #[test]
 fn ncu_metrics_have_one_unit_each() {
     let case = Case::new();

@@ -9,7 +9,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **`BENCH_ABI_VERSION` is 9: the GPU stats members nothing read are gone**
+- **`BENCH_ABI_VERSION` is 9: GPU stats members nothing read are removed**
   -- **Action needed:** rebuild every benchmark against these headers (one
   built with earlier ones stops at start-up), and drop any use of
   `GpuDeviceInfo`'s `totalMemoryMB`, `smCount`, `maxThreadsPerSM`,
@@ -29,13 +29,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `nsys stats` summary exports the report anew and the other three read that
   export, `profile.sqlite` beside the report, where each of the four exported
   the report again.
-- **`bench nsight-parse`'s CSV names each row's report, and its Nsight Compute
-  values are in base units** -- **Action needed:** the CSV has a `file` column
-  after `report`, naming each row's report, and its Nsight Compute rows hold
-  `minimum`, `maximum` and `average` in each metric's base unit
-  (`ncu --print-units base`: `ns`, `hz`, `byte` and so on), where they held
-  ncu's display units and thousands separators. A script that reads the CSV by
-  column position, or that scales ncu's values, needs updating.
+- **`bench nsight-parse`'s CSV names the report file of each row, and its
+  Nsight Compute values are in base units** -- **Action needed:** the CSV has
+  a `file` column after `report`, the report file the row was read from, and
+  its Nsight Compute rows hold `minimum`, `maximum` and `average` in each
+  metric's base unit (`ncu --print-units base`: `ns`, `hz`, `byte` and so on),
+  where they held ncu's display units and thousands separators. A script that
+  reads the CSV by column position, or that scales ncu's values, needs
+  updating.
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -386,15 +387,16 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   a capture that holds no CUDA data, naming the summary, the report, nsys's
   line and the troubleshooting step; the run's exit status does not change.
 - **`cudaKernelMultiGpu()` refuses a device count the process does not have**
-  -- `cudaKernelMultiGpu(n)` with `n` outside 1 to the devices present throws
-  `std::invalid_argument` before any hook, where it measured on device 0 or
-  published nothing; a device a worker cannot make current fails the
-  measurement.
-- **A multi-GPU row names its device** -- its `gpuModel` and
-  `computeCapability` are its device's, where they were empty and `0.0`.
-- **The `occupancy` cell agrees with the CUDA runtime** -- it falls to the
-  runtime's figure for block sizes not a multiple of 32 and for launches
-  dynamic shared memory limits.
+  -- `cudaKernelMultiGpu(n).measure()` with `n` outside 1 to the devices
+  present throws `std::invalid_argument` before any hook, where it measured on
+  device 0 or published nothing; a device a worker cannot make current fails
+  the measurement.
+- **A multi-GPU row names its first device** -- its `gpuModel` and
+  `computeCapability` are those of its first device, whose time the row
+  reports, where they were empty and `0.0`.
+- **The `occupancy` cell counts warps and the shared-memory reserve as the CUDA
+  runtime does** -- it falls to the runtime's figure for block sizes not a
+  multiple of 32 and for launches dynamic shared memory limits.
 - **`deviceId` names the measured device** -- it is filled on plain GPU rows
   with the device the measurement ran on, and empty instead of -1 on multi-GPU
   rows.

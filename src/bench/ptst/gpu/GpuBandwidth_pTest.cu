@@ -43,8 +43,11 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/helpers/TestHelpers.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::firstMismatch;
+using vernier::bench::test::indexPattern;
 
 namespace {
 
@@ -54,29 +57,6 @@ __global__ void copyKernel(const float* src, float* dst, int n) {
   if (idx < n) {
     dst[idx] = src[idx];
   }
-}
-
-/**
- * @brief 1, 2, ..., @p n: every element its own value (exact in a float up
- *        to 2^24), so a copy that misses or misplaces part of a buffer shows,
- *        and none is 0, the value a cleared buffer holds.
- */
-std::vector<float> indexPattern(int n) {
-  std::vector<float> values(n);
-  for (int i = 0; i < n; ++i) {
-    values[i] = static_cast<float>(i + 1);
-  }
-  return values;
-}
-
-/** @brief Index of the first element where @p got differs from @p want, or -1 when all agree. */
-int firstMismatch(const std::vector<float>& got, const std::vector<float>& want) {
-  for (std::size_t i = 0; i < want.size(); ++i) {
-    if (got[i] != want[i]) {
-      return static_cast<int>(i);
-    }
-  }
-  return -1;
 }
 
 } // anonymous namespace
@@ -203,8 +183,8 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
 /**
  * @brief Device-to-device memory bandwidth
  *
- * Validates D2D memory copy bandwidth which should be significantly
- * faster than H2D/D2H transfers.
+ * Measures a device-to-device copy kernel's bandwidth against the floor
+ * below and checks that every element arrives.
  *
  * @test DeviceToDevice
  *

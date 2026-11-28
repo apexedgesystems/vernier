@@ -29,16 +29,15 @@
  * event is not recorded on a stream of the other device and two events of
  * different devices are not timed against each other: the call returns
  * cudaErrorInvalidResourceHandle, as the runtime answers for two contexts of
- * one device, without reaching it. Such
- * an answer, "access already enabled", a failed enable
- * (CudaSetupFailure::PeerAccess, after which the pair stays without access)
- * and a failed switch to device 1 (CudaSetupFailure::PeerSwitch on the thread
- * that started the recording, CudaSetupFailure::WorkerSwitch on any other,
- * after which the thread's device is unchanged) are the thread's last error,
- * as the runtime's own errors are, until cudaGetLastError() reads it. The
- * rules are the CUDA programming guide's; that a driver applies them between
- * two GPUs, and anything about a copy between two GPUs, is outside what this
- * shows.
+ * one device, without reaching it. Such an answer, "access already enabled",
+ * a failed enable (CudaSetupFailure::PeerAccess, after which the pair stays
+ * without access) and a failed switch to device 1 (CudaSetupFailure::PeerSwitch
+ * on the thread that started the recording, CudaSetupFailure::WorkerSwitch on
+ * any other, after which the thread's device is unchanged) are the thread's
+ * last error, as the runtime's own errors are, until cudaGetLastError() reads
+ * it. The rules are the CUDA programming guide's; that a driver applies them
+ * between two GPUs, and anything about a copy between two GPUs, is outside
+ * what this shows.
  *
  * Test support for PerfGpuHarness_uTest.cu; not part of the benchmark library.
  * It needs ELF symbol binding: elsewhere available() is false.

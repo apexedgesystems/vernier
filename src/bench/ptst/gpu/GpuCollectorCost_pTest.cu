@@ -5,7 +5,8 @@
  *
  * The harness times no launch while CUPTI records kernels: its cupti* cells
  * come from an untimed batch after the timed repeats, which TestBenchGpu
- * checks by the activity kinds the collector switches, without a clock. What
+ * checks by the CUPTI steps the collector takes (its attach, the kinds it
+ * switches, its detach), without a clock. What
  * the collector can still leave on a timed launch is host time, which reaches
  * only kernels shorter than the host's interval between two launches, and
  * what a launch costs the host depends on the core the launching thread runs

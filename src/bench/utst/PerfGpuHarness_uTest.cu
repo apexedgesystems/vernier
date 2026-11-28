@@ -1130,7 +1130,7 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheMultiGpuCellsEmpty) {
 /**
  * @test A multi-GPU row names its device: gpuModel and computeCapability are
  *       device 0's name and compute capability, on a timed row and on the
- *       untimed row Nsight Compute leaves
+ *       untimed row Nsight Compute leaves; its deviceId stays empty
  */
 TEST_F(PerfGpuHarnessTest, MultiGpuRowNamesItsDevice) {
   cudaDeviceProp prop{};

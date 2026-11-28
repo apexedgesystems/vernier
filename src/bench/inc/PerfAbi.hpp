@@ -77,9 +77,9 @@ namespace bench {
 /// 7: PerfRow::timed and PerfSummaryEntry::timed; NsightProfiler's members
 /// (the replay metric list is one constant, REPLAY_METRICS).
 /// 8: GperfProfiler's members, the same whatever headers a benchmark sees.
-/// 9: the GPU stats members nothing read, removed from GpuStats' structs
-/// (GpuDeviceInfo, OccupancyMetrics, ClockSpeedProfile, CuptiKernelStats,
-/// MultiGpuMetrics) and from GpuStats itself.
+/// 9: GpuStats and five of its structs (GpuDeviceInfo, OccupancyMetrics,
+/// ClockSpeedProfile, CuptiKernelStats, MultiGpuMetrics) lose members nothing
+/// read.
 inline constexpr std::uint32_t BENCH_ABI_VERSION = 9;
 
 /// Exit status of a process ended by a failed check.

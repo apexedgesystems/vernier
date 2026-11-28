@@ -596,7 +596,7 @@ bench nsight-parse bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/ --csv ncu_metr
 
 `nsys_summaries.csv` has one row per row of the four summaries (per kernel
 name, per CUDA call, per kind of copy), not one per launch; after its first
-seven columns come the summaries' own:
+eight columns come the summaries' own:
 
 ```
 source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)

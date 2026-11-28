@@ -45,8 +45,10 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/helpers/TestHelpers.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::firstMismatch;
 
 namespace {
 
@@ -71,16 +73,6 @@ __global__ void saxpyKernel(float a, const float* x, float* y, int n) {
   if (idx < n) {
     y[idx] = a * x[idx] + y[idx];
   }
-}
-
-/** @brief Index of the first element where @p got differs from @p want, or -1 when all agree. */
-int firstMismatch(const std::vector<float>& got, const std::vector<float>& want) {
-  for (std::size_t i = 0; i < want.size(); ++i) {
-    if (got[i] != want[i]) {
-      return static_cast<int>(i);
-    }
-  }
-  return -1;
 }
 
 } // anonymous namespace

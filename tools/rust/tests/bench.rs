@@ -2535,8 +2535,9 @@ case "${FAKE_SANITIZER:-clean}" in
 esac
 "#;
 
-/// What nsys 2025.3.2 printed for `nsys stats --report cuda_gpu_kern_sum` on a
-/// report without kernels: the stand-in nsys replays it for every summary
+/// What nsys 2025.3.2 printed for `nsys stats --report cuda_gpu_kern_sum
+/// --format csv` on the export of a report without kernels
+/// (fixtures/nsight/README.md): the stand-in nsys replays it for every summary
 /// under `FAKE_NSYS_STATS=no-kernels`.
 const NO_KERNELS_FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -2751,7 +2752,7 @@ fn run_nsys_alias_wraps_like_nsight() {
             ),
             "{spelling}"
         );
-        // Then the four summaries, from the report of this run.
+        // Then the four summaries, from this run's report and its export.
         let stats: Vec<&str> = lines.collect();
         assert_eq!(stats.len(), 4, "{spelling}: {log}");
         assert!(

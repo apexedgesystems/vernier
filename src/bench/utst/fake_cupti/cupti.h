@@ -14,13 +14,13 @@
  * dropped records can also be left to reach no buffer, as when CUPTI had none
  * to hand over. A walk of a buffer's records ends at the buffer's end, or with
  * the error a test sets after the records it lets through. A failed flush can
- * keep the buffer it filled, which the next flush, the detach, or the test
- * then hands over late. A detach (cuptiFinalize) CUPTI accepts forgets the
- * registered callbacks (CUPTI's destroys every resource it holds for the
- * process, cupti_activity.h): a later window gets records only through
- * callbacks it registers again, and a flush with no callbacks registered
- * counts its records as dropped, as CUPTI 13.1 does for a window that did not
- * register again. Any CUPTI call attaches CUPTI to the process, so every call
+ * keep the buffer it filled, which the next flush or the detach then hands
+ * over late. A detach (cuptiFinalize) CUPTI accepts forgets the registered
+ * callbacks (CUPTI's destroys every resource it holds for the process,
+ * cupti_activity.h): a later window gets records only through callbacks it
+ * registers again, and a flush with no callbacks registered counts its
+ * records as dropped, as CUPTI 13.1 does for a window that did not register
+ * again. Any CUPTI call attaches CUPTI to the process, so every call
  * other than a registration made while CUPTI is not attached (before any
  * call, or after an accepted detach) is counted: each attaches CUPTI outside
  * a window.
@@ -33,8 +33,8 @@
  * CUPTI_ERROR_MAX_LIMIT_REACHED; the unified-memory counter kind switched on
  * with no configuration CUPTI accepted answers CUPTI_ERROR_NOT_READY. A refused
  * configuration, CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED, is the Jetson AGX
- * Thor's answer (CUPTI 13.0, CUPTI_API_VERSION 130001), as #66 recorded it. The
- * records a flush delivers and the dropped count follow cupti_activity.h.
+ * Thor's answer (CUPTI 13.0, CUPTI_API_VERSION 130001). The records a flush
+ * delivers and the dropped count follow cupti_activity.h.
  */
 
 #include <stddef.h>
@@ -179,7 +179,7 @@ struct Behaviour {
   size_t readableRecords = 0;                   ///< Records a walk hands over before that error
   /// A failed flush keeps the buffer it filled instead of handing it over, as
   /// CUPTI holding a buffer it could not deliver would; the next flush hands
-  /// it over first, or the detach does, or handOverHeldBuffer().
+  /// it over first, or the detach does.
   bool failedFlushHoldsItsBuffer = false;
 };
 
@@ -263,17 +263,15 @@ inline void noteCall(bool registration = false) {
  * @brief Hands the buffer a failed flush kept to the registered completion
  *        callback, as CUPTI delivering it late would; nothing when none is
  *        held. The callback owns it from here.
- * @return Whether a buffer was handed over.
  */
-inline bool handOverHeldBuffer() {
+inline void handOverHeldBuffer() {
   HeldBuffer held = heldBuffer();
   if (held.buffer == nullptr || callbacks().completed == nullptr) {
-    return false;
+    return;
   }
   heldBuffer() = {};
   recordOffsets() = held.offsets;
   callbacks().completed(nullptr, 0, held.buffer, held.size, held.valid);
-  return true;
 }
 
 /**
@@ -332,7 +330,7 @@ inline CUptiResult cuptiFinalize() {
   if (fake_cupti::behaviour().finalizeResult != CUPTI_SUCCESS) {
     return fake_cupti::behaviour().finalizeResult;
   }
-  static_cast<void>(fake_cupti::handOverHeldBuffer());
+  fake_cupti::handOverHeldBuffer();
   fake_cupti::callbacks() = {};
   fake_cupti::attached() = false;
   return CUPTI_SUCCESS;
@@ -379,7 +377,7 @@ inline CUptiResult cuptiActivityFlushAll(uint32_t) {
   fake_cupti::noteCall();
   ++fake_cupti::calls().flushes;
   fake_cupti::calls().log.push_back("flush");
-  static_cast<void>(fake_cupti::handOverHeldBuffer());
+  fake_cupti::handOverHeldBuffer();
   const fake_cupti::Behaviour& b = fake_cupti::behaviour();
   if (b.dropsReachABuffer) {
     fake_cupti::pendingDropped() += b.droppedPerFlush;

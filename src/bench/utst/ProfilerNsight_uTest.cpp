@@ -209,7 +209,10 @@ protected:
 
 /* ----------------------------- API Tests ----------------------------- */
 
-/** @test Systems mode starts no process and prints the nsys wrap and the bench run form */
+/**
+ * @test Systems mode starts no process, prints the nsys wrap and the bench run
+ * form, and makes the test's own folder, which it reports
+ */
 TEST_F(NsightProfilerTest, SystemsModePrintsTheNsysWrap) {
   const std::string ERR = runBackend("nsight", "");
 
@@ -234,7 +237,10 @@ TEST_F(NsightProfilerTest, NsysAliasPrintsTheNsysWrap) {
   EXPECT_NE(ERR.find("<this-binary> --profile nsys [...]"), std::string::npos) << ERR;
 }
 
-/** @test Compute mode starts no process and prints a real ncu command, right-sized */
+/**
+ * @test Compute mode starts no process, prints a real ncu command, right-sized,
+ * and makes the test's own folder, which it reports
+ */
 TEST_F(NsightProfilerTest, ComputeModePrintsTheNcuWrap) {
   const std::string ERR = runBackend("ncu", "");
 
@@ -269,7 +275,10 @@ TEST_F(NsightProfilerTest, SelectionPrintsTheNcuOptions) {
       << ERR;
 }
 
-/** @test Under the runner's nsys wrap the backend starts nothing and prints no wrap */
+/**
+ * @test Under the runner's nsys wrap the backend starts nothing, prints no wrap,
+ * reports the runner's folder and makes no folder of the test's own
+ */
 TEST_F(NsightProfilerTest, RunnersWrapKeepsItPassive) {
   const ScopedEnv WRAP("VERNIER_EXTERNAL_WRAP", "nsight");
   const ScopedEnv DIR("VERNIER_EXTERNAL_WRAP_DIR", (tools_->dir() + "/bin.nsight").c_str());

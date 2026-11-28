@@ -48,8 +48,10 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/helpers/TestHelpers.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::indexPattern;
 
 namespace {
 
@@ -73,28 +75,17 @@ double calculateBandwidth(int n, int stride, double kernelTimeUs) {
 }
 
 /**
- * @brief 1, 2, ..., @p n: every element its own value (exact in a float up
- *        to 2^24), so a read of the wrong element shows, and none is 0, the
- *        value a cleared output holds.
- */
-std::vector<float> indexPattern(int n) {
-  std::vector<float> values(n);
-  for (int i = 0; i < n; ++i) {
-    values[i] = static_cast<float>(i + 1);
-  }
-  return values;
-}
-
-/**
  * @brief The first of the @p count outputs stridedReadKernel wrote to
  *        @p d_output that is not input[offset + i * stride]: its index, -1
- *        when every one is, -2 when they cannot be copied back.
+ *        when every one is, -2 (and a failure of the test) when they cannot be
+ *        copied back.
  */
 int firstWrongOutput(const float* d_output, int count, const std::vector<float>& input, int stride,
                      int offset = 0) {
   std::vector<float> got(count);
   if (cudaMemcpy(got.data(), d_output, count * sizeof(float), cudaMemcpyDeviceToHost) !=
       cudaSuccess) {
+    ADD_FAILURE() << "the output could not be copied back";
     return -2;
   }
   for (int i = 0; i < count; ++i) {
@@ -108,8 +99,9 @@ int firstWrongOutput(const float* d_output, int count, const std::vector<float>&
 /**
  * @brief Measures stridedReadKernel over @p n elements of @p d_input at
  *        @p stride in @p perf, labelled "stride_<stride>", with its output
- *        cleared after the warmup; returns the effective bandwidth (GB/s)
- *        and sets @p wrongOutput to firstWrongOutput() of what it wrote.
+ *        cleared after the warmup (a failure of the test when it cannot be);
+ *        returns the effective bandwidth (GB/s) and sets @p wrongOutput to
+ *        firstWrongOutput() of what it wrote.
  */
 double measureStride(ub::PerfGpuCase& perf, const float* d_input, float* d_output,
                      const std::vector<float>& input, int n, int stride, int& wrongOutput) {
@@ -122,7 +114,9 @@ double measureStride(ub::PerfGpuCase& perf, const float* d_input, float* d_outpu
   };
 
   perf.cudaWarmup(LAUNCH);
-  cudaMemset(d_output, 0, (n / stride) * sizeof(float));
+  if (cudaMemset(d_output, 0, (n / stride) * sizeof(float)) != cudaSuccess) {
+    ADD_FAILURE() << "stride " << stride << ": the output could not be cleared after the warmup";
+  }
   const auto RESULT = perf.cudaKernel(LAUNCH, "stride_" + std::to_string(stride))
                           .withLaunchConfig(grid, block)
                           .measure();
@@ -136,8 +130,8 @@ double measureStride(ub::PerfGpuCase& perf, const float* d_input, float* d_outpu
 /**
  * @brief Coalesced memory access performance
  *
- * Validates that fully coalesced memory access (stride=1) achieves
- * maximum memory bandwidth.
+ * Measures fully coalesced memory access (stride=1) against the bandwidth
+ * floor below and checks every output.
  *
  * @test CoalescedAccess
  *
@@ -165,35 +159,16 @@ PERF_GPU_TEST(GpuMemoryCoalescing, CoalescedAccess) {
 
   ASSERT_EQ(cudaMemcpy(d_input, h_input.data(), SIZE, cudaMemcpyHostToDevice), cudaSuccess);
 
-  // Launch configuration
-  const int threadsPerBlock = 256;
-  const int blocksPerGrid = ((N / STRIDE) + threadsPerBlock - 1) / threadsPerBlock;
-  dim3 grid(blocksPerGrid);
-  dim3 block(threadsPerBlock);
-
-  // Warmup
-  perf.cudaWarmup([&](cudaStream_t s) {
-    stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, STRIDE);
-  });
-  // The output the measured launches write, not the warmup's, is what is checked
-  ASSERT_EQ(cudaMemset(d_output, 0, SIZE), cudaSuccess);
-
-  // Measure coalesced access
-  auto result = perf.cudaKernel([&](cudaStream_t s) {
-                      stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, STRIDE);
-                    })
-                    .withLaunchConfig(grid, block)
-                    .measure();
-
-  // Calculate bandwidth
-  const double bandwidth = calculateBandwidth(N, STRIDE, result.kernelTimeUs);
+  // Measure coalesced access: the output the measured launches write, not
+  // the warmup's, is what is checked
+  int wrong = 0;
+  const double bandwidth = measureStride(perf, d_input, d_output, h_input, N, STRIDE, wrong);
 
   // Coalesced access should achieve high bandwidth
   EXPECT_GT(bandwidth, 50.0) << "Coalesced access bandwidth too low: " << bandwidth << " GB/s";
 
   // Every output is its input element
-  const int WRONG = firstWrongOutput(d_output, N / STRIDE, h_input, STRIDE);
-  EXPECT_EQ(WRONG, -1) << "output " << WRONG << " is not input element " << WRONG;
+  EXPECT_EQ(wrong, -1) << "output " << wrong << " is not input element " << wrong;
 
   // Cleanup
   cudaFree(d_input);

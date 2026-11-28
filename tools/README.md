@@ -373,7 +373,7 @@ the line and the troubleshooting step; the run's exit status does not
 change:
 
 ```text
-[nsight] warning: cuda_gpu_kern_sum has no rows for bench-out/<test>.nsight/profile.nsys-rep: SKIPPED: bench-out/<test>.nsight/profile.sqlite does not contain CUDA kernel data.; see "nsys runs but the report has no GPU activity" in TROUBLESHOOTING.md
+[nsight] warning: cuda_gpu_kern_sum has no rows for bench-out/<binary-stem>.nsight/profile.nsys-rep: SKIPPED: bench-out/<binary-stem>.nsight/profile.sqlite does not contain CUDA kernel data.; see "nsys runs but the report has no GPU activity" in TROUBLESHOOTING.md
 ```
 
 With `--profile-analyze` (given to `bench run`, or forwarded after `--`),

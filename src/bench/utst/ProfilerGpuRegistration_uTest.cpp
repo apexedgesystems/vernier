@@ -73,6 +73,8 @@ TEST(GpuRegistrationWithCuda, TheCudaBackendsReplaceTheDefaults) {
  * profileDir is stamped from. It prints no command to run the tool by hand.
  */
 TEST(GpuRegistrationWithCuda, TheSanitizerBackendNamesTheWrapAndItsFolder) {
+  const ScopedEnv WRAP("VERNIER_EXTERNAL_WRAP", "compute-sanitizer");
+  const ScopedEnv WRAP_DIR("VERNIER_EXTERNAL_WRAP_DIR", wrapDirOf("compute-sanitizer"));
   const auto SANITIZER = madeUnderItsWrap("compute-sanitizer");
   ASSERT_NE(dynamic_cast<ComputeSanitizerProfiler*>(SANITIZER.get()), nullptr);
   EXPECT_EQ(SANITIZER->toolName(), "compute-sanitizer");

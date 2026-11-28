@@ -259,7 +259,9 @@ TEST(BankConflictsVerdictTest, PassesAPaddedConflictCountOfZero) {
 // kernel and at least 30 conflicts, none on the naive kernel, one wavefront
 // per load and a counter far below the conflicting kernel's on the padded
 // kernel, and every kernel present. The verdict must name the broken count,
-// and only it.
+// and only it. The last case breaks the loads of both tiled kernels at once, as
+// a build with device debug does, and checks that each of their launches is
+// named.
 
 namespace {
 

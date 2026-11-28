@@ -3,8 +3,11 @@
 What `nsys` and `ncu` printed on the Jetson AGX Thor reference rig (Nsight
 Systems 2025.3.2, Nsight Compute 2025.3.1) for demo 02's reports.
 `tests/nsight_report.rs` replays these through fake `nsys` and `ncu`
-executables, and the reader's unit tests parse them, so `bench nsight-parse`
-is tested against real output on any machine. Trailing blanks are removed;
+executables (the two `_grouped` ncu outputs only for an import that has lost
+the C numeric locale, which a passing run does not), `tests/bench.rs` replays
+`nsys_stats_no_kernels.out` for `bench run --profile nsight`, and the reader's
+unit tests parse some of them, so `bench nsight-parse` and `bench run` are
+tested against real output on any machine. Trailing blanks are removed;
 nothing else is edited.
 
 | File                                           | Command                                                                                                                                                                                                                      |
@@ -27,8 +30,10 @@ above: `expected_nsys_summaries.csv` for the Nsight Systems report read as
 Nsight Compute report yields), `expected_ncu_metrics.csv` for the Nsight
 Compute report read in base units as `Bin.ncu/kernel_profile.ncu-rep`, the
 same bytes the command writes with the real ncu, in any locale, from the report
-the per-kernel summaries come from, and `expected_all_reports.csv` for a folder
-with both. A row's `file` cell names its report as the command was given it,
-so a test that reads a report under another name expects that name there. The
+the per-kernel summaries come from, and `expected_all_reports.csv` for a folder,
+`bench-out`, with both, found there as `bench-out/Bin.nsight/profile.nsys-rep`
+and `bench-out/Bin.ncu/kernel_profile.ncu-rep`. A row's `file` cell names its
+report as the command was given it or found it under a directory, so a test
+that reads a report under another name expects that name there. The
 command must write them byte for byte, CRLF line ends included, which
 `.gitattributes` keeps.
