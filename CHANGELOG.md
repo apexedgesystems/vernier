@@ -358,6 +358,15 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **The contention examples pass `contentionRun()` one operation per call**,
   as its header comment states: the harness calls it `--cycles` times on each
   thread. ([#72](https://github.com/apexedgesystems/vernier/pull/72))
+- **The walkthroughs show what their commands print** -- each output block
+  of the walkthroughs and the rig pages is one run of the command above it on
+  the page's rig, and the text follows those runs, with no dates of its
+  making. `scripts/check-shipped-text.py` reports a stamp or wording that
+  dates a page in a Markdown file.
+  ([#72](https://github.com/apexedgesystems/vernier/pull/72))
+- **`--min-speedup` is documented as stored and compared by nothing**, and
+  the monitor guide shows the summary table the monitor prints.
+  ([#72](https://github.com/apexedgesystems/vernier/pull/72))
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler.
   **Action needed:** drop RAPL mode words, which rapl refuses, and
