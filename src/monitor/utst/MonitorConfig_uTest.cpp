@@ -159,3 +159,23 @@ TEST_F(MonitorConfigTest, QueueVariableSetsTheCapacity) {
     EXPECT_EQ(with("VERNIER_MONITOR_QUEUE", VALUE).queueCapacity, CAPACITY) << "'" << VALUE << "'";
   }
 }
+
+/**
+ * @test VERNIER_MONITOR_QUEUE above 2^20 cells, one past it and one past a
+ * long included, is clamped to 2^20 with one stderr line naming the variable,
+ * its value and the bound; 2^20 itself is taken as given, silently.
+ */
+TEST_F(MonitorConfigTest, QueueFromEnvironmentIsClamped) {
+  constexpr std::size_t MAX = std::size_t{1} << 20;
+  for (const char* VALUE : {"1048577", "2000000", "99999999999999999999999"}) {
+    ::testing::internal::CaptureStderr();
+    const MonitorConfig CFG = with("VERNIER_MONITOR_QUEUE", VALUE);
+    const std::string SAID = ::testing::internal::GetCapturedStderr();
+    EXPECT_EQ(CFG.queueCapacity, MAX) << "'" << VALUE << "'";
+    EXPECT_EQ(SAID, std::string("vernier::monitor: VERNIER_MONITOR_QUEUE=") + VALUE +
+                        " is more than 1048576 cells; using 1048576\n");
+  }
+  ::testing::internal::CaptureStderr();
+  EXPECT_EQ(with("VERNIER_MONITOR_QUEUE", "1048576").queueCapacity, MAX);
+  EXPECT_EQ(::testing::internal::GetCapturedStderr(), "");
+}

@@ -104,7 +104,7 @@ file, 4096-slot queue. Set the variables to change them.
 | `VERNIER_MONITOR_DISABLE=1`          | disable, whatever `VERNIER_MONITOR` says              |
 | `VERNIER_MONITOR_FILE=/tmp/run.vmon` | add the file sink with this path                      |
 | `VERNIER_MONITOR_CONSOLE=WARNING`    | console minimum level; `off` removes the console sink |
-| `VERNIER_MONITOR_QUEUE=8192`         | ring-buffer capacity (rounded up to a power of two)   |
+| `VERNIER_MONITOR_QUEUE=8192`         | capacity, rounded up to a power of two; at most 2^20  |
 
 `VERNIER_MONITOR` and `VERNIER_MONITOR_DISABLE` treat `0`, `false`, `off`,
 `no` and an empty value as false and any other value as true. The

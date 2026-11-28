@@ -1147,6 +1147,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - **A monitor threshold fires for a scope name of 32 characters or more** --
   `recordScope()` compares the name on the 31 characters a scope keeps, as
   the threshold table stores it, so a long name finds its threshold.
+- **`VERNIER_MONITOR_QUEUE` takes at most 2^20 cells** -- a larger value is
+  clamped to 1048576 with one stderr line naming the variable and the value,
+  where it asked for an allocation that could end the process.
 
 ## v1.0.3 - 2026-06-28
 

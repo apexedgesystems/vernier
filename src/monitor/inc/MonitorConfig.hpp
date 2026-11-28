@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -70,6 +71,11 @@ struct MonitorConfig {
   return v + 1;
 }
 
+/// The largest ring buffer VERNIER_MONITOR_QUEUE sets: 2^20 cells. A larger
+/// value is clamped to it with a warning, where it would otherwise ask for an
+/// allocation that can end the process.
+inline constexpr std::size_t MAX_ENV_QUEUE_CAPACITY = std::size_t{1} << 20;
+
 /* ----------------------------- Env-var helpers ----------------------------- */
 
 namespace detail {
@@ -111,7 +117,9 @@ inline AlertLevel parseAlertLevel(const char* s, AlertLevel fallback) {
  *   VERNIER_MONITOR_FILE      path; sets filePath and turns on the file sink
  *   VERNIER_MONITOR_CONSOLE   INFO | WARNING | CRITICAL | off; controls
  *                             console sink and its minimum alert level
- *   VERNIER_MONITOR_QUEUE     ring-buffer capacity; rounded up to pow2
+ *   VERNIER_MONITOR_QUEUE     ring-buffer capacity; rounded up to pow2, at
+ *                             most MAX_ENV_QUEUE_CAPACITY (a larger value is
+ *                             clamped to it, with one stderr line)
  *
  * One instrumented binary serves several deployments without a rebuild. The
  * defaults are this struct's: enabled, console sink at INFO, no file. A run
@@ -148,7 +156,15 @@ inline AlertLevel parseAlertLevel(const char* s, AlertLevel fallback) {
   if (const char* q = std::getenv("VERNIER_MONITOR_QUEUE")) {
     const long parsed = std::strtol(q, nullptr, 10);
     if (parsed > 0) {
-      cfg.queueCapacity = roundUpPow2(static_cast<std::size_t>(parsed));
+      std::size_t capacity = static_cast<std::size_t>(parsed);
+      if (capacity > MAX_ENV_QUEUE_CAPACITY) {
+        std::fprintf(stderr,
+                     "vernier::monitor: VERNIER_MONITOR_QUEUE=%s is more than %zu cells; "
+                     "using %zu\n",
+                     q, MAX_ENV_QUEUE_CAPACITY, MAX_ENV_QUEUE_CAPACITY);
+        capacity = MAX_ENV_QUEUE_CAPACITY;
+      }
+      cfg.queueCapacity = roundUpPow2(capacity);
     }
   }
 
