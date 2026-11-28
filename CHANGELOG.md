@@ -1106,6 +1106,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   starting them) hold none of the benchmark's open files or pipes: each
   closes every descriptor it inherits but its standard streams before its
   exec.
+- A wrap named in `VERNIER_EXTERNAL_WRAP` by the other name of its backend
+  (`nsys` for `nsight`) is that wrap: the backend writes into the wrap's
+  folder and creates no per-test folder.
 
 ## v1.0.3 - 2026-06-28
 

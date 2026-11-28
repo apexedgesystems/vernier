@@ -277,6 +277,30 @@ TEST_F(ProfilerArtifactDirTest, WrapByAnotherToolIsIgnored) {
 }
 
 /**
+ * @test A wrap named by the alias of its backend is that wrap: with
+ * VERNIER_EXTERNAL_WRAP=nsys and a request for nsight, nsight and a request
+ * named nsys, or the alias on both sides, the folder is the wrap's and none
+ * is created; another tool's request under that wrap, and a request with no
+ * tool named under no wrap, get their per-test folders.
+ */
+TEST_F(ProfilerArtifactDirTest, WrapNamedByItsAliasIsTheWrap) {
+  const std::string WRAP_DIR = "bench-out/Binary_PTEST.nsight";
+  const std::string ROOT = root_.string();
+  for (const auto& [WRAP, TOOL] : std::vector<std::pair<std::string, std::string>>{
+           {"nsys", "nsight"}, {"nsight", "nsys"}, {"nsys", "nsys"}}) {
+    setWrap(WRAP, WRAP_DIR);
+    EXPECT_EQ(resolveArtifactDir(TOOL, ROOT, "Suite.Case", "nsight"), WRAP_DIR)
+        << "wrap " << WRAP << ", request " << TOOL;
+  }
+  EXPECT_TRUE(entries().empty()) << "a folder created under the wrap";
+  EXPECT_EQ(resolveArtifactDir("perf", ROOT, "Suite.Case", "perf"),
+            (root_ / "Suite.Case.perf").string());
+  setWrap(std::nullopt, std::nullopt);
+  EXPECT_EQ(resolveArtifactDir("", ROOT, "Suite.Case", "bpf"), (root_ / "Suite.Case.bpf").string());
+  EXPECT_EQ(entries(), (std::vector<std::string>{"Suite.Case.bpf", "Suite.Case.perf"}));
+}
+
+/**
  * @test A backend built for a request that cannot run creates no folder
  *
  * The four backends that decide their own request when constructed directly

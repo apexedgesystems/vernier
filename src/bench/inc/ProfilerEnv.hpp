@@ -212,6 +212,18 @@ inline bool isRunningUnderComputeSanitizer() {
   return mapsShowComputeSanitizer(maps);
 }
 
+/* ----------------------------- canonicalToolName ----------------------------- */
+
+/**
+ * @brief The backend a profiler's name means: `nsys`, what the tool is
+ * called outside this library, is the `nsight` backend (it runs nsys and
+ * pairs with ncu); every other name is its own. The registry, a wrap's
+ * name and a session's tool all read the alias from here.
+ */
+inline std::string canonicalToolName(const std::string& name) {
+  return name == "nsys" ? std::string{"nsight"} : name;
+}
+
 /* ----------------------------- externalWrapTool ----------------------------- */
 
 /**
@@ -243,7 +255,7 @@ inline std::string externalWrapTool() {
  */
 inline std::string nsightSessionTool(const ReadinessContext& ctx) {
   const std::string WRAP = ctx.get("VERNIER_EXTERNAL_WRAP").value_or("");
-  if (WRAP == "nsight" || WRAP == "nsys") {
+  if (canonicalToolName(WRAP) == "nsight") {
     return ctx.get("NV_NSIGHT_INJECTION_PORT_BASE") ? "ncu" : "nsys";
   }
   if (WRAP == "ncu") {
@@ -316,7 +328,8 @@ inline std::string artifactDirName(std::string_view testName, std::string_view s
  * when this process owns it.
  *
  * A folder is named after what its data covers:
- *  - the runner wrapped this process with @p profileTool: the data covers the
+ *  - the runner wrapped this process with @p profileTool, by that name or by
+ *    another for the same backend (canonicalToolName()): the data covers the
  *    whole process and lives in the runner's folder (externalWrapDir()). No
  *    per-test folder is created. Returns "" when the runner did not say where.
  *  - otherwise: `<artifactRoot or .>/<artifactDirName(testName, suffix)>`,
@@ -329,7 +342,8 @@ inline std::string artifactDirName(std::string_view testName, std::string_view s
 inline std::string resolveArtifactDir(const std::string& profileTool,
                                       const std::string& artifactRoot, std::string_view testName,
                                       std::string_view suffix) {
-  if (!profileTool.empty() && externalWrapTool() == profileTool) {
+  if (!profileTool.empty() &&
+      canonicalToolName(externalWrapTool()) == canonicalToolName(profileTool)) {
     return externalWrapDir();
   }
   const std::string ROOT = artifactRoot.empty() ? std::string{"."} : artifactRoot;

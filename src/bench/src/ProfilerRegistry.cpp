@@ -16,6 +16,7 @@
 
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/Profiler.hpp"
+#include "src/bench/inc/ProfilerEnv.hpp"
 
 namespace vernier {
 namespace bench {
@@ -238,13 +239,7 @@ bool ProfilerRegistry::unregisterBackend(const std::string& name) {
 }
 
 std::string ProfilerRegistry::canonicalName(const std::string& name) {
-  // Friendly aliases for the names users actually type. `nsys` is what
-  // the tool is called everywhere outside this registry; the backend
-  // registered itself as `nsight` (it wraps nsys and pairs with ncu).
-  if (name == "nsys") {
-    return "nsight";
-  }
-  return name;
+  return profiler_env::canonicalToolName(name);
 }
 
 ReadinessResult ProfilerRegistry::decide(const std::string& name, const Entry& entry,
