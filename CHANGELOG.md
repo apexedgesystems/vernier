@@ -356,11 +356,24 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **`--profile perf` refuses the stat options whose report it does not
   read** -- `-x`, `-I`, `--interval-count`, `--interval-clear`,
   `--per-thread`, `-j`, `--metric-only`, `-A`, `--no-merge`, `--per-core`,
-  `--per-socket`, `--per-die`, `--per-node`, `--per-cache`, `--quiet`, `-o`,
-  `--append` and `--log-fd` are refused at the check, where a run with one
-  failed at completion with every count in the report, or, with
-  `--metric-only`, passed with none. **Action needed:** drop the option; run
-  `perf stat` by hand for another layout.
+  `--per-socket`, `--per-die`, `--per-node`, `--per-cache`, `--quiet`, `-r`,
+  `-o`, `--append` and `--log-fd` are refused at the check, where a run with
+  one failed at completion with every count in the report, or, with
+  `--metric-only` or `-r`, passed with none. **Action needed:** drop the
+  option; run `perf stat` by hand for another layout.
+- **`--profile perf` probes the stat text it is given, and refuses text that
+  does more than count** -- text that would make `perf stat` run a command (a
+  word that is neither an option nor an option's value, anything after `--`,
+  `--pre`, `--post`), count another target (`-p`, `-t`, `-a`, `-C`, `-G`,
+  `--for-each-cgroup`), measure or change the whole system (`--iostat`,
+  `--smi-cost`, `-S`) or set its own timing (`--control`, `--timeout`) is
+  refused at the check, as are the `--no-` form of a refused option and an
+  option `perf stat` has no letter or whole name for, since perf takes a
+  shortened name for the option it begins. The text that remains is given to
+  one more short `perf stat` of the checking process, so the doctor fails text
+  perf refuses, such as an unknown event, where it said ready and every case
+  then failed. **Action needed:** drop the refused text, and write long
+  options by their whole names.
 
 ### Fixed
 

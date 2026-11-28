@@ -306,6 +306,9 @@ TEST_F(PerfCheckTest, CountsWithTheResolvedTool) {
                 .size(),
             1U)
       << dir_.log();
+  EXPECT_EQ(dir_.logLines("perf " + perf_ + " stat").size(), 1U)
+      << "without --profile-args no other perf stat runs:\n"
+      << dir_.log();
 }
 
 /**
@@ -421,6 +424,9 @@ TEST_F(PerfCheckTest, OtherModesUnverifiedBeyondAccess) {
   const auto PLAN = std::dynamic_pointer_cast<const PerfPlan>(RECORD.plan);
   ASSERT_NE(PLAN, nullptr);
   EXPECT_EQ(PLAN->mode, PerfMode::RECORD);
+  EXPECT_EQ(dir_.logLines("perf " + perf_ + " stat").size(), 1U)
+      << "record's text is not given to perf stat:\n"
+      << dir_.log();
   const ReadinessResult DENIED = check({{"FAKE_PERF_MODE", "denied"}}, "c2c", 1000);
   EXPECT_EQ(DENIED.cause, ReadinessCause::DENIED) << "known unavailability is not unverified";
 }
@@ -616,6 +622,10 @@ TEST_F(PerfCheckTest, StatLayoutOptionsAreRefused) {
       {"--per-node", "--per-node" + LAYOUT},
       {"--per-cache=L2", "--per-cache" + LAYOUT},
       {"--quiet", "--quiet" + LAYOUT},
+      // perf repeats its count after the window has ended, and reports
+      // every event of the repeats as not counted.
+      {"-r 2", "-r" + LAYOUT},
+      {"--repeat=3", "--repeat" + LAYOUT},
       {"-o counts.txt", "-o" + ELSEWHERE},
       {"-ocounts.txt", "-o" + ELSEWHERE},
       {"--output=counts.txt", "--output" + ELSEWHERE},
@@ -632,24 +642,169 @@ TEST_F(PerfCheckTest, StatLayoutOptionsAreRefused) {
     const ReadinessResult R = check({{"FAKE_LOG", dir_.logPath()}}, ARGS);
     EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << ARGS << ": " << R.report.message;
     EXPECT_EQ(R.report.message, "configuration: " + MESSAGE) << ARGS;
+    const std::string OPTION = MESSAGE.substr(0, MESSAGE.find(' '));
+    EXPECT_EQ(R.report.hint, "Drop " + OPTION +
+                                 ": the backend reads perf stat's default report from its "
+                                 "standard error; run perf stat by hand for another layout or "
+                                 "destination.")
+        << ARGS;
+  }
+  EXPECT_EQ(dir_.log(), "") << "perf ran for a refused request";
+}
+
+/**
+ * @test Text that would make perf stat do more than count the benchmark's
+ * process in the measured window is refused before perf runs: a command,
+ * another target, the whole system, its own timing; so is an option perf
+ * stat has no letter or whole name for, a shortened long name among them,
+ * which perf takes for the option it begins. Each is named as written, a
+ * command's word in quotes, with the remedy for its kind
+ */
+TEST_F(PerfCheckTest, StatTextBeyondCountingIsRefused) {
+  const std::string COMMAND = " in --profile-args makes perf stat run a command";
+  const std::string TARGET = " in --profile-args sets what perf stat counts, which the backend "
+                             "sets to the benchmark's process";
+  const std::string SYSTEM = " in --profile-args makes perf stat measure or change the whole "
+                             "system";
+  const std::string WINDOW = " in --profile-args sets when perf stat counts, which the backend "
+                             "sets to the measured window";
+  const std::string NEGATION = " in --profile-args undoes an option the backend refuses or sets "
+                               "itself";
+  const std::string UNKNOWN = " in --profile-args is not a perf stat option the backend knows";
+  const auto COUNT_ONLY = [](const std::string& name) {
+    return "Drop " + name +
+           ": the backend has perf stat count the benchmark's process and do nothing else; run "
+           "perf stat by hand for more.";
+  };
+  const auto TIMED = [](const std::string& name) {
+    return "Drop " + name +
+           ": the backend starts and stops perf stat's count with the measured "
+           "window.";
+  };
+  const std::string SPELL = "Write perf stat's options as perf stat -h lists them, a long one by "
+                            "its whole name: perf stat takes a shortened name for the option it "
+                            "begins.";
+  struct Case {
+    std::string args;
+    std::string name;
+    std::string message;
+    std::string hint;
+  };
+  const std::vector<Case> CASES = {
+      // A word that is neither an option nor an option's value is the
+      // command perf runs, as is everything after "--".
+      {"touch made-by-perf", "'touch'", COMMAND, COUNT_ONLY("'touch'")},
+      {"-e cycles touch made-by-perf", "'touch'", COMMAND, COUNT_ONLY("'touch'")},
+      {"-B ajax", "'ajax'", COMMAND, COUNT_ONLY("'ajax'")},
+      {"-", "'-'", COMMAND, COUNT_ONLY("'-'")},
+      {"-- touch made-by-perf", "--", COMMAND, COUNT_ONLY("--")},
+      {"-- -x,", "--", COMMAND, COUNT_ONLY("--")},
+      {"--no-event cycles", "'cycles'", COMMAND, COUNT_ONLY("'cycles'")},
+      {"--pre=true", "--pre", COMMAND, COUNT_ONLY("--pre")},
+      {"--post true", "--post", COMMAND, COUNT_ONLY("--post")},
+      {"-p 1", "-p", TARGET, COUNT_ONLY("-p")},
+      {"--pid=1", "--pid", TARGET, COUNT_ONLY("--pid")},
+      {"-t 1", "-t", TARGET, COUNT_ONLY("-t")},
+      {"--tid 1", "--tid", TARGET, COUNT_ONLY("--tid")},
+      {"-a", "-a", TARGET, COUNT_ONLY("-a")},
+      {"--all-cpus", "--all-cpus", TARGET, COUNT_ONLY("--all-cpus")},
+      {"-Ba", "-a", TARGET, COUNT_ONLY("-a")},
+      {"-C 0", "-C", TARGET, COUNT_ONLY("-C")},
+      {"--cpu=0", "--cpu", TARGET, COUNT_ONLY("--cpu")},
+      {"-G user.slice", "-G", TARGET, COUNT_ONLY("-G")},
+      {"--cgroup user.slice", "--cgroup", TARGET, COUNT_ONLY("--cgroup")},
+      {"--for-each-cgroup user.slice", "--for-each-cgroup", TARGET,
+       COUNT_ONLY("--for-each-cgroup")},
+      {"--iostat", "--iostat", SYSTEM, COUNT_ONLY("--iostat")},
+      {"--iostat=default", "--iostat", SYSTEM, COUNT_ONLY("--iostat")},
+      {"--smi-cost", "--smi-cost", SYSTEM, COUNT_ONLY("--smi-cost")},
+      {"-S", "-S", SYSTEM, COUNT_ONLY("-S")},
+      {"--sync", "--sync", SYSTEM, COUNT_ONLY("--sync")},
+      {"--control fd:0", "--control", WINDOW, TIMED("--control")},
+      {"--control=fifo:ctl,ack", "--control", WINDOW, TIMED("--control")},
+      {"--timeout 3000", "--timeout", WINDOW, TIMED("--timeout")},
+      {"--timeout=10", "--timeout", WINDOW, TIMED("--timeout")},
+      // Undone, the pid leaves perf counting the whole system, and the count
+      // of repeats leaves it repeating without end.
+      {"--no-pid", "--no-pid", NEGATION, COUNT_ONLY("--no-pid")},
+      {"--no-repeat", "--no-repeat", NEGATION, COUNT_ONLY("--no-repeat")},
+      {"--no-pre", "--no-pre", NEGATION, COUNT_ONLY("--no-pre")},
+      {"--no-sync", "--no-sync", NEGATION, COUNT_ONLY("--no-sync")},
+      {"--aggr", "--aggr", NEGATION, COUNT_ONLY("--aggr")},
+      {"--pos=touch", "--pos", UNKNOWN, SPELL},
+      {"--per-thr", "--per-thr", UNKNOWN, SPELL},
+      {"--metric-o", "--metric-o", UNKNOWN, SPELL},
+      {"--sy", "--sy", UNKNOWN, SPELL},
+      {"--no-such-option", "--no-such-option", UNKNOWN, SPELL},
+      {"-z", "-z", UNKNOWN, SPELL},
+      {"-Bz", "-z", UNKNOWN, SPELL},
+  };
+  for (const Case& C : CASES) {
+    const ReadinessResult R = check({}, C.args);
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << C.args << ": " << R.report.message;
+    EXPECT_EQ(R.report.message, "configuration: " + C.name + C.message) << C.args;
+    EXPECT_EQ(R.report.hint, C.hint) << C.args;
   }
   EXPECT_EQ(dir_.log(), "") << "perf ran for a refused request";
 }
 
 /**
  * @test Options whose report the backend reads are not refused: an added
- * event, big numbers, repeats, user-space counting; a word that is an
- * option's value, attached or the next word, is not read as an option, nor is
- * a word that is no option or comes after "--"; record's own options are
- * record's
+ * event, big numbers, user-space counting, a delay; a word that is an
+ * option's value, attached or the next word, is not read as an option or a
+ * command; the negation of an option the check takes is taken, and takes no
+ * value; record's own options are record's
  */
 TEST_F(PerfCheckTest, StatOptionsTheBackendReadsAreNotRefused) {
-  for (const std::string ARGS :
-       {"-e L1-dcache-load-misses", "-B", "-r 2", "--all-user", "-e --per-thread",
-        "--event --quiet", "-einstructions", "-B ajax", "-- -x,", "record -j any"}) {
+  for (const std::string ARGS : {"-e L1-dcache-load-misses", "-B", "--all-user", "-D 10", "-vv",
+                                 "-e --per-thread", "--event --quiet", "-einstructions",
+                                 "--td-level 1", "--no-big-num -B", "--inherit", "record -j any"}) {
     const ReadinessResult R = check({}, ARGS);
     EXPECT_NE(R.cause, ReadinessCause::CONFIGURATION) << ARGS << ": " << R.report.message;
   }
+}
+
+/**
+ * @test stat's text, once cleared, is given to one more bounded perf stat on
+ * this process as the run gives it to perf: its words after the pid, in the
+ * run's layout, as argv through no shell. Text perf refuses there is
+ * configuration, quoting perf's first line; the probe follows the access
+ * probe, whose answer a denied perf keeps
+ */
+TEST_F(PerfCheckTest, StatTextIsProbedAsTheRunGivesIt) {
+  const std::string PROBE = "perf " + perf_ +
+                            " stat -e cpu-cycles,instructions,branches,branch-misses,cache-misses "
+                            "-p " +
+                            std::to_string(::getpid()) + " --timeout 100 ";
+  const ReadinessResult REFUSED = check({}, "-e  no-such-event");
+  EXPECT_EQ(REFUSED.cause, ReadinessCause::CONFIGURATION) << REFUSED.report.message;
+  EXPECT_EQ(REFUSED.report.message,
+            "configuration: perf stat refused --profile-args '-e no-such-event' (exit status "
+            "129): event syntax error: 'no-such-event'");
+  EXPECT_EQ(REFUSED.report.hint, "Correct or drop --profile-args: the run appends it to perf stat "
+                                 "-e cpu-cycles,instructions,branches,branch-misses,cache-misses "
+                                 "-p <the benchmark's pid>.");
+  EXPECT_EQ(dir_.logLines(PROBE + "-e no-such-event pid=").size(), 1U) << dir_.log();
+
+  // perf's first line, without the spaces perf starts it with.
+  const ReadinessResult UNAVAILABLE = check({}, "--no-event");
+  EXPECT_EQ(UNAVAILABLE.report.message,
+            "configuration: perf stat refused --profile-args '--no-event' (exit status 129): "
+            "Error: option `no-event' isn't available");
+
+  // -B is refused beside the access probe's -x, and taken in the run's layout.
+  const ReadinessResult TAKEN = check({}, "-B");
+  EXPECT_EQ(TAKEN.cause, ReadinessCause::READY) << TAKEN.report.message;
+  EXPECT_EQ(dir_.logLines(PROBE + "-B pid=").size(), 1U) << dir_.log();
+
+  // The words reach perf as they are: a shell would take the quotes away.
+  const ReadinessResult QUOTED = check({}, "-e '$HOME'");
+  EXPECT_EQ(QUOTED.cause, ReadinessCause::READY) << QUOTED.report.message;
+  EXPECT_EQ(dir_.logLines(PROBE + "-e '$HOME' pid=").size(), 1U) << dir_.log();
+
+  const ReadinessResult DENIED =
+      check({{"FAKE_PERF_MODE", "denied"}}, "-e L1-dcache-load-misses", 1000);
+  EXPECT_EQ(DENIED.cause, ReadinessCause::DENIED) << DENIED.report.message;
 }
 
 /* ----------------------------- bpftrace and off-CPU ----------------------------- */

@@ -8,7 +8,10 @@
 #                writes what perf writes: stat's counts to stderr, or record's
 #                data file (-o) and its "Captured and wrote" line. Given
 #                `--control fifo:<ctl>,<ack>`, it reads the ping waiting in
-#                <ctl> and answers "ack" in <ack>, as perf does once it counts
+#                <ctl> and answers "ack" in <ack>, as perf does once it counts.
+#                In every mode a `stat ... --timeout N` refuses the event
+#                no-such-event, -B beside -x, and --no-event, in perf
+#                6.8.12's words
 #   broken       --version fails the way a wrapper without the kernel's build does
 #   version-fails --version fails with four lines of its own, none naming a kernel
 #   signalled    --version ends by SIGUSR1, which it sends itself (a signal
@@ -85,6 +88,10 @@ fi
 probe=no
 ctl=""
 ack=""
+separator=no
+bignum=no
+no_event=no
+unknown_event=""
 prev=""
 for arg in "$@"; do
   if [ "$arg" = "--timeout" ]; then
@@ -95,8 +102,47 @@ for arg in "$@"; do
     ctl=${spec%%,*}
     ack=${spec#*,}
   fi
+  case "$arg" in
+  -x*) separator=yes ;;
+  -B) bignum=yes ;;
+  --no-event) no_event=yes ;;
+  esac
+  if [ "$prev" = "-e" ] && [ "$arg" = "no-such-event" ]; then
+    unknown_event=$arg
+  fi
   prev=$arg
 done
+
+# perf 6.8.12 reads its options before it opens any counter.
+if [ "${1:-}" = "stat" ] && [ "$probe" = "yes" ] && [ -n "$unknown_event" ]; then
+  echo "event syntax error: '$unknown_event'" >&2
+  echo "                     \\___ Bad event name" >&2
+  echo "" >&2
+  echo "Unable to find event on a PMU of '$unknown_event'" >&2
+  echo "Run 'perf list' for a list of valid events" >&2
+  echo "" >&2
+  echo " Usage: perf stat [<options>] [<command>]" >&2
+  echo "" >&2
+  echo "    -e, --event <event>   event selector. use 'perf list' to list available events" >&2
+  exit 129
+fi
+if [ "${1:-}" = "stat" ] && [ "$probe" = "yes" ] && [ "$no_event" = "yes" ]; then
+  echo " Error: option \`no-event' isn't available" >&2
+  echo " Usage: perf stat [<options>] [<command>]" >&2
+  echo "" >&2
+  exit 129
+fi
+if [ "${1:-}" = "stat" ] && [ "$probe" = "yes" ] && [ "$separator" = "yes" ] &&
+  [ "$bignum" = "yes" ]; then
+  echo "-B option not supported with -x" >&2
+  echo "" >&2
+  echo " Usage: perf stat [<options>] [<command>]" >&2
+  echo "" >&2
+  echo "    -B, --big-num         print large numbers with thousands' separators" >&2
+  echo "    -x, --field-separator <separator>" >&2
+  echo "                          print counts with custom separator" >&2
+  exit 234
+fi
 
 if [ -n "$ctl" ] && [ "$mode" = "no-control" ]; then
   echo "  Error: unknown option \`control'" >&2

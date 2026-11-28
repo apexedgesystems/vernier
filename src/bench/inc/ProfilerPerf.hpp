@@ -34,8 +34,14 @@
  * must run, and a bounded `perf stat` on this process must open the counters
  * as this user; that access, not the perf_event_paranoid value, decides. The
  * same probe sends a `ping` on a `--control` fifo, and a perf that does not
- * answer it is a caveat. The profiler launches the absolute path that check
- * verified (PerfPlan).
+ * answer it is a caveat. In stat mode, `--profile-args` text that would make
+ * perf do more than count this process in the measured window (a command,
+ * another target, the whole system, its own timing), or report in a layout
+ * or place the backend does not read, is refused before anything runs, as is
+ * an option perf stat does not have by that letter or whole name; the rest
+ * is given to one more bounded `perf stat` on this process, as argv, and
+ * text perf refuses there is a configuration error. The profiler launches
+ * the absolute path that check verified (PerfPlan).
  *
  * Notes:
  *  - Linux-only: on other platforms a request is unsupported and fails the
@@ -81,8 +87,9 @@ struct PerfPlan final : ReadinessPlan {
 /**
  * @brief The perf backend's readiness decision for @p request in @p ctx.
  *
- * On success the result's plan is a PerfPlan. Modes other than stat get the
- * same access probe and are reported unverified beyond it.
+ * On success the result's plan is a PerfPlan. Stat's own text is refused or
+ * probed as the file comment says; modes other than stat get the same access
+ * probe and are reported unverified beyond it.
  */
 ReadinessResult checkPerfRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
 
