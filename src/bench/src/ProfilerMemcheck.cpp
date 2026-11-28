@@ -71,20 +71,15 @@ MemcheckProfiler::MemcheckProfiler(const PerfConfig& cfg, std::string testName)
   const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("memcheck", cfg_);
   if (DECISION.collectionReady()) {
     plan_ = valgrind_tool::readyPlan(DECISION);
-    // A folder that cannot be created is the case's failure, reported once;
-    // the data is where the wrap writes it.
-    artifactDir_ =
-        profiler_env::caseArtifactDir("memcheck", cfg_.artifactRoot, testName_, "memcheck")
-            .value_or("");
+    // The log is where the wrap writes it: no folder is created.
+    artifactDir_ = profiler_env::wholeProcessArtifactDir("memcheck");
   }
 }
 
 MemcheckProfiler::MemcheckProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ = profiler_env::caseArtifactDir("memcheck", cfg_.artifactRoot, testName_, "memcheck")
-                     .value_or("");
-}
+    : cfg_(cfg), testName_(std::move(testName)),
+      artifactDir_(profiler_env::wholeProcessArtifactDir("memcheck")), plan_(std::move(plan)) {}
 
 void MemcheckProfiler::beforeMeasure() {
   // Memcheck runs continuously; nothing to toggle. Logs at process exit.

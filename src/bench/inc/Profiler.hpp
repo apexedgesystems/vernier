@@ -38,7 +38,11 @@ public:
   /** @return stable tool name ("perf", "gperf", "bpftrace", "rapl", "callgrind") or empty. */
   virtual std::string toolName() const noexcept = 0;
 
-  /** @return directory path where artifacts are written (may be empty for no-op). */
+  /**
+   * @return directory path where artifacts are written: empty for a no-op, and
+   * under a wrap started by hand for a backend whose tool writes where the
+   * wrap's own options say, which the process cannot see.
+   */
   virtual std::string artifactDir() const noexcept = 0;
 
   /** Called immediately before the measured window begins. */

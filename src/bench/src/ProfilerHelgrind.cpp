@@ -66,20 +66,15 @@ HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string testName)
   const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("helgrind", cfg_);
   if (DECISION.collectionReady()) {
     plan_ = valgrind_tool::readyPlan(DECISION);
-    // A folder that cannot be created is the case's failure, reported once;
-    // the data is where the wrap writes it.
-    artifactDir_ =
-        profiler_env::caseArtifactDir("helgrind", cfg_.artifactRoot, testName_, "helgrind")
-            .value_or("");
+    // The log is where the wrap writes it: no folder is created.
+    artifactDir_ = profiler_env::wholeProcessArtifactDir("helgrind");
   }
 }
 
 HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ = profiler_env::caseArtifactDir("helgrind", cfg_.artifactRoot, testName_, "helgrind")
-                     .value_or("");
-}
+    : cfg_(cfg), testName_(std::move(testName)),
+      artifactDir_(profiler_env::wholeProcessArtifactDir("helgrind")), plan_(std::move(plan)) {}
 
 void HelgrindProfiler::beforeMeasure() {
   // Helgrind/DRD instrument continuously; nothing to toggle. Logs at exit.

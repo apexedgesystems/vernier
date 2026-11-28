@@ -68,15 +68,17 @@ wrap and prints it on its first line:
 `valgrind --tool=helgrind --fair-sched=try --log-file=<dir>/<binary>.helgrind/helgrind.log <binary> --profile helgrind ...`,
 where `<dir>` is `--profile-output-dir` (`bench-out` when you give none).
 Helgrind writes one log for the whole process, so profile one test per run
-with `--gtest_filter`; no per-test folder is created. Run by hand instead, with
-`--profile helgrind` on the binary's own command line and no valgrind, a test
-that measures (`Helgrind.LockedTotal` here) runs as usual, creates the folder
-`Helgrind.LockedTotal.helgrind/` in the working directory, which stays empty,
-and prints a `valgrind --tool=helgrind` command that writes the log there. The
-wrap passes valgrind no `--error-exitcode`, so valgrind exits with the
-program's own status, and a `bench run` whose log reports races still exits 0:
-the log carries the finding. To fail a job on one, run valgrind yourself
-([below](#failing-a-job-on-a-race)).
+with `--gtest_filter`; no per-test folder is created. Run by hand under
+valgrind instead, with `--profile helgrind` on the binary's own command line,
+it creates no folder either: the log is the file `--log-file` names, and the
+CSV's `profileDir` cell is empty. Run without valgrind, the request fails: a
+test that measures (`Helgrind.LockedTotal` here) runs as usual, no folder is
+created, the run prints the command that starts it under helgrind
+(`valgrind --tool=helgrind --fair-sched=try --log-file=./helgrind.log <this-binary> --profile helgrind [...]`)
+and exits with status 4. The wrap passes valgrind no `--error-exitcode`, so
+valgrind exits with the program's own status, and a `bench run` whose log
+reports races still exits 0: the log carries the finding. To fail a job on
+one, run valgrind yourself ([below](#failing-a-job-on-a-race)).
 
 **Needs:** valgrind, from the rig document's
 [package list](../../docs/rigs/RIG_PI4.md#2-one-time-setup); no privileges.

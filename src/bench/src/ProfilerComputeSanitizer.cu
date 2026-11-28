@@ -65,12 +65,13 @@ std::string notWrappedHint(const std::string& tool, const std::string& artifactD
 }
 
 // What the backend prints when the process is under the tool, which reports
-// at process exit into its --log-file, or on its stdout without one.
+// at process exit into its --log-file, or on its stdout without one: with the
+// runner's folder under bench run's wrap; a wrap started by hand names none.
 std::string wrappedNotice(const std::string& tool, const std::string& artifactDir) {
   return "[compute-sanitizer] tool=" + tool +
          " -- wrapping detected; compute-sanitizer reports at process exit, in its --log-file "
-         "or on its stdout. Artifact directory: " +
-         artifactDir + "\n";
+         "or on its stdout." +
+         (artifactDir.empty() ? std::string() : " Artifact directory: " + artifactDir) + "\n";
 }
 
 } // namespace
@@ -85,7 +86,15 @@ ComputeSanitizerProfiler::ComputeSanitizerProfiler(const PerfConfig& cfg, std::s
   (void)parseSanitizerTool(cfg_.profileArgs, sanitizerTool_);
   runningUnderSanitizer_ = detectUnderSanitizer();
 
-  // A folder that cannot be created is the case's failure, reported once.
+  // Under the tool its report covers the whole process: the runner's folder
+  // under bench run's wrap, none under a wrap started by hand, whose
+  // --log-file says where it goes.
+  if (runningUnderSanitizer_) {
+    artifactDir_ = profiler_env::wholeProcessArtifactDir("compute-sanitizer");
+    return;
+  }
+  // Outside it the folder is the case's own, which the printed hint logs
+  // into. A folder that cannot be created is the case's failure, reported once.
   artifactDir_ = profiler_env::caseArtifactDir("compute-sanitizer", cfg_.artifactRoot, testName_,
                                                "compute-sanitizer")
                      .value_or("");

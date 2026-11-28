@@ -526,6 +526,24 @@ std::shared_ptr<const JemallocPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const JemallocPlan>(result.plan);
 }
 
+/**
+ * @brief The folder a profiler built from @p plan names: the runner's under
+ * bench run's wrap (profiler_env::wholeProcessArtifactDir()); under a wrap
+ * started by hand the folder jemalloc writes the dumps into, the dump
+ * prefix's own ("." for a prefix without one); none without a prefix.
+ * Nothing is created.
+ */
+std::string dumpFolder(const JemallocPlan* plan) {
+  if (profiler_env::runnerWraps("jemalloc")) {
+    return profiler_env::wholeProcessArtifactDir("jemalloc");
+  }
+  if (plan == nullptr || plan->prefix.empty()) {
+    return {};
+  }
+  const std::string PARENT = std::filesystem::path(plan->prefix).parent_path().string();
+  return PARENT.empty() ? std::string{"."} : PARENT;
+}
+
 } // namespace
 
 /* ----------------------------- Facts ----------------------------- */
@@ -587,25 +605,19 @@ ReadinessResult checkJemallocRequestWithFacts(const ReadinessRequest& request,
 
 /* ----------------------------- JemallocProfiler ----------------------------- */
 
-JemallocProfiler::JemallocProfiler(const PerfConfig& cfg, std::string testName) {
+JemallocProfiler::JemallocProfiler(const PerfConfig& cfg, std::string /*testName*/) {
   // Decided as the registry decides the request, once for the run; a request
   // that cannot collect creates nothing.
   const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("jemalloc", cfg);
   if (DECISION.collectionReady()) {
     plan_ = readyPlan(DECISION);
-    // A folder that cannot be created is the case's failure, reported once;
-    // the data is where the wrap writes it.
-    artifactDir_ = profiler_env::caseArtifactDir("jemalloc", cfg.artifactRoot, testName, "jemalloc")
-                       .value_or("");
+    artifactDir_ = dumpFolder(plan_.get());
   }
 }
 
-JemallocProfiler::JemallocProfiler(const PerfConfig& cfg, std::string testName,
+JemallocProfiler::JemallocProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
                                    std::shared_ptr<const JemallocPlan> plan)
-    : plan_(std::move(plan)) {
-  artifactDir_ = profiler_env::caseArtifactDir("jemalloc", cfg.artifactRoot, testName, "jemalloc")
-                     .value_or("");
-}
+    : artifactDir_(dumpFolder(plan.get())), plan_(std::move(plan)) {}
 
 void JemallocProfiler::beforeMeasure() {
   if (!plan_) {

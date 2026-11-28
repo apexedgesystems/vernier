@@ -483,6 +483,44 @@ TEST_F(ReadinessFixtureRun, RocprofUnwrappedFails) {
   EXPECT_EQ(dir_.log(), "") << "rocprof started by the doctor or the run (never)";
 }
 
+/* ------------------------- Wrapped Tools, by Hand ------------------------- */
+
+/**
+ * @test Under the massif wrap a run's hint prints, started by hand, the
+ * profiled cases create no folder: massif writes its profile where
+ * --massif-out-file says, and the CSV names the tool and no folder for each
+ * of them. Skips where valgrind is not installed or cannot run this build.
+ */
+TEST_F(ReadinessFixtureRun, HandStartedMassifWrapLeavesNoFolder) {
+  if (SANITIZED) {
+    GTEST_SKIP() << "valgrind does not run a sanitizer build";
+  }
+  const auto VALGRIND =
+      vernier::bench::resolveExecutable("valgrind", vernier::bench::ReadinessContext::capture());
+  if (!VALGRIND || !VALGRIND->executable) {
+    GTEST_SKIP() << "valgrind is not installed";
+  }
+  const RunResult RUN =
+      run(quick({"--tool=massif", "--fair-sched=try", "--massif-out-file=./massif.out", FIXTURE,
+                 "--profile", "massif", "--csv", "run.csv"}),
+          VALGRIND->path);
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_TRUE(std::filesystem::exists(work_ + "/massif.out")) << "massif's profile";
+  EXPECT_THAT(namesEndingWith(work_, ".massif"), IsEmpty()) << "folders a hand-started wrap made";
+  std::size_t profiled = 0;
+  for (const auto& row : csvRows(work_ + "/run.csv")) {
+    const std::string TEST = row.at("test");
+    if (TEST.size() >= 4 && TEST.compare(TEST.size() - 4, 4, "Bare") == 0) {
+      EXPECT_EQ(row.at("profileTool"), "") << "profileTool of the bare case";
+      continue;
+    }
+    EXPECT_EQ(row.at("profileTool"), "massif") << "profileTool of " << TEST;
+    EXPECT_EQ(row.at("profileDir"), "") << "profileDir of " << TEST;
+    ++profiled;
+  }
+  EXPECT_EQ(profiled, 2U) << "CSV rows naming massif";
+}
+
 /**
  * @test The fixture is built without CUDA and knows nsight, ncu and
  * compute-sanitizer: the doctor reports each by its own tool, a run the tool

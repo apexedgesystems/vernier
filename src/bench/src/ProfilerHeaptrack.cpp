@@ -435,21 +435,15 @@ HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string testName
   const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("heaptrack", cfg_);
   if (DECISION.collectionReady()) {
     plan_ = readyPlan(DECISION);
-    // A folder that cannot be created is the case's failure, reported once;
-    // the data is where the wrap writes it.
-    artifactDir_ =
-        profiler_env::caseArtifactDir("heaptrack", cfg_.artifactRoot, testName_, "heaptrack")
-            .value_or("");
+    // The trace is where the wrap writes it: no folder is created.
+    artifactDir_ = profiler_env::wholeProcessArtifactDir("heaptrack");
   }
 }
 
 HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string testName,
                                      std::shared_ptr<const HeaptrackPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::caseArtifactDir("heaptrack", cfg_.artifactRoot, testName_, "heaptrack")
-          .value_or("");
-}
+    : cfg_(cfg), testName_(std::move(testName)),
+      artifactDir_(profiler_env::wholeProcessArtifactDir("heaptrack")), plan_(std::move(plan)) {}
 
 void HeaptrackProfiler::beforeMeasure() {
   if (operatorNewReplaced(mapsOf(::getpid()))) {

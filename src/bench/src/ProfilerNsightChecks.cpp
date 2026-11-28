@@ -460,14 +460,14 @@ namespace {
  * build's registration replaces it with the Nsight backend.
  */
 std::unique_ptr<Profiler> makePassiveNsightProfiler(const PerfConfig& cfg,
-                                                    const std::string& testName,
+                                                    const std::string& /*testName*/,
                                                     const ReadinessResult& /*result*/) {
-  // The registry builds it only for a decision that lets collection run.
+  // The registry builds it only for a decision that lets collection run: in
+  // a session, whose report covers the whole process. Its folder is the
+  // runner's under bench run's wrap; a wrap typed by hand names none.
   const char* SUFFIX = ProfilerRegistry::canonicalName(cfg.profileTool) == "ncu" ? "ncu" : "nsight";
-  // A folder that cannot be created is the case's failure, reported once.
-  return std::make_unique<detail::NoOpProfiler>(
-      "nsight",
-      profiler_env::caseArtifactDir(SUFFIX, cfg.artifactRoot, testName, SUFFIX).value_or(""));
+  return std::make_unique<detail::NoOpProfiler>("nsight",
+                                                profiler_env::wholeProcessArtifactDir(SUFFIX));
 }
 
 } // namespace

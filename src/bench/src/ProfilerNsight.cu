@@ -30,34 +30,39 @@ using detail::shellQuote;
 NsightProfiler::NsightProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
 
-  // The folder carries the name of the tool that was asked for: `.ncu` for
-  // --profile ncu, `.nsight` for --profile nsight in any of its modes.
-  // A folder that cannot be created is the case's failure, reported once.
-  const char* suffix = (cfg_.profileTool == "ncu") ? "ncu" : "nsight";
-  const std::optional<std::string> DIR =
-      profiler_env::caseArtifactDir(suffix, cfg_.artifactRoot, testName_, suffix);
-  artifactDir_ = DIR.value_or("");
-
   // The mode, by the readiness check's own parser: --profile ncu is Nsight
   // Compute, and replay stays the same --profile-args opt-in for both names.
   // The registry refuses a request holding a word the parser does not take
   // before it builds a profiler; built directly, the other words decide.
   (void)parseNsightMode(cfg_.profileTool == "ncu" ? "ncu" : "nsight", cfg_.profileArgs, mode_);
-  if (!DIR) {
-    return; // A command would write into a folder that is not there.
-  }
+
+  // The folder carries the name of the tool that was asked for: `.ncu` for
+  // --profile ncu, `.nsight` for --profile nsight in any of its modes.
+  const char* suffix = (cfg_.profileTool == "ncu") ? "ncu" : "nsight";
 
   // Once per test: the session that owns the capture, or the command that
-  // would capture this run.
+  // would capture this run. A session's report covers the whole process: the
+  // runner's folder under bench run's wrap, none under a wrap typed by hand,
+  // whose report goes where its -o says.
   const std::string SESSION = profiler_env::nsightSessionTool();
   if (!SESSION.empty()) {
+    artifactDir_ = profiler_env::wholeProcessArtifactDir(suffix);
     std::fprintf(stderr,
                  "[nsight] this process runs under %s, which writes the report when the "
                  "process exits.\n",
                  SESSION.c_str());
-  } else {
-    printWrapCommand();
+    return;
   }
+  // Outside a session the folder is the case's own, which the printed command
+  // writes into. A folder that cannot be created is the case's failure,
+  // reported once, and no command would write into it.
+  const std::optional<std::string> DIR =
+      profiler_env::caseArtifactDir(suffix, cfg_.artifactRoot, testName_, suffix);
+  if (!DIR) {
+    return;
+  }
+  artifactDir_ = *DIR;
+  printWrapCommand();
 }
 
 NsightProfiler::~NsightProfiler() { popRange(); }

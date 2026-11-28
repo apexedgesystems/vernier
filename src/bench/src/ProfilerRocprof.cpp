@@ -139,24 +139,20 @@ ReadinessResult checkRocprofRequest(const ReadinessRequest& request, const Readi
 
 RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  // Decided as the registry decides the request, once for the run. An empty
-  // folder is not capture evidence: a request that cannot collect creates none.
+  // Decided as the registry decides the request, once for the run; a request
+  // that cannot collect names no folder.
   plan_ = readyPlan(ProfilerRegistry::instance().decideFor("rocprof", cfg_));
   if (!plan_) {
     return;
   }
-  // A folder that cannot be created is the case's failure, reported once;
-  // the data is where the wrap writes it.
-  artifactDir_ = profiler_env::caseArtifactDir("rocprof", cfg_.artifactRoot, testName_, "rocprof")
-                     .value_or("");
+  // The reports are where rocprof's -o says: no folder is created.
+  artifactDir_ = profiler_env::wholeProcessArtifactDir("rocprof");
 }
 
 RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName,
                                  std::shared_ptr<const RocprofPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ = profiler_env::caseArtifactDir("rocprof", cfg_.artifactRoot, testName_, "rocprof")
-                     .value_or("");
-}
+    : cfg_(cfg), testName_(std::move(testName)),
+      artifactDir_(profiler_env::wholeProcessArtifactDir("rocprof")), plan_(std::move(plan)) {}
 
 void RocprofProfiler::beforeMeasure() {
   // rocprof records the whole process when its injection is present.

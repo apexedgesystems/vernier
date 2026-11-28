@@ -77,9 +77,8 @@ tool invoked from outside the process, as
   to set one of them. Whether current rocprof releases do is not verified
   here. With one present the request proceeds, reported unverified
   (`rocprof's injection is present (...); AMD collection is not validated (legacy rocprof)`),
-  and the backend creates a per-test directory `<TestName>.rocprof/` (under
-  `--profile-output-dir <dir>` when that flag is given) and writes nothing
-  into it: rocprof writes where its `-o` says.
+  and the backend creates no directory: rocprof writes where its `-o` says,
+  and the CSV's `profileDir` cell is empty.
 - `--profile-args` picks the mode: `stats`, `hsa-trace` and `hip-trace` map
   to rocprof's `--stats`, `--hsa-trace` and `--hip-trace`, which the printed
   command then carries; any other word is refused.
@@ -257,8 +256,7 @@ The report is expected at the path the `-o` argument names, `./results.csv`
 in the printed command; Vernier writes nothing there itself. When it detects
 the wrap, the run proceeds with one readiness line,
 `[WARN] Profiler 'rocprof': unverified: rocprof's injection is present (<markers>); AMD collection is not validated (legacy rocprof)`,
-in place of the failure, and the backend creates the per-test directory
-`<Suite>.<Test>.rocprof/`, which stays empty.
+in place of the failure, and the backend creates no directory.
 
 This page does not name the columns of `results.csv` and does not describe
 the trace file, because nobody on this project has seen either. A walkthrough

@@ -7,6 +7,9 @@
  *    fixture whose request always runs, so the tests do not depend on which
  *    profiling tools are installed; built directly, a backend decides its own
  *    request, and one it refuses creates nothing (the rejection tests).
+ *  - A backend whose tool records the whole process creates no folder: it
+ *    names the runner's under bench run's wrap and, under a wrap started by
+ *    hand, none (jemalloc the folder of its dump prefix).
  *  - Every test works in its own temporary directory and restores the wrap
  *    environment variables it sets.
  */
@@ -152,9 +155,9 @@ static std::shared_ptr<const PerfPlan> perfThatRuns() {
 }
 
 /// Every backend that takes a per-test folder, built from a decision that
-/// lets it run: the wrapped ones, and those that collect in the process.
+/// lets it run: those that collect in the process.
 static std::vector<WrappedBackend> foldedBackends() {
-  std::vector<WrappedBackend> backends = wrappedBackends();
+  std::vector<WrappedBackend> backends;
   backends.push_back({"perf", "perf", [](const PerfConfig& cfg, const std::string& name) {
                         return std::unique_ptr<Profiler>(
                             new vernier::bench::PerfStatProfiler(cfg, name, perfThatRuns()));
@@ -167,8 +170,6 @@ static std::vector<WrappedBackend> foldedBackends() {
       wrapped<vernier::bench::OffCpuProfiler, vernier::bench::OffCpuPlan>("offcpu", "offcpu"));
   backends.push_back(
       wrapped<vernier::bench::RAPLProfiler, vernier::bench::RaplPlan>("rapl", "rapl"));
-  backends.push_back(
-      wrapped<vernier::bench::RocprofProfiler, vernier::bench::RocprofPlan>("rocprof", "rocprof"));
   return backends;
 }
 
@@ -257,25 +258,13 @@ TEST_F(ProfilerArtifactDirTest, ParameterizedNameGetsOneFlatFolder) {
   const vernier::bench::test::StderrCapture QUIET;
   const vernier::bench::PerfStatProfiler PERF(configFor("perf"), "Parts/Join.V0/n1000",
                                               perfThatRuns());
-  const vernier::bench::MassifProfiler MASSIF(
-      configFor("massif"), "Parts/Join.V0/n1000",
-      std::make_shared<const vernier::bench::valgrind_tool::ValgrindPlan>());
+  const vernier::bench::GperfProfiler GPERF(configFor("gperf"), "Parts/Join.V0/n1000",
+                                            std::make_shared<const vernier::bench::GperfPlan>());
 
-  EXPECT_EQ(entries(), (std::vector<std::string>{"Parts+2FJoin.V0+2Fn1000.massif",
+  EXPECT_EQ(entries(), (std::vector<std::string>{"Parts+2FJoin.V0+2Fn1000.gperf",
                                                  "Parts+2FJoin.V0+2Fn1000.perf"}));
   EXPECT_EQ(PERF.artifactDir(), (root_ / "Parts+2FJoin.V0+2Fn1000.perf").string());
-  EXPECT_EQ(MASSIF.artifactDir(), (root_ / "Parts+2FJoin.V0+2Fn1000.massif").string());
-}
-
-/** @test Outside a wrap every wrapped backend that may run keeps its per-test folder */
-TEST_F(ProfilerArtifactDirTest, UnwrappedBackendOwnsPerTestFolder) {
-  const vernier::bench::test::StderrCapture QUIET;
-  for (const auto& backend : wrappedBackends()) {
-    const auto PROF = backend.construct(configFor(backend.tool), "Suite.Case");
-    const fs::path EXPECTED = root_ / (std::string("Suite.Case.") + backend.suffix);
-    EXPECT_EQ(PROF->artifactDir(), EXPECTED.string()) << backend.tool;
-    EXPECT_TRUE(fs::is_directory(EXPECTED)) << backend.tool;
-  }
+  EXPECT_EQ(GPERF.artifactDir(), (root_ / "Parts+2FJoin.V0+2Fn1000.gperf").string());
 }
 
 /** @test Under the runner's wrap no per-test folder appears and the wrap folder is reported */
@@ -402,7 +391,9 @@ std::vector<DirectBackend> directBackends() {
 struct Built {
   std::vector<std::string> failures; ///< "<backend>|<test>|<stage>|<message>|<hint>" each.
   int status = -1;                   ///< finishRun()'s status with the tests passed.
-  bool profiler = false;             ///< A profiler that may collect was built.
+  bool profiler = false;             ///< A profiler that names a folder was built.
+  std::string tool;                  ///< The profiler's toolName(); "" for none.
+  std::string dir;                   ///< The profiler's artifactDir(); "" for none.
 };
 
 /// Build a profiler for @p cfg through @p make, run its hooks and end the run.
@@ -415,6 +406,8 @@ Built build(const PerfConfig& cfg,
   const std::unique_ptr<Profiler> PROFILER = make(cfg);
   out.profiler = PROFILER != nullptr && !PROFILER->artifactDir().empty();
   if (PROFILER) {
+    out.tool = PROFILER->toolName();
+    out.dir = PROFILER->artifactDir();
     PROFILER->beforeMeasure();
     PROFILER->afterMeasure(vernier::bench::Stats{});
   }
@@ -550,13 +543,12 @@ TEST_F(ProfilerArtifactDirTest, DecisionForAnUnknownNameIsTheRunsFailure) {
 /**
  * @test A backend's folder follows the wrap of its own tool, whatever the
  * configuration's --profile names: built with none (a benchmark's own
- * construction) under its tool's wrap, it reports the wrap's folder and
- * creates none; built for a request that names another tool, under that
- * tool's wrap, it keeps its own per-test folder.
+ * construction) under its tool's wrap, it reports the wrap's folder; built
+ * for a request that names another tool, under that tool's wrap, it names
+ * no folder. Neither creates one.
  */
 TEST_F(ProfilerArtifactDirTest, WrapIsReadByTheBackendsName) {
   const vernier::bench::test::StderrCapture QUIET;
-  std::vector<std::string> own;
   for (const auto& backend : wrappedBackends()) {
     const std::string TOOL = backend.tool;
     const std::string WRAP_DIR = "bench-out/Binary_PTEST." + TOOL;
@@ -564,22 +556,18 @@ TEST_F(ProfilerArtifactDirTest, WrapIsReadByTheBackendsName) {
     EXPECT_EQ(backend.construct(configFor(""), "Suite.Unnamed")->artifactDir(), WRAP_DIR) << TOOL;
     const std::string OTHER = TOOL == "massif" ? "memcheck" : "massif";
     setWrap(OTHER, "bench-out/Binary_PTEST." + OTHER);
-    const std::string OWN = "Suite.Other." + std::string(backend.suffix);
-    EXPECT_EQ(backend.construct(configFor(OTHER), "Suite.Other")->artifactDir(),
-              (root_ / OWN).string())
+    EXPECT_EQ(backend.construct(configFor(OTHER), "Suite.Other")->artifactDir(), "")
         << TOOL << " under " << OTHER << "'s wrap";
-    own.push_back(OWN);
   }
-  std::sort(own.begin(), own.end());
-  EXPECT_EQ(entries(), own);
+  EXPECT_TRUE(entries().empty()) << "a folder: " << entries().front();
 }
 
 /**
  * @test A request whose analysis only cannot run still collects when built
- * directly, as through the registry: the folder, and the same recorded
- * analysis failure; the control, the same request without the analysis,
- * collects and records nothing. rocprof's injection marks the process as one
- * rocprof runs.
+ * directly, as through the registry: the backend's profiler, and the same
+ * recorded analysis failure; the control, the same request without the
+ * analysis, collects and records nothing. rocprof's injection marks the
+ * process as one rocprof runs, a wrap started by hand, so no folder is made.
  */
 TEST_F(ProfilerArtifactDirTest, DirectAnalysisFailureAndSuccessAreTheRegistrys) {
   const vernier::bench::test::ScopedEnv injected("ROCPROFILER_LIBRARY", "librocprofiler64.so");
@@ -598,14 +586,11 @@ TEST_F(ProfilerArtifactDirTest, DirectAnalysisFailureAndSuccessAreTheRegistrys) 
     EXPECT_EQ(DIRECT_TEXT.find("nothing was profiled"), std::string::npos)
         << "analyze " << ANALYZE << ": a profiler built directly collected\n"
         << DIRECT_TEXT;
-    EXPECT_TRUE(REGISTRY.profiler && DIRECT.profiler) << "analyze " << ANALYZE;
+    EXPECT_EQ(REGISTRY.tool, "rocprof") << "analyze " << ANALYZE << ": the registry's no-op";
     EXPECT_EQ(DIRECT.failures, REGISTRY.failures) << "analyze " << ANALYZE;
     EXPECT_EQ(REGISTRY.failures.size(), ANALYZE ? 1U : 0U) << "analyze " << ANALYZE;
     EXPECT_EQ(DIRECT.status, ANALYZE ? 4 : 0) << "analyze " << ANALYZE;
-    EXPECT_EQ(entries(), (std::vector<std::string>{"Pair.Direct.rocprof", "Pair.Registry.rocprof"}))
-        << "analyze " << ANALYZE;
-    fs::remove_all(root_ / "Pair.Direct.rocprof");
-    fs::remove_all(root_ / "Pair.Registry.rocprof");
+    EXPECT_TRUE(entries().empty()) << "analyze " << ANALYZE << ": " << entries().front();
   }
 }
 
@@ -769,9 +754,9 @@ TEST_F(ProfilerArtifactDirTest, CsvProfileDirPointsAtWrapFolder) {
  * @test A case whose artifact folder cannot be created fails once, at the
  * collection stage, with one message naming the folder and the reason, here a
  * root that is a regular file: every backend that takes a per-test folder,
- * built from a decision that lets it run; gperf, Nsight and Compute Sanitizer
- * (libbench's own), and a registered fixture, built by the registry. None
- * names a folder or collects in its hooks, and the run exits 4.
+ * built from a decision that lets it run; gperf and a registered fixture,
+ * built by the registry; perf and gperf built directly. None names a folder
+ * or collects in its hooks, and the run exits 4.
  */
 TEST_F(ProfilerArtifactDirTest, UncreatableRootIsOneCollectionFailure) {
   const fs::path FILE_ROOT = root_ / "results.csv";
@@ -804,45 +789,27 @@ TEST_F(ProfilerArtifactDirTest, UncreatableRootIsOneCollectionFailure) {
 
   ProfilerRegistry& registry = ProfilerRegistry::instance();
   const FolderFixtureBackend FIXTURE;
-  const vernier::bench::test::FakeToolDir tools;
-  ASSERT_TRUE(tools.ok());
-  tools.install("fake_nvidia_tool.sh", "compute-sanitizer");
-  struct ByRegistry {
-    std::string name;    ///< The --profile value.
-    std::string backend; ///< The backend it names.
-    std::string suffix;
-    vernier::bench::ReadinessContext ctx;
-  };
-  const auto NSYS = tools.context({{"NSYS_PROFILING_SESSION_ID", "10121"}});
-  std::vector<ByRegistry> byRegistry{
-      {FolderFixtureBackend::NAME, FolderFixtureBackend::NAME, "fixture",
-       vernier::bench::ReadinessContext::capture()},
-      {"nsight", "nsight", "nsight", NSYS},
-      {"nsys", "nsight", "nsight", NSYS},
-      {"ncu", "ncu", "ncu", tools.context({{"NV_NSIGHT_INJECTION_PORT_BASE", "49152"}})},
-      {"compute-sanitizer", "compute-sanitizer", "compute-sanitizer",
-       tools.context({{"NV_SANITIZER_INJECTION_PORT_BASE", "49152"}})}};
+  std::vector<std::string> byRegistry{FolderFixtureBackend::NAME};
   if (UB_HAS_GPERF_CPU != 0) {
-    byRegistry.push_back({"gperf", "gperf", "gperf", vernier::bench::ReadinessContext::capture()});
+    byRegistry.emplace_back("gperf");
   }
-  for (const ByRegistry& ROW : byRegistry) {
-    const Built BUILT = build(CONFIG(ROW.name), [&](const PerfConfig& c) {
-      return registry.make(ROW.name, c, "Suite.Case", ROW.ctx);
-    });
-    EXPECT_EQ(BUILT.failures, std::vector<std::string>{EXPECTED(ROW.backend, ROW.suffix)})
-        << ROW.name;
-    EXPECT_FALSE(BUILT.profiler) << ROW.name << " names a folder it could not create";
-    EXPECT_EQ(BUILT.status, 4) << ROW.name;
+  for (const std::string& NAME : byRegistry) {
+    const Built BUILT = build(
+        CONFIG(NAME), [&](const PerfConfig& c) { return registry.make(NAME, c, "Suite.Case"); });
+    const std::string SUFFIX = NAME == "gperf" ? NAME : "fixture";
+    EXPECT_EQ(BUILT.failures, std::vector<std::string>{EXPECTED(NAME, SUFFIX)}) << NAME;
+    EXPECT_FALSE(BUILT.profiler) << NAME << " names a folder it could not create";
+    EXPECT_EQ(BUILT.status, 4) << NAME;
   }
 
   // Built directly, where the request can run without a tool here: gperf in
-  // the process, rocprof under its injection, perf with a fake on PATH.
+  // the process, perf with a fake on PATH.
+  const vernier::bench::test::FakeToolDir tools;
+  ASSERT_TRUE(tools.ok());
   tools.install("fake_perf.sh", "perf");
   const vernier::bench::test::ScopedEnv PATH("PATH", tools.path());
   const vernier::bench::test::ScopedEnv LOG("FAKE_LOG", tools.logPath());
-  const vernier::bench::test::ScopedEnv INJECTED("ROCPROFILER_LIBRARY", "librocprofiler64.so");
-  std::vector<DirectBackend> direct{constructed<vernier::bench::PerfStatProfiler>("perf"),
-                                    constructed<vernier::bench::RocprofProfiler>("rocprof")};
+  std::vector<DirectBackend> direct{constructed<vernier::bench::PerfStatProfiler>("perf")};
   if (UB_HAS_GPERF_CPU != 0) {
     direct.push_back(constructed<vernier::bench::GperfProfiler>("gperf"));
   }
@@ -857,6 +824,177 @@ TEST_F(ProfilerArtifactDirTest, UncreatableRootIsOneCollectionFailure) {
   const std::string TEXT = err.text();
   EXPECT_EQ(TEXT.find("previous run"), std::string::npos) << TEXT;
   EXPECT_EQ(entries(), std::vector<std::string>{"results.csv"});
+}
+
+/**
+ * @test Under a wrap started by hand a backend whose tool records the whole
+ * process creates no folder: the tool writes where the wrap's own options
+ * say, so the profiler names no folder, and the CSV's profileDir cell is
+ * empty; jemalloc names the folder of its dump prefix, the working directory
+ * for a prefix without one. The rows: the six tools bench run wraps and
+ * rocprof, built from a decision for a wrap started by hand; libbench's
+ * Nsight and Compute Sanitizer profilers, which the registry builds in a
+ * session typed by hand. A root that is a regular file changes nothing for
+ * them: no failure is recorded and the run exits 0.
+ */
+TEST_F(ProfilerArtifactDirTest, HandStartedWrapCreatesNoFolder) {
+  using vernier::bench::LaunchContext;
+  using vernier::bench::valgrind_tool::ValgrindPlan;
+  const auto BY_HAND = [](auto plan) {
+    plan->launch = LaunchContext::MANUALLY_WRAPPED;
+    return plan;
+  };
+  const auto JEMALLOC = [&](const std::string& prefix) {
+    auto plan = BY_HAND(std::make_shared<vernier::bench::JemallocPlan>());
+    plan->prefix = prefix;
+    return [plan](const PerfConfig& c) {
+      return std::unique_ptr<Profiler>(new vernier::bench::JemallocProfiler(c, "Suite.Case", plan));
+    };
+  };
+  const auto VALGRIND = [&](const auto& construct) {
+    const auto PLAN = BY_HAND(std::make_shared<ValgrindPlan>());
+    return [PLAN, construct](const PerfConfig& c) { return construct(c, PLAN); };
+  };
+  struct Row {
+    std::string tool; ///< The --profile value, and the profiler's tool name.
+    std::string dir;  ///< The folder the profiler names.
+    std::function<std::unique_ptr<Profiler>(const PerfConfig&)> make;
+  };
+  const vernier::bench::test::FakeToolDir tools;
+  ASSERT_TRUE(tools.ok());
+  tools.install("fake_nvidia_tool.sh", "compute-sanitizer");
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  const auto IN_SESSION = [&](const std::string& name, const char* variable) {
+    const vernier::bench::ReadinessContext CTX = tools.context({{variable, "49152"}});
+    return [&registry, name, CTX](const PerfConfig& c) {
+      return registry.make(name, c, "Suite.Case", CTX);
+    };
+  };
+  const std::vector<Row> ROWS{
+      {"callgrind", "", VALGRIND([](const PerfConfig& c, std::shared_ptr<const ValgrindPlan> p) {
+         return std::unique_ptr<Profiler>(
+             new vernier::bench::CallgrindProfiler(c, "Suite.Case", p));
+       })},
+      {"massif", "", VALGRIND([](const PerfConfig& c, std::shared_ptr<const ValgrindPlan> p) {
+         return std::unique_ptr<Profiler>(new vernier::bench::MassifProfiler(c, "Suite.Case", p));
+       })},
+      {"memcheck", "", VALGRIND([](const PerfConfig& c, std::shared_ptr<const ValgrindPlan> p) {
+         return std::unique_ptr<Profiler>(new vernier::bench::MemcheckProfiler(c, "Suite.Case", p));
+       })},
+      {"helgrind", "", VALGRIND([](const PerfConfig& c, std::shared_ptr<const ValgrindPlan> p) {
+         return std::unique_ptr<Profiler>(new vernier::bench::HelgrindProfiler(c, "Suite.Case", p));
+       })},
+      {"heaptrack", "",
+       [&](const PerfConfig& c) {
+         return std::unique_ptr<Profiler>(new vernier::bench::HeaptrackProfiler(
+             c, "Suite.Case", BY_HAND(std::make_shared<vernier::bench::HeaptrackPlan>())));
+       }},
+      {"jemalloc", (root_ / "heap").string(), JEMALLOC((root_ / "heap" / "jeprof").string())},
+      {"jemalloc", ".", JEMALLOC("jeprof")},
+      {"rocprof", "",
+       [](const PerfConfig& c) {
+         return std::unique_ptr<Profiler>(new vernier::bench::RocprofProfiler(
+             c, "Suite.Case", std::make_shared<const vernier::bench::RocprofPlan>()));
+       }},
+      {"nsight", "", IN_SESSION("nsight", "NSYS_PROFILING_SESSION_ID")},
+      {"nsys", "", IN_SESSION("nsys", "NSYS_PROFILING_SESSION_ID")},
+      {"ncu", "", IN_SESSION("ncu", "NV_NSIGHT_INJECTION_PORT_BASE")},
+      {"compute-sanitizer", "",
+       IN_SESSION("compute-sanitizer", "NV_SANITIZER_INJECTION_PORT_BASE")}};
+  const fs::path FILE_ROOT = root_ / "results.csv";
+  {
+    std::ofstream file(FILE_ROOT);
+    file << "a regular file\n";
+  }
+  const vernier::bench::test::StderrCapture QUIET;
+  for (const Row& ROW : ROWS) {
+    const std::string TOOL = ROW.tool == "nsys" || ROW.tool == "ncu" ? "nsight" : ROW.tool;
+    for (const fs::path& ROOT : {root_, FILE_ROOT}) {
+      PerfConfig cfg = configFor(ROW.tool);
+      cfg.artifactRoot = ROOT.string();
+      const Built BUILT = build(cfg, ROW.make);
+      const std::string WHAT = ROW.tool + " under the root " + ROOT.string();
+      EXPECT_EQ(BUILT.tool, TOOL) << WHAT << ": no profiler of the backend";
+      EXPECT_EQ(BUILT.dir, ROW.dir) << WHAT;
+      EXPECT_TRUE(BUILT.failures.empty()) << WHAT << ": " << BUILT.failures.front();
+      EXPECT_EQ(BUILT.status, 0) << WHAT;
+      EXPECT_EQ(entries(), std::vector<std::string>{"results.csv"}) << WHAT;
+    }
+  }
+}
+
+/**
+ * @test Built directly from a decision for a wrap started by hand, a backend
+ * whose tool records the whole process names the folder its planned
+ * constructor names and creates none: none, or jemalloc's dump folder. The
+ * decision comes from a check registered in place of the backend's, in a
+ * process of its own (a death test), so this program's registrations stay.
+ */
+TEST_F(ProfilerArtifactDirTest, BuiltDirectlyUnderAHandStartedWrapCreatesNoFolder) {
+  using vernier::bench::LaunchContext;
+  using vernier::bench::ReadinessPlan;
+  const auto BY_HAND = [](auto plan) -> std::shared_ptr<const ReadinessPlan> {
+    plan->launch = LaunchContext::MANUALLY_WRAPPED;
+    return plan;
+  };
+  auto jemalloc = std::make_shared<vernier::bench::JemallocPlan>();
+  jemalloc->prefix = "heap/jeprof";
+  struct Row {
+    std::string tool;
+    std::string dir; ///< The folder the profiler names.
+    std::shared_ptr<const ReadinessPlan> plan;
+    std::function<std::unique_ptr<Profiler>(const PerfConfig&, const std::string&)> make;
+  };
+  using vernier::bench::valgrind_tool::ValgrindPlan;
+  const std::vector<Row> ROWS{{"callgrind", "", BY_HAND(std::make_shared<ValgrindPlan>()),
+                               constructed<vernier::bench::CallgrindProfiler>("callgrind").make},
+                              {"massif", "", BY_HAND(std::make_shared<ValgrindPlan>()),
+                               constructed<vernier::bench::MassifProfiler>("massif").make},
+                              {"memcheck", "", BY_HAND(std::make_shared<ValgrindPlan>()),
+                               constructed<vernier::bench::MemcheckProfiler>("memcheck").make},
+                              {"helgrind", "", BY_HAND(std::make_shared<ValgrindPlan>()),
+                               constructed<vernier::bench::HelgrindProfiler>("helgrind").make},
+                              {"heaptrack", "",
+                               BY_HAND(std::make_shared<vernier::bench::HeaptrackPlan>()),
+                               constructed<vernier::bench::HeaptrackProfiler>("heaptrack").make},
+                              {"jemalloc", "heap", BY_HAND(jemalloc),
+                               constructed<vernier::bench::JemallocProfiler>("jemalloc").make},
+                              {"rocprof", "", std::make_shared<const vernier::bench::RocprofPlan>(),
+                               constructed<vernier::bench::RocprofProfiler>("rocprof").make}};
+  const std::string SAVED = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const Row& ROW : ROWS) {
+    EXPECT_EXIT(
+        {
+          const std::shared_ptr<const ReadinessPlan> PLAN = ROW.plan;
+          ProfilerRegistry::instance().registerReadinessBackend(
+              ROW.tool,
+              [PLAN](const vernier::bench::ReadinessRequest&,
+                     const vernier::bench::ReadinessContext&) {
+                vernier::bench::ReadinessResult ready = vernier::bench::readinessResult(
+                    vernier::bench::ReadinessCause::READY, "ready", "");
+                ready.plan = PLAN;
+                return ready;
+              },
+              [](const PerfConfig&, const std::string&, const vernier::bench::ReadinessResult&) {
+                return std::unique_ptr<Profiler>();
+              },
+              "");
+          std::string dir;
+          {
+            const vernier::bench::test::StderrCapture QUIET;
+            dir = ROW.make(configFor(ROW.tool), "Suite.Case")->artifactDir();
+          }
+          const std::string DIR = dir;
+          const bool CREATED = !entries().empty();
+          std::fprintf(stderr, "%s named '%s'%s\n", ROW.tool.c_str(), DIR.c_str(),
+                       CREATED ? " and created a folder" : "");
+          std::exit(DIR == ROW.dir && !CREATED ? 0 : 1);
+        },
+        ::testing::ExitedWithCode(0), "")
+        << ROW.tool;
+  }
+  GTEST_FLAG_SET(death_test_style, SAVED);
 }
 
 static void captureAndCheckSibling(const std::string& siblingName) {

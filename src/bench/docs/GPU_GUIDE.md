@@ -1032,9 +1032,11 @@ PERF_GPU_TEST(MyKernel, WithProfiling) {
 | `rocprof`           | AMD ROCm rocprof              | AMD MI / Radeon Instinct profiling (kernel time + Chrome-trace JSON)   |
 
 Each backend follows the wrap-externally pattern: the binary stays passive
-unless wrapping is detected, in which case the backend records the artifact
-path. When run unwrapped, the backend prints the precise invocation including
-the per-test artifact directory.
+unless wrapping is detected, in which case the backend records the run's
+artifact folder under `bench run`'s wrap, and none under a wrap started by
+hand, whose tool writes where its own options say. When run unwrapped, the
+backend prints the precise invocation including the per-test artifact
+directory.
 
 ```bash
 # Timeline profile (auto-stats reports drop next to the .nsys-rep).

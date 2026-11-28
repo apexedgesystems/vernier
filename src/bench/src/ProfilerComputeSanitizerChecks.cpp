@@ -216,15 +216,14 @@ namespace {
  * names the backend and its folder and does nothing else. A CUDA build's
  * registration replaces it with the backend.
  */
-std::unique_ptr<Profiler> makePassiveComputeSanitizerProfiler(const PerfConfig& cfg,
-                                                              const std::string& testName,
+std::unique_ptr<Profiler> makePassiveComputeSanitizerProfiler(const PerfConfig& /*cfg*/,
+                                                              const std::string& /*testName*/,
                                                               const ReadinessResult& /*result*/) {
-  // The registry builds it only for a decision that lets collection run.
-  // A folder that cannot be created is the case's failure, reported once.
+  // The registry builds it only for a decision that lets collection run:
+  // under the tool, whose report covers the whole process. Its folder is the
+  // runner's under bench run's wrap; a wrap started by hand names none.
   return std::make_unique<detail::NoOpProfiler>(
-      "compute-sanitizer", profiler_env::caseArtifactDir("compute-sanitizer", cfg.artifactRoot,
-                                                         testName, "compute-sanitizer")
-                               .value_or(""));
+      "compute-sanitizer", profiler_env::wholeProcessArtifactDir("compute-sanitizer"));
 }
 
 } // namespace

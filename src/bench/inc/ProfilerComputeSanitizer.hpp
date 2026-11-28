@@ -30,9 +30,11 @@
  *
  * Whether compute-sanitizer started the process is the readiness check's
  * decision (ProfilerComputeSanitizerChecks.hpp): a run it did not start fails
- * with the wrap command, and no backend is built. The backend sets up the
- * artifact directory and stamps the chosen tool into the CSV profile
- * metadata; built directly outside the tool, it prints the invocation hint.
+ * with the wrap command, and no backend is built. The backend stamps the
+ * chosen tool into the CSV profile metadata, with the runner's folder under
+ * `bench run`'s wrap and none under a wrap started by hand, whose --log-file
+ * says where the report goes; built directly outside the tool, it creates the
+ * case's folder and prints the invocation hint that logs into it.
  */
 
 #include <memory>

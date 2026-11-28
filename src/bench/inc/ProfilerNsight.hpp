@@ -19,8 +19,10 @@
  *    A window that ends by an exception pops its range at once
  *    (abortMeasure()), so what runs after the failure is outside it and the
  *    next window pushes a range of its own.
- *  - Artifact folder: `<artifactRoot>/<Suite.Case>.nsight/` (`.ncu/` for
- *    --profile ncu), or the runner's folder under `bench run`.
+ *  - Artifact folder: the runner's folder under `bench run`; none under a
+ *    wrap typed by hand, whose report goes where its -o says; outside any
+ *    session `<artifactRoot>/<Suite.Case>.nsight/` (`.ncu/` for --profile
+ *    ncu), which the printed command writes into.
  *
  * Usage:
  *  @code{.cpp}

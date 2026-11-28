@@ -222,8 +222,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
     empty `<Suite.Case>.<tool>/` folder per test next to the real output in
     `bench-out/<binary>.<tool>/`, and the CSV `profileDir` column names that
     real folder instead of the empty one. Running the binary under the tool by
-    hand is unchanged: the per-test folder is created and the printed hint
-    points at it.
+    hand creates no folder either: the tool writes where the wrap's own options
+    say, and the CSV `profileDir` cell is empty (jemalloc's names the folder of
+    its dump prefix).
   - A parameterized or typed test (GoogleTest puts `/` in its name) gets one
     flat folder in which `/` is written as `+2F` and `+` as `+2B`
     (`Sizes+2FCopy.Run+2F3.gperf/`), not a folder nested inside directories
@@ -239,8 +240,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   - `--profile ncu` names its per-test folder `<Suite.Case>.ncu/` (it was
     `.nsight`), matching `bench-out/<binary>.ncu/`. `--profile nsight` keeps
     `.nsight` in every mode.
-  - The rocprof and compute-sanitizer hints print their folder with a leading
-    `./`, as the other backends do; the folder is the same.
+  - The compute-sanitizer hint prints its folder with a leading `./`, as the
+    other backends do; the folder is the same. The rocprof hint names no
+    folder: it sends rocprof's output to `./results.csv`.
     Default roots are unchanged: the working directory for in-process backends,
     `bench-out/` for wrapped ones.
 - **Unknown long options produce a warning** -- a test binary given a `--option`
@@ -366,6 +368,18 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   backend was unavailable on this platform. **Action needed:** a benchmark
   that builds a profiler itself with a `--profile-frequency` for a backend
   other than gperf drops the rate.
+- **A wrap started by hand creates no artifact folder** -- run under
+  callgrind, massif, memcheck, helgrind, heaptrack, jemalloc, rocprof, nsys,
+  ncu or compute-sanitizer that you start yourself, a benchmark no longer
+  creates a `<Suite.Case>.<tool>/` folder per case, which the tool never
+  wrote into: the data is where the wrap's own options say, and the CSV
+  `profileDir` cell is empty, as an unprofiled row's is; jemalloc's names the
+  folder of its dump prefix (`.` for a prefix without a folder). Under
+  `bench run`'s wrap the cell names the run's `<binary>.<tool>/` folder; a
+  Nsight or Compute Sanitizer profiler a benchmark builds itself outside any
+  session keeps its per-case folder, which the command it prints writes
+  into. **Action needed:** a script that reads `profileDir` from such a run
+  takes an empty cell.
 
 ### Fixed
 
@@ -1156,11 +1170,11 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 <reason>`, with the remedy to choose a `--profile-output-dir` this user can
   create folders in. Each backend gave its own guess before, or nothing: gperf
   that the previous run's CPU profile could not be cleared, perf that it could
-  not open `stat.txt`, and the valgrind tools, heaptrack, jemalloc, rocprof,
-  Nsight and Compute Sanitizer nothing, their rows naming the missing folder
-  and the run exiting 0. The case's row names no folder, perf, gperf,
-  bpftrace, offcpu and rapl collect nothing for it, and the run exits with
-  status 4 once its tests pass. A backend of your own takes its folder with
+  not open `stat.txt`, and Nsight and Compute Sanitizer built outside their
+  tool nothing, their rows naming the missing folder and the run exiting 0.
+  The case's row names no folder, perf, gperf, bpftrace, offcpu and rapl
+  collect nothing for it, and the run exits with status 4 once its tests
+  pass. A backend of your own takes its folder with
   `profiler_env::caseArtifactDir()` to report it the same way.
 
 ## v1.0.3 - 2026-06-28

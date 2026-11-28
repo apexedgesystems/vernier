@@ -81,19 +81,15 @@ MassifProfiler::MassifProfiler(const PerfConfig& cfg, std::string testName)
   const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("massif", cfg_);
   if (DECISION.collectionReady()) {
     plan_ = valgrind_tool::readyPlan(DECISION);
-    // A folder that cannot be created is the case's failure, reported once;
-    // the data is where the wrap writes it.
-    artifactDir_ = profiler_env::caseArtifactDir("massif", cfg_.artifactRoot, testName_, "massif")
-                       .value_or("");
+    // The data is where the wrap writes it: no folder is created.
+    artifactDir_ = profiler_env::wholeProcessArtifactDir("massif");
   }
 }
 
 MassifProfiler::MassifProfiler(const PerfConfig& cfg, std::string testName,
                                std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::caseArtifactDir("massif", cfg_.artifactRoot, testName_, "massif").value_or("");
-}
+    : cfg_(cfg), testName_(std::move(testName)),
+      artifactDir_(profiler_env::wholeProcessArtifactDir("massif")), plan_(std::move(plan)) {}
 
 void MassifProfiler::beforeMeasure() {
   // Massif samples continuously while running under valgrind; nothing to toggle.

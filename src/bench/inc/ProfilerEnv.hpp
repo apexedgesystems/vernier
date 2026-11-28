@@ -290,6 +290,31 @@ inline std::string externalWrapDir() {
 }
 
 /**
+ * @brief True when the runner wrapped this process with the tool of the
+ * backend @p backend: VERNIER_EXTERNAL_WRAP names it, by that name or by
+ * another for the same backend (canonicalToolName()). False for an empty
+ * @p backend.
+ */
+inline bool runnerWraps(const std::string& backend) {
+  return !backend.empty() && canonicalToolName(externalWrapTool()) == canonicalToolName(backend);
+}
+
+/**
+ * @brief The folder a backend whose tool records the whole process names for
+ * a case; this process creates none.
+ *
+ * Under the runner's wrap of the backend's tool (runnerWraps()) the data is
+ * in the runner's folder (externalWrapDir()). Under a wrap started by hand
+ * the tool writes where its own output option says, which this process
+ * cannot see: "" then, and the CSV's profileDir cell is empty. A backend that
+ * can read where its tool writes (jemalloc's dump prefix) names that folder
+ * itself.
+ */
+inline std::string wholeProcessArtifactDir(const std::string& backend) {
+  return runnerWraps(backend) ? externalWrapDir() : std::string{};
+}
+
+/**
  * @brief Folder name for one test's artifacts: the encoded test name, a dot,
  * and @p suffix.
  *
@@ -330,12 +355,16 @@ inline std::string artifactDirName(std::string_view testName, std::string_view s
  * when this process owns it.
  *
  * A folder is named after what its data covers:
- *  - the runner wrapped this process with @p profileTool, by that name or by
- *    another for the same backend (canonicalToolName()): the data covers the
- *    whole process and lives in the runner's folder (externalWrapDir()). No
- *    per-test folder is created. Returns "" when the runner did not say where.
+ *  - the runner wrapped this process with @p profileTool (runnerWraps()): the
+ *    data covers the whole process and lives in the runner's folder
+ *    (externalWrapDir()). No per-test folder is created. Returns "" when the
+ *    runner did not say where.
  *  - otherwise: `<artifactRoot or .>/<artifactDirName(testName, suffix)>`,
  *    created here.
+ *
+ * A backend whose tool records the whole process takes
+ * wholeProcessArtifactDir() instead: under a wrap started by hand this rule
+ * would create a folder its tool never writes into.
  *
  * @param profileTool  The `--profile` value this backend was selected by.
  * @param suffix       Folder suffix without the dot, e.g. "gperf".
@@ -348,8 +377,7 @@ inline std::string resolveArtifactDir(const std::string& profileTool,
                                       const std::string& artifactRoot, std::string_view testName,
                                       std::string_view suffix, std::error_code& ec) {
   ec.clear();
-  if (!profileTool.empty() &&
-      canonicalToolName(externalWrapTool()) == canonicalToolName(profileTool)) {
+  if (runnerWraps(profileTool)) {
     return externalWrapDir();
   }
   const std::string ROOT = artifactRoot.empty() ? std::string{"."} : artifactRoot;
