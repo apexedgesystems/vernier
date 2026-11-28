@@ -1033,6 +1033,10 @@ public:
    * @brief Throughput loop: runs a lambda `op()` exactly `cycles()` times.
    * The lambda should perform one operation and be allocation-free in hot paths.
    *
+   * Each call of @p op goes through the std::function, an indirect call the
+   * per-call value includes: for an operation of a few nanoseconds it is a
+   * visible share, and a loop written inside measured() leaves it out.
+   *
    * Optional memory profile for bandwidth analysis.
    *
    * A repeats count below 1 is refused before the calibration calls @p op, and
@@ -1125,6 +1129,10 @@ public:
    * This returns only timing stats (per-call across all operations). For drop%, derive externally.
    * Publishes its own row, which records the workers it started, named as measured() names its
    * rows.
+   *
+   * Each repeat is timed from before the workers are created to after the last is joined, so
+   * the per-call value also carries creating, starting and joining them, spread over threads()
+   * x cycles() calls: enough cycles per repeat keep that share small.
    *
    * An exception from a worker, or a worker thread that cannot be started, ends the run as an
    * exception from measured()'s callback ends that: the workers started are joined, the abort
@@ -1220,7 +1228,8 @@ private:
   /**
    * @brief One repeat of contentionRun(): @p threadCount workers released at
    * once, each making cycles() calls of @p worker; the wall microseconds per
-   * call. A worker's exception is taken on its own thread, and the first one
+   * call, timed from before the first worker is created to after the last is
+   * joined. A worker's exception is taken on its own thread, and the first one
    * rethrown here once every worker has been joined. A worker thread that
    * cannot be started ends the repeat once those started have made their
    * calls and been joined, with its error: none is left joinable, which would

@@ -130,6 +130,9 @@ const std::string& testName() const noexcept;
 - Framework calls `op()` exactly `cycles()` times
 - Use for: Per-operation measurements
 - MemoryProfile: Specify per-operation bytes
+- Each call of `op()` goes through `std::function`, an indirect call the
+  per-call value includes: for an operation of a few nanoseconds, write the
+  loop inside `measured()`
 
 **`measured(fn, label)`**
 
@@ -155,6 +158,11 @@ const std::string& testName() const noexcept;
   `measured()` ends when `fn()` throws: the workers started are joined, the
   abort hook runs, nothing is published, and the first exception reaches you
   on the calling thread
+- Each repeat is timed from before the threads are created to after they are
+  joined, so the per-call value also carries creating, starting and joining
+  them, spread over `threads()` x `cycles()` calls: enough cycles per repeat
+  keep that share small
+  ([walkthrough 06](../demo/docs/06_THREAD_SCALING.md#what-contentionrun-measures))
 
 ### PerfResult
 
