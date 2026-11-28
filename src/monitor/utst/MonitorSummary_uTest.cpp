@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 #include <algorithm>
@@ -315,6 +316,74 @@ TEST(MonitorSummaryTest, SeparateTags) {
   EXPECT_EQ(summary.size(), 2u);
   EXPECT_NE(summary.entries().find("decoder/1::work"), summary.entries().end());
   EXPECT_NE(summary.entries().find("encoder/2::work"), summary.entries().end());
+}
+
+/**
+ * @test Each part of a row's key makes a row of its own: the tag's name, its
+ * id, the scope and the kind, and a name is read up to its NUL
+ */
+TEST(MonitorSummaryTest, RowsDifferByEachPartOfTheKey) {
+  MonitorSummary summary;
+  const auto RECORD = [&summary](const char* tag, std::uint16_t id, const char* scope,
+                                 SampleKind kind) {
+    Sample s;
+    s.tag = MonitorTag(tag, id);
+    std::strncpy(s.scope, scope, sizeof(s.scope) - 1);
+    s.kind = kind;
+    s.value = 1.0;
+    summary.record(s);
+  };
+  RECORD("io", 1, "frames", SampleKind::COUNTER);
+  RECORD("io", 1, "frames", SampleKind::COUNTER);
+  RECORD("disk", 1, "frames", SampleKind::COUNTER);
+  RECORD("io", 2, "frames", SampleKind::COUNTER);
+  RECORD("io", 1, "bytes", SampleKind::COUNTER);
+  RECORD("io", 1, "frames", SampleKind::GAUGE);
+
+  // Text past a name's NUL is not part of it.
+  Sample padded;
+  padded.tag = MonitorTag("io", 1);
+  std::strncpy(padded.scope, "frames", sizeof(padded.scope) - 1);
+  padded.scope[10] = 'x';
+  padded.kind = SampleKind::COUNTER;
+  padded.value = 1.0;
+  summary.record(padded);
+
+  const auto& ENTRIES = summary.entries();
+  ASSERT_EQ(ENTRIES.size(), 5u);
+  EXPECT_EQ(ENTRIES.at("io/1::frames (c)").count, 3u);
+  EXPECT_EQ(ENTRIES.at("disk/1::frames (c)").count, 1u);
+  EXPECT_EQ(ENTRIES.at("io/2::frames (c)").count, 1u);
+  EXPECT_EQ(ENTRIES.at("io/1::bytes (c)").count, 1u);
+  EXPECT_EQ(ENTRIES.at("io/1::frames (g)").count, 1u);
+}
+
+/** @test A copied summary records into its own rows, not the original's */
+TEST(MonitorSummaryTest, CopyRecordsIntoItsOwnRows) {
+  Sample s;
+  s.tag = MonitorTag("io", 1);
+  std::strncpy(s.scope, "frames", sizeof(s.scope) - 1);
+  s.kind = SampleKind::COUNTER;
+  s.value = 1.0;
+
+  Sample bytes = s;
+  std::strncpy(bytes.scope, "bytes", sizeof(bytes.scope) - 1);
+
+  MonitorSummary original;
+  original.record(s);
+  MonitorSummary copy = original;
+  copy.record(s);
+  // A summary assigned over holds the other's rows: what it held before is gone.
+  MonitorSummary assigned;
+  assigned.record(bytes);
+  assigned = original;
+  assigned.record(bytes);
+
+  EXPECT_EQ(original.entries().at("io/1::frames (c)").count, 1u);
+  EXPECT_EQ(copy.entries().at("io/1::frames (c)").count, 2u);
+  ASSERT_EQ(assigned.entries().size(), 2u);
+  EXPECT_EQ(assigned.entries().at("io/1::frames (c)").count, 1u);
+  EXPECT_EQ(assigned.entries().at("io/1::bytes (c)").count, 1u);
 }
 
 /**

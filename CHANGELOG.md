@@ -376,6 +376,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   row; its median and P99 are within 1/128 of the exact values, and its count,
   sum, maximum and breaches stay exact. **Action needed:** code that read
   `ScopeStats::values` finds it empty once a row holds more than 4096 values.
+- **The monitor summary finds a row without building a string per sample**
+  -- an index keyed by the sample's tag, id, scope and kind finds the row, so
+  a sample builds a row's string key only when the row is new;
+  `MonitorSummary::entries()` keeps its string keys.
 
 ### Fixed
 
