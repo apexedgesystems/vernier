@@ -1109,6 +1109,12 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - A wrap named in `VERNIER_EXTERNAL_WRAP` by the other name of its backend
   (`nsys` for `nsight`) is that wrap: the backend writes into the wrap's
   folder and creates no per-test folder.
+- A profiler's window holds no copy of the environment: whether Nsight
+  Compute profiles the process is asked once, before a profiler starts,
+  where each row the harness published inside the window copied the whole
+  environment to ask it (since #73). Under callgrind a steady window of a
+  short case in a debug build counts 51,863 instructions, where it counted
+  227,280.
 
 ## v1.0.3 - 2026-06-28
 
