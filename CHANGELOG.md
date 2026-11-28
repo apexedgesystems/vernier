@@ -370,6 +370,12 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   directly keeps 2), and `AlertLevel::CRITICAL` is documented as the same as
   `WARNING`. **Action needed:** code that read `ScopeStats::minVal` keeps the
   minimum itself.
+- **A monitor summary row's memory stops growing past 4096 values** -- each
+  row keeps its first 4096 values exactly, then a histogram of 64 buckets per
+  power of two, so a long run's summary holds a bounded number of values per
+  row; its median and P99 are within 1/128 of the exact values, and its count,
+  sum, maximum and breaches stay exact. **Action needed:** code that read
+  `ScopeStats::values` finds it empty once a row holds more than 4096 values.
 
 ### Fixed
 

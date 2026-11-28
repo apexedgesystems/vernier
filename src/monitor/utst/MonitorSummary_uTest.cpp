@@ -10,9 +10,15 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <cstddef>
 #include <cstring>
 
+#include <algorithm>
+#include <limits>
 #include <string>
+#include <utility>
+#include <vector>
 
 using vernier::monitor::MonitorSummary;
 using vernier::monitor::MonitorTag;
@@ -68,6 +74,123 @@ TEST(ScopeStatsTest, P99IsTheNearestRank) {
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11
 #pragma GCC diagnostic pop
 #endif
+}
+
+namespace {
+
+/**
+ * @brief The exact median and P99 of @p values, as ScopeStats computes them
+ * while it keeps every value.
+ */
+std::pair<double, double> exactMedianAndP99(std::vector<double> values) {
+  std::sort(values.begin(), values.end());
+  const std::size_t N = values.size();
+  const double MEDIAN = N % 2 == 1 ? values[N / 2] : (values[N / 2 - 1] + values[N / 2]) / 2.0;
+  const auto P99 = static_cast<std::size_t>(std::ceil(0.99 * static_cast<double>(N)) - 1);
+  return {MEDIAN, values[std::min(P99, N - 1)]};
+}
+
+} // namespace
+
+/** @test Keeps every value up to the cap: 4096 values give the exact median, one more the histogram
+ */
+TEST(ScopeStatsTest, KeepsEveryValueUpToTheCap) {
+  ScopeStats stats;
+  std::vector<double> all;
+  for (std::size_t i = 0; i < ScopeStats::EXACT_VALUES; ++i) {
+    const double V = 1.0 + static_cast<double>((i * 7919) % 4096) / 1000.0;
+    stats.record(V, false);
+    all.push_back(V);
+  }
+  EXPECT_EQ(stats.values.size(), ScopeStats::EXACT_VALUES);
+  EXPECT_DOUBLE_EQ(stats.median(), exactMedianAndP99(all).first);
+  EXPECT_DOUBLE_EQ(stats.p99(), exactMedianAndP99(all).second);
+
+  stats.record(2.0, false);
+  EXPECT_TRUE(stats.values.empty());
+  EXPECT_EQ(stats.count, ScopeStats::EXACT_VALUES + 1);
+  EXPECT_FALSE(stats.positiveBuckets.empty());
+}
+
+/**
+ * @test Past the cap a row's storage stops growing with the count: 10^5
+ * values store as much as 10^4 of the same spread; the count, sum and maximum
+ * stay exact, and the median and P99 lie within 1/128 of the exact values
+ */
+TEST(ScopeStatsTest, StorageIsBoundedPastTheExactCap) {
+  ScopeStats stats;
+  std::vector<double> all;
+  double sum = 0.0;
+  const auto VALUE = [](std::size_t i) {
+    return 0.25 + static_cast<double>((i * 7919) % 1000) / 9.7; // 1000 values, 0.25 to 103.2
+  };
+  std::size_t storedAt10k = 0;
+  for (std::size_t i = 0; i < 100000; ++i) {
+    const double V = VALUE(i);
+    stats.record(V, false);
+    all.push_back(V);
+    sum += V;
+    if (i + 1 == 10000) {
+      storedAt10k = stats.storedValues();
+    }
+  }
+  EXPECT_EQ(stats.storedValues(), storedAt10k);
+  EXPECT_LT(storedAt10k, ScopeStats::EXACT_VALUES);
+  EXPECT_EQ(stats.count, 100000u);
+  EXPECT_EQ(stats.sum, sum);
+  EXPECT_EQ(stats.maxVal, *std::max_element(all.begin(), all.end()));
+
+  const auto [MEDIAN, P99] = exactMedianAndP99(all);
+  EXPECT_NEAR(stats.median(), MEDIAN, MEDIAN / 128.0);
+  EXPECT_NEAR(stats.p99(), P99, P99 / 128.0);
+}
+
+/**
+ * @test Past the cap a value is its bucket's midpoint, within 1/128 at the
+ * bottom of a bucket and at its top, and an even count's median is the mean
+ * of the two middle values, from their own buckets
+ */
+TEST(ScopeStatsTest, BucketedValueIsItsBucketsMidpoint) {
+  for (const double V : {0.5001, 0.50779}) {
+    ScopeStats stats;
+    for (std::size_t i = 0; i < 5000; ++i) {
+      stats.record(V, false);
+    }
+    EXPECT_NEAR(stats.median(), V, V / 128.0) << V;
+  }
+
+  ScopeStats pair;
+  for (std::size_t i = 0; i < 5000; ++i) {
+    pair.record(1.0, false);
+    pair.record(3.0, false);
+  }
+  EXPECT_NEAR(pair.median(), 2.0, 2.0 / 128.0);
+}
+
+/**
+ * @test Past the cap a gauge's negative values, zeros and positive values keep
+ * their order: the median and P99 of a spread across zero lie within 1/128 of
+ * the exact values, and an infinity counts above every finite value
+ */
+TEST(ScopeStatsTest, NegativeValuesKeepTheirOrderPastTheCap) {
+  ScopeStats stats;
+  std::vector<double> all;
+  for (std::size_t i = 0; i < 20000; ++i) {
+    const double V = i % 10 == 0 ? 0.0 : static_cast<double>((i * 7919) % 2001) / 10.0 - 140.0;
+    stats.record(V, false);
+    all.push_back(V);
+  }
+  const auto [MEDIAN, P99] = exactMedianAndP99(all);
+  ASSERT_LT(MEDIAN, 0.0);
+  EXPECT_NEAR(stats.median(), MEDIAN, -MEDIAN / 128.0);
+  EXPECT_NEAR(stats.p99(), P99, P99 / 128.0);
+  EXPECT_GT(stats.zeros, 0u);
+
+  for (int i = 0; i < 1000; ++i) {
+    stats.record(std::numeric_limits<double>::infinity(), false);
+  }
+  EXPECT_EQ(stats.p99(), std::numeric_limits<double>::infinity());
+  EXPECT_EQ(stats.maxVal, std::numeric_limits<double>::infinity());
 }
 
 /* ----------------------------- MonitorSummary Method Tests ----------------------------- */

@@ -11,8 +11,12 @@
 #include <cstdio>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vernier {
@@ -20,7 +24,16 @@ namespace monitor {
 
 /* ----------------------------- ScopeStats ----------------------------- */
 
-/** @brief Accumulated stats for a single scope+tag combination. */
+/**
+ * @brief Accumulated stats for a single scope+tag combination.
+ *
+ * A row keeps its first EXACT_VALUES values exactly. Past that it keeps a
+ * histogram instead, SUB_BUCKETS buckets per power of two, positive and
+ * negative values apart and zeros counted alone, so its memory stops growing
+ * with the count: a median or P99 is then a bucket's midpoint, within
+ * 1/(2 x SUB_BUCKETS), 1/128, of the exact value. The count, the sum, the
+ * maximum and the breaches stay exact.
+ */
 struct ScopeStats {
   std::string label; ///< "tag_name/id"
   std::string scope; ///< scope name
@@ -30,7 +43,21 @@ struct ScopeStats {
   double sum{0.0};
   std::uint64_t breaches{0};
 
-  std::vector<double> values; ///< all durations (for percentile calc)
+  /// How many values a row keeps exactly; past them it keeps the histogram.
+  static constexpr std::size_t EXACT_VALUES = 4096;
+  /// Histogram buckets per power of two.
+  static constexpr int SUB_BUCKETS = 64;
+
+  /// Every value while the row holds at most EXACT_VALUES of them; empty once
+  /// it holds more, when the buckets hold them all.
+  std::vector<double> values;
+  /// Past EXACT_VALUES values: the count in each bucket of positive values,
+  /// keyed by (power of two, sub-bucket) of the value, in ascending order.
+  std::map<std::pair<int, int>, std::uint64_t> positiveBuckets;
+  /// The same for negative values, keyed by their magnitude.
+  std::map<std::pair<int, int>, std::uint64_t> negativeBuckets;
+  /// Past EXACT_VALUES values: how many were zero.
+  std::uint64_t zeros{0};
 
   /**
    * @brief Record a value into the accumulator.
@@ -47,7 +74,26 @@ struct ScopeStats {
     sum += v;
     if (breach)
       breaches++;
-    values.push_back(v);
+    if (count <= EXACT_VALUES) {
+      values.push_back(v);
+      return;
+    }
+    if (!values.empty()) {
+      for (const double KEPT : values) {
+        bucket(KEPT);
+      }
+      values.clear();
+      values.shrink_to_fit();
+    }
+    bucket(v);
+  }
+
+  /**
+   * @brief The values and buckets the row holds: what its memory grows with.
+   * @note RT-safe: No allocation.
+   */
+  [[nodiscard]] std::size_t storedValues() const noexcept {
+    return values.size() + positiveBuckets.size() + negativeBuckets.size();
   }
 
   /**
@@ -56,8 +102,13 @@ struct ScopeStats {
    * @note NOT RT-safe: Heap allocation via vector copy and sort.
    */
   [[nodiscard]] double median() const {
-    if (values.empty())
+    if (count == 0)
       return 0.0;
+    if (count > EXACT_VALUES) {
+      if (count % 2 == 1)
+        return bucketedAt(count / 2);
+      return (bucketedAt(count / 2 - 1) + bucketedAt(count / 2)) / 2.0;
+    }
     auto sorted = values;
     std::sort(sorted.begin(), sorted.end());
     const auto N = sorted.size();
@@ -72,14 +123,65 @@ struct ScopeStats {
    * @note NOT RT-safe: Heap allocation via vector copy and sort.
    */
   [[nodiscard]] double p99() const {
-    if (values.empty())
+    if (count == 0)
       return 0.0;
+    auto idx = static_cast<std::size_t>(std::ceil(0.99 * static_cast<double>(count)) - 1);
+    if (idx >= count)
+      idx = count - 1;
+    if (count > EXACT_VALUES)
+      return bucketedAt(idx);
     auto sorted = values;
     std::sort(sorted.begin(), sorted.end());
-    auto idx = static_cast<std::size_t>(std::ceil(0.99 * static_cast<double>(sorted.size())) - 1);
-    if (idx >= sorted.size())
-      idx = sorted.size() - 1;
     return sorted[idx];
+  }
+
+private:
+  /// The key of @p magnitude's bucket: its power of two and sub-bucket. An
+  /// infinity or NaN keys a bucket past every finite one.
+  static std::pair<int, int> bucketKey(double magnitude) noexcept {
+    if (!std::isfinite(magnitude))
+      return {std::numeric_limits<int>::max(), 0};
+    int exponent = 0;
+    const double MANTISSA = std::frexp(magnitude, &exponent); // in [0.5, 1)
+    const int SUB =
+        std::min(SUB_BUCKETS - 1, static_cast<int>((MANTISSA - 0.5) * 2.0 * SUB_BUCKETS));
+    return {exponent, SUB};
+  }
+
+  /// The midpoint of the bucket @p key names, as a magnitude.
+  static double bucketMidpoint(const std::pair<int, int>& key) noexcept {
+    if (key.first == std::numeric_limits<int>::max())
+      return std::numeric_limits<double>::infinity();
+    return std::ldexp(0.5 + (key.second + 0.5) / (2.0 * SUB_BUCKETS), key.first);
+  }
+
+  void bucket(double v) {
+    if (v > 0.0 || std::isnan(v)) {
+      ++positiveBuckets[bucketKey(v)];
+    } else if (v < 0.0) {
+      ++negativeBuckets[bucketKey(-v)];
+    } else {
+      ++zeros;
+    }
+  }
+
+  /// The bucketed value at @p rank (0 the least): negative buckets from the
+  /// largest magnitude, the zeros, then positive buckets from the smallest.
+  [[nodiscard]] double bucketedAt(std::uint64_t rank) const {
+    for (auto it = negativeBuckets.rbegin(); it != negativeBuckets.rend(); ++it) {
+      if (rank < it->second)
+        return -bucketMidpoint(it->first);
+      rank -= it->second;
+    }
+    if (rank < zeros)
+      return 0.0;
+    rank -= zeros;
+    for (const auto& [KEY, N] : positiveBuckets) {
+      if (rank < N)
+        return bucketMidpoint(KEY);
+      rank -= N;
+    }
+    return maxVal;
   }
 };
 

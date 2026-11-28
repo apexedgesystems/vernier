@@ -199,6 +199,11 @@ vernier::monitor summary
  Total samples: 31263 | Dropped: 0 | Wall time: 62.3 s
 ```
 
+Each row keeps its first 4096 values exactly. Past them it keeps a histogram
+of 64 buckets per power of two instead, so its memory stops growing with the
+run: its median and P99 are then within 1/128 of the exact values, and its
+`Calls`, a counter's sum, `Max` and `Breaches` stay exact.
+
 `stop()` writes it to stderr when the console sink is configured, after
 the queue has been drained: `Total samples` counts every sample the
 monitor accepted, `Dropped` counts what the ring buffer had no room for,
