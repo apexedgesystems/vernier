@@ -353,6 +353,14 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   neither reads it, and a word in it is refused at the check.
   **Action needed:** drop `--profile-args` for these backends; bpftrace's
   scripts are chosen with `--bpf`.
+- **`--profile perf` refuses the stat options whose report it does not
+  read** -- `-x`, `-I`, `--interval-count`, `--interval-clear`,
+  `--per-thread`, `-j`, `--metric-only`, `-A`, `--no-merge`, `--per-core`,
+  `--per-socket`, `--per-die`, `--per-node`, `--per-cache`, `--quiet`, `-o`,
+  `--append` and `--log-fd` are refused at the check, where a run with one
+  failed at completion with every count in the report, or, with
+  `--metric-only`, passed with none. **Action needed:** drop the option; run
+  `perf stat` by hand for another layout.
 
 ### Fixed
 

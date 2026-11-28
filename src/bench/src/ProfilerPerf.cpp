@@ -16,6 +16,7 @@
 #include <initializer_list>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -86,6 +87,117 @@ PerfWords readPerfWords(const std::string& profileArgs) {
     }
   }
   return {PerfMode::STAT, profileArgs};
+}
+
+/// What a refused perf stat option does to the report the backend reads.
+enum class StatRefusal : std::uint8_t {
+  LAYOUT,    ///< perf prints the report in a layout the reader does not read.
+  ELSEWHERE, ///< perf writes the report where the backend does not read it.
+};
+
+/// A perf stat option, as perf 6.8's `perf stat -h` names it.
+struct StatOption {
+  char shortName;                     ///< Its letter, or 0.
+  const char* longName;               ///< Its long name, without the dashes.
+  bool takesValue;                    ///< Its value is required (as the next word, or attached).
+  std::optional<StatRefusal> refused; ///< Why --profile-args may not give it, or none.
+};
+
+/// The options of perf stat that take a value or that the check refuses.
+constexpr std::array<StatOption, 33> STAT_OPTIONS = {{
+    {'x', "field-separator", true, StatRefusal::LAYOUT},
+    {'I', "interval-print", true, StatRefusal::LAYOUT},
+    {0, "interval-count", true, StatRefusal::LAYOUT},
+    {0, "interval-clear", false, StatRefusal::LAYOUT},
+    {0, "per-thread", false, StatRefusal::LAYOUT},
+    {'j', "json-output", false, StatRefusal::LAYOUT},
+    {0, "metric-only", false, StatRefusal::LAYOUT},
+    {'A', "no-aggr", false, StatRefusal::LAYOUT},
+    {0, "no-merge", false, StatRefusal::LAYOUT},
+    {0, "per-core", false, StatRefusal::LAYOUT},
+    {0, "per-socket", false, StatRefusal::LAYOUT},
+    {0, "per-die", false, StatRefusal::LAYOUT},
+    {0, "per-node", false, StatRefusal::LAYOUT},
+    {0, "per-cache", false, StatRefusal::LAYOUT},
+    {0, "quiet", false, StatRefusal::LAYOUT},
+    {'o', "output", true, StatRefusal::ELSEWHERE},
+    {0, "append", false, StatRefusal::ELSEWHERE},
+    {0, "log-fd", true, StatRefusal::ELSEWHERE},
+    {'C', "cpu", true, std::nullopt},
+    {'D', "delay", true, std::nullopt},
+    {'e', "event", true, std::nullopt},
+    {'G', "cgroup", true, std::nullopt},
+    {'M', "metrics", true, std::nullopt},
+    {'p', "pid", true, std::nullopt},
+    {'r', "repeat", true, std::nullopt},
+    {'t', "tid", true, std::nullopt},
+    {0, "control", true, std::nullopt},
+    {0, "cputype", true, std::nullopt},
+    {0, "filter", true, std::nullopt},
+    {0, "for-each-cgroup", true, std::nullopt},
+    {0, "post", true, std::nullopt},
+    {0, "pre", true, std::nullopt},
+    {0, "timeout", true, std::nullopt},
+}};
+
+/// The option a word of perf stat's text names, or nullptr for one perf
+/// stat takes without a value and the check lets through.
+const StatOption* statOptionNamed(char shortName, std::string_view longName) {
+  for (const StatOption& OPTION : STAT_OPTIONS) {
+    if (shortName != 0 ? OPTION.shortName == shortName : longName == OPTION.longName) {
+      return &OPTION;
+    }
+  }
+  return nullptr;
+}
+
+/**
+ * @brief The first option in stat's text that the check refuses, as written
+ * ("-x", "--output"), and its refusal; nullopt when none is. The text is read
+ * as perf reads its words: a word "--name" or "--name=value" is a long option,
+ * a word "-abc" a group of letters, each an option, the rest of the word after
+ * one that takes a value being that value; an option that takes a value and
+ * has none attached takes the next word; "--" ends the options.
+ */
+std::optional<std::pair<std::string, StatRefusal>> refusedStatOption(const std::string& text) {
+  std::istringstream in(text);
+  std::vector<std::string> words;
+  for (std::string word; in >> word;) {
+    words.push_back(word);
+  }
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    const std::string& WORD = words[i];
+    if (WORD == "--") {
+      break;
+    }
+    if (WORD.rfind("--", 0) == 0) {
+      const std::size_t EQUALS = WORD.find('=');
+      const std::string NAME =
+          WORD.substr(2, EQUALS == std::string::npos ? std::string::npos : EQUALS - 2);
+      const StatOption* OPTION = statOptionNamed(0, NAME);
+      if (OPTION != nullptr && OPTION->refused) {
+        return std::pair{"--" + NAME, *OPTION->refused};
+      }
+      if (OPTION != nullptr && OPTION->takesValue && EQUALS == std::string::npos) {
+        ++i;
+      }
+      continue;
+    }
+    if (WORD.size() < 2 || WORD[0] != '-') {
+      continue;
+    }
+    for (std::size_t at = 1; at < WORD.size(); ++at) {
+      const StatOption* OPTION = statOptionNamed(WORD[at], {});
+      if (OPTION != nullptr && OPTION->refused) {
+        return std::pair{std::string{'-', WORD[at]}, *OPTION->refused};
+      }
+      if (OPTION != nullptr && OPTION->takesValue) {
+        i += at + 1 == WORD.size() ? 1 : 0;
+        break;
+      }
+    }
+  }
+  return std::nullopt;
 }
 
 bool containsAny(const std::string& text, std::initializer_list<const char*> needles) {
@@ -275,6 +387,22 @@ ReadinessResult checkPerfRequest(const ReadinessRequest& request, const Readines
 #ifdef __linux__
   auto plan = std::make_shared<PerfPlan>();
   plan->mode = parsePerfMode(request.profileArgs);
+  // perf stat's report is read from stderr in its default layout: an option
+  // that prints another layout, or writes the report elsewhere, is refused
+  // before anything runs.
+  if (plan->mode == PerfMode::STAT) {
+    if (const auto REFUSED = refusedStatOption(request.profileArgs)) {
+      const bool ELSEWHERE = REFUSED->second == StatRefusal::ELSEWHERE;
+      return readinessResult(
+          ReadinessCause::CONFIGURATION,
+          REFUSED->first + " in --profile-args makes perf stat " +
+              (ELSEWHERE ? "write its report where the backend does not read it"
+                         : "print its report in a layout the backend does not read"),
+          "Drop " + REFUSED->first +
+              ": the backend reads perf stat's default report from its standard error; run "
+              "perf stat by hand for another layout or destination.");
+    }
+  }
   const auto TOOL = resolveExecutable("perf", ctx);
   if (!TOOL) {
     return readinessResult(ReadinessCause::MISSING, "perf not found on PATH",

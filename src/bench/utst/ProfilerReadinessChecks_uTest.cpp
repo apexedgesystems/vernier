@@ -584,6 +584,74 @@ TEST_F(PerfCheckTest, LaunchKeepsTheTextAfterTheModeWord) {
   }
 }
 
+/**
+ * @test Each perf stat option whose report the backend cannot read, in each
+ * spelling perf takes, is refused as configuration before perf is run; the
+ * option is named as perf's manual names it
+ */
+TEST_F(PerfCheckTest, StatLayoutOptionsAreRefused) {
+  const std::string LAYOUT = " in --profile-args makes perf stat print its report in a layout "
+                             "the backend does not read";
+  const std::string ELSEWHERE = " in --profile-args makes perf stat write its report where the "
+                                "backend does not read it";
+  const std::vector<std::pair<std::string, std::string>> CASES = {
+      {"-x,", "-x" + LAYOUT},
+      {"-x ;", "-x" + LAYOUT},
+      {"--field-separator=,", "--field-separator" + LAYOUT},
+      {"-I 100", "-I" + LAYOUT},
+      {"-I100", "-I" + LAYOUT},
+      {"--interval-print=100", "--interval-print" + LAYOUT},
+      {"--interval-count 3", "--interval-count" + LAYOUT},
+      {"--interval-clear", "--interval-clear" + LAYOUT},
+      {"--per-thread", "--per-thread" + LAYOUT},
+      {"-j", "-j" + LAYOUT},
+      {"--json-output", "--json-output" + LAYOUT},
+      {"--metric-only", "--metric-only" + LAYOUT},
+      {"-A", "-A" + LAYOUT},
+      {"--no-aggr", "--no-aggr" + LAYOUT},
+      {"--no-merge", "--no-merge" + LAYOUT},
+      {"--per-core", "--per-core" + LAYOUT},
+      {"--per-socket", "--per-socket" + LAYOUT},
+      {"--per-die", "--per-die" + LAYOUT},
+      {"--per-node", "--per-node" + LAYOUT},
+      {"--per-cache=L2", "--per-cache" + LAYOUT},
+      {"--quiet", "--quiet" + LAYOUT},
+      {"-o counts.txt", "-o" + ELSEWHERE},
+      {"-ocounts.txt", "-o" + ELSEWHERE},
+      {"--output=counts.txt", "--output" + ELSEWHERE},
+      {"--append", "--append" + ELSEWHERE},
+      {"--log-fd 3", "--log-fd" + ELSEWHERE},
+      // Grouped letters, a value attached or in the next word, and a value
+      // given with '=' that leaves the next word an option.
+      {"-Bj", "-j" + LAYOUT},
+      {"-ecycles -x,", "-x" + LAYOUT},
+      {"-e cycles --per-thread", "--per-thread" + LAYOUT},
+      {"--event=cycles --quiet", "--quiet" + LAYOUT},
+  };
+  for (const auto& [ARGS, MESSAGE] : CASES) {
+    const ReadinessResult R = check({{"FAKE_LOG", dir_.logPath()}}, ARGS);
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << ARGS << ": " << R.report.message;
+    EXPECT_EQ(R.report.message, "configuration: " + MESSAGE) << ARGS;
+  }
+  EXPECT_EQ(dir_.log(), "") << "perf ran for a refused request";
+}
+
+/**
+ * @test Options whose report the backend reads are not refused: an added
+ * event, big numbers, repeats, user-space counting; a word that is an
+ * option's value, attached or the next word, is not read as an option, nor is
+ * a word that is no option or comes after "--"; record's own options are
+ * record's
+ */
+TEST_F(PerfCheckTest, StatOptionsTheBackendReadsAreNotRefused) {
+  for (const std::string ARGS :
+       {"-e L1-dcache-load-misses", "-B", "-r 2", "--all-user", "-e --per-thread",
+        "--event --quiet", "-einstructions", "-B ajax", "-- -x,", "record -j any"}) {
+    const ReadinessResult R = check({}, ARGS);
+    EXPECT_NE(R.cause, ReadinessCause::CONFIGURATION) << ARGS << ": " << R.report.message;
+  }
+}
+
 /* ----------------------------- bpftrace and off-CPU ----------------------------- */
 
 /**

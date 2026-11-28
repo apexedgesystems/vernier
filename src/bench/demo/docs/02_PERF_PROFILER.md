@@ -510,7 +510,12 @@ and exited with status 0, so its own status does not tell you either.
 
 In stat mode, `--profile-args` text whose first word is not `record`, `mem` or
 `c2c` is appended to the `perf stat` command, so `-e <event>` adds an event to
-the five. `bench run` takes the value attached with `=`, as below, or after a
+the five. The backend reads perf's report from its standard error in the
+default layout, so an option that prints another layout or writes the report
+elsewhere is refused before anything runs: `-x`, `-I`, `--interval-count`,
+`--interval-clear`, `--per-thread`, `-j`, `--metric-only`, `-A`, `--no-merge`,
+`--per-core`, `--per-socket`, `--per-die`, `--per-node`, `--per-cache`,
+`--quiet`, `-o`, `--append` and `--log-fd`. `bench run` takes the value attached with `=`, as below, or after a
 space:
 
 ```bash
