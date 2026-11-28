@@ -370,12 +370,17 @@ Two things run against this example, and both fail loudly:
   has stopped demonstrating".
 
 - The example's unit tests hold every version to the same answers and are
-  registered with `ctest`, so an ordinary test run includes them; every test
-  the label selects should pass:
+  registered with `ctest`, so an ordinary test run includes them:
 
   ```bash
   ctest --test-dir build -L demo
   ```
+
+  On this rig the label selects 161 tests: 157 pass and four skip, each saying
+  why: the two jemalloc checks, because the jemalloc loaded is built without
+  profiling; the RAPL check, which needs an Intel CPU; and the Compute
+  Sanitizer helper's run under the tool, which is not on `PATH`. The join
+  example's tests pass.
 
 Nothing runs the demo or its timing check automatically: run them on the rig
 with the commands above.
