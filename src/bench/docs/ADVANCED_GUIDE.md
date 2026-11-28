@@ -576,8 +576,9 @@ measurement windows -- and the right `--cycles` differs per test size.
 `--target-time 100ms` sizes the window instead of the iteration count:
 the harness times a batch of calls before the measured phase (doubled
 until the sample spans about 1 ms) and picks cycles so a repeat targets
-the requested wall time (per test, so a parameterized sweep gets a
-per-size cycle count automatically). Applies where the harness owns
+the requested wall time (at each `throughputLoop()` and `contentionRun()`
+call, so each measurement of a test, and each size of a parameterized sweep,
+gets a cycle count of its own). Applies where the harness owns
 the loop (`throughputLoop`, `contentionRun`); bodies driven by raw
 `measured()` keep explicit `--cycles`.
 The floor is one cycle: a call that already outlasts the target runs
