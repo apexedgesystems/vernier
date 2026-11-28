@@ -32,8 +32,8 @@ what the program still held and whether anything still pointed at it.
   uninitialised values that decide a branch or reach a system call, and
   leaks: memory nothing points at any more.
 - **Overhead:** large, and it depends on what the code does. In step 4 one
-  call of `joinV1` took 2.3 ms under memcheck against 21 us in step 1, about
-  110 times as long. Run one test at a time under it, with few cycles, and
+  call of `joinV1` took 2.3 ms under memcheck against 20 us in step 1, about
+  116 times as long. Run one test at a time under it, with few cycles, and
   never read its timings as measurements.
 - **Not for:** time (perf, gperftools and callgrind, walkthroughs
   [02](02_PERF_PROFILER.md), [03](03_GPERF_PROFILER.md) and
@@ -124,10 +124,8 @@ The buffer has room for the characters and none for the terminator, so the
 terminator is written one byte past the end, and constructing the string from
 the C string reads it back from there. The buffer is freed and the right string
 returned: under memcheck every call returns exactly what `joinV1` returns (the
-case checks each answer, and passes in step 2), and so did a plain run on an
-x86-64 laptop, where the byte past the end landed in what the C library's
-allocator keeps after a block of that size. Nothing that checks the answer can
-tell, and nothing that times the call can either.
+case checks each answer, and passes in step 2). Nothing that checks the answer
+can tell, and nothing that times the call can either.
 
 It is not a version of the shared example. The example's versions are held
 to the same answers by its unit tests and are safe to run anywhere; this one
@@ -175,7 +173,7 @@ taskset -c 3 ./build/bin/ptests/BenchDemo_12_MemcheckProfiler \
   --target-time 50ms --repeats 10 --csv run.csv
 ```
 
-Captured output, with the checkout's path in the skip line shortened to
+Captured output, with the checkout's absolute path in the skip line written
 `...`:
 
 ```
@@ -183,22 +181,22 @@ Captured output, with the checkout's path in the skip line shortened to
 [----------] Global test environment set-up.
 [----------] 3 tests from Memcheck
 [ RUN      ] Memcheck.JoinV0
-[target-time] 50.000 ms -> cycles=54 (calibrated 920.0000 us/call, batch of 2)
-[Memcheck.JoinV0]  921.213 us/call  CV=0.2%  ~1.1K calls/s  (p10=920.676 p90=926.059 sd=2.305)
-[       OK ] Memcheck.JoinV0 (506 ms)
+[target-time] 50.000 ms -> cycles=52 (calibrated 943.4000 us/call, batch of 2)
+[Memcheck.JoinV0]  942.914 us/call  CV=0.1%  ~1.1K calls/s  (p10=942.457 p90=943.643 sd=0.899)
+[       OK ] Memcheck.JoinV0 (508 ms)
 [ RUN      ] Memcheck.JoinV1
-[target-time] 50.000 ms -> cycles=2459 (calibrated 20.3281 us/call, batch of 64)
-[Memcheck.JoinV1]  20.821 us/call  CV=2.5%  ~48.0K calls/s  (p10=19.919 p90=21.052 sd=0.520)
-[       OK ] Memcheck.JoinV1 (508 ms)
+[target-time] 50.000 ms -> cycles=2665 (calibrated 18.7601 us/call, batch of 64)
+[Memcheck.JoinV1]  20.055 us/call  CV=0.7%  ~49.9K calls/s  (p10=19.918 p90=20.167 sd=0.144)
+[       OK ] Memcheck.JoinV1 (536 ms)
 [ RUN      ] Memcheck.JoinOffByOne
 .../src/bench/demo/cpu/12_MemcheckProfiler_Demo.cpp:86: Skipped
 this case makes a memory error for valgrind to find, so it runs only under valgrind: run this binary under `valgrind --tool=memcheck`, or through `bench run --profile memcheck`
 
 [  SKIPPED ] Memcheck.JoinOffByOne (0 ms)
-[----------] 3 tests from Memcheck (1015 ms total)
+[----------] 3 tests from Memcheck (1045 ms total)
 
 [----------] Global test environment tear-down
-[==========] 3 tests from 1 test suite ran. (1015 ms total)
+[==========] 3 tests from 1 test suite ran. (1045 ms total)
 [  PASSED  ] 2 tests.
 [  SKIPPED ] 1 test, listed below:
 [  SKIPPED ] Memcheck.JoinOffByOne
@@ -206,14 +204,14 @@ this case makes a memory error for valgrind to find, so it runs only under valgr
 =================================================================
 Test              Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------
-Memcheck.JoinV0       921.213    0.2%        1.1K  OK
-Memcheck.JoinV1        20.821    2.5%       48.0K  OK
+Memcheck.JoinV0       942.914    0.1%        1.1K  OK
+Memcheck.JoinV1        20.055    0.7%       49.9K  OK
 -----------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-`joinV0` takes 921.2 us per call and `joinV1` 20.8 us, 44 times less, with
-CVs of 0.2% and 2.5%: walkthrough 01's measurement under this demo's names.
+`joinV0` takes 942.9 us per call and `joinV1` 20.1 us, 47 times less, with
+CVs of 0.1% and 0.7%: walkthrough 01's measurement under this demo's names.
 `Memcheck.JoinOffByOne` reports `SKIPPED` with the helper's message, because
 the run is not under valgrind. The CSV holds the two timing rows.
 
@@ -237,12 +235,12 @@ Note: Google Test filter = Memcheck.JoinOffByOne
 [----------] 1 test from Memcheck (69 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (146 ms total)
+[==========] 1 test from 1 test suite ran. (144 ms total)
 [  PASSED  ] 1 test.
 
 [profile] --profile memcheck: no case that ran was built with the profiler guard; the memcheck wrap still recorded the whole process.
 
-[bench] memcheck wrote memcheck-offbyone/BenchDemo_12_MemcheckProfiler.memcheck/memcheck.log (7402 bytes)
+[bench] memcheck wrote memcheck-offbyone/BenchDemo_12_MemcheckProfiler.memcheck/memcheck.log (7370 bytes)
 ```
 
 The `Running:` line is the wrap `bench run` built. The case ran, because
@@ -269,55 +267,54 @@ cat memcheck-offbyone/BenchDemo_12_MemcheckProfiler.memcheck/memcheck.log
 ```
 
 Captured output. GoogleTest's and `main`'s frames are cut from each stack
-and marked `...`, the vector's template arguments are shortened to
-`std::vector<...>`, and the binary's directory to `...`:
+and marked `...`, and the checkout's absolute path is written `...`:
 
 ```
-==130935== Memcheck, a memory error detector
-==130935== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==130935== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==130935== Command: ./build/bin/ptests/BenchDemo_12_MemcheckProfiler --profile memcheck --profile-output-dir memcheck-offbyone --gtest_filter=Memcheck.JoinOffByOne
-==130935== Parent PID: 130934
-==130935==
-==130935== Invalid write of size 1
-==130935==    at 0x122784: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<...> const&, char) (12_MemcheckProfiler_OffByOne.cpp:32)
-==130935==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../BenchDemo_12_MemcheckProfiler)
+==190443== Memcheck, a memory error detector
+==190443== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==190443== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
+==190443== Command: ./build/bin/ptests/BenchDemo_12_MemcheckProfiler --profile memcheck --profile-output-dir memcheck-offbyone --gtest_filter=Memcheck.JoinOffByOne
+==190443== Parent PID: 190442
+==190443==
+==190443== Invalid write of size 1
+==190443==    at 0x122784: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:32)
+==190443==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
 ...
-==130935==  Address 0x4fe51b2 is 0 bytes after a block of size 7,490 alloc'd
-==130935==    at 0x488722C: operator new[](unsigned long) (vg_replace_malloc.c:729)
-==130935==    by 0x12274B: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<...> const&, char) (12_MemcheckProfiler_OffByOne.cpp:25)
-==130935==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../BenchDemo_12_MemcheckProfiler)
+==190443==  Address 0x4fe51c2 is 0 bytes after a block of size 7,490 alloc'd
+==190443==    at 0x488722C: operator new[](unsigned long) (vg_replace_malloc.c:729)
+==190443==    by 0x12274B: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:25)
+==190443==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
 ...
-==130935==
-==130935== Invalid read of size 1
-==130935==    at 0x488E764: strlen (vg_replace_strmem.c:505)
-==130935==    by 0x122793: length (char_traits.h:391)
-==130935==    by 0x122793: basic_string<> (basic_string.h:653)
-==130935==    by 0x122793: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<...> const&, char) (12_MemcheckProfiler_OffByOne.cpp:36)
-==130935==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../BenchDemo_12_MemcheckProfiler)
+==190443==
+==190443== Invalid read of size 1
+==190443==    at 0x488E764: strlen (vg_replace_strmem.c:505)
+==190443==    by 0x122793: length (char_traits.h:391)
+==190443==    by 0x122793: basic_string<> (basic_string.h:653)
+==190443==    by 0x122793: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:36)
+==190443==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
 ...
-==130935==  Address 0x4fe51b2 is 0 bytes after a block of size 7,490 alloc'd
-==130935==    at 0x488722C: operator new[](unsigned long) (vg_replace_malloc.c:729)
-==130935==    by 0x12274B: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<...> const&, char) (12_MemcheckProfiler_OffByOne.cpp:25)
-==130935==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../BenchDemo_12_MemcheckProfiler)
+==190443==  Address 0x4fe51c2 is 0 bytes after a block of size 7,490 alloc'd
+==190443==    at 0x488722C: operator new[](unsigned long) (vg_replace_malloc.c:729)
+==190443==    by 0x12274B: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:25)
+==190443==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
 ...
-==130935==
-==130935==
-==130935== HEAP SUMMARY:
-==130935==     in use at exit: 72 bytes in 1 blocks
-==130935==   total heap usage: 343 allocs, 342 frees, 216,624 bytes allocated
-==130935==
-==130935== LEAK SUMMARY:
-==130935==    definitely lost: 0 bytes in 0 blocks
-==130935==    indirectly lost: 0 bytes in 0 blocks
-==130935==      possibly lost: 0 bytes in 0 blocks
-==130935==    still reachable: 72 bytes in 1 blocks
-==130935==         suppressed: 0 bytes in 0 blocks
-==130935== Reachable blocks (those to which a pointer was found) are not shown.
-==130935== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==130935==
-==130935== For lists of detected and suppressed errors, rerun with: -s
-==130935== ERROR SUMMARY: 6 errors from 2 contexts (suppressed: 0 from 0)
+==190443==
+==190443==
+==190443== HEAP SUMMARY:
+==190443==     in use at exit: 72 bytes in 1 blocks
+==190443==   total heap usage: 343 allocs, 342 frees, 216,634 bytes allocated
+==190443==
+==190443== LEAK SUMMARY:
+==190443==    definitely lost: 0 bytes in 0 blocks
+==190443==    indirectly lost: 0 bytes in 0 blocks
+==190443==      possibly lost: 0 bytes in 0 blocks
+==190443==    still reachable: 72 bytes in 1 blocks
+==190443==         suppressed: 0 bytes in 0 blocks
+==190443== Reachable blocks (those to which a pointer was found) are not shown.
+==190443== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==190443==
+==190443== For lists of detected and suppressed errors, rerun with: -s
+==190443== ERROR SUMMARY: 6 errors from 2 contexts (suppressed: 0 from 0)
 ```
 
 Every line begins with the process id. Two errors are reported, each with
@@ -328,7 +325,7 @@ the stack that made it and the stack that allocated the block it touched:
 | `Invalid write of size 1`                                           | a one-byte store to memory the program may not touch                                                                                                  |
 | `at ... joinOffByOne(...) (12_MemcheckProfiler_OffByOne.cpp:32)`    | the store, and its source line: `*at = '\0';`                                                                                                         |
 | `by ... Memcheck_JoinOffByOne_Test::TestBody()`                     | who called it; the frames cut below it are GoogleTest's                                                                                               |
-| `Address 0x4fe51b2 is 0 bytes after a block of size 7,490 alloc'd`  | where the byte is: right after a heap block of 7,490 bytes, the joined string's length                                                                |
+| `Address 0x4fe51c2 is 0 bytes after a block of size 7,490 alloc'd`  | where the byte is: right after a heap block of 7,490 bytes, the joined string's length                                                                |
 | `at ... operator new[](unsigned long) (vg_replace_malloc.c:729)`    | the block came from `new[]`, memcheck's own                                                                                                           |
 | `by ... joinOffByOne(...) (12_MemcheckProfiler_OffByOne.cpp:25)`    | and the line that asked for it: `char* buf = new char[total];`                                                                                        |
 | `Invalid read of size 1`, `at ... strlen (vg_replace_strmem.c:505)` | the second error: `strlen`, memcheck's replacement of the C library's, read the same byte back for `std::string out(buf);` on line 36                 |
@@ -343,13 +340,11 @@ What not to conclude:
 - **That the `LEAK SUMMARY` reports a leak.** `definitely lost` is 0 bytes.
   The 72 bytes `still reachable` are one block that gperftools' profiler
   library, which every benchmark on this rig links, allocates as it loads
-  (`ProfileHandler::Init`) and holds until exit; memcheck lists it because
-  it was in use at exit, and counts no error for it. On an x86-64 laptop
-  whose build links no gperftools, the same run ends with
-  `All heap blocks were freed -- no leaks are possible` and prints no
-  `LEAK SUMMARY` at all. What every run prints is the `ERROR SUMMARY` line:
-  read that one.
-- **That the addresses mean anything.** `0x122784`, `0x4fe51b2` and the rest
+  (`ProfileHandler::Init`, as `--show-leak-kinds=all` shows) and holds until
+  exit; memcheck lists it because it was in use at exit, and counts no error
+  for it. A build that links no gperftools has no such block. What every run
+  prints is the `ERROR SUMMARY` line: read that one.
+- **That the addresses mean anything.** `0x122784`, `0x4fe51c2` and the rest
   belong to this build and this run.
 - **That the line numbers travel.** They are the lines of
   `12_MemcheckProfiler_OffByOne.cpp` as it ships; a build of an edited file
@@ -373,12 +368,12 @@ Note: Google Test filter = Memcheck.JoinV1
 [----------] Global test environment set-up.
 [----------] 1 test from Memcheck
 [ RUN      ] Memcheck.JoinV1
-[Memcheck.JoinV1]  2288.290 us/call  CV=0.0%  ~437 calls/s  (p10=2288.290 p90=2288.290 sd=0.000)
-[       OK ] Memcheck.JoinV1 (560 ms)
-[----------] 1 test from Memcheck (590 ms total)
+[Memcheck.JoinV1]  2322.218 us/call  CV=0.0%  ~431 calls/s  (p10=2322.218 p90=2322.218 sd=0.000)
+[       OK ] Memcheck.JoinV1 (559 ms)
+[----------] 1 test from Memcheck (589 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (666 ms total)
+[==========] 1 test from 1 test suite ran. (665 ms total)
 [  PASSED  ] 1 test.
 [bench] memcheck wrote memcheck-v1/BenchDemo_12_MemcheckProfiler.memcheck/memcheck.log (1188 bytes)
 ```
@@ -386,35 +381,35 @@ Note: Google Test filter = Memcheck.JoinV1
 and of the log:
 
 ```
-==130949== Memcheck, a memory error detector
-==130949== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==130949== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==130949== Command: ./build/bin/ptests/BenchDemo_12_MemcheckProfiler --cycles 1 --repeats 1 --profile memcheck --profile-output-dir memcheck-v1 --gtest_filter=Memcheck.JoinV1
-==130949== Parent PID: 130948
-==130949==
-==130949==
-==130949== HEAP SUMMARY:
-==130949==     in use at exit: 72 bytes in 1 blocks
-==130949==   total heap usage: 813 allocs, 812 frees, 294,866 bytes allocated
-==130949==
-==130949== LEAK SUMMARY:
-==130949==    definitely lost: 0 bytes in 0 blocks
-==130949==    indirectly lost: 0 bytes in 0 blocks
-==130949==      possibly lost: 0 bytes in 0 blocks
-==130949==    still reachable: 72 bytes in 1 blocks
-==130949==         suppressed: 0 bytes in 0 blocks
-==130949== Reachable blocks (those to which a pointer was found) are not shown.
-==130949== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==130949==
-==130949== For lists of detected and suppressed errors, rerun with: -s
-==130949== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==190456== Memcheck, a memory error detector
+==190456== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==190456== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
+==190456== Command: ./build/bin/ptests/BenchDemo_12_MemcheckProfiler --cycles 1 --repeats 1 --profile memcheck --profile-output-dir memcheck-v1 --gtest_filter=Memcheck.JoinV1
+==190456== Parent PID: 190455
+==190456==
+==190456==
+==190456== HEAP SUMMARY:
+==190456==     in use at exit: 72 bytes in 1 blocks
+==190456==   total heap usage: 813 allocs, 812 frees, 294,848 bytes allocated
+==190456==
+==190456== LEAK SUMMARY:
+==190456==    definitely lost: 0 bytes in 0 blocks
+==190456==    indirectly lost: 0 bytes in 0 blocks
+==190456==      possibly lost: 0 bytes in 0 blocks
+==190456==    still reachable: 72 bytes in 1 blocks
+==190456==         suppressed: 0 bytes in 0 blocks
+==190456== Reachable blocks (those to which a pointer was found) are not shown.
+==190456== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==190456==
+==190456== For lists of detected and suppressed errors, rerun with: -s
+==190456== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 `ERROR SUMMARY: 0 errors from 0 contexts`: memcheck watched three calls of
 `joinV1` (the check of the answer, the warmup, one measured call) and found
 nothing to report. The 72 reachable bytes are the profiler library's, as
 above. The result line is one call under memcheck, 2.3 ms against step 1's
-20.8 us; it says what memcheck costs, not how fast `joinV1` is.
+20.1 us; it says what memcheck costs, not how fast `joinV1` is.
 
 ## Failing a Job on a Memory Error
 
@@ -435,10 +430,10 @@ Note: Google Test filter = Memcheck.JoinOffByOne
 [----------] 1 test from Memcheck
 [ RUN      ] Memcheck.JoinOffByOne
 [       OK ] Memcheck.JoinOffByOne (55 ms)
-[----------] 1 test from Memcheck (64 ms total)
+[----------] 1 test from Memcheck (69 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (140 ms total)
+[==========] 1 test from 1 test suite ran. (147 ms total)
 [  PASSED  ] 1 test.
 exit 1
 ```
@@ -458,12 +453,12 @@ Note: Google Test filter = Memcheck.JoinV1
 [----------] Global test environment set-up.
 [----------] 1 test from Memcheck
 [ RUN      ] Memcheck.JoinV1
-[Memcheck.JoinV1]  2678.000 us/call  CV=0.0%  ~373 calls/s  (p10=2678.000 p90=2678.000 sd=0.000)
-[       OK ] Memcheck.JoinV1 (235 ms)
-[----------] 1 test from Memcheck (245 ms total)
+[Memcheck.JoinV1]  2281.700 us/call  CV=0.0%  ~438 calls/s  (p10=2281.700 p90=2281.700 sd=0.000)
+[       OK ] Memcheck.JoinV1 (357 ms)
+[----------] 1 test from Memcheck (387 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (321 ms total)
+[==========] 1 test from 1 test suite ran. (464 ms total)
 [  PASSED  ] 1 test.
 exit 0
 ```
@@ -473,15 +468,15 @@ which is 0 in both cases here.
 
 ## What Should Reproduce
 
-| Reading                  | On this rig                                                                                                          | Elsewhere                                                                                                                                                                                                                                                 |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the write                | `Invalid write of size 1`, once per call, `0 bytes after a block of size 7,490`, at line 32 of the wrong join's file | should match: it depends on the code, not the machine; the same write after the same block on an x86-64 laptop with GCC 11.4 and with clang 21, at line 32 but in clang 21's Release build, where valgrind names line 27 ([below](#if-it-does-not-match)) |
-| the read                 | `Invalid read of size 1` in `strlen`, once per call, at the same address                                             | the same wherever memcheck replaces the C library's `strlen`, as it did on x86-64; a `strlen` it does not replace may read more bytes at once                                                                                                             |
-| errors and contexts      | 6 errors from 2 contexts                                                                                             | 6 errors; 6 contexts where the compiler unrolled the case's loop (clang 21 on x86-64 did), because each call is then its own call site                                                                                                                    |
-| what `joinV1` reports    | 0 errors from 0 contexts, in every run of it on this rig                                                             | should match; [If It Does Not Match](#if-it-does-not-match) has one report that is not the program's                                                                                                                                                      |
-| `joinV0` / `joinV1` time | 44x here; 44.2x to 48.3x over twelve runs of step 1's command                                                        | tens of times in an optimized build                                                                                                                                                                                                                       |
-| memcheck's cost          | one call of `joinV1` 110 times its time without memcheck                                                             | tens to hundreds of times; depends on the machine                                                                                                                                                                                                         |
-| absolute times           | 921.2 and 20.8 us/call in step 1; 915.8 to 1013.0 and 19.8 to 21.1 over twelve runs                                  | will differ                                                                                                                                                                                                                                               |
+| Reading                  | On this rig                                                                                                          | Elsewhere                                                                                                                                  |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| the write                | `Invalid write of size 1`, once per call, `0 bytes after a block of size 7,490`, at line 32 of the wrong join's file | should match: it depends on the code, not the machine; a build can have valgrind name another line for it ([below](#if-it-does-not-match)) |
+| the read                 | `Invalid read of size 1` in `strlen`, once per call, at the same address                                             | the same wherever memcheck replaces the C library's `strlen`; a `strlen` it does not replace may read more bytes at once                   |
+| errors and contexts      | 6 errors from 2 contexts                                                                                             | 6 errors; 6 contexts where the compiler unrolled the case's loop, because each call is then its own call site                              |
+| what `joinV1` reports    | 0 errors from 0 contexts, in every run of it on this rig                                                             | should match; [If It Does Not Match](#if-it-does-not-match) has one report that is not the program's                                       |
+| `joinV0` / `joinV1` time | 47x here; 43.5x to 51.1x over twelve runs of step 1's command                                                        | tens of times in an optimized build                                                                                                        |
+| memcheck's cost          | one call of `joinV1` 116 times its time without memcheck                                                             | tens to hundreds of times; depends on the machine                                                                                          |
+| absolute times           | 942.9 and 20.1 us/call in step 1; 922.1 to 1043.2 and 18.9 to 21.2 over twelve runs                                  | will differ                                                                                                                                |
 
 The twelve runs are step 1's command run twelve times on this rig, the
 reference's run and this page's among them. That range
@@ -534,17 +529,15 @@ to carry elsewhere.
   read its debug information before the program runs; the skip quotes
   valgrind's own two lines,
   `Valgrind: debuginfo reader: Possibly corrupted debuginfo file.` and
-  `Valgrind: I can't recover.  Giving up.  Sorry.`, which valgrind 3.18.1
-  printed for a clang 21 Debug build on an x86-64 laptop. Use a newer
-  valgrind, or a build the installed one can read.
+  `Valgrind: I can't recover.  Giving up.  Sorry.` Use a newer valgrind, or a
+  build the installed one can read.
 
 - **`Memcheck.FindsTheOffByOne` reports `SKIPPED`, quoting an assertion of
   valgrind's reader.** valgrind can stop on an assertion in its ELF
   debug-information reader while it reads the demo binary, before the
-  program's first instruction: for GCC 11.4 Debug builds linked by mold 1.0.3
-  on an x86-64 laptop, with UBSan and without, valgrind 3.18.1 printed
-  `valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion 'di->bss_svma + di->bss_size == svma' failed.`
-  and was killed by SIGSEGV. The check skips, saying memcheck checked nothing
+  program's first instruction (a line starting
+  `valgrind: m_debuginfo/readelf.c:`), and be killed by a signal. The check
+  skips, saying memcheck checked nothing
   and quoting the line, only when nothing of the run came first: the program
   wrote nothing, only blank lines stand between valgrind's opening lines and
   the assertion and after it, and valgrind was killed by a signal. The same
@@ -553,29 +546,26 @@ to carry elsewhere.
 
 - **Memcheck's report names no function of the binary, only `???`, and
   `Memcheck.FindsTheOffByOne` reports `SKIPPED`, quoting valgrind.** valgrind
-  could not read the binary's symbols and said so before the program ran:
-  for a GCC 11.4 Release build linked by mold 1.0.3 on an x86-64 laptop,
-  valgrind 3.18.1 printed `Can't make sense of .rodata section mapping` about
-  the binary. Memcheck still found the write and the read, 6 errors from 2
-  contexts, 0 bytes after a block of size 7,490, with `???` for every frame
-  in the binary. The check still asserts the count, the offset, the block
-  size and `joinV1`'s clean run, and skips only once they pass, quoting
-  valgrind's lines. The build used mold because the project links with it
-  when it finds it (`VERNIER_USE_FAST_LINKER`, on by default); configured
-  with `-DVERNIER_USE_FAST_LINKER=OFF`, the same build was linked by GNU ld,
-  the compiler's default, and the same valgrind named `joinOffByOne` at lines
-  32, 25 and 36.
+  could not read the binary's symbols and said so before the program ran, in
+  a line such as `Can't make sense of .rodata section mapping` about the
+  binary; whether it can depends on the linker that linked it. Memcheck still
+  finds the write and the read, with `???` for every frame in the binary. The
+  check still asserts the count, the offset, the block size and `joinV1`'s
+  clean run, and skips only once they pass, quoting valgrind's lines. The
+  project links with mold or lld when it finds one
+  (`VERNIER_USE_FAST_LINKER`, on by default); `-DVERNIER_USE_FAST_LINKER=OFF`
+  links with the compiler's default linker instead.
 
 - **`joinV1`'s log reports one error that names no line of the program:**
   `Syscall param write(buf) points to uninitialised byte(s)`, in `libunwind`
   under `libprofiler`, from `_dl_init`. That is gperftools' profiler library
-  probing memory as it loads, before `main`: on x86-64 the probe writes the
-  bytes to a pipe (the `write(buf)` of the report) to see whether they can be
-  read, and when they are uninitialised memcheck reports the write's
-  argument. The bytes are never used. It appeared in a clang 21 Debug build
-  in this project's Ubuntu 24.04 container and never on this rig, whose
-  profiler library does not load libunwind. `Memcheck.FindsTheOffByOne`
-  suppresses that one report in its own runs; to do the same by hand, put
+  probing memory as it loads, before `main`, where it loads libunwind: the
+  probe writes the bytes to a pipe (the `write(buf)` of the report) to see
+  whether they can be read, and when they are uninitialised memcheck reports
+  the write's argument. The bytes are never used. This rig's profiler library
+  does not load libunwind (`ldd` lists none for it), and no run of `joinV1`
+  here reported the error. `Memcheck.FindsTheOffByOne` suppresses that one
+  report in its own runs; to do the same by hand, put
 
   ```
   {
@@ -594,34 +584,25 @@ to carry elsewhere.
   files its write and its read separately. The counts are the same: three
   writes, three reads.
 
-- **The write is reported at line 27, below a frame of `operator==`.** In a
-  clang 21 Release build, in this project's container, valgrind 3.22 printed
-  the write's first frame as `operator==<...> (stl_iterator.h:1203)` and the
-  next, at the same address, as `joinOffByOne(...)` at
-  `src/bench/demo/cpu/12_MemcheckProfiler_OffByOne.cpp:27`, the loop's line
-  (template arguments shortened here). The compiler credits the store itself
-  to line 32. The address valgrind gives the write is that of the jump out of
-  the loop that leads to the store, which the compiler credits to the loop's
-  comparison, the vector iterator's `operator==` inlined at line 27: valgrind
-  follows that jump into the store as it translates the code, and reports
-  the write at the jump. Run with `--vex-guest-chase=no`, which stops it
-  following jumps, the same valgrind names line 32. The write is the same,
-  once per call after the same block, and `Memcheck.FindsTheOffByOne` accepts
-  it at any line of `joinOffByOne` for this reason.
+- **The write is reported at line 27, below a frame of `operator==`.** A
+  build can give the write's address to the jump out of the loop that leads
+  to the store, which the compiler credits to the loop's comparison, the
+  vector iterator's `operator==` inlined at line 27, while it credits the store
+  itself to line 32: valgrind follows that jump into the store as it
+  translates the code, and reports the write at the jump. The write is the
+  same, once per call after the same block, and `Memcheck.FindsTheOffByOne`
+  accepts it at any line of `joinOffByOne` for this reason.
 
 - **`Memcheck.FindsTheOffByOne` and the helper's valgrind test report
   `SKIPPED` in a build with the address or the thread sanitizer.** valgrind
-  cannot check either. With clang 21's address sanitizer and valgrind 3.22,
-  in this project's container, the binary ran but valgrind's libraries were
-  not mapped into it (`LD_PRELOAD` empty, no `vgpreload` line in its maps),
-  so memcheck saw none of its allocations and the helper saw no valgrind:
-  the wrong join's case skipped and the check would fail for the wrong
-  reason. valgrind 3.18.1 gave up reading such a binary before it ran. A
-  thread-sanitizer build never reached `main` under valgrind 3.22. Both
-  tests know at compile time which sanitizer the build has and skip with
+  cannot check either: the address sanitizer's runtime keeps valgrind's
+  libraries out of the process, so memcheck sees none of its allocations and
+  the helper sees no valgrind, and a thread-sanitizer build does not run under
+  valgrind. Both tests know at compile time which sanitizer the build has and
+  skip with
   `this binary is built with the address or the thread sanitizer, whose builds valgrind cannot check; run this test in a build without either`.
-  A build with the undefined-behaviour sanitizer is not among them: it ran
-  under valgrind as an ordinary build, and the tests do not skip there.
+  A build with the undefined-behaviour sanitizer is not among them, and the
+  tests do not skip there.
 
 ## Check Against the Reference
 
@@ -637,8 +618,8 @@ Output for step 1's `run.csv`:
 
 Test                 Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ---------------  ------------  ------------  ----------  --------  --------  --------  ------------
-Memcheck.JoinV0     959.29600     921.21300   -38.08300     -4.0%      0.1%      0.2%  neutral
-Memcheck.JoinV1      20.88860      20.82130    -0.06730     -0.3%      1.8%      2.5%  neutral
+Memcheck.JoinV0     951.02600     942.91400    -8.11200     -0.9%      0.1%      0.1%  neutral
+Memcheck.JoinV1      20.96500      20.05530    -0.90970     -4.3%      1.7%      0.7%  neutral
 
   2 neutral
 
@@ -648,22 +629,23 @@ Memcheck.JoinV1      20.88860      20.82130    -0.06730     -0.3%      1.8%     
 ```
 
 The reference is a run of step 1's command by the same binary on this board, and
-nothing changed between it and step 1's run: `joinV0` came out -4.0% against it
-and `joinV1` came out -0.3% against it, both inside the 5% threshold the labels
+nothing changed between it and step 1's run: `joinV0` came out 0.9% faster
+against it and `joinV1` 4.3% faster, both inside the 5% threshold the labels
 are drawn at, so both rows say `neutral`. That is this pair of runs, not a
 property of the code. The CSVs' `hostname` column records the host name the
-writing process saw: the reference ran in a UTS namespace named `pi4` on this
-rig and records `pi4`, and step 1's `run.csv` ran with the board's host name and
-records `raspberrypi`. As the note under the table says, a label compares two
+writing process saw: the board's, `raspberrypi`, in the reference and in step
+1's `run.csv` alike. As the note under the table says, a label compares two
 runs' medians; it is not a significance test, and `Base CV` and `Cand CV` are
 each run's own spread, which says nothing about the spread between runs: 0.1%
-and 0.2% for `joinV0` here. Over twelve runs of step 1's command, with the same
-build and settings, `joinV0`'s median ranged from 915.8 to 1013.0 us, 10.6%, and
-`joinV1`'s from 19.8 to 21.1 us, 6.7%, so a run of unchanged code can land on
-either side of the threshold; `joinV0`'s median is the noisiest measurement on
-this page. Read the medians and the CVs, and compare the ratio. The CSV holds
-times only; what memcheck found is checked by `Memcheck.FindsTheOffByOne`,
-below.
+for `joinV0` in both runs here. Over twelve runs of step 1's command, with the
+same build and settings, `joinV0`'s median ranged from 922.1 to 1043.2 us,
+13.1%, and `joinV1`'s from 18.9 to 21.2 us, 12.3%: against the reference, seven
+of the other ten runs drew a label on one row, `REGRESSION` for `joinV0` in
+three and `IMPROVEMENT` for `joinV1` in four. A run of unchanged code can land
+on either side of the threshold; `joinV0`'s median is the noisiest measurement
+on this page. Read the medians and the CVs, and compare the ratio. The CSV
+holds times only; what memcheck found is checked by
+`Memcheck.FindsTheOffByOne`, below.
 
 ## What Keeps This Page True
 
@@ -716,12 +698,17 @@ Three things check what this page shows, and all fail loudly:
 - The example's unit tests hold `joinV0` and `joinV1` to the same answers,
   under the same label.
 
-An ordinary test run includes all of them, and every test it runs should
-pass:
+An ordinary test run includes all of them:
 
 ```bash
 ctest --test-dir build -L demo
 ```
+
+On this rig the label selects 161 tests: 157 pass and four skip, each saying
+why: the two jemalloc checks, because the jemalloc loaded is built without
+profiling; the RAPL check, which needs an Intel CPU; and the Compute Sanitizer
+helper's run under the tool, which is not on `PATH`. `Memcheck.FindsTheOffByOne`
+and the 25 other tests of the `memcheck` label pass.
 
 The demo's two timing tests are not registered: what they measure belongs to
 the machine they run on; run them on the rig with the page's commands.
