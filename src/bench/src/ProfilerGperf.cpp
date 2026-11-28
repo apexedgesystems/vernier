@@ -273,8 +273,21 @@ GperfAnalysis decideGperfAnalysis(const GperfModes& modes, bool analyze,
       notExecutable = FOUND->path;
     }
   }
-  if (!analyze || !modes.cpu) {
+  if (!analyze) {
     return analysis; // no analysis promised: the analyzer is only named
+  }
+  if (!modes.cpu) {
+    // The analysis reads a CPU profile, which a heap capture alone makes none of.
+    analysis.error = readinessResult(
+        ReadinessCause::UNSUPPORTED,
+        "--profile-analyze reads a CPU profile, and this request captures the heap only; the "
+        "heap capture still runs and its dumps are kept",
+        "Read the dumps by hand: " +
+            (analysis.analyzer.empty() ? std::string{"google-pprof"} : analysis.analyzer) +
+            " --text <this program> <Case>.gperf/heap.NNNN.heap; or ask for --profile-args both, "
+            "or drop --profile-analyze.",
+        ReadinessStage::ANALYSIS);
+    return analysis;
   }
   const std::string KEPT =
       "; the " + capturedModes(modes) + " capture still runs and cpu.prof is kept";

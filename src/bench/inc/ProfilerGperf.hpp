@@ -124,11 +124,14 @@ struct GperfAnalysis {
  * @brief Which analyzer a promised analysis runs, and whether it can.
  *
  * The analyzer is the first of google-pprof and pprof on the snapshot's PATH.
- * It matters only to a request that promises an analysis of a CPU capture:
- * then a missing analyzer, or one that does not answer `--help`, is an
- * ANALYSIS-stage Error naming it and the remedy, while collection still runs.
- * Otherwise the analyzer is only named, never run. Needs no gperftools, so
- * the rule holds, and is tested, on every build.
+ * It matters only to a request that promises an analysis. Of a CPU capture,
+ * a missing analyzer, or one that does not answer `--help`, is an
+ * ANALYSIS-stage Error naming it and the remedy; of a heap capture alone,
+ * which the analysis cannot read, the promise is an ANALYSIS-stage Error
+ * naming the command that reads the dumps by hand, and nothing is run.
+ * Collection still runs either way. Otherwise the analyzer is only named,
+ * never run. Needs no gperftools, so the rule holds, and is tested, on every
+ * build.
  */
 GperfAnalysis decideGperfAnalysis(const GperfModes& modes, bool analyze,
                                   const ReadinessContext& ctx);

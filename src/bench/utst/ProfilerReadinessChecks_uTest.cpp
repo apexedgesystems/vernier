@@ -1278,10 +1278,38 @@ TEST(GperfAnalysisTest, EitherSpellingOnlyTheSelectedRuns) {
   EXPECT_EQ(dir.logLines("pprof " + PPROF + " --help").size(), 1U) << "pprof was probed again";
 }
 
-/** @test A request without a CPU capture has nothing to analyze and needs no analyzer. */
-TEST(GperfAnalysisTest, NoCpuCaptureNeedsNoAnalyzer) {
+/**
+ * @test A promised analysis of a heap capture alone, which the analysis cannot
+ * read, is an analysis-stage Error naming the command that reads the dumps by
+ * hand, with the analyzer found or google-pprof when none is; nothing is run
+ * for it, the capture still runs, and without the promise there is no Error
+ */
+TEST(GperfAnalysisTest, HeapOnlyAnalysisFailsItsStage) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
-  const GperfAnalysis HEAP = decideGperfAnalysis(GperfModes{false, true}, true, dir.context());
-  EXPECT_FALSE(HEAP.error.has_value());
+  const GperfModes HEAP{false, true};
+  const std::string MESSAGE = "analysis: unsupported: --profile-analyze reads a CPU profile, and "
+                              "this request captures the heap only; the heap capture still runs "
+                              "and its dumps are kept";
+  const auto HINT = [](const std::string& analyzer) {
+    return "Read the dumps by hand: " + analyzer +
+           " --text <this program> <Case>.gperf/heap.NNNN.heap; or ask for --profile-args both, "
+           "or drop --profile-analyze.";
+  };
+  const GperfAnalysis NONE = decideGperfAnalysis(HEAP, true, dir.context());
+  ASSERT_TRUE(NONE.error.has_value()) << "a heap capture's promised analysis must not be ready";
+  EXPECT_EQ(NONE.error->stage, vernier::bench::ReadinessStage::ANALYSIS);
+  EXPECT_EQ(NONE.error->cause, ReadinessCause::UNSUPPORTED);
+  EXPECT_TRUE(NONE.error->collectionReady()) << "the capture still runs";
+  EXPECT_EQ(NONE.error->report.message, MESSAGE);
+  EXPECT_EQ(NONE.error->report.hint, HINT("google-pprof"));
+
+  const std::string PPROF = dir.install("fake_pprof.sh", "pprof");
+  const GperfAnalysis FOUND = decideGperfAnalysis(HEAP, true, dir.context());
+  ASSERT_TRUE(FOUND.error.has_value());
+  EXPECT_EQ(FOUND.error->report.message, MESSAGE);
+  EXPECT_EQ(FOUND.error->report.hint, HINT(PPROF));
+  EXPECT_TRUE(dir.logLines("pprof ").empty()) << "the analyzer was run for a heap capture";
+
+  EXPECT_FALSE(decideGperfAnalysis(HEAP, false, dir.context()).error.has_value());
 }

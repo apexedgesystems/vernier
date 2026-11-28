@@ -374,6 +374,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   perf refuses, such as an unknown event, where it said ready and every case
   then failed. **Action needed:** drop the refused text, and write long
   options by their whole names.
+- **`--profile-analyze` with a gperf heap capture alone fails its analysis
+  stage** -- the analysis reads a CPU profile, which `--profile-args heap`
+  makes none of; the doctor and the run report an analysis-stage error naming
+  the command that reads the heap dumps, where the request was ready and
+  printed no analysis, and the heap is still captured. **Action needed:**
+  drop `--profile-analyze` for a heap capture, or ask for
+  `--profile-args both`.
 
 ### Fixed
 
