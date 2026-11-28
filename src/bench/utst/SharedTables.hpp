@@ -1,13 +1,13 @@
-#ifndef VERNIER_BENCH_UTST_SAMPLINGRATETABLE_HPP
-#define VERNIER_BENCH_UTST_SAMPLINGRATETABLE_HPP
+#ifndef VERNIER_BENCH_UTST_SHAREDTABLES_HPP
+#define VERNIER_BENCH_UTST_SHAREDTABLES_HPP
 /**
- * @file SamplingRateTable.hpp
+ * @file SharedTables.hpp
  * @brief Reads the tables both languages are tested against, in
  * tools/rust/tests/fixtures, which the Rust tools read in place: the
  * sampling-rate table (profile_frequency.tsv: the rates a request may give,
  * the variable it is applied through, and how a request and the environment
  * agree) and the numeric-flag table (numeric_flags.tsv: the values the
- * benchmark's flags and the CLI's .bench.yaml reader both take).
+ * benchmark's flags, the CLI's options and its .bench.yaml reader all take).
  *
  * Test support, private to the bench unit tests. Each table's own header
  * comment states its kinds and fields.
@@ -65,4 +65,4 @@ inline std::string tableText(const std::string& field) { return field == "-" ? "
 } // namespace bench
 } // namespace vernier
 
-#endif // VERNIER_BENCH_UTST_SAMPLINGRATETABLE_HPP
+#endif // VERNIER_BENCH_UTST_SHAREDTABLES_HPP
