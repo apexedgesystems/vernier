@@ -293,14 +293,6 @@ std::shared_ptr<const RaplPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const RaplPlan>(result.plan);
 }
 
-/** @brief The decision for the request @p cfg states, in a snapshot of this process. */
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "rapl";
-  return checkRaplRequest(request, CTX);
-}
-
 } // namespace
 
 /* ----------------------------- Decision ----------------------------- */
@@ -337,20 +329,15 @@ ReadinessResult checkRaplRequest(const ReadinessRequest& request, const Readines
 
 RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName)
     : testName_(std::move(testName)) {
-  // Reported as the registry reports its own decisions. An empty folder is
-  // not capture evidence: a request that cannot collect creates none.
-  const ReadinessResult DECISION = decideNow(cfg);
-  if (!ProfilerRegistry::instance().reportDecision("rapl", DECISION)) {
-    return;
-  }
-  plan_ = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run. An empty
+  // folder is not capture evidence: a request that cannot collect creates none.
+  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("rapl", cfg));
   if (!plan_) {
     return;
   }
   // A folder that cannot be created is the case's failure, reported once:
   // the profiler then reads nothing.
-  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.profileTool, cfg.artifactRoot,
-                                                     testName_, "rapl")) {
+  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.artifactRoot, testName_, "rapl")) {
     artifactDir_ = *DIR;
   } else {
     plan_.reset();
@@ -363,8 +350,7 @@ RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName,
   if (!plan_) {
     return;
   }
-  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.profileTool, cfg.artifactRoot,
-                                                     testName_, "rapl")) {
+  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.artifactRoot, testName_, "rapl")) {
     artifactDir_ = *DIR;
   } else {
     plan_.reset();
@@ -583,9 +569,7 @@ void RAPLProfiler::printSummary(int window, const RAPLMeasurement& measurement,
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeRAPLProfiler(const PerfConfig& cfg, const std::string& testName) {
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan =
-      ProfilerRegistry::instance().reportDecision("rapl", DECISION) ? readyPlan(DECISION) : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("rapl", cfg));
   if (!plan) {
     return nullptr;
   }
@@ -597,11 +581,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedRaplProfiler(const PerfConfig& cfg,
                                                   const std::string& testName,
                                                   const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<RAPLProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<RAPLProfiler, RaplPlan>("rapl", cfg, testName, result);
 }
 
 } // namespace

@@ -32,6 +32,7 @@
 #include <csignal>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -3351,6 +3352,63 @@ TEST_F(OffCpuCaptureTest, WithSleepsIsWritten) {
   EXPECT_EQ(DISARMED[1], ownThreadId()) << "the thread that stops the capture disarms it";
   EXPECT_EQ(DISARMED[2], 27);
   EXPECT_TRUE(gone(lastRunTracer())) << "the tracer outlived its capture";
+}
+
+/**
+ * @test An off-CPU profiler built by the registry, by its own constructor or
+ * by its factory captures from one decision: the request is checked once
+ * for the three (one probe), and each launches one tracer and writes its
+ * stacks into its own folder.
+ */
+TEST_F(OffCpuCaptureTest, BuiltEveryWayCapturesFromOneDecision) {
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  // A profiler that decides for itself reads this process's environment: it
+  // gets what ctx() gives the check.
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ScopedEnv FAKES_ONLY("PATH", dir_.path());
+  const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt"));
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  registry.resetReadiness();
+  using Build = std::function<std::unique_ptr<vernier::bench::Profiler>(const std::string&)>;
+  const std::vector<std::pair<std::string, Build>> WAYS{
+      {"OffCpu.ByRegistry",
+       [&](const std::string& test) { return registry.make("offcpu", cfg, test); }},
+      {"OffCpu.ByConstructor",
+       [&](const std::string& test) { return std::make_unique<OffCpuProfiler>(cfg, test); }},
+      {"OffCpu.ByFactory",
+       [&](const std::string& test) { return vernier::bench::makeOffCpuProfiler(cfg, test); }}};
+  for (const auto& [TEST, BUILD] : WAYS) {
+    SCOPED_TRACE(TEST);
+    const std::string DIR = captures() + "/" + TEST + ".offcpu";
+    const std::size_t LAUNCHED = runLaunches(inlineCalls(dir_, "bpftrace")).size();
+    std::optional<ReadinessResult> outcome;
+    std::string err;
+    {
+      StderrCapture captured;
+      const std::unique_ptr<vernier::bench::Profiler> PROFILER = BUILD(TEST);
+      ASSERT_NE(PROFILER, nullptr);
+      EXPECT_EQ(PROFILER->toolName(), "offcpu");
+      EXPECT_EQ(PROFILER->artifactDir(), DIR);
+      PROFILER->beforeMeasure();
+      PROFILER->afterMeasure(vernier::bench::Stats{});
+      const auto* OFFCPU = dynamic_cast<const OffCpuProfiler*>(PROFILER.get());
+      ASSERT_NE(OFFCPU, nullptr) << "no off-CPU profiler was built";
+      outcome = OFFCPU->captureOutcome();
+      err = captured.text();
+    }
+    EXPECT_EQ(runLaunches(inlineCalls(dir_, "bpftrace")).size(), LAUNCHED + 1) << dir_.log();
+    ASSERT_TRUE(outcome.has_value()) << err;
+    EXPECT_EQ(outcome->cause, ReadinessCause::READY) << outcome->report.message;
+    EXPECT_EQ(outcome->report.message,
+              "stacks written to " + DIR + "/offcpu.txt (27 sleeping switch-outs)");
+  }
+  EXPECT_EQ(probeCalls(inlineCalls(dir_, "bpftrace")).size(), 1U) << dir_.log();
+  EXPECT_TRUE(registry.failures().empty());
+  registry.resetFailures();
+  registry.resetReadiness();
 }
 
 /**

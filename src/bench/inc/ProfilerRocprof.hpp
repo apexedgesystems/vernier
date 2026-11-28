@@ -99,7 +99,10 @@ std::optional<ReadinessResult> parseRocprofMode(const std::string& profileArgs,
  */
 ReadinessResult checkRocprofRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
 
-/** @brief Factory: decides the request when the profiler is constructed. */
+/**
+ * @brief Factory: the profiler takes the run's decision for the request when
+ * it is constructed (ProfilerRegistry::decideFor()).
+ */
 std::unique_ptr<Profiler> makeRocprofProfiler(const PerfConfig& cfg, const std::string& testName);
 
 } // namespace bench

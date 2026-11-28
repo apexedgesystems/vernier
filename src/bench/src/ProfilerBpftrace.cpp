@@ -1839,14 +1839,6 @@ std::shared_ptr<const BpftracePlan> readyPlan(const ReadinessResult& result) {
 }
 
 #ifdef __linux__
-/** @brief The bpftrace decision for @p cfg in a snapshot of this process. */
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "bpftrace";
-  return checkBpftraceRequest(request, CTX);
-}
-
 /**
  * @brief The folder the case @p testName's captures go into, created: under
  * the artifact root, the case's own; without one, PERF_BPF_OUT's when it is
@@ -1856,7 +1848,7 @@ ReadinessResult decideNow(const PerfConfig& cfg) {
 std::optional<std::string> captureFolder(const PerfConfig& cfg, const std::string& testName,
                                          const BpftracePlan& plan) {
   if (cfg.artifactRoot.empty() && plan.outputDir.empty()) {
-    return profiler_env::caseArtifactDir("bpftrace", cfg.profileTool, "", testName, "bpf");
+    return profiler_env::caseArtifactDir("bpftrace", "", testName, "bpf");
   }
   const std::string DIR =
       cfg.artifactRoot.empty()
@@ -1878,13 +1870,9 @@ std::optional<std::string> captureFolder(const PerfConfig& cfg, const std::strin
 BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
 #ifdef __linux__
-  // Reported as the registry reports its own decisions; a rejected request
-  // leaves no folder behind.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (!ProfilerRegistry::instance().reportDecision("bpftrace", DECISION)) {
-    return;
-  }
-  auto plan = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run; a
+  // rejected request leaves no folder behind.
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("bpftrace", cfg_));
   if (!plan) {
     return;
   }
@@ -1970,10 +1958,7 @@ void BpftraceProfiler::abortMeasure() noexcept {
 
 std::unique_ptr<Profiler> makeBpftraceProfiler(const PerfConfig& cfg, const std::string& testName) {
 #ifdef __linux__
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan = ProfilerRegistry::instance().reportDecision("bpftrace", DECISION)
-                  ? readyPlan(DECISION)
-                  : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("bpftrace", cfg));
   if (!plan) {
     return nullptr;
   }
@@ -1990,11 +1975,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedBpftraceProfiler(const PerfConfig& cfg,
                                                       const std::string& testName,
                                                       const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<BpftraceProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<BpftraceProfiler, BpftracePlan>("bpftrace", cfg, testName, result);
 }
 
 } // namespace

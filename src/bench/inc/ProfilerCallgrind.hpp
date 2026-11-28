@@ -159,8 +159,9 @@ ReadinessResult checkCallgrindRequestWithIdentity(const ReadinessRequest& reques
                                                   const valgrind_tool::ValgrindIdentity& identity);
 
 /**
- * @brief Factory function for callgrind profiler: decides the request when
- * the profiler is constructed.
+ * @brief Factory function for callgrind profiler: the profiler takes the
+ * run's decision for the request when it is constructed
+ * (ProfilerRegistry::decideFor()).
  */
 std::unique_ptr<Profiler> makeCallgrindProfiler(const PerfConfig& cfg, const std::string& testName);
 

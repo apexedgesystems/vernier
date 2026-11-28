@@ -67,13 +67,6 @@ std::shared_ptr<const RocprofPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const RocprofPlan>(result.plan);
 }
 
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "rocprof";
-  return checkRocprofRequest(request, CTX);
-}
-
 } // namespace
 
 /* ----------------------------- Mode and Check ----------------------------- */
@@ -146,28 +139,22 @@ ReadinessResult checkRocprofRequest(const ReadinessRequest& request, const Readi
 
 RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  // Reported as the registry reports its own decisions. An empty folder is
-  // not capture evidence: a request that cannot collect creates none.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (!ProfilerRegistry::instance().reportDecision("rocprof", DECISION)) {
-    return;
-  }
-  plan_ = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run. An empty
+  // folder is not capture evidence: a request that cannot collect creates none.
+  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("rocprof", cfg_));
   if (!plan_) {
     return;
   }
   // A folder that cannot be created is the case's failure, reported once;
   // the data is where the wrap writes it.
-  artifactDir_ = profiler_env::caseArtifactDir("rocprof", cfg_.profileTool, cfg_.artifactRoot,
-                                               testName_, "rocprof")
+  artifactDir_ = profiler_env::caseArtifactDir("rocprof", cfg_.artifactRoot, testName_, "rocprof")
                      .value_or("");
 }
 
 RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName,
                                  std::shared_ptr<const RocprofPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ = profiler_env::caseArtifactDir("rocprof", cfg_.profileTool, cfg_.artifactRoot,
-                                               testName_, "rocprof")
+  artifactDir_ = profiler_env::caseArtifactDir("rocprof", cfg_.artifactRoot, testName_, "rocprof")
                      .value_or("");
 }
 
@@ -191,11 +178,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedRocprofProfiler(const PerfConfig& cfg,
                                                      const std::string& testName,
                                                      const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<RocprofProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<RocprofProfiler, RocprofPlan>("rocprof", cfg, testName, result);
 }
 
 } // namespace

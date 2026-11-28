@@ -501,12 +501,12 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
 class BpftraceProfiler final : public Profiler {
 public:
   /**
-   * @brief Construct bpftrace profiler, deciding the request itself.
+   * @brief Construct bpftrace profiler from the run's decision for the
+   * request.
    *
-   * Captures the environment and runs checkBpftraceRequest(), reporting the
-   * decision as the registry does (ProfilerRegistry::reportDecision()): a
-   * request that cannot run fails the run, creates no folder and does
-   * nothing in the hooks.
+   * The registry makes and reports it (ProfilerRegistry::decideFor(), which
+   * runs checkBpftraceRequest() once for the run): a request that cannot run
+   * fails the run, creates no folder and does nothing in the hooks.
    * @param cfg Configuration with bpfScripts and artifactRoot
    * @param testName Test identifier (e.g., "Suite.Case")
    */
@@ -570,8 +570,8 @@ private:
 /**
  * @brief Factory function for bpftrace profiler.
  *
- * Decides the request in a snapshot of this process first, and reports the
- * decision as the registry does (ProfilerRegistry::reportDecision()).
+ * Takes the run's decision for the request first, which the registry makes
+ * and reports (ProfilerRegistry::decideFor()).
  * @return Profiler instance, or nullptr if the request cannot run here.
  */
 std::unique_ptr<Profiler> makeBpftraceProfiler(const PerfConfig& cfg, const std::string& testName);

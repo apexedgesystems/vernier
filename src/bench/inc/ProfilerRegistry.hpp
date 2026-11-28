@@ -159,6 +159,26 @@ public:
                                  const std::string& testName, const ReadinessContext& ctx) const;
 
   /**
+   * @brief The decision for a profiler of the backend @p name that a
+   * benchmark builds itself, made as make() makes its own for the request
+   * @p cfg states.
+   *
+   * The same memo and key as make(): one decision per request and context
+   * for the whole run, shared with make() and every other construction, so
+   * the backend's check runs once. Reported as make() reports: a Warning or
+   * an Error printed once, an Error recorded as the run's failure, and a
+   * sampling rate refused for a backend that takes none. A decision that
+   * lets collection run counts the run as profiled, as make() does once its
+   * factory builds the profiler. Every backend's own constructor and factory
+   * decide through it. An unregistered name is an Error, as for make().
+   */
+  ReadinessResult decideFor(const std::string& name, const PerfConfig& cfg) const;
+
+  /** @brief decideFor() in @p ctx instead of a snapshot of this process. */
+  ReadinessResult decideFor(const std::string& name, const PerfConfig& cfg,
+                            const ReadinessContext& ctx) const;
+
+  /**
    * @brief The one readiness decision for @p request, in a snapshot of this process.
    *
    * Never memoized: the doctor calls it for every row and asks afresh each time.
@@ -197,9 +217,10 @@ public:
                      const ReadinessResult& failure) const noexcept;
 
   /**
-   * @brief Report a decision a backend's own constructor or factory made, as
-   * make() reports its own: a Warning or an Error is printed once with its
-   * cause and remedy, and an Error is recorded as the run's failure.
+   * @brief Report a decision made outside the registry, as make() reports its
+   * own: a Warning or an Error is printed once with its cause and remedy, and
+   * an Error is recorded as the run's failure. decideFor() decides and
+   * reports in one.
    * @param backend  Canonical backend name.
    * @param decision The backend's decision for the request it was given.
    * @return The decision's collectionReady(): true when the caller may build
@@ -308,14 +329,22 @@ private:
   ReadinessResult decide(const std::string& name, const Entry& entry,
                          const ReadinessRequest& request, const ReadinessContext& ctx) const;
 
+  /**
+   * @brief The run's decision for the request @p cfg states for @p name in
+   * @p ctx: memoized and announced, as make() and decideFor() take it.
+   * @param[out] key Its memo key.
+   */
+  ReadinessResult decided(const std::string& name, const Entry& entry, const PerfConfig& cfg,
+                          const ReadinessContext& ctx, std::string& key) const;
+
   /** @brief Record @p failure; true for its first report (the caller prints it). */
   bool recordFailure(const std::string& backend, const std::string& test,
                      const ReadinessResult& failure) const;
 
   /**
-   * @brief What make(), finishRun() and reportDecision() do with a decision:
-   * print it once per @p noticeKey unless it is Ok, and record it when it is
-   * an Error.
+   * @brief What make(), decideFor(), finishRun() and reportDecision() do with
+   * a decision: print it once per @p noticeKey unless it is Ok, and record it
+   * when it is an Error.
    */
   void announce(const std::string& backend, const ReadinessResult& decision,
                 const std::string& noticeKey) const;

@@ -104,9 +104,10 @@ ReadinessResult checkPerfRequest(const ReadinessRequest& request, const Readines
 class PerfStatProfiler final : public Profiler {
 public:
   /**
-   * @brief Construct perf profiler, deciding the request itself and
-   * reporting it as the registry does: one that cannot run fails the run,
-   * creates no folder and does nothing in the hooks.
+   * @brief Construct perf profiler from the run's decision for the request,
+   * which the registry makes and reports (ProfilerRegistry::decideFor()):
+   * one that cannot run fails the run, creates no folder and does nothing in
+   * the hooks.
    * @param cfg Configuration with profileArgs and artifactRoot
    * @param testName Test identifier (e.g., "Suite.Case")
    */
@@ -168,8 +169,8 @@ private:
 /**
  * @brief Factory function for perf profiler.
  *
- * Decides the request in a snapshot of this process first and reports it
- * as the registry does.
+ * Takes the run's decision for the request first, which the registry makes
+ * and reports (ProfilerRegistry::decideFor()).
  * @return Profiler instance, or nullptr (the run then fails) if the request
  *         cannot run here.
  */

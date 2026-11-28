@@ -194,13 +194,6 @@ std::shared_ptr<const OffCpuPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const OffCpuPlan>(result.plan);
 }
 
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "offcpu";
-  return checkOffCpuRequest(request, CTX);
-}
-
 /** @brief How a process ended, as reports word it, from a status read here. */
 std::string statusText(int waitStatus) {
   if (WIFEXITED(waitStatus)) {
@@ -598,19 +591,18 @@ struct OffCpuProfiler::Capture {
 
 OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  const ReadinessResult DECISION = decideNow(cfg_);
-  // Reported as the registry reports its own decisions: a refused request
-  // fails the run, with the same words, and leaves no folder behind.
-  plan_ = ProfilerRegistry::instance().reportDecision("offcpu", DECISION) ? readyPlan(DECISION)
-                                                                          : nullptr;
+  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("offcpu", cfg_);
+  // Decided as the registry decides the request, once for the run: a refused
+  // request fails the run, with the same words, and leaves no folder behind.
+  plan_ = readyPlan(DECISION);
   if (!plan_) {
     outcome_ = DECISION;
     return;
   }
   // A folder that cannot be created is the case's failure, reported once:
   // the profiler then starts no tracer.
-  if (const auto DIR = profiler_env::caseArtifactDir("offcpu", cfg_.profileTool, cfg_.artifactRoot,
-                                                     testName_, "offcpu")) {
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("offcpu", cfg_.artifactRoot, testName_, "offcpu")) {
     artifactDir_ = *DIR;
     outputPath_ = artifactDir_ + "/offcpu.txt";
     errorPath_ = artifactDir_ + "/offcpu.err.txt";
@@ -622,8 +614,8 @@ OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName)
 OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName,
                                std::shared_ptr<const OffCpuPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  if (const auto DIR = profiler_env::caseArtifactDir("offcpu", cfg_.profileTool, cfg_.artifactRoot,
-                                                     testName_, "offcpu")) {
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("offcpu", cfg_.artifactRoot, testName_, "offcpu")) {
     artifactDir_ = *DIR;
     outputPath_ = artifactDir_ + "/offcpu.txt";
     errorPath_ = artifactDir_ + "/offcpu.err.txt";
@@ -997,9 +989,7 @@ void OffCpuProfiler::record(ReadinessResult outcome) {
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeOffCpuProfiler(const PerfConfig& cfg, const std::string& testName) {
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan = ProfilerRegistry::instance().reportDecision("offcpu", DECISION) ? readyPlan(DECISION)
-                                                                              : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("offcpu", cfg));
   if (!plan) {
     return nullptr;
   }
@@ -1011,11 +1001,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedOffCpuProfiler(const PerfConfig& cfg,
                                                     const std::string& testName,
                                                     const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<OffCpuProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<OffCpuProfiler, OffCpuPlan>("offcpu", cfg, testName, result);
 }
 
 } // namespace

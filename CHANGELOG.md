@@ -348,6 +348,24 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   no effect** -- such a profiler captures once its check passes, as one the
   profiler guard builds; a set `PERF_BPF` makes the check's row a caveat that
   says it is deprecated. **Action needed:** remove `PERF_BPF`.
+- **A profiler a benchmark builds itself takes the run's decision** -- a
+  backend's constructor or factory called directly (`makePerfProfiler()`,
+  `OffCpuProfiler(cfg, name)` and the like) decides through the registry
+  (`ProfilerRegistry::decideFor()`), which makes one decision per request for
+  the run, shared with the profiler guard's: it refuses what a run refuses,
+  a `--profile-frequency` for a backend other than gperf included, where it
+  decided by itself and ignored the rate; the backend's check runs once for
+  the run, where each construction ran it again (an off-CPU one waiting out
+  its 1.5 s start grace each time); and a run whose profilers were all built
+  so no longer ends saying that nothing was profiled. A backend's folder
+  follows the wrap of its own tool, whatever `--profile` names, so a
+  profiler built with no `--profile` under `bench run`'s wrap of its tool
+  (jemalloc, heaptrack, the valgrind tools) takes the wrap's folder. A
+  registered backend whose check hands its factory a decision without the
+  plan its profiler runs records an internal failure, where the run said the
+  backend was unavailable on this platform. **Action needed:** a benchmark
+  that builds a profiler itself with a `--profile-frequency` for a backend
+  other than gperf drops the rate.
 
 ### Fixed
 

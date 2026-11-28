@@ -86,10 +86,10 @@
  * the tests pass: at the collection stage when nothing was captured (the
  * tracer could not start, ended or acknowledged a stop before its arm, never
  * armed, or armed for other ids), at the completion stage, its message then
- * starting "completion: ", once it armed. A request refused when the
- * profiler is built directly (the constructor without a plan, or
- * makeOffCpuProfiler()) is reported as the registry reports its own
- * decisions (ProfilerRegistry::reportDecision()), and fails the run alike.
+ * starting "completion: ", once it armed. A profiler built directly (the
+ * constructor without a plan, or makeOffCpuProfiler()) takes the run's
+ * decision for its request (ProfilerRegistry::decideFor()), so a request
+ * the registry refuses is refused and fails the run alike.
  *
  * Limitations:
  *  - The PID filter keeps this process; its threads are joined through the
@@ -145,9 +145,9 @@ ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const Readin
 class OffCpuProfiler final : public Profiler {
 public:
   /**
-   * @brief Construct, deciding the request itself and reporting the decision
-   * as the registry does; when it cannot run, the run fails, no folder is
-   * created and the hooks do nothing.
+   * @brief Construct from the run's decision for the request, which the
+   * registry makes and reports (ProfilerRegistry::decideFor()); when it
+   * cannot run, the run fails, no folder is created and the hooks do nothing.
    */
   OffCpuProfiler(const PerfConfig& cfg, std::string testName);
 
@@ -209,8 +209,8 @@ private:
 /* --------------------------------- API --------------------------------- */
 
 /**
- * @brief Factory: decides the request in a snapshot of this process first,
- * and reports the decision as the registry does.
+ * @brief Factory: takes the run's decision for the request first, which the
+ * registry makes and reports (ProfilerRegistry::decideFor()).
  * @return Profiler instance, or nullptr if the request cannot run here (the
  *         run then fails).
  */

@@ -385,9 +385,11 @@ inline ReadinessResult artifactFolderFailure(const std::string& dir,
 }
 
 /**
- * @brief The folder @p backend's profiler for the case @p testName writes
- * into: resolveArtifactDir(), with a folder it cannot create reported as that
- * case's failure.
+ * @brief The folder the profiler of the backend @p backend writes into for
+ * the case @p testName: resolveArtifactDir() under the backend's own name,
+ * so that the runner's wrap of the backend's tool is what decides, whatever
+ * the configuration's `--profile` names, with a folder it cannot create
+ * reported as that case's failure.
  *
  * @return The folder as resolveArtifactDir() gives it ("" for the runner's
  *         folder when the runner did not say where); std::nullopt when this
@@ -398,12 +400,11 @@ inline ReadinessResult artifactFolderFailure(const std::string& dir,
  * @note NOT RT-safe (filesystem, heap allocation, may print).
  */
 inline std::optional<std::string> caseArtifactDir(const std::string& backend,
-                                                  const std::string& profileTool,
                                                   const std::string& artifactRoot,
                                                   const std::string& testName,
                                                   std::string_view suffix) {
   std::error_code ec;
-  std::string dir = resolveArtifactDir(profileTool, artifactRoot, testName, suffix, ec);
+  std::string dir = resolveArtifactDir(backend, artifactRoot, testName, suffix, ec);
   if (!ec) {
     return dir;
   }

@@ -191,8 +191,9 @@ ReadinessResult checkRaplRequest(const ReadinessRequest& request, const Readines
 ReadinessResult checkRaplRequestFrom(const ReadinessRequest& request, const RaplSources& sources);
 
 /**
- * @brief Factory: decides the request and reports it as the registry does;
- * nullptr, with no folder created, when it cannot run.
+ * @brief Factory: takes the run's decision for the request, which the
+ * registry makes and reports (ProfilerRegistry::decideFor()); nullptr, with
+ * no folder created, when it cannot run.
  */
 std::unique_ptr<Profiler> makeRAPLProfiler(const PerfConfig& cfg, const std::string& testName);
 

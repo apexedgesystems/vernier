@@ -487,6 +487,38 @@ TEST_F(GperfLifecycleTest, CaptureWritesItsFileAndIsAnalyzed) {
 }
 
 /**
+ * @test A gperf profiler a benchmark builds itself, by the constructor or the
+ * factory, captures as the registry's does: its own profile written, nothing
+ * recorded, and a run that exits 0 without saying that nothing was profiled.
+ */
+TEST_F(GperfLifecycleTest, BuiltDirectlyCapturesAsTheRegistrysDoes) {
+  const ScopedEnv rate("CPUPROFILE_FREQUENCY", nullptr);
+  for (const bool BY_FACTORY : {false, true}) {
+    const std::string TEST = BY_FACTORY ? "Gperf.DirectFactory" : "Gperf.DirectConstructor";
+    ProfilerRegistry& registry = ProfilerRegistry::instance();
+    registry.resetFailures();
+    registry.resetReadiness();
+    StderrCapture err;
+    {
+      const std::unique_ptr<vernier::bench::Profiler> PROFILER =
+          BY_FACTORY ? vernier::bench::makeGperfProfiler(config(false), TEST)
+                     : std::make_unique<GperfProfiler>(config(false), TEST);
+      ASSERT_NE(PROFILER, nullptr) << TEST;
+      PROFILER->beforeMeasure();
+      EXPECT_EQ(runningCpuProfile(), cpuProf(TEST)) << TEST;
+      work();
+      PROFILER->afterMeasure(Stats{});
+    }
+    const int STATUS = registry.finishRun(config(false), 0, 1);
+    const std::string TEXT = err.text();
+    EXPECT_GT(fileSize(cpuProf(TEST)), 0) << TEST;
+    EXPECT_TRUE(failures().empty()) << TEST << ": " << failures().front();
+    EXPECT_EQ(STATUS, 0) << TEST;
+    EXPECT_EQ(TEXT.find("nothing was profiled"), std::string::npos) << TEST << "\n" << TEXT;
+  }
+}
+
+/**
  * @test endMeasure() ends the captures, the CPU profile flushed and stopped
  * and the heap profile dumped and stopped, and checks and analyzes nothing:
  * afterMeasure() checks both and analyzes the profile. A second endMeasure()

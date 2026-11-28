@@ -35,7 +35,7 @@ NsightProfiler::NsightProfiler(const PerfConfig& cfg, std::string testName)
   // A folder that cannot be created is the case's failure, reported once.
   const char* suffix = (cfg_.profileTool == "ncu") ? "ncu" : "nsight";
   const std::optional<std::string> DIR =
-      profiler_env::caseArtifactDir(suffix, cfg_.profileTool, cfg_.artifactRoot, testName_, suffix);
+      profiler_env::caseArtifactDir(suffix, cfg_.artifactRoot, testName_, suffix);
   artifactDir_ = DIR.value_or("");
 
   // The mode, by the readiness check's own parser: --profile ncu is Nsight
@@ -153,10 +153,8 @@ namespace {
 /** @brief The Nsight backend for a request the readiness check let collect. */
 std::unique_ptr<Profiler> makePlannedNsightProfiler(const PerfConfig& cfg,
                                                     const std::string& testName,
-                                                    const ReadinessResult& result) {
-  if (!result.collectionReady()) {
-    return nullptr;
-  }
+                                                    const ReadinessResult& /*result*/) {
+  // The registry builds it only for a decision that lets collection run.
   return std::make_unique<NsightProfiler>(cfg, testName);
 }
 

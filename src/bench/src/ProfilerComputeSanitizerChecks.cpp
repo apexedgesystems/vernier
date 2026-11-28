@@ -218,16 +218,13 @@ namespace {
  */
 std::unique_ptr<Profiler> makePassiveComputeSanitizerProfiler(const PerfConfig& cfg,
                                                               const std::string& testName,
-                                                              const ReadinessResult& result) {
-  if (!result.collectionReady()) {
-    return nullptr;
-  }
+                                                              const ReadinessResult& /*result*/) {
+  // The registry builds it only for a decision that lets collection run.
   // A folder that cannot be created is the case's failure, reported once.
   return std::make_unique<detail::NoOpProfiler>(
-      "compute-sanitizer",
-      profiler_env::caseArtifactDir("compute-sanitizer", cfg.profileTool, cfg.artifactRoot,
-                                    testName, "compute-sanitizer")
-          .value_or(""));
+      "compute-sanitizer", profiler_env::caseArtifactDir("compute-sanitizer", cfg.artifactRoot,
+                                                         testName, "compute-sanitizer")
+                               .value_or(""));
 }
 
 } // namespace

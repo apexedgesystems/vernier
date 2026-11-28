@@ -396,32 +396,21 @@ std::shared_ptr<const PerfPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const PerfPlan>(result.plan);
 }
 
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "perf";
-  return checkPerfRequest(request, CTX);
-}
-
 } // namespace
 
 PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  // Reported as the registry reports its own decisions; a rejected request
-  // leaves no folder behind.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (!ProfilerRegistry::instance().reportDecision("perf", DECISION)) {
-    return;
-  }
-  plan_ = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run; a
+  // rejected request leaves no folder behind.
+  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("perf", cfg_));
   if (!plan_) {
     return;
   }
 #ifdef __linux__
   // A folder that cannot be created is the case's failure, reported once:
   // the profiler then launches nothing.
-  if (const auto DIR = profiler_env::caseArtifactDir("perf", cfg_.profileTool, cfg_.artifactRoot,
-                                                     testName_, "perf")) {
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("perf", cfg_.artifactRoot, testName_, "perf")) {
     artifactDir_ = *DIR;
   } else {
     plan_.reset();
@@ -436,8 +425,8 @@ PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName,
   if (!plan_) {
     return;
   }
-  if (const auto DIR = profiler_env::caseArtifactDir("perf", cfg_.profileTool, cfg_.artifactRoot,
-                                                     testName_, "perf")) {
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("perf", cfg_.artifactRoot, testName_, "perf")) {
     artifactDir_ = *DIR;
   } else {
     plan_.reset();
@@ -1091,9 +1080,7 @@ void PerfStatProfiler::checkOutput() const {
 
 // Factory implementation
 std::unique_ptr<Profiler> makePerfProfiler(const PerfConfig& cfg, const std::string& testName) {
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan =
-      ProfilerRegistry::instance().reportDecision("perf", DECISION) ? readyPlan(DECISION) : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("perf", cfg));
   if (!plan) {
     return nullptr;
   }
@@ -1105,11 +1092,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedPerfProfiler(const PerfConfig& cfg,
                                                   const std::string& testName,
                                                   const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<PerfStatProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<PerfStatProfiler, PerfPlan>("perf", cfg, testName, result);
 }
 
 } // namespace

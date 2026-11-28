@@ -497,31 +497,20 @@ std::shared_ptr<const GperfPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const GperfPlan>(result.plan);
 }
 
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "gperf";
-  return checkGperfRequest(request, CTX);
-}
-
 } // namespace
 
 GperfProfiler::GperfProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  // Reported as the registry reports its own decisions; a rejected request
-  // leaves no folder behind.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (!ProfilerRegistry::instance().reportDecision("gperf", DECISION)) {
-    return;
-  }
-  plan_ = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run; a
+  // rejected request leaves no folder behind.
+  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("gperf", cfg_));
   if (!plan_) {
     return;
   }
   // A folder that cannot be created is the case's failure, reported once:
   // the profiler then captures nothing.
-  if (const auto DIR = profiler_env::caseArtifactDir("gperf", cfg_.profileTool, cfg_.artifactRoot,
-                                                     testName_, "gperf")) {
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("gperf", cfg_.artifactRoot, testName_, "gperf")) {
     artifactDir_ = *DIR;
     applyPlan();
   }
@@ -533,8 +522,8 @@ GperfProfiler::GperfProfiler(const PerfConfig& cfg, std::string testName,
   if (!plan_) {
     return;
   }
-  if (const auto DIR = profiler_env::caseArtifactDir("gperf", cfg_.profileTool, cfg_.artifactRoot,
-                                                     testName_, "gperf")) {
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("gperf", cfg_.artifactRoot, testName_, "gperf")) {
     artifactDir_ = *DIR;
     applyPlan();
   }
@@ -848,9 +837,7 @@ std::size_t gperfProfilerSize() noexcept { return sizeof(GperfProfiler); }
 } // namespace detail
 
 std::unique_ptr<Profiler> makeGperfProfiler(const PerfConfig& cfg, const std::string& testName) {
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan = ProfilerRegistry::instance().reportDecision("gperf", DECISION) ? readyPlan(DECISION)
-                                                                             : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("gperf", cfg));
   if (!plan) {
     return nullptr; // not compiled in, or an unsupported mode: reported, and the run fails
   }
@@ -862,11 +849,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedGperfProfiler(const PerfConfig& cfg,
                                                    const std::string& testName,
                                                    const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<GperfProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<GperfProfiler, GperfPlan>("gperf", cfg, testName, result);
 }
 
 } // namespace

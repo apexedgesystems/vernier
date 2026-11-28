@@ -74,28 +74,16 @@ ReadinessResult checkMassifRequest(const ReadinessRequest& request, const Readin
 
 /* ----------------------------- MassifProfiler ----------------------------- */
 
-namespace {
-
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "massif";
-  return checkMassifRequest(request, CTX);
-}
-
-} // namespace
-
 MassifProfiler::MassifProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  // Decided first and reported as the registry reports its own decisions; a
-  // request that cannot collect creates nothing.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (ProfilerRegistry::instance().reportDecision("massif", DECISION)) {
+  // Decided as the registry decides the request, once for the run; a request
+  // that cannot collect creates nothing.
+  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("massif", cfg_);
+  if (DECISION.collectionReady()) {
     plan_ = valgrind_tool::readyPlan(DECISION);
     // A folder that cannot be created is the case's failure, reported once;
     // the data is where the wrap writes it.
-    artifactDir_ = profiler_env::caseArtifactDir("massif", cfg_.profileTool, cfg_.artifactRoot,
-                                                 testName_, "massif")
+    artifactDir_ = profiler_env::caseArtifactDir("massif", cfg_.artifactRoot, testName_, "massif")
                        .value_or("");
   }
 }
@@ -103,9 +91,8 @@ MassifProfiler::MassifProfiler(const PerfConfig& cfg, std::string testName)
 MassifProfiler::MassifProfiler(const PerfConfig& cfg, std::string testName,
                                std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ = profiler_env::caseArtifactDir("massif", cfg_.profileTool, cfg_.artifactRoot,
-                                               testName_, "massif")
-                     .value_or("");
+  artifactDir_ =
+      profiler_env::caseArtifactDir("massif", cfg_.artifactRoot, testName_, "massif").value_or("");
 }
 
 void MassifProfiler::beforeMeasure() {
@@ -127,11 +114,8 @@ namespace {
 std::unique_ptr<Profiler> makePlannedMassifProfiler(const PerfConfig& cfg,
                                                     const std::string& testName,
                                                     const ReadinessResult& result) {
-  auto plan = valgrind_tool::readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<MassifProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<MassifProfiler, valgrind_tool::ValgrindPlan>("massif", cfg,
+                                                                              testName, result);
 }
 
 } // namespace

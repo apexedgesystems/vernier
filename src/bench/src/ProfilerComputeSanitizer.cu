@@ -86,8 +86,8 @@ ComputeSanitizerProfiler::ComputeSanitizerProfiler(const PerfConfig& cfg, std::s
   runningUnderSanitizer_ = detectUnderSanitizer();
 
   // A folder that cannot be created is the case's failure, reported once.
-  artifactDir_ = profiler_env::caseArtifactDir("compute-sanitizer", cfg_.profileTool,
-                                               cfg_.artifactRoot, testName_, "compute-sanitizer")
+  artifactDir_ = profiler_env::caseArtifactDir("compute-sanitizer", cfg_.artifactRoot, testName_,
+                                               "compute-sanitizer")
                      .value_or("");
 }
 
@@ -129,10 +129,8 @@ namespace {
 /** @brief The backend for a request the readiness check let collect. */
 std::unique_ptr<Profiler> makePlannedComputeSanitizerProfiler(const PerfConfig& cfg,
                                                               const std::string& testName,
-                                                              const ReadinessResult& result) {
-  if (!result.collectionReady()) {
-    return nullptr;
-  }
+                                                              const ReadinessResult& /*result*/) {
+  // The registry builds it only for a decision that lets collection run.
   return std::make_unique<ComputeSanitizerProfiler>(cfg, testName);
 }
 

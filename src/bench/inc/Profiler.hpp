@@ -107,6 +107,31 @@ private:
   std::string dir_;
 };
 
+/**
+ * @brief A planned factory's profiler: a @p Backend built from the plan of
+ * @p result, the registry's decision for its request.
+ *
+ * The registry calls a planned factory only with a decision that lets
+ * collection run. One whose plan is not a @p Plan is an error of the
+ * backend's own check: it is recorded as the run's INTERNAL failure of
+ * @p backend, and a no-op that names no tool is returned in its place.
+ */
+template <typename Backend, typename Plan>
+std::unique_ptr<Profiler> plannedProfiler(const std::string& backend, const PerfConfig& cfg,
+                                          const std::string& testName,
+                                          const ReadinessResult& result) {
+  std::shared_ptr<const Plan> plan = std::dynamic_pointer_cast<const Plan>(result.plan);
+  if (!plan) {
+    ProfilerRegistry::instance().reportFailure(
+        backend, "",
+        readinessResult(ReadinessCause::INTERNAL,
+                        "the " + backend + " check's decision holds no plan its profiler runs",
+                        ""));
+    return std::make_unique<NoOpProfiler>();
+  }
+  return std::make_unique<Backend>(cfg, testName, std::move(plan));
+}
+
 } // namespace detail
 
 /* --------------------------------- API --------------------------------- */

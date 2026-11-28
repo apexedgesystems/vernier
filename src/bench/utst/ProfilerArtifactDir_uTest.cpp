@@ -369,7 +369,7 @@ template <typename T> DirectBackend constructed(const std::string& name) {
           }};
 }
 
-/// Every backend whose direct construction decides its own request.
+/// Every backend's own factory and constructor: each decides its request.
 std::vector<DirectBackend> directBackends() {
   using namespace vernier::bench;
   return {{"callgrind", makeCallgrindProfiler},
@@ -383,11 +383,19 @@ std::vector<DirectBackend> directBackends() {
           {"bpftrace", makeBpftraceProfiler},
           {"offcpu", makeOffCpuProfiler},
           {"jemalloc", makeJemallocProfiler},
+          {"rapl", makeRAPLProfiler},
+          constructed<CallgrindProfiler>("callgrind"),
+          constructed<MassifProfiler>("massif"),
+          constructed<MemcheckProfiler>("memcheck"),
+          constructed<HelgrindProfiler>("helgrind"),
+          constructed<HeaptrackProfiler>("heaptrack"),
+          constructed<RocprofProfiler>("rocprof"),
           constructed<PerfStatProfiler>("perf"),
           constructed<GperfProfiler>("gperf"),
           constructed<BpftraceProfiler>("bpftrace"),
           constructed<OffCpuProfiler>("offcpu"),
-          constructed<JemallocProfiler>("jemalloc")};
+          constructed<JemallocProfiler>("jemalloc"),
+          constructed<RAPLProfiler>("rapl")};
 }
 
 /// What one way of building a profiler for a request led to.
@@ -424,33 +432,146 @@ Built build(const PerfConfig& cfg,
 } // namespace
 
 /**
- * @test A request a backend's own constructor or factory refuses is refused as
- * the registry refuses it: the same recorded failure (cause, message, remedy),
- * no folder, and a run that exits 4; for every backend that decides its own
- * request. The tools are made absent with an empty PATH, and the mode is a
- * word no backend takes.
+ * @test A request the registry refuses is refused as the registry refuses it
+ * by every backend's own factory and constructor: the same recorded failure
+ * (cause, message, remedy), no folder, and a run that exits 4. The requests:
+ * a mode word no backend takes, and a sampling rate, which the registry
+ * refuses for every backend but gperf before its check (gperf's check
+ * refuses this one, its variable unset). The tools are made absent with an
+ * empty PATH; neither refusal needs them.
  */
-TEST_F(ProfilerArtifactDirTest, DirectRejectionIsTheRegistrys) {
+TEST_F(ProfilerArtifactDirTest, DirectConstructionIsTheRegistrys) {
   const vernier::bench::test::FakeToolDir empty;
   ASSERT_TRUE(empty.ok());
   const vernier::bench::test::ScopedEnv path("PATH", empty.path());
+  const vernier::bench::test::ScopedEnv rate("CPUPROFILE_FREQUENCY", nullptr);
   const vernier::bench::test::StderrCapture QUIET;
-  for (const DirectBackend& BACKEND : directBackends()) {
-    const std::string NAME = BACKEND.name.substr(0, BACKEND.name.find(' '));
-    PerfConfig cfg = configFor(NAME);
-    cfg.profileArgs = "not-a-mode";
-    const Built REGISTRY = build(cfg, [&](const PerfConfig& c) {
-      return ProfilerRegistry::instance().make(NAME, c, "Pair.Registry");
-    });
-    const Built DIRECT =
-        build(cfg, [&](const PerfConfig& c) { return BACKEND.make(c, "Pair.Direct"); });
-    EXPECT_EQ(REGISTRY.failures.size(), 1U) << BACKEND.name;
-    EXPECT_EQ(DIRECT.failures, REGISTRY.failures) << BACKEND.name;
-    EXPECT_EQ(REGISTRY.status, 4) << BACKEND.name;
-    EXPECT_EQ(DIRECT.status, 4) << BACKEND.name;
-    EXPECT_FALSE(DIRECT.profiler) << BACKEND.name << ": a refused request may collect";
-    EXPECT_TRUE(entries().empty()) << BACKEND.name << " left '" << entries().front() << "'";
+  for (const bool BY_RATE : {false, true}) {
+    for (const DirectBackend& BACKEND : directBackends()) {
+      const std::string NAME = BACKEND.name.substr(0, BACKEND.name.find(' '));
+      PerfConfig cfg = configFor(NAME);
+      if (BY_RATE) {
+        cfg.profileFrequency = 250;
+      } else {
+        cfg.profileArgs = "not-a-mode";
+      }
+      const std::string ROW = BACKEND.name + (BY_RATE ? ", a rate" : ", a mode word");
+      const Built REGISTRY = build(cfg, [&](const PerfConfig& c) {
+        return ProfilerRegistry::instance().make(NAME, c, "Pair.Registry");
+      });
+      const Built DIRECT =
+          build(cfg, [&](const PerfConfig& c) { return BACKEND.make(c, "Pair.Direct"); });
+      EXPECT_EQ(REGISTRY.failures.size(), 1U) << ROW;
+      EXPECT_EQ(DIRECT.failures, REGISTRY.failures) << ROW;
+      EXPECT_EQ(REGISTRY.status, 4) << ROW;
+      EXPECT_EQ(DIRECT.status, 4) << ROW;
+      EXPECT_FALSE(DIRECT.profiler) << ROW << ": a refused request may collect";
+      EXPECT_TRUE(entries().empty()) << ROW << " left '" << entries().front() << "'";
+    }
   }
+}
+
+/**
+ * @test One request has one decision whatever builds its profiler: two
+ * direct constructions, the direct factory and the registry share it, so
+ * perf's check runs once (one `perf --version` of the fake on PATH), and
+ * each gets its folder.
+ */
+TEST_F(ProfilerArtifactDirTest, DirectConstructionsShareTheRegistrysDecision) {
+  const vernier::bench::test::FakeToolDir tools;
+  ASSERT_TRUE(tools.ok());
+  const std::string PERF = tools.install("fake_perf.sh", "perf");
+  const vernier::bench::test::ScopedEnv PATH("PATH", tools.path());
+  const vernier::bench::test::ScopedEnv LOG("FAKE_LOG", tools.logPath());
+  const vernier::bench::test::StderrCapture QUIET;
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  registry.resetReadiness();
+  const PerfConfig CFG = configFor("perf");
+  const vernier::bench::PerfStatProfiler FIRST(CFG, "Once.First");
+  const vernier::bench::PerfStatProfiler SECOND(CFG, "Once.Second");
+  const std::unique_ptr<Profiler> FACTORY = vernier::bench::makePerfProfiler(CFG, "Once.Factory");
+  const std::unique_ptr<Profiler> REGISTRY = registry.make("perf", CFG, "Once.Registry");
+  EXPECT_EQ(tools.logLines("perf " + PERF + " --version").size(), 1U) << tools.log();
+  ASSERT_NE(FACTORY, nullptr);
+  EXPECT_EQ(entries(), (std::vector<std::string>{"Once.Factory.perf", "Once.First.perf",
+                                                 "Once.Registry.perf", "Once.Second.perf"}));
+  EXPECT_TRUE(registry.failures().empty());
+  registry.resetFailures();
+  registry.resetReadiness();
+}
+
+/**
+ * @test A profiler a benchmark builds with no --profile is decided as the
+ * backend it is: under the runner's wrap of its tool its request is the
+ * wrapped one the registry decides for a guarded case, so the two share one
+ * decision (one `perf --version`) and the wrap's folder, and no per-test
+ * folder is made.
+ */
+TEST_F(ProfilerArtifactDirTest, DirectConstructionWithoutAProfileIsTheBackendsRequest) {
+  const vernier::bench::test::FakeToolDir tools;
+  ASSERT_TRUE(tools.ok());
+  const std::string PERF = tools.install("fake_perf.sh", "perf");
+  const vernier::bench::test::ScopedEnv PATH("PATH", tools.path());
+  const vernier::bench::test::ScopedEnv LOG("FAKE_LOG", tools.logPath());
+  const vernier::bench::test::StderrCapture QUIET;
+  const std::string WRAP_DIR = "bench-out/Binary_PTEST.perf";
+  setWrap("perf", WRAP_DIR);
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  registry.resetReadiness();
+  const std::unique_ptr<Profiler> GUARDED =
+      registry.make("perf", configFor("perf"), "Unnamed.Guarded");
+  const vernier::bench::PerfStatProfiler OWN(configFor(""), "Unnamed.Own");
+  EXPECT_EQ(tools.logLines("perf " + PERF + " --version").size(), 1U) << tools.log();
+  EXPECT_EQ(GUARDED->artifactDir(), WRAP_DIR);
+  EXPECT_EQ(OWN.artifactDir(), WRAP_DIR);
+  EXPECT_TRUE(entries().empty()) << "a per-test folder under the wrap: " << entries().front();
+  EXPECT_TRUE(registry.failures().empty());
+  registry.resetFailures();
+  registry.resetReadiness();
+}
+
+/** @test A decision for a name no backend is registered under fails the run, as make() says. */
+TEST_F(ProfilerArtifactDirTest, DecisionForAnUnknownNameIsTheRunsFailure) {
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  const vernier::bench::test::StderrCapture QUIET;
+  const vernier::bench::ReadinessResult DECIDED =
+      registry.decideFor("no-such-profiler", configFor("no-such-profiler"));
+  EXPECT_FALSE(DECIDED.collectionReady());
+  const std::vector<ProfileFailure> FAILURES = registry.failures();
+  ASSERT_EQ(FAILURES.size(), 1U);
+  EXPECT_EQ(FAILURES[0].backend, "no-such-profiler");
+  EXPECT_EQ(FAILURES[0].result.report.message, "unknown profiler 'no-such-profiler'");
+  registry.resetFailures();
+}
+
+/**
+ * @test A backend's folder follows the wrap of its own tool, whatever the
+ * configuration's --profile names: built with none (a benchmark's own
+ * construction) under its tool's wrap, it reports the wrap's folder and
+ * creates none; built for a request that names another tool, under that
+ * tool's wrap, it keeps its own per-test folder.
+ */
+TEST_F(ProfilerArtifactDirTest, WrapIsReadByTheBackendsName) {
+  const vernier::bench::test::StderrCapture QUIET;
+  std::vector<std::string> own;
+  for (const auto& backend : wrappedBackends()) {
+    const std::string TOOL = backend.tool;
+    const std::string WRAP_DIR = "bench-out/Binary_PTEST." + TOOL;
+    setWrap(TOOL, WRAP_DIR);
+    EXPECT_EQ(backend.construct(configFor(""), "Suite.Unnamed")->artifactDir(), WRAP_DIR) << TOOL;
+    const std::string OTHER = TOOL == "massif" ? "memcheck" : "massif";
+    setWrap(OTHER, "bench-out/Binary_PTEST." + OTHER);
+    const std::string OWN = "Suite.Other." + std::string(backend.suffix);
+    EXPECT_EQ(backend.construct(configFor(OTHER), "Suite.Other")->artifactDir(),
+              (root_ / OWN).string())
+        << TOOL << " under " << OTHER << "'s wrap";
+    own.push_back(OWN);
+  }
+  std::sort(own.begin(), own.end());
+  EXPECT_EQ(entries(), own);
 }
 
 /**
@@ -469,9 +590,14 @@ TEST_F(ProfilerArtifactDirTest, DirectAnalysisFailureAndSuccessAreTheRegistrys) 
     const Built REGISTRY = build(cfg, [](const PerfConfig& c) {
       return ProfilerRegistry::instance().make("rocprof", c, "Pair.Registry");
     });
+    vernier::bench::test::StderrCapture directErr;
     const Built DIRECT = build(cfg, [](const PerfConfig& c) {
       return vernier::bench::makeRocprofProfiler(c, "Pair.Direct");
     });
+    const std::string DIRECT_TEXT = directErr.text();
+    EXPECT_EQ(DIRECT_TEXT.find("nothing was profiled"), std::string::npos)
+        << "analyze " << ANALYZE << ": a profiler built directly collected\n"
+        << DIRECT_TEXT;
     EXPECT_TRUE(REGISTRY.profiler && DIRECT.profiler) << "analyze " << ANALYZE;
     EXPECT_EQ(DIRECT.failures, REGISTRY.failures) << "analyze " << ANALYZE;
     EXPECT_EQ(REGISTRY.failures.size(), ANALYZE ? 1U : 0U) << "analyze " << ANALYZE;
@@ -481,6 +607,43 @@ TEST_F(ProfilerArtifactDirTest, DirectAnalysisFailureAndSuccessAreTheRegistrys) 
     fs::remove_all(root_ / "Pair.Direct.rocprof");
     fs::remove_all(root_ / "Pair.Registry.rocprof");
   }
+}
+
+/**
+ * @test A planned factory builds its backend from the plan of the decision:
+ * perf's from a perf plan, which it runs; a decision holding another
+ * backend's plan, an error of the check the registry trusts, is the run's
+ * internal failure and gives a profiler that names no tool.
+ */
+TEST_F(ProfilerArtifactDirTest, PlannedProfilerTakesOnlyItsBackendsPlan) {
+  using vernier::bench::PerfStatProfiler;
+  using vernier::bench::detail::plannedProfiler;
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  const vernier::bench::test::StderrCapture QUIET;
+  vernier::bench::ReadinessResult decided =
+      vernier::bench::readinessResult(vernier::bench::ReadinessCause::READY, "ready", "");
+  decided.plan = perfThatRuns();
+  const auto PERF =
+      plannedProfiler<PerfStatProfiler, PerfPlan>("perf", configFor("perf"), "Plan.Perf", decided);
+  EXPECT_NE(dynamic_cast<const PerfStatProfiler*>(PERF.get()), nullptr);
+  EXPECT_EQ(PERF->artifactDir(), (root_ / "Plan.Perf.perf").string());
+  EXPECT_TRUE(registry.failures().empty());
+
+  decided.plan = std::make_shared<const vernier::bench::GperfPlan>();
+  const auto OTHER =
+      plannedProfiler<PerfStatProfiler, PerfPlan>("perf", configFor("perf"), "Plan.Other", decided);
+  ASSERT_NE(OTHER, nullptr);
+  EXPECT_EQ(OTHER->toolName(), "") << "a profiler without its plan";
+  const std::vector<ProfileFailure> FAILURES = registry.failures();
+  ASSERT_EQ(FAILURES.size(), 1U);
+  EXPECT_EQ(FAILURES[0].backend, "perf");
+  EXPECT_EQ(FAILURES[0].test, "");
+  EXPECT_EQ(FAILURES[0].result.cause, vernier::bench::ReadinessCause::INTERNAL);
+  EXPECT_EQ(FAILURES[0].result.report.message,
+            "internal: the perf check's decision holds no plan its profiler runs");
+  EXPECT_EQ(entries(), std::vector<std::string>{"Plan.Perf.perf"});
+  registry.resetFailures();
 }
 
 /** @test A wrap that does not say where it writes yields no folder and no claim about one */
@@ -545,9 +708,9 @@ static const SharedCaptureRootCleanup SHARED_CAPTURE_ROOT_CLEANUP;
 class FolderOnlyProfiler final : public Profiler {
 public:
   FolderOnlyProfiler(const PerfConfig& cfg, const std::string& testName)
-      : dir_(caseArtifactDir("folder-fixture", cfg.profileTool, cfg.artifactRoot, testName,
-                             "fixture")
-                 .value_or("")) {}
+      : dir_(
+            caseArtifactDir("folder-fixture", cfg.artifactRoot, testName, "fixture").value_or("")) {
+  }
   std::string toolName() const noexcept override { return "folder-fixture"; }
   std::string artifactDir() const noexcept override { return dir_; }
 

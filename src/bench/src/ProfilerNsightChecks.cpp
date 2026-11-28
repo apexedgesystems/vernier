@@ -461,16 +461,13 @@ namespace {
  */
 std::unique_ptr<Profiler> makePassiveNsightProfiler(const PerfConfig& cfg,
                                                     const std::string& testName,
-                                                    const ReadinessResult& result) {
-  if (!result.collectionReady()) {
-    return nullptr;
-  }
+                                                    const ReadinessResult& /*result*/) {
+  // The registry builds it only for a decision that lets collection run.
   const char* SUFFIX = ProfilerRegistry::canonicalName(cfg.profileTool) == "ncu" ? "ncu" : "nsight";
   // A folder that cannot be created is the case's failure, reported once.
   return std::make_unique<detail::NoOpProfiler>(
       "nsight",
-      profiler_env::caseArtifactDir(SUFFIX, cfg.profileTool, cfg.artifactRoot, testName, SUFFIX)
-          .value_or(""));
+      profiler_env::caseArtifactDir(SUFFIX, cfg.artifactRoot, testName, SUFFIX).value_or(""));
 }
 
 } // namespace

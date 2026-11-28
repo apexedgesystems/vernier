@@ -671,10 +671,11 @@ gave about 249 samples a second, and on an x86_64 machine whose kernel ticks
 Only gperf takes a rate: a request that gives one to another profiler fails
 before anything is collected, in the doctor and the run alike, and one with
 no profiler (no `--profile`, or `--profile cupti`) stops the benchmark with
-status 2. A backend's own factory function called directly (for example
-`makePerfProfiler()`), rather than through the profiler guard,
-`attachProfilerHooks()` or `makePerfCaseWithProfiler()`, does not check the
-rate and ignores it.
+status 2. A backend's own factory function or constructor called directly
+(for example `makePerfProfiler()`), rather than through the profiler guard,
+`attachProfilerHooks()` or `makePerfCaseWithProfiler()`, takes the run's
+decision for its request, which the registry makes once for the run
+(`ProfilerRegistry::decideFor()`), and so refuses a rate as a run does.
 
 ### ProfilerBpftrace
 

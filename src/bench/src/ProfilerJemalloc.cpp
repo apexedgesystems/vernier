@@ -526,13 +526,6 @@ std::shared_ptr<const JemallocPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const JemallocPlan>(result.plan);
 }
 
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "jemalloc";
-  return checkJemallocRequest(request, CTX);
-}
-
 } // namespace
 
 /* ----------------------------- Facts ----------------------------- */
@@ -595,15 +588,14 @@ ReadinessResult checkJemallocRequestWithFacts(const ReadinessRequest& request,
 /* ----------------------------- JemallocProfiler ----------------------------- */
 
 JemallocProfiler::JemallocProfiler(const PerfConfig& cfg, std::string testName) {
-  // Decided first and reported as the registry reports its own decisions; a
-  // request that cannot collect creates nothing.
-  const ReadinessResult DECISION = decideNow(cfg);
-  if (ProfilerRegistry::instance().reportDecision("jemalloc", DECISION)) {
+  // Decided as the registry decides the request, once for the run; a request
+  // that cannot collect creates nothing.
+  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("jemalloc", cfg);
+  if (DECISION.collectionReady()) {
     plan_ = readyPlan(DECISION);
     // A folder that cannot be created is the case's failure, reported once;
     // the data is where the wrap writes it.
-    artifactDir_ = profiler_env::caseArtifactDir("jemalloc", cfg.profileTool, cfg.artifactRoot,
-                                                 testName, "jemalloc")
+    artifactDir_ = profiler_env::caseArtifactDir("jemalloc", cfg.artifactRoot, testName, "jemalloc")
                        .value_or("");
   }
 }
@@ -611,8 +603,7 @@ JemallocProfiler::JemallocProfiler(const PerfConfig& cfg, std::string testName) 
 JemallocProfiler::JemallocProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const JemallocPlan> plan)
     : plan_(std::move(plan)) {
-  artifactDir_ = profiler_env::caseArtifactDir("jemalloc", cfg.profileTool, cfg.artifactRoot,
-                                               testName, "jemalloc")
+  artifactDir_ = profiler_env::caseArtifactDir("jemalloc", cfg.artifactRoot, testName, "jemalloc")
                      .value_or("");
 }
 
@@ -656,11 +647,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedJemallocProfiler(const PerfConfig& cfg,
                                                       const std::string& testName,
                                                       const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<JemallocProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<JemallocProfiler, JemallocPlan>("jemalloc", cfg, testName, result);
 }
 
 } // namespace

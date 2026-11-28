@@ -483,15 +483,8 @@ std::unique_ptr<Profiler> ProfilerRegistry::make(const std::string& rawName, con
     return std::make_unique<detail::NoOpProfiler>();
   }
   const Entry& entry = it->second;
-
-  // One decision per request and context, shared by every case of the run
-  // and identical to the doctor's selected row. An Error at either stage is
-  // the run's failure.
-  const ReadinessRequest REQUEST = requestFor(name, cfg, ReadinessScope::RUNTIME, ctx);
-  const std::string KEY = memoKey(REQUEST, ctx.fingerprint(entry.contextKeys), generation_);
-  const ReadinessResult RESULT =
-      memo_.getOrCompute(KEY, [&] { return decide(name, entry, REQUEST, ctx); });
-  announce(name, RESULT, KEY);
+  std::string key;
+  const ReadinessResult RESULT = decided(name, entry, cfg, ctx, key);
   if (!RESULT.collectionReady()) {
     return std::make_unique<detail::NoOpProfiler>();
   }
@@ -511,8 +504,45 @@ std::unique_ptr<Profiler> ProfilerRegistry::make(const std::string& rawName, con
   announce(name,
            readinessResult(ReadinessCause::UNUSABLE, name + " is unavailable on this platform",
                            entry.unavailableHint),
-           "unavailable;" + KEY);
+           "unavailable;" + key);
   return std::make_unique<detail::NoOpProfiler>();
+}
+
+ReadinessResult ProfilerRegistry::decided(const std::string& name, const Entry& entry,
+                                          const PerfConfig& cfg, const ReadinessContext& ctx,
+                                          std::string& key) const {
+  // One decision per request and context, shared by every case of the run,
+  // however its profiler is built, and identical to the doctor's selected
+  // row. An Error at either stage is the run's failure.
+  const ReadinessRequest REQUEST = requestFor(name, cfg, ReadinessScope::RUNTIME, ctx);
+  key = memoKey(REQUEST, ctx.fingerprint(entry.contextKeys), generation_);
+  const ReadinessResult RESULT =
+      memo_.getOrCompute(key, [&] { return decide(name, entry, REQUEST, ctx); });
+  announce(name, RESULT, key);
+  return RESULT;
+}
+
+ReadinessResult ProfilerRegistry::decideFor(const std::string& rawName,
+                                            const PerfConfig& cfg) const {
+  return decideFor(rawName, cfg, ReadinessContext::capture());
+}
+
+ReadinessResult ProfilerRegistry::decideFor(const std::string& rawName, const PerfConfig& cfg,
+                                            const ReadinessContext& ctx) const {
+  const std::string NAME = canonicalName(rawName);
+  const auto IT = backends_.find(NAME);
+  if (IT == backends_.end()) {
+    ReadinessResult unknown = unknownResult(NAME, ctx);
+    announce(NAME, unknown, "unknown;" + NAME);
+    return unknown;
+  }
+  std::string key;
+  ReadinessResult result = decided(NAME, IT->second, cfg, ctx, key);
+  if (result.collectionReady()) {
+    // The caller builds its profiler from it: the run is profiled.
+    outcome_->created.store(true);
+  }
+  return result;
 }
 
 bool ProfilerRegistry::hasBackend(const std::string& name) const noexcept {
