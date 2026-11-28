@@ -1095,6 +1095,17 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   benchmark failed or crashed, with the benchmark's exit status, instead of
   reporting the run as a capture.
   ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- The doctor answers `--profile cupti` as a run does: its selected row and its
+  JSON give the note that cupti needs no `--profile`, where they reported an
+  unknown profiler, so `bench doctor --require cupti` passes where the run
+  does; a run prints the note once, not once per case.
+- A backend registered with a zero-argument check cannot vouch for an analysis
+  or a script selection it does not check: `--profile-analyze` fails the run
+  with status 4 at the analysis stage, and `--bpf` is unverified.
+- A profiled run's tools (perf, bpftrace, the off-CPU tracer, and `sudo -n`
+  starting them) hold none of the benchmark's open files or pipes: each
+  closes every descriptor it inherits but its standard streams before its
+  exec.
 
 ## v1.0.3 - 2026-06-28
 
