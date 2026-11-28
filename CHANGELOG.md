@@ -344,6 +344,15 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   (a summary with no data is a warning; `--timeout` bounds each tool command).
   Scripts put `bench` in front and drop the word `parse`; one that relied on
   exit 0 after a failed read now sees 1.
+- **`--profile gperf` refuses `CPUPROFILE` and `HEAPPROFILE`** -- with either
+  set for the kind of profile a request takes, the doctor and the run refuse
+  the request at the check, before any folder is made, where every case
+  failed at collection. **Action needed:** unset the variable;
+  `--profile gperf` profiles each case on its own.
+- **`--profile offcpu` and `--profile bpftrace` refuse `--profile-args`** --
+  neither reads it, and a word in it is refused at the check.
+  **Action needed:** drop `--profile-args` for these backends; bpftrace's
+  scripts are chosen with `--bpf`.
 
 ### Fixed
 
@@ -1093,6 +1102,17 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   benchmark failed or crashed, with the benchmark's exit status, instead of
   reporting the run as a capture.
   ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- **heaptrack's check reads a mapped file's own name** -- a benchmark run from
+  a folder whose path holds `libheaptrack_` is not taken for a heaptrack wrap,
+  and one under a folder holding `libtcmalloc` gets no tcmalloc caveat in the
+  doctor.
+- **perf's mode is the first word of `--profile-args`** -- text with blanks
+  before `record` reaches `perf record` whole, only the whole word `record`,
+  `mem` or `c2c` selects a mode, and other text, `recordx` included, is
+  appended to `perf stat`.
+- **The doctor's perf row quotes the launcher's kernel line** -- for Ubuntu's
+  `perf` launcher without the running kernel's build, the row names the kernel
+  instead of the launcher's package advice.
 
 ## v1.0.3 - 2026-06-28
 
