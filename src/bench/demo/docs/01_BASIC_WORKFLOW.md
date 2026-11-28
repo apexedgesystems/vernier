@@ -91,8 +91,9 @@ PERF_THROUGHPUT(BasicWorkflow, JoinV0) {
 }
 ```
 
-One measurement per test, because the CSV keeps one row per test: a test that
-measures twice writes only its last measurement. The size check uses the
+One measurement per test, so that each test writes one CSV row, named for the
+test; a test that measures twice writes a row for each, named
+`<test>/<label>`. The size check uses the
 example's `joinedSize()`, which computes the length without allocating. The
 `volatile` sink is there so the compiler cannot decide the result is unused
 and delete the call. That is the whole demo: two tests that measure. The check
