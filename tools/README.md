@@ -420,6 +420,9 @@ line), and as `completion:` otherwise, as a missing report does; nothing is
 counted.
 
 Unset `--cycles` / `--repeats` / `--target-time` are filled in from `.bench.yaml` (see `init`).
+Given here, they and `--profile-test-timeout` take what the binary's flags of those names take
+(`bench run --help` gives each range), and any other value is refused before anything starts,
+in one line naming the option and the value; the arguments after `--` reach the binary as written.
 Its `gtest_filter` is passed to the binary as `--gtest_filter=<filter>`,
 before the arguments after `--`, unless one of those starts with
 `--gtest_filter=`: a filter given on the command line is the only one the

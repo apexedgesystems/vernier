@@ -101,14 +101,6 @@ void parseEachAlone(const std::vector<FlagCase>& cases) {
   }
 }
 
-/** @brief Parse `--profile perf --profile-test-timeout <value>`, then exit 0 (for death tests). */
-[[noreturn]] void parseTimeoutThenExit(const char* value) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--profile", "perf", "--profile-test-timeout", value};
-  parsePerfFlags(cfg, args.argc(), args.argv());
-  std::exit(0);
-}
-
 /** @brief Parse @p args (the program name first), then exit 0 (for death tests). */
 [[noreturn]] void parseThenExit(const std::vector<std::string>& args) {
   std::vector<std::string> storage = args;
@@ -175,8 +167,8 @@ void expectEachRefused(const std::string& flag, const std::vector<std::string>& 
 /// One more digit than a double's largest finite value has.
 const std::string PAST_A_DOUBLE = "1" + std::string(309, '0');
 
-/// The table of the numeric flags a .bench.yaml key stands for, which the
-/// CLI's reader of the file is tested against too.
+/// The table of the numeric flags bench passes on from its options and from
+/// .bench.yaml, which the CLI is tested against too.
 const char* const NUMERIC_FLAG_TABLE = "numeric_flags.tsv";
 
 /**
@@ -192,6 +184,9 @@ long long numericField(const PerfConfig& cfg, const std::string& flag) {
   }
   if (flag == "--target-time") {
     return cfg.targetTimeUs;
+  }
+  if (flag == "--profile-test-timeout") {
+    return cfg.profileTestTimeoutSecs;
   }
   ADD_FAILURE() << "the numeric-flag table names " << flag
                 << ", whose field this test does not read";
@@ -423,13 +418,14 @@ TEST(PerfConfigNumericFlagTest, MinSpeedupRefusesWhatIsNotANumber) {
 
 /**
  * @test Each value the numeric-flag table accepts
- * (tools/rust/tests/fixtures/numeric_flags.tsv, which the CLI's .bench.yaml
- * reader is tested against too), given alone to each flag of its kind, sets
- * the flag's field to the table's value, and the flag is consumed with it
+ * (tools/rust/tests/fixtures/numeric_flags.tsv, which the CLI's options and
+ * its .bench.yaml reader are tested against too), given alone to each flag of
+ * its kind, sets the flag's field to the table's value, and the flag is
+ * consumed with it
  */
 TEST(PerfConfigNumericFlagTest, AcceptsTheSharedTablesValues) {
   const auto FLAGS = sharedTableRows(NUMERIC_FLAG_TABLE, "flag");
-  ASSERT_EQ(FLAGS.size(), 3U) << "the shared table was not read";
+  ASSERT_EQ(FLAGS.size(), 4U) << "the shared table was not read";
   for (const auto& flag : FLAGS) {
     ASSERT_EQ(flag.size(), 4U);
     const auto ROWS = sharedTableRows(NUMERIC_FLAG_TABLE, flag[3]);
@@ -455,7 +451,7 @@ TEST(PerfConfigNumericFlagTest, AcceptsTheSharedTablesValues) {
  */
 TEST(PerfConfigNumericFlagTest, RefusesTheSharedTablesValues) {
   const auto FLAGS = sharedTableRows(NUMERIC_FLAG_TABLE, "flag");
-  ASSERT_EQ(FLAGS.size(), 3U) << "the shared table was not read";
+  ASSERT_EQ(FLAGS.size(), 4U) << "the shared table was not read";
   const auto TAKES = sharedTableRows(NUMERIC_FLAG_TABLE, "takes");
   for (const auto& flag : FLAGS) {
     const auto KIND = std::find_if(TAKES.begin(), TAKES.end(),
@@ -510,24 +506,6 @@ TEST(PerfConfigTest, NoProfileLeavesItUnset) {
   ArgvBuilder thirty{"prog", "--profile-test-timeout", "30"};
   parsePerfFlags(given, thirty.argc(), thirty.argv());
   EXPECT_EQ(given.profileTestTimeoutSecs, 30);
-}
-
-/**
- * @test A negative value, a non-number, a number with a unit or trailing text,
- * and one beyond an int's range exit 2 naming the flag, the value and the
- * accepted range.
- */
-TEST(PerfConfigTest, InvalidTimeoutExits) {
-  const std::string SAVED = GTEST_FLAG_GET(death_test_style);
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  for (const char* VALUE : {"-5", "abc", "30s", "", "+30", "99999999999"}) {
-    EXPECT_EXIT(
-        parseTimeoutThenExit(VALUE), ::testing::ExitedWithCode(2),
-        "--profile-test-timeout: '.*' is not a whole number of seconds from 0 to 2147483647 \\(0 "
-        "turns the watchdog off; without the flag, --profile sets 300\\)")
-        << "'" << VALUE << "'";
-  }
-  GTEST_FLAG_SET(death_test_style, SAVED);
 }
 
 /* ----------------------------- Profile Frequency ----------------------------- */

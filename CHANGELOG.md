@@ -1161,8 +1161,12 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   `target_time` take what those flags take: `bench run`, `bench profile-all`
   and `bench config-validate` refuse a file giving them a sign, an exponent, a
   count above 2147483647 or a duration above 2000 s, naming the line, the key
-  and the value. **Action needed:** a script that gave a count below its
-  minimum (`--cycles 0`, `--gpu-warmup 0`), which ran on the minimum, or a
+  and the value. `bench run`'s `--cycles`, `--repeats`, `--target-time` and
+  `--profile-test-timeout`, and `bench profile-all`'s `--cycles` and
+  `--repeats`, refuse the same values before anything starts, in one line
+  naming the option, what it takes and the value; `+5` is no longer passed on
+  as 5. **Action needed:** a script that gave a count below its minimum
+  (`--cycles 0`, `--gpu-warmup 0`), which ran on the minimum, or a
   `--target-time` it ignored, exits 2.
 - **A monitor threshold fires for a scope name of 32 characters or more** --
   `recordScope()` compares the name on the 31 characters a scope keeps, as

@@ -1,4 +1,6 @@
-//! `.bench.yaml` reader, writer, and validator.
+//! `.bench.yaml` reader, writer, and validator, and the reading of the
+//! `bench run` and `bench profile-all` options that pass the same numeric
+//! values to the benchmark (`count_option` and the others).
 //!
 //! Downstream consumers that FetchContent vernier end up duplicating the
 //! same CLI invocation pattern across dozens of libraries:
@@ -187,7 +189,9 @@ pub fn write_template(path: &Path, overwrite: bool) -> Result<(), Error> {
 /* ----------------------------- Parsing ----------------------------- */
 
 /// What a key takes. The keys are the named fields of `Config`; any other
-/// top-level key is a project's own field, kept in `extras`.
+/// top-level key is a project's own field, kept in `extras`. The options of
+/// `bench run` and `bench profile-all` that pass a value to the benchmark's
+/// numeric flags take the same kinds (`count_option` and the others).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// A whole number from 1 to 2147483647, as the benchmark's `--cycles`
@@ -196,6 +200,9 @@ enum Kind {
     /// A duration from 1us to 2000s, as the benchmark's `--target-time`
     /// reads it: `target_time`.
     Duration,
+    /// A whole number of seconds from 0 to 2147483647, as the benchmark's
+    /// `--profile-test-timeout` reads it: no key, `bench run`'s option alone.
+    Timeout,
     /// A path: `profile_output_dir`.
     Path,
     /// A single value: `gtest_filter`.
@@ -224,6 +231,10 @@ impl Kind {
             Kind::Duration => {
                 "a duration from 1us to 2000s (a number with us, ms or s after it; a bare number \
                  is milliseconds)"
+            }
+            Kind::Timeout => {
+                "a whole number of seconds from 0 to 2147483647 (0 turns the watchdog off; \
+                 without the flag, --profile sets 300)"
             }
             Kind::Path => "a path",
             Kind::Text => "a single value",
@@ -400,42 +411,102 @@ impl Reader {
     /// for the problem's message, when it is not a value of that kind.
     fn set_one(&mut self, key: &str, kind: Kind, text: String) -> Result<(), String> {
         if text.is_empty() && kind != Kind::Text {
-            return Err("an empty value".to_string());
+            return Err(given(&text));
         }
         let config = &mut self.config;
         match kind {
             Kind::Count => match count(&text) {
                 Some(count) if key == "cycles" => config.cycles = Some(count),
                 Some(count) => config.repeats = Some(count),
-                None => return Err(format!("'{text}'")),
+                None => return Err(given(&text)),
             },
             Kind::Duration if duration_us(&text).is_some() => config.target_time = Some(text),
             Kind::Path => config.profile_output_dir = Some(PathBuf::from(text)),
             Kind::Text => config.gtest_filter = Some(text),
-            Kind::Duration | Kind::List => return Err(format!("'{text}'")),
+            Kind::Duration | Kind::Timeout | Kind::List => return Err(given(&text)),
         }
         Ok(())
     }
 }
 
-/// The largest count the benchmark's count flags take: an int's maximum.
+/// What was given, for a problem's message: @p text in quotes, or that it
+/// was empty.
+fn given(text: &str) -> String {
+    if text.is_empty() {
+        "an empty value".to_string()
+    } else {
+        format!("'{text}'")
+    }
+}
+
+/* ----------------------------- Options ----------------------------- */
+
+/// @p value of the `bench run` or `bench profile-all` option @p option
+/// (`--cycles`, `--repeats`), which bench passes to the benchmark's flag of
+/// that name: the count, read as the flag reads it (`count`); none without a
+/// value. A value the flag would refuse is refused, before anything starts,
+/// naming the option, what the flag takes and the value, as a `.bench.yaml`
+/// problem names its key.
+pub fn count_option(option: &str, value: Option<&str>) -> Result<Option<u32>, Error> {
+    value
+        .map(|text| count(text).ok_or_else(|| refused(option, Kind::Count, text)))
+        .transpose()
+}
+
+/// @p value of `bench run`'s @p option `--target-time`, as `count_option`
+/// reads a count: kept as written, for the benchmark to read, when the flag
+/// would take it (`duration_us`).
+pub fn duration_option(option: &str, value: Option<&str>) -> Result<Option<String>, Error> {
+    value
+        .map(|text| match duration_us(text) {
+            Some(_) => Ok(text.to_string()),
+            None => Err(refused(option, Kind::Duration, text)),
+        })
+        .transpose()
+}
+
+/// @p value of `bench run`'s @p option `--profile-test-timeout`, as
+/// `count_option` reads a count: the whole seconds, from 0.
+pub fn timeout_option(option: &str, value: Option<&str>) -> Result<Option<u32>, Error> {
+    value
+        .map(|text| whole_number(text, 0).ok_or_else(|| refused(option, Kind::Timeout, text)))
+        .transpose()
+}
+
+/// The refusal of @p text given to @p option, which takes a value of @p kind.
+fn refused(option: &str, kind: Kind, text: &str) -> Error {
+    Error::InvalidArgs(format!(
+        "{option}: expected {}, got {}",
+        kind.expected(),
+        given(text)
+    ))
+}
+
+/// The largest whole number the benchmark's count and timeout flags take: an
+/// int's maximum.
 const MAX_COUNT: u32 = i32::MAX as u32;
 
 /// The longest `--target-time` the benchmark takes, in microseconds: 2000 s
 /// (`MAX_TARGET_TIME_US` in `PerfConfig.hpp`).
 const MAX_TARGET_TIME_US: f64 = 2_000_000_000.0;
 
-/// @p text as the benchmark's `--cycles` and `--repeats` read it
-/// (`parseWholeNumber` in `PerfConfig.hpp`): ASCII digits only, leading
-/// zeros among them, a whole number from 1 to MAX_COUNT. The count, or `None`
-/// when the benchmark would refuse it, a sign included.
-fn count(text: &str) -> Option<u32> {
+/// @p text as the benchmark reads a whole-number flag (`parseWholeNumber` in
+/// `PerfConfig.hpp`): ASCII digits only, leading zeros among them, a whole
+/// number from @p min to MAX_COUNT. The number, or `None` when the benchmark
+/// would refuse it, a sign included.
+fn whole_number(text: &str, min: u32) -> Option<u32> {
     if !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     text.parse()
         .ok()
-        .filter(|count| (1..=MAX_COUNT).contains(count))
+        .filter(|number| (min..=MAX_COUNT).contains(number))
+}
+
+/// @p text as the benchmark's `--cycles` and `--repeats` read it: a whole
+/// number from 1 (`whole_number`).
+fn count(text: &str) -> Option<u32> {
+    whole_number(text, 1)
 }
 
 /// @p text as the benchmark's `--target-time` reads it (`parseDurationUs`
@@ -945,11 +1016,15 @@ mod tests {
     fn numeric_keys_follow_the_shared_table() {
         let table = "numeric_flags.tsv";
         let flags = fixture_rows(table, "flag");
-        assert_eq!(flags.len(), 3, "the shared table was not read");
+        assert_eq!(flags.len(), 4, "the shared table was not read");
         let takes = fixture_rows(table, "takes");
         let (mut read_otherwise, mut said_otherwise) = (Vec::new(), Vec::new());
         for flag in &flags {
             let (key, kind) = (flag[2].as_str(), flag[3].as_str());
+            if key.is_empty() {
+                // A flag no key stands for: bench run's option alone.
+                continue;
+            }
             let takes = &takes
                 .iter()
                 .find(|row| row[1] == kind)

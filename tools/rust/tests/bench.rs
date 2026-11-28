@@ -129,6 +129,29 @@ fn fixture(name: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// The rows of @p kind in the shared table @p file of `tests/fixtures`, which
+/// the library's tests and the C++ tests read too: each line split on tabs,
+/// the kind first, with `-` read as empty; a comment line, starting with `#`,
+/// and a blank line are no rows.
+fn shared_table_rows(file: &str, kind: &str) -> Vec<Vec<String>> {
+    let text = std::fs::read_to_string(fixture(file)).expect("the shared table");
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            l.split('\t')
+                .map(|f| {
+                    if f == "-" {
+                        String::new()
+                    } else {
+                        f.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|fields| fields[0] == kind)
+        .collect()
+}
+
 /* ----------------------------- Help ----------------------------- */
 
 #[test]
@@ -5264,6 +5287,136 @@ fn profile_all_stops_on_a_bench_yaml_it_cannot_use() {
         !rig.dir.path().join("out").exists(),
         "the output folder was made"
     );
+}
+
+/// The numeric-flag table's values for @p flag (a `flag` row), given to the
+/// `bench run` option of the flag's name, and to `bench profile-all`'s for
+/// `--cycles` and `--repeats`, each run in rigs of its own; @p takes is what
+/// the table says the flag takes. Each value handled otherwise than the flag
+/// reads it, described.
+fn numeric_option_disagreements(flag: &[String], takes: &str) -> Vec<String> {
+    let (option, kind) = (flag[1].as_str(), flag[3].as_str());
+    let (run, all) = (route_rig(&[]), profile_all_rig());
+    let out = all.dir.path().join("out");
+    let rows = shared_table_rows("numeric_flags.tsv", kind);
+    assert!(rows.len() >= 15, "{kind}: the shared table lost its values");
+    let mut otherwise = Vec::new();
+    for row in rows {
+        let input = row[1].as_str();
+        // What the benchmark is given for a value the flag takes: a duration
+        // as written, a count or a timeout as its number.
+        let passed = match row[2].as_str() {
+            "ok" if kind == "duration" => Some(input.to_string()),
+            "ok" => Some(row[3].clone()),
+            _ => None,
+        };
+        let commands: &[&str] = match option {
+            "--cycles" | "--repeats" => &["run", "profile-all"],
+            _ => &["run"],
+        };
+        for &command in commands {
+            let rig = if command == "run" { &run } else { &all };
+            let _ = std::fs::remove_file(&rig.log);
+            let _ = std::fs::remove_dir_all(&out);
+            let (code, err, log) = if command == "run" {
+                run_rig(rig, &[option, input])
+            } else {
+                let given = output_of(
+                    Command::new(bin())
+                        .arg("profile-all")
+                        .arg(&rig.bench)
+                        .args(["--profilers", "perf", "--out"])
+                        .arg(&out)
+                        .args([option, input])
+                        .env("PATH", rig.dir.path().join("tools"))
+                        .current_dir(rig.dir.path()),
+                );
+                (
+                    given.status.code().unwrap_or(255),
+                    String::from_utf8_lossy(&given.stderr).into_owned(),
+                    std::fs::read_to_string(&rig.log).unwrap_or_default(),
+                )
+            };
+            // The value the benchmark was started with, if it was started.
+            let started = log.lines().find(|l| l.starts_with("bench ")).map(|line| {
+                let words: Vec<&str> = line.split(' ').collect();
+                let at = words.iter().position(|w| *w == option);
+                at.and_then(|at| words.get(at + 1))
+                    .unwrap_or(&"")
+                    .to_string()
+            });
+            let saw = match &started {
+                Some(value) => format!("started the benchmark with {option} '{value}'"),
+                None => format!("exited {code}: {}", err.lines().next().unwrap_or("")),
+            };
+            let held = match &passed {
+                Some(value) => code == 0 && started.as_deref() == Some(value.as_str()),
+                None => {
+                    let got = if input.is_empty() {
+                        "an empty value".to_string()
+                    } else {
+                        format!("'{input}'")
+                    };
+                    let line = format!(
+                        "Error: invalid arguments: {option}: expected {takes}, got {got}\n"
+                    );
+                    code == 1 && err == line && log.is_empty() && !out.exists()
+                }
+            };
+            if !held {
+                let flag_reads = passed
+                    .as_ref()
+                    .map_or("refuses it".to_string(), |v| format!("takes it as {v}"));
+                otherwise.push(format!("{command} {option} '{input}': the flag {flag_reads}; bench {saw} ({} stderr lines)", err.lines().count()));
+            }
+        }
+    }
+    otherwise
+}
+
+/// @test Each value of the numeric-flag table
+/// (`tests/fixtures/numeric_flags.tsv`, which the benchmark's flags and the
+/// .bench.yaml reader are tested against too), given to the bench run option
+/// of its flag's name, and to bench profile-all's for `--cycles` and
+/// `--repeats`: a value the flag takes reaches the benchmark, a count or a
+/// timeout as its number and a duration as written; any other value is
+/// refused before anything starts, with one line naming the option, what the
+/// table says the flag takes and the value. Each value handled otherwise is
+/// listed. After `--`, a value is the user's own word to the benchmark,
+/// passed as written.
+#[test]
+fn numeric_options_follow_the_shared_table() {
+    let flags = shared_table_rows("numeric_flags.tsv", "flag");
+    assert_eq!(flags.len(), 4, "the shared table was not read");
+    let takes = shared_table_rows("numeric_flags.tsv", "takes");
+    let otherwise: Vec<String> = std::thread::scope(|scope| {
+        let checks: Vec<_> = flags
+            .iter()
+            .map(|flag| {
+                let takes = &takes
+                    .iter()
+                    .find(|row| row[1] == flag[3])
+                    .unwrap_or_else(|| {
+                        panic!("the shared table does not say what {} takes", flag[3])
+                    })[2];
+                scope.spawn(move || numeric_option_disagreements(flag, takes))
+            })
+            .collect();
+        checks
+            .into_iter()
+            .flat_map(|check| check.join().expect("a flag's checks"))
+            .collect()
+    });
+    assert!(
+        otherwise.is_empty(),
+        "handled otherwise than the flags read them:\n{}",
+        otherwise.join("\n")
+    );
+
+    let rig = route_rig(&[]);
+    let (code, err, log) = run_rig(&rig, &["--", "--cycles", "+5"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(log.contains(" --cycles +5"), "{log}");
 }
 
 /// @test What config-validate only warns about does not stop a run: a key

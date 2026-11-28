@@ -1,21 +1,26 @@
-# The numeric flags a .bench.yaml key stands for: the values the benchmark's
-# flags and the CLI's reader of the file both accept and refuse. Read by the
-# Rust tests (config.rs) and the C++ tests (PerfConfig_uTest.cpp, through
+# The benchmark's numeric flags that bench passes on from its own options
+# and from .bench.yaml: the values the flags, bench's options and its reader
+# of the file all accept and refuse. Read by the Rust tests (config.rs and
+# tests/bench.rs) and the C++ tests (PerfConfig_uTest.cpp, through
 # VERNIER_SHARED_FIXTURE_DIR).
 #
 # Tab-separated; only a tab separates fields, so a field may hold a space.
 # '#' starts a comment line. A '-' field is empty.
 #
-# flag      <flag> <key> <kind>: the .bench.yaml key <key> stands for the
-#           benchmark's flag <flag>, and both take the values of <kind>
-# takes     <kind> <what a value of <kind> is, as both refusals say it>
+# flag      <flag> <key> <kind>: bench run's option <flag>, and the
+#           .bench.yaml key <key> ('-' for none), stand for the benchmark's
+#           flag <flag>, and all take the values of <kind>
+# takes     <kind> <what a value of <kind> is, as every refusal says it>
 # count     <input> <ok|refused> <the count read>
 # duration  <input> <ok|refused> <the whole microseconds read>
+# timeout   <input> <ok|refused> <the seconds read>
 flag	--cycles	cycles	count
 flag	--repeats	repeats	count
 flag	--target-time	target_time	duration
+flag	--profile-test-timeout	-	timeout
 takes	count	a whole number from 1 to 2147483647
 takes	duration	a duration from 1us to 2000s (a number with us, ms or s after it; a bare number is milliseconds)
+takes	timeout	a whole number of seconds from 0 to 2147483647 (0 turns the watchdog off; without the flag, --profile sets 300)
 count	1	ok	1
 count	10000	ok	10000
 count	007	ok	7
@@ -76,3 +81,23 @@ duration	5ms 	refused	-
 duration	abc	refused	-
 duration	12abc	refused	-
 duration	-	refused	-
+timeout	0	ok	0
+timeout	1	ok	1
+timeout	300	ok	300
+timeout	007	ok	7
+timeout	2147483647	ok	2147483647
+timeout	2147483648	refused	-
+timeout	4294967295	refused	-
+timeout	4294967296	refused	-
+timeout	99999999999	refused	-
+timeout	+30	refused	-
+timeout	-5	refused	-
+timeout	30s	refused	-
+timeout	1e3	refused	-
+timeout	5.0	refused	-
+timeout	0x10	refused	-
+timeout	 5	refused	-
+timeout	5 	refused	-
+timeout	5x	refused	-
+timeout	abc	refused	-
+timeout	-	refused	-
