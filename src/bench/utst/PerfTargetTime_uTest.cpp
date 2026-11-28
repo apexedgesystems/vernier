@@ -37,6 +37,16 @@ TEST(ParseDurationUs, RejectsGarbage) {
   EXPECT_EQ(parseDurationUs("ms"), -1);
 }
 
+/** @test The number is checked before it is converted: only digits with an optional fraction */
+TEST(ParseDurationUs, RejectsWhatIsNotADecimalNumber) {
+  for (const char* TEXT : {" 5ms", "+5ms", "1e3ms", "0x10ms", "nan", "inf", "nanms", "infs",
+                           "1.2.3s", "99999999999999999999s"}) {
+    EXPECT_EQ(parseDurationUs(TEXT), -1) << "'" << TEXT << "'";
+  }
+  EXPECT_EQ(parseDurationUs("0.5us"), 0); // under a microsecond
+  EXPECT_EQ(parseDurationUs(".5s"), 500000);
+}
+
 TEST(CalibratedCycles, TargetOverEstimate) {
   EXPECT_EQ(calibratedCycles(100000, 10.0), 10000); // 100ms of 10us calls
   EXPECT_EQ(calibratedCycles(1000, 1.0), 1000);

@@ -1121,6 +1121,17 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   relative path is resolved from the working directory and the path
   normalised, so `--csv run1.csv` in the mounted workspace does not warn and
   `/home/../tmp/rows.csv` does.
+- **Every numeric flag refuses a value that is not a number of its kind in
+  range** -- `--cycles`, `--repeats`, `--warmup`, `--threads`, `--msg-bytes`,
+  `--target-time`, `--gpu-warmup`, `--gpu-device` and `--min-speedup` exit 2
+  with one line naming the flag, the value and what it takes, as
+  `--profile-frequency` and `--profile-test-timeout` do, for text, trailing
+  text, a number too large, an empty value or a negative (`--cycles abc` ran 1
+  cycle and `--cycles 12abc` 12), and `--target-time` for NaN, infinity, an
+  exponent, 0 or more than 2000 s. `parseDurationUs()` checks the number
+  before it converts it. **Action needed:** a script that gave a count below
+  its minimum (`--cycles 0`, `--gpu-warmup 0`), which ran on the minimum, or
+  a `--target-time` it ignored, exits 2.
 
 ## v1.0.3 - 2026-06-28
 

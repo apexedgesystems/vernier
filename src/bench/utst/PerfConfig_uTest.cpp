@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -22,8 +23,10 @@
 #include <utility>
 #include <vector>
 
+using vernier::bench::parseDecimal;
 using vernier::bench::parseGpuFlags;
 using vernier::bench::parsePerfFlags;
+using vernier::bench::parseWholeNumber;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfGpuConfig;
 using vernier::bench::test::ScopedEnv;
@@ -125,6 +128,39 @@ void parseEachAlone(const std::vector<FlagCase>& cases) {
   std::exit(0);
 }
 
+/**
+ * @brief Parse `<flag> <value>` with the parser that takes the flag, the GPU
+ * parser's for a `--gpu-` flag or `--min-speedup`, then exit 0 (for death tests).
+ */
+[[noreturn]] void parseFlagThenExit(const std::string& flag, const std::string& value) {
+  if (flag.rfind("--gpu-", 0) == 0 || flag == "--min-speedup") {
+    PerfGpuConfig cfg;
+    ArgvBuilder args(std::vector<std::string>{"prog", flag, value});
+    parseGpuFlags(cfg, args.argc(), args.argv());
+    std::exit(0);
+  }
+  parseThenExit({"prog", flag, value});
+}
+
+/**
+ * @brief Each value in @p values given to @p flag exits 2 with the line
+ * "<flag>: '<value>' is not <takes>" (@p takes a regular expression).
+ */
+void expectEachRefused(const std::string& flag, const std::vector<std::string>& values,
+                       const std::string& takes) {
+  const std::string SAVED = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const std::string& value : values) {
+    EXPECT_EXIT(parseFlagThenExit(flag, value), ::testing::ExitedWithCode(2),
+                flag + ": '" + value + "' is not " + takes)
+        << flag << " '" << value << "'";
+  }
+  GTEST_FLAG_SET(death_test_style, SAVED);
+}
+
+/// One more digit than a double's largest finite value has.
+const std::string PAST_A_DOUBLE = "1" + std::string(309, '0');
+
 } // namespace
 
 /* ----------------------------- Default Values Tests ----------------------------- */
@@ -164,6 +200,7 @@ TEST(PerfConfigTest, EachFlagSetsItsField) {
       {"--cycles", "5000", fieldText<&PerfConfig::cycles>, "5000"},
       {"--repeats", "20", fieldText<&PerfConfig::repeats>, "20"},
       {"--warmup", "3", fieldText<&PerfConfig::warmup>, "3"},
+      {"--warmup", "0", fieldText<&PerfConfig::warmup>, "0"},
       {"--threads", "8", fieldText<&PerfConfig::threads>, "8"},
       {"--msg-bytes", "1024", fieldText<&PerfConfig::msgBytes>, "1024"},
       {"--console", nullptr, fieldText<&PerfConfig::console>, "true"},
@@ -176,6 +213,8 @@ TEST(PerfConfigTest, EachFlagSetsItsField) {
       {"--profile-output-dir", "/tmp/out", fieldText<&PerfConfig::artifactRoot>, "/tmp/out"},
       {"--profile-analyze", nullptr, fieldText<&PerfConfig::profileAnalyze>, "true"},
       {"--target-time", "40ms", fieldText<&PerfConfig::targetTimeUs>, "40000"},
+      {"--target-time", "1us", fieldText<&PerfConfig::targetTimeUs>, "1"},
+      {"--target-time", "2000s", fieldText<&PerfConfig::targetTimeUs>, "2000000000"},
   };
   parseEachAlone(FLAGS);
 }
@@ -277,18 +316,89 @@ TEST(PerfConfigTest, QuickModeDoesNotOverrideExplicit) {
   EXPECT_EQ(cfg.repeats, 5);   // Quick mode applied (not explicitly set)
 }
 
-/* ----------------------------- Minimum Value Tests ----------------------------- */
+/* ----------------------------- Numeric Flag Values ----------------------------- */
 
-/** @test A count given below its minimum is raised to it: warmup to 0, the others to 1. */
-TEST(PerfConfigTest, EachCountIsRaisedToItsMinimum) {
-  const std::vector<FlagCase> BELOW{
-      {"--cycles", "0", fieldText<&PerfConfig::cycles>, "1"},
-      {"--repeats", "-5", fieldText<&PerfConfig::repeats>, "1"},
-      {"--warmup", "-1", fieldText<&PerfConfig::warmup>, "0"},
-      {"--threads", "0", fieldText<&PerfConfig::threads>, "1"},
-      {"--msg-bytes", "0", fieldText<&PerfConfig::msgBytes>, "1"},
+/** @test A whole number is ASCII digits in range: nothing else, nothing past an int */
+TEST(PerfConfigNumericFlagTest, WholeNumberIsDigitsInRange) {
+  EXPECT_EQ(parseWholeNumber("0", 0, 10), 0);
+  EXPECT_EQ(parseWholeNumber("007", 0, 10), 7);
+  EXPECT_EQ(parseWholeNumber("10", 1, 10), 10);
+  EXPECT_EQ(parseWholeNumber("2147483647", 1, INT_MAX), INT_MAX);
+  for (const char* TEXT :
+       {"", "abc", "12abc", " 12", "+12", "-1", "-0", "1.5", "2147483648", "99999999999"}) {
+    EXPECT_EQ(parseWholeNumber(TEXT, 0, INT_MAX), std::nullopt) << "'" << TEXT << "'";
+  }
+  EXPECT_EQ(parseWholeNumber("0", 1, 10), std::nullopt);
+  EXPECT_EQ(parseWholeNumber("11", 1, 10), std::nullopt);
+}
+
+/** @test A decimal is ASCII digits with at most one point: no sign, exponent, inf or nan */
+TEST(PerfConfigNumericFlagTest, DecimalIsDigitsWithAnOptionalFraction) {
+  EXPECT_EQ(parseDecimal("0"), 0.0);
+  EXPECT_EQ(parseDecimal("2.5"), 2.5);
+  EXPECT_EQ(parseDecimal(".5"), 0.5);
+  EXPECT_EQ(parseDecimal("3."), 3.0);
+  for (const std::string& TEXT :
+       std::vector<std::string>{"", ".", "abc", "12abc", "-1", "+1", " 1", "1e3", "0x10", "nan",
+                                "inf", "1.2.3", PAST_A_DOUBLE}) {
+    EXPECT_EQ(parseDecimal(TEXT), std::nullopt) << "'" << TEXT << "'";
+  }
+}
+
+/**
+ * @test Every count flag refuses a value that is not a whole number in its
+ * range (text, trailing text, a number past an int, an empty value, a
+ * negative, and 0 where the count starts at 1): exit 2, naming the flag, the
+ * value and the range
+ */
+TEST(PerfConfigNumericFlagTest, CountFlagsRefuseWhatIsNotACount) {
+  struct Count {
+    const char* flag;
+    int min;
+    const char* note;
   };
-  parseEachAlone(BELOW);
+  const Count COUNTS[] = {
+      {"--cycles", 1, ""},
+      {"--repeats", 1, ""},
+      {"--warmup", 0, " \\(0 scales the warmup to --cycles\\)"},
+      {"--threads", 1, ""},
+      {"--msg-bytes", 1, ""},
+      {"--gpu-warmup", 1, ""},
+      {"--gpu-device", 0, ""},
+  };
+  for (const Count& count : COUNTS) {
+    std::vector<std::string> refused{"abc", "12abc", "99999999999", "", "-1"};
+    if (count.min == 1) {
+      refused.emplace_back("0");
+    }
+    expectEachRefused(count.flag, refused,
+                      "a whole number from " + std::to_string(count.min) + " to 2147483647" +
+                          count.note);
+  }
+}
+
+/**
+ * @test --target-time refuses what is not a duration from 1 us to 2000 s
+ * (text, trailing text, a number past a long long's microseconds, an empty
+ * value, a negative, NaN and infinity with or without a unit, an exponent,
+ * 0, under a microsecond, over 2000 s): exit 2, naming the value and the range
+ */
+TEST(PerfConfigNumericFlagTest, TargetTimeRefusesWhatIsNotADuration) {
+  expectEachRefused("--target-time",
+                    {"abc", "12abc", "99999999999999999999s", "", "-5ms", "nan", "inf", "nanms",
+                     "infs", "1e3ms", "0", "0.5us", "2001s"},
+                    "a duration from 1us to 2000s \\(a number with us, ms or s after it; a bare "
+                    "number is milliseconds\\)");
+}
+
+/**
+ * @test --min-speedup refuses what is not a number of 0 or more (text,
+ * trailing text, a number past a double, an empty value, a negative, NaN,
+ * infinity): exit 2, naming the value
+ */
+TEST(PerfConfigNumericFlagTest, MinSpeedupRefusesWhatIsNotANumber) {
+  expectEachRefused("--min-speedup", {"abc", "12abc", PAST_A_DOUBLE, "", "-1", "nan", "inf"},
+                    "a number of 0 or more \\(digits with an optional fraction\\)");
 }
 
 /* ----------------------------- Profile Test Timeout ----------------------------- */
@@ -602,6 +712,22 @@ TEST(PerfConfigUnknownOptionTest, KnownOptionsDoNotWarn) {
 
   EXPECT_EQ(err, "");
   EXPECT_EQ(*args.argc(), 1);
+}
+
+/** @test Each GPU numeric flag sets its field to the value given, 0 where the flag takes it */
+TEST(PerfGpuConfigTest, NumericFlagsSetTheirFields) {
+  PerfGpuConfig cfg;
+  ArgvBuilder args{"prog", "--gpu-warmup", "3", "--gpu-device", "0", "--min-speedup", "2.5"};
+  cfg.deviceId = 7;
+  parseGpuFlags(cfg, args.argc(), args.argv());
+  EXPECT_EQ(cfg.gpuWarmup, 3);
+  EXPECT_EQ(cfg.deviceId, 0);
+  EXPECT_EQ(cfg.minSpeedupVsCpu, 2.5);
+  EXPECT_EQ(*args.argc(), 1);
+
+  ArgvBuilder zero{"prog", "--min-speedup", "0"};
+  parseGpuFlags(cfg, zero.argc(), zero.argv());
+  EXPECT_EQ(cfg.minSpeedupVsCpu, 0.0);
 }
 
 /** @test Passes the GPU parser's options through silently so that parser can consume them */
