@@ -6,6 +6,14 @@
 
 Complete guide to advanced features, patterns, and best practices for the benchmarking framework.
 
+The first block under [PERF_MAIN() Macro](#perf_main-macro) is a whole test
+file; the other C++ blocks are fragments. A test goes in a file laid out like
+it, with the standard headers for the names it uses, and a GPU test in a `.cu`
+file that also includes `PerfGpu.hpp` and ends with `PERF_GPU_MAIN()`; a
+block of statements goes in a test's body. A name a block uses without
+defining it, such as `encode()`, `process()` or `myKernel`, stands for your
+own code.
+
 ---
 
 ## Table of Contents

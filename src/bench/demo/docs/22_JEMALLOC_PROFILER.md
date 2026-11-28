@@ -109,8 +109,8 @@ part, each the size of the text joined so far, so the bytes `joinV0` allocates
 grow with the square of the number of parts. `joinV1` allocates once, for the
 final size.
 
-The demo measures each version in its own test, over the same 1,000 words as
-Demo 01:
+The demo, [`cpu/16_JemallocProfiler_Demo.cpp`](../cpu/16_JemallocProfiler_Demo.cpp),
+measures each version in its own test, over the same 1,000 words as Demo 01:
 
 ```cpp
 PERF_THROUGHPUT(Jemalloc, JoinV0) {

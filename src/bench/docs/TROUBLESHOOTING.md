@@ -6,6 +6,10 @@
 
 Solutions to common issues when using the benchmarking framework. This guide covers measurement problems, build issues, profiling, containers, and more.
 
+The C++ blocks here are fragments: statements of a test's body, or of the code
+it calls. The CPU guide's
+[Your First Benchmark](CPU_GUIDE.md#your-first-benchmark) is a whole test file.
+
 ---
 
 ## Table of Contents

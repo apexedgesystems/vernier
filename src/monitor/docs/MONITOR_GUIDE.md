@@ -41,6 +41,12 @@ memory, scheduling and the work around a record can change them in an
 application. This guide quotes no other per-sample time,
 and the repository's tests measure none.
 
+The C++ blocks below are fragments of a program that links
+`vernier::monitor`: statements of a function, after the includes and the
+monitor that [Construction](#construction) shows.
+[`MonitorEnvVarExample.cpp`](../examples/MonitorEnvVarExample.cpp) is a whole
+program.
+
 ## Lifecycle
 
 The documented sequence is: configure, set thresholds, `start()`,

@@ -91,8 +91,8 @@ needs a bigger buffer again: two allocations for every part, apart from the
 first few, whose joined text still fits inside the string object itself.
 `joinV1` asks once, for the final size.
 
-The demo measures each version in its own test, over the same 1,000 words as
-Demo 01:
+The demo, [`cpu/15_HeaptrackProfiler_Demo.cpp`](../cpu/15_HeaptrackProfiler_Demo.cpp),
+measures each version in its own test, over the same 1,000 words as Demo 01:
 
 ```cpp
 PERF_THROUGHPUT(Heaptrack, JoinV0) {
