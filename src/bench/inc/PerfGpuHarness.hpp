@@ -64,6 +64,13 @@ public:
 
   inline CudaKernelBuilder& withHostToDevice(const void* src, void* dst, size_t bytes);
   inline CudaKernelBuilder& withDeviceToHost(const void* src, void* dst, size_t bytes);
+
+  /**
+   * @brief The launch shape the callable launches with, for the occupancy
+   *        estimate (GpuStats::occupancy, the CSV's occupancy cell): the block
+   *        and the dynamic shared memory each block declares are read, the
+   *        grid is not. Without it the occupancy stays empty.
+   */
   inline CudaKernelBuilder& withLaunchConfig(dim3 grid, dim3 block, size_t sharedMemBytes = 0);
 
   /**
@@ -117,6 +124,11 @@ public:
   inline MultiGpuKernelBuilder(PerfGpuCaseImpl* impl, int deviceCount, MultiGpuKernelFn kernel,
                                std::string label);
 
+  /**
+   * @brief The launch shape each device's callable launches with, for each
+   *        device's occupancy estimate, as CudaKernelBuilder::withLaunchConfig()
+   *        reads it: the block and the dynamic shared memory, not the grid.
+   */
   inline MultiGpuKernelBuilder& withLaunchConfig(dim3 grid, dim3 block, size_t sharedMemBytes = 0);
 
   /**

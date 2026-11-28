@@ -122,7 +122,9 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // Version 8 made GperfProfiler's members the same whatever headers a
 // benchmark is compiled with; its size is pinned with the others.
 // Version 9 removed the GPU stats members nothing read, from GpuStats and
-// from five of the structs it holds; their sizes are pinned with the others.
+// from five of the structs it holds; their sizes are pinned with the others,
+// and OccupancyMetrics' members below: one of its removals left its size
+// unchanged, in padding.
 static_assert(BENCH_ABI_VERSION == 9,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");
@@ -355,6 +357,31 @@ TEST(UnifiedMemoryProfileLayoutTest, MembersStayInOrder) {
       VERNIER_PINNED_MEMBER(UnifiedMemoryProfile, thrashingEvents, size_t),
       VERNIER_PINNED_MEMBER(UnifiedMemoryProfile, h2dBytes, size_t),
       VERNIER_PINNED_MEMBER(UnifiedMemoryProfile, d2hBytes, size_t),
+  };
+  expectContiguousFromZero(PINNED);
+}
+
+/* ----------------------------- OccupancyMetrics Layout Tests ----------------------------- */
+
+/** @test OccupancyMetrics, which GpuStats holds, has exactly the members of this ABI version */
+TEST(OccupancyMetricsLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
+  const OccupancyMetrics OCC;
+  // Does not compile when the number of members changes, wherever the new
+  // member sits: its size alone does not show a member in its padding.
+  const auto& [blockSize, activeWarpsPerSM, maxWarpsPerSM, achievedOccupancy] = OCC;
+  EXPECT_EQ(static_cast<const void*>(&blockSize), &OCC.blockSize);
+  EXPECT_EQ(static_cast<const void*>(&activeWarpsPerSM), &OCC.activeWarpsPerSM);
+  EXPECT_EQ(static_cast<const void*>(&maxWarpsPerSM), &OCC.maxWarpsPerSM);
+  EXPECT_EQ(static_cast<const void*>(&achievedOccupancy), &OCC.achievedOccupancy);
+}
+
+/** @test OccupancyMetrics members keep their order and types */
+TEST(OccupancyMetricsLayoutTest, MembersStayInOrder) {
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(OccupancyMetrics, blockSize, int),
+      VERNIER_PINNED_MEMBER(OccupancyMetrics, activeWarpsPerSM, int),
+      VERNIER_PINNED_MEMBER(OccupancyMetrics, maxWarpsPerSM, int),
+      VERNIER_PINNED_MEMBER(OccupancyMetrics, achievedOccupancy, double),
   };
   expectContiguousFromZero(PINNED);
 }

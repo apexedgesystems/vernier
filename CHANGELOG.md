@@ -14,13 +14,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   built with earlier ones stops at start-up), and drop any use of
   `GpuDeviceInfo`'s `totalMemoryMB`, `smCount`, `maxThreadsPerSM`,
   `clockRateMHz`, `memoryClockRateMHz` and `memoryBusWidthBits`;
-  `OccupancyMetrics::limitingFactor` and its `LimitingFactor`;
-  `ClockSpeedProfile`'s `memClockMHzStart` and `memClockMHzEnd`;
-  `CuptiKernelStats::firstKernelName`; `MultiGpuMetrics`' `scalingEfficiency`
-  (always 0), `p2pEnabled` and `scalingQuality()`; `GpuStats`'
-  `kernelTimeMedianUs`, `transferTimeMedianUs` and `totalTimeMedianUs` (the
-  result's `kernelTimeUs`, `transferTimeUs` and `totalTimeUs` hold the same
-  medians); `UnifiedMemoryProfile`'s `isThrashing()` and
+  `OccupancyMetrics`' `limitingFactor`, its `LimitingFactor`, and `gridSize`
+  (the grid of the caller's own `withLaunchConfig()`, which the harness no
+  longer reads); `ClockSpeedProfile`'s `memClockMHzStart` and
+  `memClockMHzEnd`; `PowerThermalProfile`'s `avgPowerDrawW()` and
+  `temperatureDeltaC()` (arithmetic over its start and end fields, which
+  stay; the CSV's `temperatureDeltaC` cell stays, filled only from readings at
+  both ends); `CuptiKernelStats::firstKernelName`; `MultiGpuMetrics`'
+  `scalingEfficiency` (always 0), `p2pEnabled` and `scalingQuality()`;
+  `GpuStats`' `kernelTimeMedianUs`, `transferTimeMedianUs` and
+  `totalTimeMedianUs` (the result's `kernelTimeUs`, `transferTimeUs` and
+  `totalTimeUs` hold the same medians) and `memoryBandwidthUtilization()`
+  (`transfers.bandwidthGBs()` over a peak the caller gives);
+  `UnifiedMemoryProfile`'s `isThrashing()` and
   `migrationOverheadPct()` (`thrashingEvents` is CUPTI's report); and the
   macros `PERF_GPU_THROUGHPUT`, `PERF_GPU_LATENCY` and `PERF_GPU_BANDWIDTH`
   (use `PERF_GPU_TEST`). The harness no longer asks the CUDA runtime for a

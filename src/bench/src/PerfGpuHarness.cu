@@ -105,10 +105,9 @@ namespace {
 /// field holds it.
 constexpr size_t SHARED_MEMORY_UNIT = 128;
 
-void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sharedMemBytes,
+void calculateOccupancy(OccupancyMetrics& occ, dim3 block, size_t sharedMemBytes,
                         const cudaDeviceProp& prop) {
   occ.blockSize = block.x * block.y * block.z;
-  occ.gridSize = grid.x * grid.y * grid.z;
   occ.maxWarpsPerSM = prop.maxThreadsPerMultiProcessor / 32;
 
   const int WARPS_PER_BLOCK = (occ.blockSize + 31) / 32;
@@ -648,8 +647,8 @@ public:
 
   PerfGpuResult measureKernel(std::function<void(cudaStream_t)> kernel,
                               const std::vector<CudaKernelBuilder::Transfer>& h2d,
-                              const std::vector<CudaKernelBuilder::Transfer>& d2h, dim3 grid,
-                              dim3 block, size_t sharedMemBytes, bool hasLaunchConfig, int deviceId,
+                              const std::vector<CudaKernelBuilder::Transfer>& d2h, dim3 block,
+                              size_t sharedMemBytes, bool hasLaunchConfig, int deviceId,
                               std::string label) {
     // A device named with withDeviceId() is checked, made current and given
     // its resources before anything below runs, and the caller's device is
@@ -861,7 +860,7 @@ public:
     result.stats.transfers.d2hTimeUs = d2hStats.median;
 
     if (hasLaunchConfig) {
-      calculateOccupancy(result.stats.occupancy, grid, block, sharedMemBytes, dev.prop);
+      calculateOccupancy(result.stats.occupancy, block, sharedMemBytes, dev.prop);
     }
 
     const double CV_THRESHOLD = recommendedCVThreshold(cpuCfg_);
@@ -901,7 +900,7 @@ public:
   }
 
   MultiGpuResult measureMultiGpu(int deviceCount, std::function<void(int, cudaStream_t)> kernel,
-                                 dim3 grid, dim3 block, size_t sharedMemBytes, bool hasLaunchConfig,
+                                 dim3 block, size_t sharedMemBytes, bool hasLaunchConfig,
                                  bool enableP2P, int p2pSrcDevice, int p2pDstDevice,
                                  size_t p2pTestBytes, std::string label) {
     // A count outside this process's devices is refused before anything runs.
@@ -1017,7 +1016,7 @@ public:
             CUDA_CHECK(cudaGetDeviceProperties(&prop, dev));
             devResult.stats.deviceInfo = deviceInfoOf(prop);
             if (hasLaunchConfig) {
-              calculateOccupancy(devResult.stats.occupancy, grid, block, sharedMemBytes, prop);
+              calculateOccupancy(devResult.stats.occupancy, block, sharedMemBytes, prop);
             }
 
             deviceResults[dev] = devResult;
@@ -1453,7 +1452,7 @@ private:
 // ============================================================================
 
 PerfGpuResult CudaKernelBuilder::measure() {
-  return impl_->measureKernel(kernel_, h2d_, d2h_, grid_, block_, sharedMemBytes_, hasLaunchConfig_,
+  return impl_->measureKernel(kernel_, h2d_, d2h_, block_, sharedMemBytes_, hasLaunchConfig_,
                               deviceId_, label_);
 }
 
@@ -1462,9 +1461,8 @@ PerfGpuResult CudaKernelBuilder::measure() {
 // ============================================================================
 
 MultiGpuResult MultiGpuKernelBuilder::measure() {
-  return impl_->measureMultiGpu(deviceCount_, kernel_, grid_, block_, sharedMemBytes_,
-                                hasLaunchConfig_, enableP2P_, p2pSrcDevice_, p2pDstDevice_,
-                                p2pTestBytes_, label_);
+  return impl_->measureMultiGpu(deviceCount_, kernel_, block_, sharedMemBytes_, hasLaunchConfig_,
+                                enableP2P_, p2pSrcDevice_, p2pDstDevice_, p2pTestBytes_, label_);
 }
 
 // ============================================================================

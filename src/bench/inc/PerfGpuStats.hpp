@@ -77,7 +77,6 @@ struct MemoryTransferProfile {
  */
 struct OccupancyMetrics {
   int blockSize{};        ///< Threads per block used
-  int gridSize{};         ///< Blocks per grid used
   int activeWarpsPerSM{}; ///< Warps per SM the launch shape can keep resident (estimated)
   int maxWarpsPerSM{};    ///< Max possible warps per SM
   /// The estimate, activeWarpsPerSM over maxWarpsPerSM [0.0-1.0], published as
@@ -133,12 +132,6 @@ struct PowerThermalProfile {
   double powerLimitW{};    ///< Configured power limit (W)
   int temperatureCStart{}; ///< GPU core temperature at start (Celsius)
   int temperatureCEnd{};   ///< GPU core temperature at end (Celsius)
-
-  /** The mean of the two readings: not an average over the window, which no mean of them is. */
-  [[nodiscard]] double avgPowerDrawW() const { return (powerDrawWStart + powerDrawWEnd) * 0.5; }
-
-  /** Temperature delta over the measure window (positive = warmed up). */
-  [[nodiscard]] int temperatureDeltaC() const { return temperatureCEnd - temperatureCStart; }
 };
 
 /* ----------------------------- Multi-GPU ----------------------------- */
@@ -230,11 +223,6 @@ struct GpuStats {
   /// multi-GPU measurement's device launches, not the warmup or the host code
   /// around them.
   std::optional<UnifiedMemoryProfile> unifiedMemory{};
-
-  [[nodiscard]] double memoryBandwidthUtilization(double peakBandwidthGBs) const {
-    const double ACHIEVED = transfers.bandwidthGBs();
-    return (peakBandwidthGBs > 0.0) ? (100.0 * ACHIEVED / peakBandwidthGBs) : 0.0;
-  }
 };
 
 } // namespace bench
