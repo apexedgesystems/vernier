@@ -142,7 +142,7 @@ TEST(MonitorSummaryTest, CounterSum) {
   summary.record(s);
 
   const auto& ENTRIES = summary.entries();
-  const auto IT = ENTRIES.find("cnt/2::frames");
+  const auto IT = ENTRIES.find("cnt/2::frames (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 2u);
   EXPECT_DOUBLE_EQ(IT->second.sum, 6.0);
@@ -166,7 +166,7 @@ TEST(MonitorSummaryTest, GaugeValues) {
   summary.record(s);
 
   const auto& ENTRIES = summary.entries();
-  const auto IT = ENTRIES.find("g/3::depth");
+  const auto IT = ENTRIES.find("g/3::depth (g)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_DOUBLE_EQ(IT->second.median(), -5.0);
   EXPECT_DOUBLE_EQ(IT->second.maxVal, -3.0);
@@ -194,4 +194,43 @@ TEST(MonitorSummaryTest, SeparateTags) {
   EXPECT_EQ(summary.size(), 2u);
   EXPECT_NE(summary.entries().find("decoder/1::work"), summary.entries().end());
   EXPECT_NE(summary.entries().find("encoder/2::work"), summary.entries().end());
+}
+
+/**
+ * @test A counter, a gauge and a scope of one name and tag keep rows of their
+ * own, keyed as the printed table names them; a breach counts in its scope's row
+ */
+TEST(MonitorSummaryTest, KindsWithOneNameStaySeparate) {
+  MonitorSummary summary;
+  Sample s;
+  s.tag = MonitorTag("io", 2);
+  std::strncpy(s.scope, "frames", sizeof(s.scope));
+
+  s.kind = SampleKind::COUNTER;
+  s.value = 1.0;
+  summary.record(s);
+  summary.record(s);
+  s.kind = SampleKind::GAUGE;
+  s.value = 7.0;
+  summary.record(s);
+  s.kind = SampleKind::SCOPE;
+  s.value = 0.0;
+  s.durationNs = 250000000; // 250 ms
+  summary.record(s);
+  s.kind = SampleKind::THRESHOLD_BREACH;
+  s.durationNs = 300000000;
+  summary.record(s);
+
+  const auto& ENTRIES = summary.entries();
+  ASSERT_EQ(ENTRIES.size(), 3u);
+  const ScopeStats& COUNTER = ENTRIES.at("io/2::frames (c)");
+  EXPECT_EQ(COUNTER.count, 2u);
+  EXPECT_DOUBLE_EQ(COUNTER.sum, 2.0);
+  const ScopeStats& GAUGE = ENTRIES.at("io/2::frames (g)");
+  EXPECT_EQ(GAUGE.count, 1u);
+  EXPECT_DOUBLE_EQ(GAUGE.maxVal, 7.0);
+  const ScopeStats& SCOPE = ENTRIES.at("io/2::frames");
+  EXPECT_EQ(SCOPE.count, 2u);
+  EXPECT_DOUBLE_EQ(SCOPE.median(), 275.0);
+  EXPECT_EQ(SCOPE.breaches, 1u);
 }

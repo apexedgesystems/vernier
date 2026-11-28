@@ -97,8 +97,14 @@ public:
    * @note NOT RT-safe: Heap allocation via map insertion and string operations.
    */
   void record(const Sample& sample) {
+    // A counter's and a gauge's row are named as the printed table names
+    // them, so a counter, a gauge and a scope of one name keep rows of their
+    // own; a breach is a scope sample and counts in the scope's row.
+    const char* const KIND = sample.kind == SampleKind::COUNTER ? " (c)"
+                             : sample.kind == SampleKind::GAUGE ? " (g)"
+                                                                : "";
     const std::string KEY = std::string(sample.tag.name) + "/" + std::to_string(sample.tag.id) +
-                            "::" + std::string(sample.scope);
+                            "::" + std::string(sample.scope) + KIND;
 
     auto& stats = entries_[KEY];
     if (stats.count == 0) {
@@ -164,7 +170,9 @@ public:
   [[nodiscard]] std::size_t size() const { return entries_.size(); }
 
   /**
-   * @brief Access entries (for testing).
+   * @brief The rows, keyed `tag/id::scope`: a counter's key ends ` (c)` and a
+   * gauge's ` (g)`, as the printed table names them, so each kind of one name
+   * has a row of its own.
    * @return Const reference to the entries map.
    * @note RT-safe: No allocation.
    */

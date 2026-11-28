@@ -352,6 +352,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   **Action needed:** a consumer of `bench summary --json` reads `wall_p10`,
   `wall_p90`, `stable`, `cycles` and `repeats` as a number (or a boolean) or
   `null`.
+- **A monitor counter, gauge and scope of one name keep rows of their own** --
+  `MonitorSummary::entries()` keys a counter's row `tag/id::scope (c)` and a
+  gauge's `tag/id::scope (g)`, as the printed table names them, and a scope's
+  `tag/id::scope`, so a counter and a scope named alike are summarized apart,
+  not as one row of mixed values.
+  **Action needed:** code that reads a counter's or a gauge's entry by key adds
+  ` (c)` or ` (g)`.
 
 ### Fixed
 

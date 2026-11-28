@@ -184,7 +184,8 @@ emitted immediately so an operator can react in real time.
 
 ## Output
 
-The end-of-run summary table groups samples by tag + scope:
+The end-of-run summary table groups samples by tag, scope and kind, so a
+counter (`(c)`) or gauge (`(g)`) sharing a scope's name has a row of its own:
 
 ```
 vernier::monitor summary

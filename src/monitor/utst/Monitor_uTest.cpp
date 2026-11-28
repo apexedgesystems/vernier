@@ -267,7 +267,7 @@ TEST(MonitorTest, CounterIncrement) {
   mon.stop();
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("counter/2::frames");
+  const auto IT = ENTRIES.find("counter/2::frames (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 3u);
   EXPECT_DOUBLE_EQ(IT->second.sum, 3.0);
@@ -286,7 +286,7 @@ TEST(MonitorTest, GaugeRecording) {
   mon.stop();
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("gauge/3::depth");
+  const auto IT = ENTRIES.find("gauge/3::depth (g)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 2u);
   EXPECT_DOUBLE_EQ(IT->second.maxVal, 100.0);
@@ -912,7 +912,7 @@ TEST(MonitorTest, StopDrainsSamplesQueuedBeforeStop) {
     ASSERT_EQ(mon.queue().droppedCount(), 0u) << "round " << round;
 
     const auto& ENTRIES = mon.summary().entries();
-    const auto IT = ENTRIES.find("pending/9::queued");
+    const auto IT = ENTRIES.find("pending/9::queued (c)");
     ASSERT_NE(IT, ENTRIES.end()) << "round " << round;
     EXPECT_EQ(IT->second.count, SAMPLES_PER_ROUND) << "summary, round " << round;
     EXPECT_EQ(countLines(TMP_PATH), SAMPLES_PER_ROUND) << "file sink, round " << round;
@@ -997,7 +997,7 @@ TEST(MonitorTest, EnableThenStartActivatesAfterDisabledStart) {
   mon.stop();
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("late/10::events");
+  const auto IT = ENTRIES.find("late/10::events (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 1u);
 }
@@ -1025,7 +1025,7 @@ TEST(MonitorTest, ConsoleOffSuppressesAutomaticSummary) {
   EXPECT_TRUE(captured.empty()) << "stderr: " << captured;
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("fileonly/11::events");
+  const auto IT = ENTRIES.find("fileonly/11::events (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 1u);
   EXPECT_EQ(countLines(TMP_PATH), 1u);
@@ -1054,7 +1054,7 @@ TEST(MonitorTest, SinkNoneCollectsInMemoryAndPrintsNothing) {
   EXPECT_TRUE(captured.empty()) << "stderr: " << captured;
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("silent/12::events");
+  const auto IT = ENTRIES.find("silent/12::events (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 3u);
 }
@@ -1096,10 +1096,10 @@ TEST(MonitorTest, DisableMidRunKeepsEarlierHistory) {
   EXPECT_NE(captured.find("history/13"), std::string::npos) << "stderr: " << captured;
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto KEPT = ENTRIES.find("history/13::kept");
+  const auto KEPT = ENTRIES.find("history/13::kept (c)");
   ASSERT_NE(KEPT, ENTRIES.end());
   EXPECT_EQ(KEPT->second.count, 4u);
-  EXPECT_EQ(ENTRIES.find("history/13::rejected"), ENTRIES.end());
+  EXPECT_EQ(ENTRIES.find("history/13::rejected (c)"), ENTRIES.end());
   EXPECT_EQ(mon.queue().droppedCount(), 0u);
   EXPECT_EQ(countLines(TMP_PATH), 4u);
 
@@ -1357,8 +1357,8 @@ TEST(MonitorTest, EveryMacroForm) {
 
   const auto& ENTRIES = mon.summary().entries();
   ASSERT_EQ(ENTRIES.size(), 4u);
-  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::one").sum, 1.0);
-  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::three").sum, 3.0);
-  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::depth").maxVal, 7.0);
+  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::one (c)").sum, 1.0);
+  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::three (c)").sum, 3.0);
+  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::depth (g)").maxVal, 7.0);
   EXPECT_EQ(ENTRIES.at("forms/21::stage").count, 1u);
 }
