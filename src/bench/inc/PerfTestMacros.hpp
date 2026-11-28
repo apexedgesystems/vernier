@@ -23,7 +23,7 @@
  *
  * These are identical to PERF_TEST but signal test intent:
  * - `PERF_THROUGHPUT` - Measures operations per second
- * - `PERF_LATENCY` - Measures single-operation latency
+ * - `PERF_LATENCY` - Names a test that measures one operation's time per call
  * - `PERF_CONTENTION` - Measures multi-threaded performance
  * - `PERF_TAIL` - Measures tail latency (p99/p999 across repeat samples;
  *   tails only bite with high --repeats)
@@ -111,7 +111,7 @@ inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
 /** @brief Throughput-focused test (alias of TEST for discoverability). */
 #define PERF_THROUGHPUT(Suite, Name) TEST(Suite, Name)
 
-/** @brief Single-op latency-focused test (alias of TEST). */
+/** @brief Test named for one operation's time per call (alias of TEST). */
 #define PERF_LATENCY(Suite, Name) TEST(Suite, Name)
 
 /** @brief Contention/scaling-focused test (alias of TEST). */

@@ -67,7 +67,7 @@ PERF_MAIN()  // Standard main() with CSV export
 ```cpp
 PERF_TEST(SuiteName, TestName)           // General performance test
 PERF_THROUGHPUT(SuiteName, TestName)     // Throughput measurement
-PERF_LATENCY(SuiteName, TestName)        // Latency distribution
+PERF_LATENCY(SuiteName, TestName)        // Alias of PERF_TEST, named for intent
 PERF_CONTENTION(SuiteName, TestName)     // Multi-threaded test
 
 PERF_GUARD(varName)                   // Create scoped PerfCase
@@ -180,13 +180,18 @@ struct Stats {
   double median;   // 50th percentile (us per call)
   double p10;      // 10th percentile
   double p90;      // 90th percentile
-  double min;      // Minimum latency
-  double max;      // Maximum latency
+  double min;      // Fastest repeat's average
+  double max;      // Slowest repeat's average
   double mean;     // Arithmetic mean
   double stddev;   // Standard deviation
   double cv;       // Coefficient of variation (stddev/mean)
 };
 ```
+
+Each value is a statistic of the repeat samples: one per repeat, the
+repeat's wall time divided by its calls, so the average time per call over
+that repeat. With the default ten repeats, `p90` lies between the two slowest
+repeats' averages; none of the fields is a percentile of single calls.
 
 **CV% interpretation:**
 

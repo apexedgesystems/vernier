@@ -15,7 +15,11 @@ namespace bench {
 
 /* ------------------------------- Stats --------------------------------- */
 
-/** @brief Summary of wall-time samples (microseconds per call). */
+/**
+ * @brief Summary of wall-time samples, in microseconds per call: one sample
+ * per repeat, the repeat's wall time over its calls, so each statistic is of
+ * repeat averages, not of single calls.
+ */
 struct Stats {
   double median{}; ///< 50th percentile
   double p10{};    ///< 10th percentile

@@ -106,28 +106,36 @@ auto result = perf.throughputLoop([&] {
 }, "work");
 ```
 
-**Key metrics collected:**
+Each repeat gives one sample: its wall time divided by its calls, the average
+time per call over that repeat. The statistics are of those samples, ten by
+default (`--repeats`), not of single calls:
 
-- **Median latency** (us) - Middle value, robust to outliers
-- **p10/p90 percentiles** - Best and worst typical performance
-- **Standard deviation** - Measure of jitter/variance
-- **Coefficient of variation (CV%)** - Normalized variance (stddev/mean)
-- **Throughput** - Operations per second (1e6 / median_us)
+- **Median** (us per call) - the middle repeat average, robust to an outlying
+  repeat
+- **p10/p90 percentiles** - interpolated between the repeat averages; with ten
+  repeats, p90 lies between the two slowest repeats' averages
+- **Standard deviation** - the spread of the repeat averages
+- **Coefficient of variation (CV%)** - that spread over their mean
+  (stddev/mean)
+- **Throughput** - calls per second (1e6 / median_us)
 
 ### Why These Metrics Matter
 
 **Median vs Mean:**
 
-- **Median** is better for performance work - not skewed by outliers
-- A few slow runs don't artificially inflate "typical" performance
+- **Median** is better for performance work - not skewed by an outlying
+  repeat
+- A slow repeat does not inflate the typical reading
 - More stable across repeated test runs
 
 **Percentiles (p10, p90):**
 
-- **p10** = best 10% of runs (optimistic case)
-- **p90** = worst 10% excluded (realistic worst case)
-- Useful for understanding performance distribution
-- Important for latency-sensitive applications
+- **p10** and **p90** describe how the repeat averages spread: the fastest and
+  slowest repeats, interpolated
+- They are not the percentiles of single calls. A call that is rare and slow
+  moves the average of the repeat it falls in by its share of that repeat's
+  calls, so the repeat percentiles stay near the median; a tail of single
+  calls needs each call timed
 
 **Coefficient of Variation (CV%):**
 
@@ -154,7 +162,7 @@ Use when:
 
 - Measuring cost of a single operation
 - Operation is very fast (<1us)
-- Want per-call latency breakdown
+- Want the average time per call
 
 **measured - Batch measurement:**
 
@@ -215,9 +223,12 @@ PERF_TEST(MyComponent, Throughput) {
 }
 ```
 
-### Latency Distribution Test
+### The Spread of Repeat Averages
 
-Focus on latency percentiles for latency-sensitive code:
+`stats.p10`, `stats.median` and `stats.p90` are statistics of the repeat
+averages ([What Gets Measured](#what-gets-measured)): they show how steady the
+time per call is from one repeat to the next, not the latency of single
+requests.
 
 ```cpp
 PERF_LATENCY(Network, RequestLatency) {
@@ -237,19 +248,24 @@ PERF_LATENCY(Network, RequestLatency) {
     (void)response;
   }, "request");
 
-  // Focus on latency distribution
-  std::printf("\nLatency Distribution:\n");
-  std::printf("  p10: %.3f us (best case)\n", result.stats.p10);
-  std::printf("  p50: %.3f us (median)\n", result.stats.median);
-  std::printf("  p90: %.3f us (worst case)\n", result.stats.p90);
+  // The spread of the repeat averages
+  std::printf("\nRepeat averages, us per call:\n");
+  std::printf("  p10: %.3f (fastest repeats)\n", result.stats.p10);
+  std::printf("  p50: %.3f (median)\n", result.stats.median);
+  std::printf("  p90: %.3f (slowest repeats)\n", result.stats.p90);
   std::printf("  p90/p50 ratio: %.2f\n", result.stats.p90 / result.stats.median);
 
-  // Validate latency requirements
-  EXPECT_LT(result.stats.median, 100.0) << "Median latency > 100us";
-  EXPECT_LT(result.stats.p90, 200.0) << "p90 latency > 200us";
-  EXPECT_LT(result.stats.cv, 0.15) << "High latency jitter";
+  // Hold the per-call time and its steadiness from repeat to repeat
+  EXPECT_LT(result.stats.median, 100.0) << "Median repeat average > 100us a call";
+  EXPECT_LT(result.stats.p90, 200.0) << "Slowest repeats average > 200us a call";
+  EXPECT_LT(result.stats.cv, 0.15) << "Repeat averages vary";
 }
 ```
+
+A rare slow request barely moves these numbers: it raises the average of the
+one repeat it falls in by its share of that repeat's calls. To see a tail of
+single requests, time each request yourself, a `std::chrono::steady_clock`
+pair around the call, and take the percentiles of those times.
 
 ### Preventing Compiler Optimizations
 
@@ -1164,7 +1180,7 @@ PERF_TEST(MyComponent, Throughput) {
       << "Requirement: Must handle 10k ops/sec minimum";
 
   EXPECT_LT(result.stats.p90, 100.0)
-      << "SLA: 90th percentile latency < 100us";
+      << "Requirement: the slowest repeats average under 100us a call";
 }
 ```
 
