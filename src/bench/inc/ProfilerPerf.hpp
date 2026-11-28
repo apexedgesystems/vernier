@@ -9,8 +9,8 @@
  *             Output is written to `<artifactDir>/stat.txt` (perf writes to stderr; we redirect).
  *  - If the first word of `cfg.profileArgs` is "record", we run `perf record <the rest> -p <PID>`
  *    instead and write `<artifactDir>/perf.data` (+ `record.err.txt`); "mem" and "c2c" select
- *    `perf mem record` and `perf c2c record`. With `--threads` among the arguments perf
- *    writes `perf.data` as a directory (a header file `data` and one stream per CPU),
+ *    `perf mem record <the rest>` and `perf c2c record <the rest>`. With `--threads` among the
+ * arguments perf writes `perf.data` as a directory (a header file `data` and one stream per CPU),
  *    which perf reads back with `-i` as it reads the file.
  *  - Only the measured window is profiled: perf starts in beforeMeasure() and is
  *    stopped in afterMeasure(), which returns once perf has finished writing.

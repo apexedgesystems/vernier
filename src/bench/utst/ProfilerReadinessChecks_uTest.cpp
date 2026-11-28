@@ -519,9 +519,9 @@ TEST_F(PerfCheckTest, LaunchKeepsPunctuationInPaths) {
 }
 
 /**
- * @test The text after record reaches perf whole, whatever blanks come before
- * the mode word and between it and the rest; text that names no mode is
- * stat's, appended to its command whole
+ * @test The text after record, mem or c2c reaches perf whole, whatever blanks
+ * come before the mode word and between it and the rest; text that names no
+ * mode is stat's, appended to its command whole
  */
 TEST_F(PerfCheckTest, LaunchKeepsTheTextAfterTheModeWord) {
   ReadinessRequest request;
@@ -554,6 +554,8 @@ TEST_F(PerfCheckTest, LaunchKeepsTheTextAfterTheModeWord) {
        " -o "},
       {"-e L1-dcache-load-misses", PerfMode::STAT, STAT, " -e L1-dcache-load-misses "},
       {"recordx -g", PerfMode::STAT, STAT, " recordx -g "},
+      {"mem --ldlat 30", PerfMode::MEM, "mem record --ldlat 30 -p ", " -o "},
+      {" c2c -e ldlat-loads", PerfMode::C2C, "c2c record -e ldlat-loads -p ", " -o "},
   };
   for (std::size_t i = 0; i < CASES.size(); ++i) {
     const Case& C = CASES[i];
@@ -571,8 +573,11 @@ TEST_F(PerfCheckTest, LaunchKeepsTheTextAfterTheModeWord) {
       profiler.beforeMeasure();
       profiler.afterMeasure(vernier::bench::Stats{});
     }
+    const std::map<PerfMode, std::string> DATA_FILE = {{PerfMode::RECORD, "perf.data"},
+                                                       {PerfMode::MEM, "perf.mem.data"},
+                                                       {PerfMode::C2C, "perf.c2c.data"}};
     const std::string DATA =
-        C.mode == PerfMode::RECORD ? ROOT + "/" + NAME + ".perf/perf.data" : "";
+        C.mode == PerfMode::STAT ? "" : ROOT + "/" + NAME + ".perf/" + DATA_FILE.at(C.mode);
     EXPECT_EQ(dir_.logLines("perf " + perf_ + " " + C.before + PID + C.after + DATA).size(), 1U)
         << "--profile-args '" << C.args << "':\n"
         << dir_.log();

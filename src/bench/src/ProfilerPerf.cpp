@@ -726,14 +726,16 @@ void PerfStatProfiler::beforeMeasure() {
     // distribution; useful for finding L1/L2/LLC stalls.
     dataPath_ = artifactDir_ + "/perf.mem.data";
     errPath_ = artifactDir_ + "/mem.err.txt";
-    cmd = PERF + " mem record -p " + std::to_string(targetPid) + " -o " + shellQuote(dataPath_);
+    cmd = PERF + " mem record" + WORDS.rest + " -p " + std::to_string(targetPid) + " -o " +
+          shellQuote(dataPath_);
     errPath = errPath_;
   } else if (plan_->mode == PerfMode::C2C) {
     // perf c2c -- cache-line contention profiling. Surfaces false sharing
     // by attributing HITM events to the source line of the contended write.
     dataPath_ = artifactDir_ + "/perf.c2c.data";
     errPath_ = artifactDir_ + "/c2c.err.txt";
-    cmd = PERF + " c2c record -p " + std::to_string(targetPid) + " -o " + shellQuote(dataPath_);
+    cmd = PERF + " c2c record" + WORDS.rest + " -p " + std::to_string(targetPid) + " -o " +
+          shellQuote(dataPath_);
     errPath = errPath_;
   } else if (plan_->mode == PerfMode::RECORD) {
     // perf record mode

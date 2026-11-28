@@ -1113,6 +1113,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - **The doctor's perf row quotes the launcher's kernel line** -- for Ubuntu's
   `perf` launcher without the running kernel's build, the row names the kernel
   instead of the launcher's package advice.
+- **`--profile-args` text after `mem` or `c2c` reaches perf** -- the text
+  after the mode word is given to `perf mem record` or `perf c2c record`, as
+  the text after `record` is given to `perf record`.
 
 ## v1.0.3 - 2026-06-28
 
