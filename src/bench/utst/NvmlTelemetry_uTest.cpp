@@ -54,7 +54,6 @@ fn::Device reportingDevice() {
   fn::Device d;
   d.uuid = REPORTING_UUID;
   d.smClock = startThenEnd({NVML_SUCCESS, 1800}, {NVML_SUCCESS, 1700});
-  d.memClock = fn::Script::always({NVML_SUCCESS, 7001});
   d.maxSmClock = fn::Script::always({NVML_SUCCESS, 2000});
   d.powerMw = startThenEnd({NVML_SUCCESS, 20000}, {NVML_SUCCESS, 30000});
   d.powerLimitMw = fn::Script::always({NVML_SUCCESS, 150000});
@@ -67,7 +66,6 @@ fn::Device silentDevice() {
   fn::Device d;
   d.uuid = SILENT_UUID;
   d.smClock = fn::Script::always(NOT_SUPPORTED);
-  d.memClock = fn::Script::always(NOT_SUPPORTED);
   d.maxSmClock = fn::Script::always(NOT_SUPPORTED);
   d.powerMw = fn::Script::always(NOT_SUPPORTED);
   d.powerLimitMw = fn::Script::always(NOT_SUPPORTED);
@@ -288,8 +286,6 @@ TEST_F(NvmlTelemetry, ProfilesKeepZeroWhereNotReported) {
   fillProfiles(W, clocks, powerThermal);
   EXPECT_EQ(clocks.smClockMHzStart, 1800);
   EXPECT_EQ(clocks.smClockMHzEnd, 0);
-  EXPECT_EQ(clocks.memClockMHzStart, 7001);
-  EXPECT_EQ(clocks.memClockMHzEnd, 7001);
   EXPECT_EQ(clocks.boostClockMHz, 2000);
   EXPECT_EQ(powerThermal.powerDrawWStart, 20.0);
   EXPECT_EQ(powerThermal.powerDrawWEnd, 30.0);

@@ -486,9 +486,9 @@ TEST_F(PerfGpuHarnessTest, SpeedupCellIsEmptyWithoutBaseline) {
  * @test The multi-GPU path reads the same suite baseline: each device's
  *       speedup is the baseline over its time, the result's total is their
  *       sum, and the row's speedupVsCpu is the baseline over the row's own
- *       wallMedian. No scaling efficiency is measured: the field stays 0 and
- *       the multiGpuEfficiency cell empty. With one device the sum and the
- *       row's quotient agree; with more the row's stays the quotient
+ *       wallMedian. No scaling efficiency is measured: the multiGpuEfficiency
+ *       cell stays empty. With one device the sum and the row's quotient
+ *       agree; with more the row's stays the quotient
  */
 TEST_F(PerfGpuHarnessTest, MultiGpuScalingUsesTheSuiteBaseline) {
   const std::string SUITE = uniqueSuite("GpuMultiBaseline");
@@ -514,8 +514,6 @@ TEST_F(PerfGpuHarnessTest, MultiGpuScalingUsesTheSuiteBaseline) {
   const double DEVICE_TIME = RESULT.perDevice[0].kernelTimeUs;
   EXPECT_NEAR(RESULT.totalSpeedupVsCpu, CPU.stats.median / DEVICE_TIME, 1e-9);
   ASSERT_TRUE(RESULT.aggregatedStats.multiGpu.has_value());
-  EXPECT_EQ(RESULT.aggregatedStats.multiGpu->scalingEfficiency, 0.0)
-      << "a scaling efficiency was computed from the CPU speedups";
 
   const ub::PerfRow ROW = lastRow();
   ASSERT_TRUE(ROW.speedupVsCpu.has_value());
@@ -537,7 +535,6 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuRowWithoutABaselineHasNoEfficiencyCell) {
   const ub::MultiGpuResult RESULT =
       gpuCase.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }).measure();
   ASSERT_TRUE(RESULT.aggregatedStats.multiGpu.has_value());
-  EXPECT_EQ(RESULT.aggregatedStats.multiGpu->scalingEfficiency, 0.0);
   const ub::PerfRow ROW = lastRow();
   EXPECT_FALSE(ROW.speedupVsCpu.has_value());
   EXPECT_FALSE(ROW.multiGpuEfficiency.has_value())
@@ -2199,10 +2196,9 @@ __global__ void contendKernel(int* pages, int stride, unsigned long long duratio
  * @test Thrashing that CUPTI records sets the row's umThrashing cell: a kernel
  *       and the host writing the same 32 managed pages at once for 20 ms, in
  *       one measured launch, give at least one thrashing record and the cell 1
- *       (CUPTI's report, not UnifiedMemoryProfile::isThrashing()'s ratio of
- *       migrations to faults). Skipped where a collector
- *       asked for the counters is refused them, or where the host cannot write
- *       managed memory while a kernel runs
+ *       (CUPTI's report). Skipped where a collector asked for the counters is
+ *       refused them, or where the host cannot write managed memory while a
+ *       kernel runs
  */
 TEST_F(PerfGpuHarnessTest, CuptiThrashingSetsTheThrashingCell) {
   const YieldEnvCleared CLEARED;

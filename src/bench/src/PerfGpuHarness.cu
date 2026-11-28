@@ -119,30 +119,20 @@ void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sha
     blocksPerSM = MAX_BLOCKS_PER_SM;
   }
 
-  int shmemBlocksPerSM = MAX_BLOCKS_PER_SM;
   if (sharedMemBytes > 0) {
     const size_t PER_BLOCK =
         (sharedMemBytes + SHARED_MEMORY_UNIT - 1) / SHARED_MEMORY_UNIT * SHARED_MEMORY_UNIT +
         prop.reservedSharedMemPerBlock;
-    shmemBlocksPerSM = static_cast<int>(prop.sharedMemPerMultiprocessor / PER_BLOCK);
-    if (blocksPerSM > shmemBlocksPerSM) {
-      blocksPerSM = shmemBlocksPerSM;
+    const int SHARED_MEMORY_BLOCKS_PER_SM =
+        static_cast<int>(prop.sharedMemPerMultiprocessor / PER_BLOCK);
+    if (blocksPerSM > SHARED_MEMORY_BLOCKS_PER_SM) {
+      blocksPerSM = SHARED_MEMORY_BLOCKS_PER_SM;
     }
   }
 
   occ.activeWarpsPerSM = WARPS_PER_BLOCK * blocksPerSM;
   occ.achievedOccupancy =
       static_cast<double>(occ.activeWarpsPerSM) / static_cast<double>(occ.maxWarpsPerSM);
-
-  if (occ.blockSize < 64) {
-    occ.limitingFactor = OccupancyMetrics::LimitingFactor::BlockSize;
-  } else if (sharedMemBytes > 0 && shmemBlocksPerSM < MAX_BLOCKS_PER_SM) {
-    occ.limitingFactor = OccupancyMetrics::LimitingFactor::SharedMemory;
-  } else if (occ.achievedOccupancy < 0.5) {
-    occ.limitingFactor = OccupancyMetrics::LimitingFactor::Warps;
-  } else {
-    occ.limitingFactor = OccupancyMetrics::LimitingFactor::Unknown;
-  }
 }
 
 } // namespace
@@ -339,8 +329,7 @@ bool stateUnifiedMemoryRequest(const PerfGpuConfig& cfg, const CuptiCollector& c
 
 /**
  * @brief The five um* cells from a window's counters; all empty when it has
- *        none. umThrashing is 1 when CUPTI recorded thrashing in the window, not
- *        UnifiedMemoryProfile::isThrashing()'s ratio.
+ *        none. umThrashing is 1 when CUPTI recorded thrashing in the window.
  */
 void fillUnifiedMemoryCells(PerfRow& row, const std::optional<UnifiedMemoryProfile>& um) {
   if (!um.has_value()) {
@@ -524,33 +513,12 @@ private:
   void* memory_ = nullptr;
 };
 
-/**
- * @brief What a GPU row says of device @p deviceId: its properties @p prop,
- *        and the clocks and memory bus the runtime reports for it.
- */
-GpuDeviceInfo deviceInfoOf(const cudaDeviceProp& prop, int deviceId) {
+/** @brief What a GPU row says of the device whose properties are @p prop. */
+GpuDeviceInfo deviceInfoOf(const cudaDeviceProp& prop) {
   GpuDeviceInfo info;
   info.name = prop.name;
   info.computeCapability[0] = prop.major;
   info.computeCapability[1] = prop.minor;
-  info.totalMemoryMB = prop.totalGlobalMem / (1024 * 1024);
-  info.smCount = prop.multiProcessorCount;
-  info.maxThreadsPerSM = prop.maxThreadsPerMultiProcessor;
-
-#if CUDART_VERSION >= 13000
-  int clockKHz = 0, memClockKHz = 0;
-  cudaDeviceGetAttribute(&clockKHz, cudaDevAttrClockRate, deviceId);
-  cudaDeviceGetAttribute(&memClockKHz, cudaDevAttrMemoryClockRate, deviceId);
-  info.clockRateMHz = clockKHz / 1000;
-  info.memoryClockRateMHz = memClockKHz / 1000;
-  int busWidth = 0;
-  cudaDeviceGetAttribute(&busWidth, cudaDevAttrGlobalMemoryBusWidth, deviceId);
-  info.memoryBusWidthBits = busWidth;
-#else
-  info.clockRateMHz = prop.clockRate / 1000;
-  info.memoryClockRateMHz = prop.memoryClockRate / 1000;
-  info.memoryBusWidthBits = prop.memoryBusWidth;
-#endif
   return info;
 }
 
@@ -889,10 +857,6 @@ public:
     result.stats.transfers.h2dTimeUs = h2dStats.median;
     result.stats.transfers.d2hTimeUs = d2hStats.median;
 
-    result.stats.kernelTimeMedianUs = kernelStats.median;
-    result.stats.transferTimeMedianUs = result.transferTimeUs;
-    result.stats.totalTimeMedianUs = totalStats.median;
-
     if (hasLaunchConfig) {
       calculateOccupancy(result.stats.occupancy, grid, block, sharedMemBytes, dev.prop);
     }
@@ -1048,7 +1012,7 @@ public:
             // the occupancy estimate, read after its measured repeats.
             cudaDeviceProp prop;
             CUDA_CHECK(cudaGetDeviceProperties(&prop, dev));
-            devResult.stats.deviceInfo = deviceInfoOf(prop, dev);
+            devResult.stats.deviceInfo = deviceInfoOf(prop);
             if (hasLaunchConfig) {
               calculateOccupancy(devResult.stats.occupancy, grid, block, sharedMemBytes, prop);
             }
@@ -1095,11 +1059,10 @@ public:
 
     // No scaling efficiency: it needs one device's time on the whole job,
     // which this measurement does not take, and a sum of CPU speedups over the
-    // device count is not one. MultiGpuMetrics::scalingEfficiency stays 0.
+    // device count is not one.
     MultiGpuMetrics mgpu;
     mgpu.deviceCount = deviceCount;
     mgpu.loadImbalance = (minTime > 0.0) ? (maxTime / minTime) : 1.0;
-    mgpu.p2pEnabled = enableP2P;
     if (result.aggregatedStats.p2pProfile.has_value()) {
       mgpu.p2pBandwidthGBs = result.aggregatedStats.p2pProfile->bandwidthGBs();
     }
@@ -1251,7 +1214,7 @@ private:
 
     void queryDeviceInfo() {
       CUDA_CHECK(cudaGetDeviceProperties(&prop, deviceId));
-      info = deviceInfoOf(prop, deviceId);
+      info = deviceInfoOf(prop);
     }
 
     const int deviceId;

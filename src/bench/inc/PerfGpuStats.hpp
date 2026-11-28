@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 #include <optional>
-#include <algorithm>
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/CuptiCollector.hpp"
 
@@ -18,17 +17,12 @@ namespace bench {
 /* ----------------------------- Device Info ----------------------------- */
 
 /**
- * @brief GPU device information captured at test start.
+ * @brief The measured device, as a GPU row's gpuModel and computeCapability
+ *        cells name it.
  */
 struct GpuDeviceInfo {
   std::string name;           ///< Device name (e.g., "NVIDIA RTX 4090")
   int computeCapability[2]{}; ///< Compute capability (major, minor)
-  size_t totalMemoryMB{};     ///< Total global memory (MB)
-  int smCount{};              ///< Number of streaming multiprocessors
-  int maxThreadsPerSM{};      ///< Max threads per SM
-  int clockRateMHz{};         ///< GPU clock rate (MHz)
-  int memoryClockRateMHz{};   ///< Memory clock rate (MHz)
-  int memoryBusWidthBits{};   ///< Memory bus width (bits)
 };
 
 /* ----------------------------- Transfer Metrics ----------------------------- */
@@ -90,13 +84,10 @@ struct OccupancyMetrics {
   /// the CSV's `occupancy` cell. Despite the name, not a measured achieved
   /// occupancy.
   double achievedOccupancy{};
-
-  enum class LimitingFactor { Unknown, Registers, SharedMemory, Warps, BlockSize };
-  LimitingFactor limitingFactor = LimitingFactor::Unknown;
 };
 
 /**
- * @brief Clock speed monitoring (throttling detection).
+ * @brief The SM clock around the measured window (throttling detection).
  *
  * NVML samples at the measured window's start and end. A field is 0 where NVML
  * reported nothing; the CSV cells built from these fields are then empty and
@@ -105,8 +96,6 @@ struct OccupancyMetrics {
 struct ClockSpeedProfile {
   int smClockMHzStart{};
   int smClockMHzEnd{};
-  int memClockMHzStart{};
-  int memClockMHzEnd{};
   int boostClockMHz{};
 
   [[nodiscard]] bool isThrottling(double threshold = 0.10) const {
@@ -155,26 +144,14 @@ struct PowerThermalProfile {
 /* ----------------------------- Multi-GPU ----------------------------- */
 
 /**
- * @brief Multi-GPU scaling metrics.
+ * @brief Multi-GPU metrics: the devices, how evenly they finished, and the
+ *        P2P bandwidth. No scaling efficiency: it needs one device's time on
+ *        the whole job, which a multi-GPU measurement does not take.
  */
 struct MultiGpuMetrics {
   int deviceCount = 1;
-  /// Not measured: always 0. A scaling efficiency needs one device's time on
-  /// the whole job, which a multi-GPU measurement does not take; the field
-  /// keeps its place in the layout, so a check against it fails rather than
-  /// pass on another number.
-  double scalingEfficiency = 0.0;
   double loadImbalance = 0.0; ///< Max/Min device time ratio (ideal=1.0)
-  bool p2pEnabled = false;
   double p2pBandwidthGBs = 0.0;
-
-  /// The mean of min(1, scalingEfficiency) and the balance score: with the
-  /// efficiency not measured (0), at most 0.5 and only the balance moves it.
-  [[nodiscard]] double scalingQuality() const {
-    const double EFFICIENCY_SCORE = std::min(1.0, scalingEfficiency);
-    const double BALANCE_SCORE = 1.0 / std::max(1.0, loadImbalance);
-    return (EFFICIENCY_SCORE + BALANCE_SCORE) / 2.0;
-  }
 };
 
 /**
@@ -214,8 +191,6 @@ struct P2PTransferProfile {
  *    migrating;
  *  - a thrashing record (..._THRASHING) adds one to thrashingEvents.
  * A window that migrated nothing has zero counts: observed, not missing.
- * isThrashing() and migrationOverheadPct() are arithmetic over these counts,
- * not CUPTI's report.
  */
 struct UnifiedMemoryProfile {
   size_t pageFaults = 0;        ///< GPU page-fault groups plus CPU page faults
@@ -225,36 +200,6 @@ struct UnifiedMemoryProfile {
   size_t thrashingEvents = 0;   ///< Thrashing records
   size_t h2dBytes = 0;          ///< Bytes moved Host->Device
   size_t d2hBytes = 0;          ///< Bytes moved Device->Host
-
-  /**
-   * @brief Whether the migrations exceed @p threshold times the page faults:
-   *        a ratio of these counts, not CUPTI's thrashing report
-   *        (thrashingEvents).
-   * @param threshold Ratio of total migrations to page faults (default: 2.0)
-   * @return True above the ratio; false without page faults
-   */
-  [[nodiscard]] bool isThrashing(double threshold = 2.0) const {
-    const size_t TOTAL_MIGRATIONS = h2dMigrations + d2hMigrations;
-    return (pageFaults > 0) && (static_cast<double>(TOTAL_MIGRATIONS) / pageFaults > threshold);
-  }
-
-  /**
-   * @brief Calculate migration overhead as percentage of kernel time.
-   *
-   * Divides the total migration time by the number of launches it spans to get
-   * per-call overhead.
-   *
-   * @param kernelTimeUs Median kernel time per call (us)
-   * @param cycles Number of launches migrationTimeUs spans (for one harness
-   *        measurement, its cycles times its repeats)
-   * @return Migration overhead percentage [0-100+]
-   */
-  [[nodiscard]] double migrationOverheadPct(double kernelTimeUs, int cycles) const {
-    if (kernelTimeUs <= 0.0 || cycles <= 0)
-      return 0.0;
-    const double MIGRATION_PER_CALL = migrationTimeUs / cycles;
-    return (MIGRATION_PER_CALL / kernelTimeUs) * 100.0;
-  }
 };
 
 /* ----------------------------- GpuStats ----------------------------- */
@@ -273,10 +218,6 @@ struct GpuStats {
   /// measurement's timed repeats (PerfGpuCase::cudaKernel()); zeroed when
   /// CUPTI is unavailable.
   CuptiKernelStats cupti{};
-
-  double kernelTimeMedianUs{};
-  double transferTimeMedianUs{};
-  double totalTimeMedianUs{};
 
   // Multi-GPU metrics
   std::optional<MultiGpuMetrics> multiGpu{};

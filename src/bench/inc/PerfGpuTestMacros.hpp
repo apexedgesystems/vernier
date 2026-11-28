@@ -18,10 +18,7 @@
 /* ----------------------------- Test Declaration Macros ----------------------------- */
 
 #define PERF_GPU_TEST(Suite, Name) TEST(Suite, Name)
-#define PERF_GPU_THROUGHPUT(Suite, Name) TEST(Suite, Name)
-#define PERF_GPU_LATENCY(Suite, Name) TEST(Suite, Name)
 #define PERF_GPU_COMPARISON(Suite, Name) TEST(Suite, Name)
-#define PERF_GPU_BANDWIDTH(Suite, Name) TEST(Suite, Name)
 
 /**
  * @brief Multi-GPU scaling test macro.

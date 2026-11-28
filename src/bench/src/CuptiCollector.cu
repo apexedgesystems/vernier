@@ -73,8 +73,7 @@ template <typename Newer> constexpr bool readsThroughKernel9() {
          offsetof(CUpti_ActivityKernel9, staticSharedMemory) ==
              offsetof(Newer, staticSharedMemory) &&
          offsetof(CUpti_ActivityKernel9, dynamicSharedMemory) ==
-             offsetof(Newer, dynamicSharedMemory) &&
-         offsetof(CUpti_ActivityKernel9, name) == offsetof(Newer, name);
+             offsetof(Newer, dynamicSharedMemory);
 }
 #if CUPTI_API_VERSION >= 130000
 static_assert(readsThroughKernel9<CUpti_ActivityKernel10>(),
@@ -119,11 +118,12 @@ constexpr CUpti_ActivityUnifiedMemoryCounterKind UNIFIED_MEMORY_KINDS[] = {
     CUPTI_ACTIVITY_UNIFIED_MEMORY_COUNTER_KIND_THRASHING,
 };
 
+/// What a window keeps of one kernel record: plain values, which the
+/// completion callback copies into the vector each window reserves.
 struct KernelRecord {
   std::uint16_t registersPerThread{0};
   std::uint32_t staticSmemBytes{0};
   std::uint32_t dynamicSmemBytes{0};
-  std::string name;
 };
 
 /**
@@ -366,8 +366,7 @@ extern "C" void CUPTIAPI cuptiBufferCompleted(CUcontext ctx, uint32_t streamId, 
       r.registersPerThread = k->registersPerThread;
       r.staticSmemBytes = k->staticSharedMemory;
       r.dynamicSmemBytes = k->dynamicSharedMemory;
-      r.name = k->name ? k->name : "?";
-      agg.records.push_back(std::move(r));
+      agg.records.push_back(r);
     } else if (record->kind == CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER &&
                agg.countsUnifiedMemory) {
       agg.unifiedMemory.add(*reinterpret_cast<CUpti_ActivityUnifiedMemoryCounter2*>(record));
@@ -478,7 +477,6 @@ CuptiCollector::CuptiCollector(bool forceDisabled) {
   if (!impl_->unavailableReason.empty()) {
     return;
   }
-  aggregator().records.reserve(RECORD_RESERVE);
   available_ = true;
 #else
   impl_->unavailableReason = "this build has no CUPTI";
@@ -545,6 +543,7 @@ void CuptiCollector::start() {
   {
     std::lock_guard<std::mutex> guard(aggregator().mtx);
     aggregator().clearWindow();
+    aggregator().records.reserve(RECORD_RESERVE);
     aggregator().countsKernels = impl_->kernelRecordsAsked;
     aggregator().countsUnifiedMemory = false;
     aggregator().enabled = true;
@@ -685,7 +684,6 @@ void CuptiCollector::stop() {
   stats_ = {};
   if (impl_->windowProblem.empty() && !snapshot.empty()) {
     stats_.kernelLaunches = snapshot.size();
-    stats_.firstKernelName = snapshot.front().name;
 
     auto medianU16 = [](std::vector<std::uint16_t>& v) -> std::uint16_t {
       std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());

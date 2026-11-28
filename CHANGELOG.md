@@ -9,6 +9,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`BENCH_ABI_VERSION` is 9: the GPU stats members nothing read are gone**
+  -- **Action needed:** rebuild every benchmark against these headers (one
+  built with earlier ones stops at start-up), and drop any use of
+  `GpuDeviceInfo`'s `totalMemoryMB`, `smCount`, `maxThreadsPerSM`,
+  `clockRateMHz`, `memoryClockRateMHz` and `memoryBusWidthBits`;
+  `OccupancyMetrics::limitingFactor` and its `LimitingFactor`;
+  `ClockSpeedProfile`'s `memClockMHzStart` and `memClockMHzEnd`;
+  `CuptiKernelStats::firstKernelName`; `MultiGpuMetrics`' `scalingEfficiency`
+  (always 0), `p2pEnabled` and `scalingQuality()`; `GpuStats`'
+  `kernelTimeMedianUs`, `transferTimeMedianUs` and `totalTimeMedianUs` (the
+  result's `kernelTimeUs`, `transferTimeUs` and `totalTimeUs` hold the same
+  medians); `UnifiedMemoryProfile`'s `isThrashing()` and
+  `migrationOverheadPct()` (`thrashingEvents` is CUPTI's report); and the
+  macros `PERF_GPU_THROUGHPUT`, `PERF_GPU_LATENCY` and `PERF_GPU_BANDWIDTH`
+  (use `PERF_GPU_TEST`). The harness no longer asks the CUDA runtime for a
+  device's clocks and memory bus, or NVML for the memory clock.
 - **`bench run --profile nsight` exports its report once** -- its first
   `nsys stats` summary exports the report anew and the other three read that
   export, `profile.sqlite` beside the report, where each of the four exported

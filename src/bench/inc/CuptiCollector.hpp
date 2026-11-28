@@ -6,9 +6,9 @@
  *
  * The GPU harness times kernels with CUDA events. This collector adds what
  * CUPTI's kernel activity records say about the launches in one window: how
- * many there were, the registers per thread each launch was allocated, its
- * static and dynamic shared memory, and the kernel's name. It reads no time,
- * launch shape or occupancy from the records. A window switches on CUPTI's
+ * many there were, the registers per thread each launch was allocated, and its
+ * static and dynamic shared memory. It reads no name, time, launch shape or
+ * occupancy from the records. A window switches on CUPTI's
  * CONCURRENT_KERNEL records, under which kernels on different streams still
  * run at the same time (the KERNEL kind serializes them), but CUPTI's record
  * keeping still adds time to every launch made while a window is open, most
@@ -78,7 +78,6 @@ struct CuptiKernelStats {
   std::uint16_t registersMax{0};     ///< Worst-case registers/thread
   std::uint32_t staticSmemBytes{0};  ///< Median static __shared__ allocation
   std::uint32_t dynamicSmemBytes{0}; ///< Median dynamic shared memory at launch
-  std::string firstKernelName;       ///< Name of the first observed kernel as reported by CUPTI
 };
 
 /* ----------------------------- CuptiCollector ----------------------------- */

@@ -55,7 +55,6 @@ template <typename T> struct Reading {
 /** @brief What one end of a measured window read. */
 struct Sample {
   Reading<int> smClockMHz;
-  Reading<int> memClockMHz;
   Reading<double> powerDrawW;
   Reading<int> temperatureC;
 };
@@ -141,8 +140,6 @@ inline void fillProfiles(const WindowReadings& w, ClockSpeedProfile& clocks,
                          PowerThermalProfile& powerThermal) {
   clocks.smClockMHzStart = w.start.smClockMHz.value.value_or(0);
   clocks.smClockMHzEnd = w.end.smClockMHz.value.value_or(0);
-  clocks.memClockMHzStart = w.start.memClockMHz.value.value_or(0);
-  clocks.memClockMHzEnd = w.end.memClockMHz.value.value_or(0);
   clocks.boostClockMHz = w.maxSmClockMHz.value.value_or(0);
   powerThermal.powerDrawWStart = w.start.powerDrawW.value.value_or(0.0);
   powerThermal.powerDrawWEnd = w.end.powerDrawW.value.value_or(0.0);
@@ -377,16 +374,13 @@ public:
   }
 
 private:
-  /** @brief One end's readings: SM and memory clocks, power draw and GPU temperature. */
+  /** @brief One end's readings: SM clock, power draw and GPU temperature. */
   [[nodiscard]] Sample sample() const {
     Sample s;
 #if COMPAT_NVML_AVAILABLE
     unsigned smClock = 0;
     const nvmlReturn_t SM_CLOCK = nvmlDeviceGetClockInfo(device_, NVML_CLOCK_SM, &smClock);
     s.smClockMHz = reading(SM_CLOCK, static_cast<int>(smClock));
-    unsigned memClock = 0;
-    const nvmlReturn_t MEM_CLOCK = nvmlDeviceGetClockInfo(device_, NVML_CLOCK_MEM, &memClock);
-    s.memClockMHz = reading(MEM_CLOCK, static_cast<int>(memClock));
     // NVML reports milliwatts.
     unsigned powerMw = 0;
     const nvmlReturn_t POWER = nvmlDeviceGetPowerUsage(device_, &powerMw);
