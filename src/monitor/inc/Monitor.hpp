@@ -62,8 +62,8 @@ public:
    * @note NOT RT-safe: Heap allocation for queue and internal structures.
    */
   explicit Monitor(const MonitorConfig& cfg = {})
-      : cfg_{cfg}, queue_{roundUpPow2(cfg.queueCapacity)}, enabled_{cfg.enabled}, running_{false},
-        totalSamples_{0}, startTimeNs_{0} {}
+      : cfg_{cfg}, queue_{cfg.queueCapacity, MIN_QUEUE_CAPACITY}, enabled_{cfg.enabled},
+        running_{false}, totalSamples_{0}, startTimeNs_{0} {}
 
   ~Monitor() {
     stop();

@@ -22,6 +22,7 @@
 using vernier::monitor::AlertLevel;
 using vernier::monitor::configFromEnv;
 using vernier::monitor::MonitorConfig;
+using vernier::monitor::roundUpPow2;
 using vernier::monitor::SINK_CONSOLE;
 using vernier::monitor::SINK_FILE;
 using vernier::monitor::SINK_NONE;
@@ -158,6 +159,16 @@ TEST_F(MonitorConfigTest, QueueVariableSetsTheCapacity) {
   for (const auto& [VALUE, CAPACITY] : VALUES) {
     EXPECT_EQ(with("VERNIER_MONITOR_QUEUE", VALUE).queueCapacity, CAPACITY) << "'" << VALUE << "'";
   }
+}
+
+/** @test Rounds up to a power of two of at least its minimum: 64 unless given another */
+TEST(RoundUpPow2Test, TakesItsMinimum) {
+  EXPECT_EQ(roundUpPow2(10), 64u);
+  EXPECT_EQ(roundUpPow2(64), 64u);
+  EXPECT_EQ(roundUpPow2(65), 128u);
+  EXPECT_EQ(roundUpPow2(1, 2), 2u);
+  EXPECT_EQ(roundUpPow2(3, 2), 4u);
+  EXPECT_EQ(roundUpPow2(100, 2), 128u);
 }
 
 /**

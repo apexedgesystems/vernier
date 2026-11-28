@@ -97,7 +97,6 @@ TEST(MonitorSummaryTest, ScopeAccumulation) {
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 3u);
   EXPECT_DOUBLE_EQ(IT->second.median(), 2.0); // 2ms median
-  EXPECT_DOUBLE_EQ(IT->second.minVal, 1.0);
   EXPECT_DOUBLE_EQ(IT->second.maxVal, 3.0);
 }
 
@@ -170,7 +169,6 @@ TEST(MonitorSummaryTest, GaugeValues) {
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_DOUBLE_EQ(IT->second.median(), -5.0);
   EXPECT_DOUBLE_EQ(IT->second.maxVal, -3.0);
-  EXPECT_DOUBLE_EQ(IT->second.minVal, -9.0);
 }
 
 /** @test Multiple tags create separate entries */

@@ -10,6 +10,7 @@
  *  - Overflow drops the sample and increments a counter
  */
 
+#include "src/monitor/inc/MonitorConfig.hpp"
 #include "src/monitor/inc/MonitorTag.hpp"
 
 #include <cstddef>
@@ -29,12 +30,14 @@ namespace monitor {
 class MonitorQueue {
 public:
   /**
-   * @brief Construct a queue with the given capacity (will be rounded to power of 2).
+   * @brief Construct a queue of @p capacity cells, rounded up to a power of 2
+   * of at least @p minimum, once.
    * @param capacity Desired queue capacity.
+   * @param minimum The fewest cells, a power of 2.
    * @note NOT RT-safe: Heap allocation during construction.
    */
-  explicit MonitorQueue(std::size_t capacity)
-      : mask_{roundUp(capacity) - 1}, cells_(roundUp(capacity)), dropped_{0} {
+  explicit MonitorQueue(std::size_t capacity, std::size_t minimum = 2)
+      : mask_{roundUpPow2(capacity, minimum) - 1}, cells_(mask_ + 1), dropped_{0} {
     for (std::size_t i = 0; i < cells_.size(); ++i) {
       cells_[i].seq.store(i, std::memory_order_relaxed);
     }
@@ -131,19 +134,6 @@ private:
     std::atomic<std::size_t> seq;
     Sample data;
   };
-
-  static std::size_t roundUp(std::size_t v) noexcept {
-    if (v < 2)
-      v = 2;
-    v--;
-    v |= v >> 1;
-    v |= v >> 2;
-    v |= v >> 4;
-    v |= v >> 8;
-    v |= v >> 16;
-    v |= v >> 32;
-    return v + 1;
-  }
 
   const std::size_t mask_;
   std::vector<Cell> cells_;

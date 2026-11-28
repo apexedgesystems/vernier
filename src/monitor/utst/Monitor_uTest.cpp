@@ -30,6 +30,7 @@
 #include <iterator>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using vernier::monitor::AlertLevel;
@@ -1203,6 +1204,18 @@ TEST(MonitorTest, ConsoleWarningPrintsOnlyTheSlowLine) {
   }
   ASSERT_EQ(perSample.size(), 1u) << captured;
   EXPECT_EQ(perSample[0], "[monitor:slow/20] work SLOW 5.000 ms (threshold: 1.000 ms)") << captured;
+}
+
+/** @test A monitor's queue has the configured cells rounded up to a power of two, 64 at least */
+TEST(MonitorTest, QueueHasAtLeastTheMinimum) {
+  for (const auto& [ASKED, CELLS] :
+       {std::pair<std::size_t, std::size_t>{10, 64}, {64, 64}, {100, 128}}) {
+    MonitorConfig cfg;
+    cfg.sinks = SINK_NONE;
+    cfg.queueCapacity = ASKED;
+    const Monitor MON(cfg);
+    EXPECT_EQ(MON.queue().capacity(), CELLS) << ASKED;
+  }
 }
 
 /** @test Counts every sample in Total samples and the ring buffer's overflow in Dropped */

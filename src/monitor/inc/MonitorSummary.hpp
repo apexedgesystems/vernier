@@ -26,7 +26,6 @@ struct ScopeStats {
   std::string scope; ///< scope name
   SampleKind kind{SampleKind::SCOPE};
   std::uint64_t count{0};
-  double minVal{1e18};
   double maxVal{0.0};
   double sum{0.0};
   std::uint64_t breaches{0};
@@ -40,10 +39,8 @@ struct ScopeStats {
    * @note NOT RT-safe: Heap allocation via vector push_back.
    */
   void record(double v, bool breach) {
-    // The first value sets both bounds, so a gauge whose readings are all
-    // negative keeps its own maximum.
-    if (count == 0 || v < minVal)
-      minVal = v;
+    // The first value sets the maximum, so a gauge whose readings are all
+    // negative keeps its own.
     if (count == 0 || v > maxVal)
       maxVal = v;
     count++;

@@ -364,6 +364,12 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   those of every run that named the path, and two sinks open on one path
   overwrite each other. **Action needed:** give each run its own path to keep
   earlier runs' records.
+- **The monitor's `ScopeStats` drops `minVal`, and its queue rounds its size
+  once** -- the summary never printed or read the minimum. `roundUpPow2()`
+  takes the least size as a parameter (64 unless given; a `MonitorQueue` made
+  directly keeps 2), and `AlertLevel::CRITICAL` is documented as the same as
+  `WARNING`. **Action needed:** code that read `ScopeStats::minVal` keeps the
+  minimum itself.
 
 ### Fixed
 
