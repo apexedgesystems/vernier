@@ -1136,10 +1136,13 @@ TEST_F(BpfCheckTest, BpftraceToolAndScriptProblems) {
 
 /**
  * @test Without PERF_BPF_SCRIPTS, or with it empty, a bundled script name
- * resolves in the source tree's bpf directory by absolute path.
+ * resolves in the source tree's bpf directory by absolute path, and a
+ * request without --bpf selects write_latency and fsync_latency there, in
+ * that order.
  */
 TEST_F(BpfCheckTest, BpftraceBundledScriptsFromAnyDirectory) {
-  const std::string BUNDLED = std::string{VERNIER_BUNDLED_BPF_DIR} + "/write_latency.bt";
+  const std::string BUNDLED_DIR = VERNIER_BUNDLED_BPF_DIR;
+  const std::string BUNDLED = BUNDLED_DIR + "/write_latency.bt";
   for (const std::map<std::string, std::string>& extra :
        {std::map<std::string, std::string>{},
         std::map<std::string, std::string>{{"PERF_BPF_SCRIPTS", ""}}}) {
@@ -1151,7 +1154,51 @@ TEST_F(BpfCheckTest, BpftraceBundledScriptsFromAnyDirectory) {
     ASSERT_EQ(PLAN->scriptPaths.size(), 1U);
     EXPECT_TRUE(std::filesystem::path(PLAN->scriptPaths[0]).is_absolute()) << PLAN->scriptPaths[0];
     EXPECT_EQ(PLAN->scriptPaths[0], BUNDLED);
+
+    const ReadinessResult DEFAULT =
+        ProfilerRegistry::instance().checkRequest(requestFor("bpftrace"), dir_.context(extra));
+    ASSERT_EQ(DEFAULT.cause, ReadinessCause::READY) << DEFAULT.report.message;
+    const auto DEFAULT_PLAN = std::dynamic_pointer_cast<const BpftracePlan>(DEFAULT.plan);
+    ASSERT_NE(DEFAULT_PLAN, nullptr);
+    EXPECT_EQ(DEFAULT_PLAN->scripts, (std::vector<std::string>{"write_latency", "fsync_latency"}));
+    EXPECT_EQ(DEFAULT_PLAN->scriptPaths,
+              (std::vector<std::string>{BUNDLED_DIR + "/write_latency.bt",
+                                        BUNDLED_DIR + "/fsync_latency.bt"}));
   }
+}
+
+/**
+ * @test A real report is the script's own data. bpftrace 0.14.0's report of
+ * demo 09's traced check on a laptop (its maps, after the capture window's
+ * two lines), whose histogram's name ends with a space, is what the fake
+ * prints at the stop: the capture is ready, and its output holds the report
+ * as printed.
+ */
+TEST_F(BpfCheckTest, BpftraceRealReportIsItsData) {
+  const std::string REPORT =
+      "\n\n\n\n"
+      "@write_latency_us: \n"
+      "[0]                39988 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|\n"
+      "[1]                    1 |                                                    |\n"
+      "[2, 4)                 1 |                                                    |\n"
+      "[4, 8)                 6 |                                                    |\n"
+      "[8, 16)                4 |                                                    |\n"
+      "\n";
+  const std::string MAPS = dir_.writeFile("laptop_report.txt", REPORT);
+  const ReadinessResult R = check("bpftrace", ctx());
+  ASSERT_TRUE(R.collectionReady()) << R.report.message;
+  const BpftraceRun RUN = runPlannedBpftrace(R, "Bpf.RealReport", {{"FAKE_BPFTRACE_OUTPUT", MAPS}});
+  ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
+  EXPECT_EQ(RUN.outcome->cause, ReadinessCause::READY) << RUN.outcome->report.message;
+  EXPECT_EQ(RUN.outcome->report.message.rfind("script 'probe_script' captured "
+                                              "the measured repeats: ",
+                                              0),
+            0U)
+      << RUN.outcome->report.message;
+  const std::string OUTPUT = fileText(captures() + "/Bpf.RealReport.bpf/probe_script.out.text");
+  EXPECT_NE(OUTPUT.find("disarmed " + std::to_string(::getpid()) + " "), std::string::npos)
+      << OUTPUT;
+  EXPECT_NE(OUTPUT.find(REPORT), std::string::npos) << OUTPUT;
 }
 
 /**
