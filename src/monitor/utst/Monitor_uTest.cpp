@@ -346,6 +346,38 @@ TEST(MonitorTest, ThresholdBreach) {
 }
 
 /**
+ * @test A scope name of 32 characters or more finds its threshold, compared on
+ * the 31 characters a scope keeps; a shorter name, or one that differs within
+ * them, does not
+ */
+TEST(MonitorTest, ThresholdMatchesLongScopeName) {
+  const std::string LONG = "pipeline_stage_decode_and_validate_all"; // 38 characters
+  ASSERT_GE(LONG.size(), 32U);
+  std::string differs = LONG;
+  differs[29] = 'X';
+
+  MonitorConfig cfg;
+  cfg.sinks = SINK_NONE;
+  Monitor mon(cfg);
+  mon.setThreshold(LONG.c_str(), 4, 1000); // 1 ms
+  mon.start();
+  const MonitorTag TAG("slow", 4);
+  mon.recordScope(LONG.c_str(), TAG, 1000, 1000 + 5000000);
+  mon.recordScope(LONG.substr(0, 20).c_str(), TAG, 1000, 1000 + 5000000);
+  mon.recordScope(differs.c_str(), TAG, 1000, 1000 + 5000000);
+  mon.stop();
+
+  const auto& ENTRIES = mon.summary().entries();
+  const auto breachesOf = [&](const std::string& scope) {
+    const auto IT = ENTRIES.find("slow/4::" + scope.substr(0, 31));
+    return IT == ENTRIES.end() ? std::uint64_t{99} : IT->second.breaches;
+  };
+  EXPECT_EQ(breachesOf(LONG), 1U);
+  EXPECT_EQ(breachesOf(LONG.substr(0, 20)), 0U);
+  EXPECT_EQ(breachesOf(differs), 0U);
+}
+
+/**
  * @test A running monitor disabled before it records takes no scope, gauge or
  * counter: its drain runs, and the summary stays empty
  */

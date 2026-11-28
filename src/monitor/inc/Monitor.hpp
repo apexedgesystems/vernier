@@ -305,8 +305,13 @@ private:
     if (TABLE == nullptr)
       return 0;
     // Linear scan of the frozen (immutable) table. Typically < 10 entries.
+    // An entry keeps a scope's first sizeof(scope) - 1 characters, as a
+    // sample does, so a name is compared on those: a longer one still finds
+    // its threshold.
+    constexpr std::size_t KEPT = sizeof(ThresholdEntry::scope) - 1;
     for (const auto& ENTRY : TABLE->entries) {
-      if (ENTRY.tagId == tagId && std::strncmp(ENTRY.scope, scopeName ? scopeName : "", 32) == 0) {
+      if (ENTRY.tagId == tagId &&
+          std::strncmp(ENTRY.scope, scopeName ? scopeName : "", KEPT) == 0) {
         return ENTRY.thresholdUs;
       }
     }

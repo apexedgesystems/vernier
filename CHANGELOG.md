@@ -1132,6 +1132,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   before it converts it. **Action needed:** a script that gave a count below
   its minimum (`--cycles 0`, `--gpu-warmup 0`), which ran on the minimum, or
   a `--target-time` it ignored, exits 2.
+- **A monitor threshold fires for a scope name of 32 characters or more** --
+  `recordScope()` compares the name on the 31 characters a scope keeps, as
+  the threshold table stores it, so a long name finds its threshold.
 
 ## v1.0.3 - 2026-06-28
 
