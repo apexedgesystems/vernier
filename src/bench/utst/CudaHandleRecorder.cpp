@@ -222,7 +222,6 @@ std::vector<CudaForwardedCall> cudaHandleRecorderForwarding() {
       VERNIER_RECORDER_INTERCEPTED(cudaEventCreate),
       VERNIER_RECORDER_INTERCEPTED(cudaEventDestroy),
       VERNIER_RECORDER_INTERCEPTED(cudaGetDeviceProperties),
-      VERNIER_RECORDER_INTERCEPTED(cudaDeviceGetAttribute),
       VERNIER_RECORDER_INTERCEPTED(cudaGetDeviceCount),
       VERNIER_RECORDER_INTERCEPTED(cudaGetDevice),
       VERNIER_RECORDER_INTERCEPTED(cudaSetDevice),
@@ -583,13 +582,6 @@ cudaGetDeviceProperties(cudaDeviceProp* prop, int device) {
     return vt::injectedCudaError();
   }
   return REAL(prop, view().emulating ? runtimeDevice(device) : device);
-}
-
-/** @brief The runtime's attribute of @p device; device 1's is device 0's while emulating. */
-extern "C" __attribute__((visibility("default"))) cudaError_t
-cudaDeviceGetAttribute(int* value, cudaDeviceAttr attr, int device) {
-  static const auto REAL = VERNIER_RECORDER_FORWARD(cudaDeviceGetAttribute);
-  return REAL(value, attr, view().emulating ? runtimeDevice(device) : device);
 }
 
 /** @brief The runtime's count, and device 1 among it while an emulated-peer recording runs. */

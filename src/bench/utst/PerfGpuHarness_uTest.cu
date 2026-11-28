@@ -4051,8 +4051,8 @@ private:
 } // namespace
 
 /**
- * @test The recorder forwards each of its eighteen calls to the symbol the
- *       harness's call is linked to. Once the harness has run all eighteen (a
+ * @test The recorder forwards each of its seventeen calls to the symbol the
+ *       harness's call is linked to. Once the harness has run all seventeen (a
  *       case with a high-priority stream and one with a plain one, each made
  *       and ended while recording, and a case timing a peer copy with peer
  *       access asked for, twice, the second finding access enabled, under the
@@ -4094,7 +4094,7 @@ TEST_F(PerfGpuHarnessTest, CudaHandleRecorderForwardsTheSymbolTheHarnessCalls) {
   }
 
   const std::vector<bt::CudaForwardedCall> CALLS = bt::cudaHandleRecorderForwarding();
-  ASSERT_EQ(CALLS.size(), 18U);
+  ASSERT_EQ(CALLS.size(), 17U);
   for (const bt::CudaForwardedCall& CALL : CALLS) {
     SCOPED_TRACE(CALL.api);
     std::printf("[recorder] CUDART_VERSION %d: %s is %s, forwarded to %s in %s\n", CUDART_VERSION,

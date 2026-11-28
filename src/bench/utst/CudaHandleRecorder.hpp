@@ -20,10 +20,10 @@
  *
  * An emulated-peer recording (CudaDevices::EmulatedPeer) lets one GPU stand
  * in for two: the process sees a device 1 that runs on device 0, whose
- * properties and attributes are device 0's, and cudaGetDeviceCount() counts
- * it. A thread that makes device 1 current runs on device 0 and is told 1;
- * devices 0 and 1 are each other's peers, and access between them is enabled
- * once per direction; a peer copy between them is a real copy on device 0.
+ * properties are device 0's, and cudaGetDeviceCount() counts it. A thread
+ * that makes device 1 current runs on device 0 and is told 1; devices 0 and 1
+ * are each other's peers, and access between them is enabled once per
+ * direction; a peer copy between them is a real copy on device 0.
  * Each stream, event and allocation made while recording belongs to the
  * device current in its thread, and, as CUDA's rules for two devices say, an
  * event is not recorded on a stream of the other device and two events of
