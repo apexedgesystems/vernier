@@ -4,14 +4,10 @@
  * backend reads them.
  *
  * Notes:
- *  - fixtures/readiness/perf_stat/ holds real reports: hybrid_x86_* are the
- *    stat.txt files the backend wrote with perf 6.8.12 on a hybrid x86 machine
- *    (cpu_atom and cpu_core rows), in its default layout, with an added event
- *    and with -x, -I 100, --per-thread and -j; pi4_* are walkthrough 02's
- *    blocks from the Raspberry Pi 4, steps 3 to 7 and Adding an Event. Each is
- *    the run's bytes without the trailing blanks perf pads its lines with,
- *    which the format lane removes; the reader splits a line on blanks, so it
- *    reads either the same way.
+ *  - fixtures/readiness/perf_stat/ holds real reports, and its README says
+ *    what each is and its cut: hybrid_x86_* are the stat.txt files the
+ *    backend wrote with perf 6.8.12 on a hybrid x86 machine, trailing blanks
+ *    removed; pi4_* are walkthrough 02's blocks from the Raspberry Pi 4.
  *  - The denial is perf 6.8.12's text when the kernel refused its counters;
  *    the lines in ShapedLinesAreReadByTheirRules are shaped as perf prints
  *    them, not captured.
