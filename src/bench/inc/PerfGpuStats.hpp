@@ -6,7 +6,6 @@
  */
 
 #include <string>
-#include <vector>
 #include <optional>
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/CuptiCollector.hpp"

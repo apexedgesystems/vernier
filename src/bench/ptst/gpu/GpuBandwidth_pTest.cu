@@ -199,7 +199,7 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
 PERF_GPU_TEST(GpuBandwidth, DeviceToDevice) {
   UB_PERF_GPU_GUARD(perf);
 
-  const int N = 4 * 1024 * 1024; // Reduced for speed (was 16M)
+  const int N = 4 * 1024 * 1024; // 4 Mi floats, small enough for a short run
   const size_t SIZE = N * sizeof(float);
 
   // Allocate device memory

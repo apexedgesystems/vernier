@@ -709,7 +709,8 @@ PERF_GPU_TEST(P2P, Bandwidth) {
 
 ### Multi-GPU CSV Schema
 
-Additional columns when using multi-GPU:
+The columns a multi-GPU row fills; a single-device kernel row has
+`deviceCount` 1 and the other two empty:
 
 | Column               | Type   | Description                          |
 | -------------------- | ------ | ------------------------------------ |

@@ -146,7 +146,7 @@ double measureStride(ub::PerfGpuCase& perf, const float* d_input, float* d_outpu
 PERF_GPU_TEST(GpuMemoryCoalescing, CoalescedAccess) {
   UB_PERF_GPU_GUARD(perf);
 
-  const int N = 4 * 1024 * 1024; // Reduced for speed (was 16M)
+  const int N = 4 * 1024 * 1024; // 4 Mi floats, small enough for a short run
   const size_t SIZE = N * sizeof(float);
   const int STRIDE = 1; // Fully coalesced
 
@@ -249,7 +249,7 @@ PERF_GPU_TEST(GpuMemoryCoalescing, StridedAccess) {
 PERF_GPU_TEST(GpuMemoryCoalescing, StrideComparison) {
   UB_PERF_GPU_GUARD(perf);
 
-  const int N = 2 * 1024 * 1024; // Reduced for speed (was 8M)
+  const int N = 2 * 1024 * 1024; // 2 Mi floats, small enough for a short run
   const size_t SIZE = N * sizeof(float);
 
   // Allocate memory

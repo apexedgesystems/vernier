@@ -285,10 +285,10 @@ public:
    * gets the measurement's own. attachGpuProfilerHooks() installs the
    * profiler's abortMeasure() here.
    *
-   * @note Compatibility: a benchmark built with this header needs a library
-   * that has this member, which attachGpuProfilerHooks() (inline, below)
-   * calls; one built with an earlier header behaves as before on a library
-   * that has it: no abort hook is installed.
+   * @note attachGpuProfilerHooks() (inline, below) calls it, so a benchmark
+   * built with this header needs a library that has it; the start-up check
+   * (PerfAbi.hpp) stops a benchmark on a library built from another
+   * BENCH_ABI_VERSION.
    */
   void setAbortMeasureHook(AbortHook h);
 
