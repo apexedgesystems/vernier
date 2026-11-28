@@ -1116,9 +1116,9 @@ sudo ./MyComponent_PTEST --profile rapl
 ```
 
 A file capability on the benchmark (`setcap cap_sys_rawio=ep`) is not
-enough alone: the device's mode still refuses an ordinary user. Walkthrough
-08's session showed both on a build-tree copy of its demo: given that
-capability, the copy loaded its libraries and was refused `denied`
+enough alone: the device's mode still refuses an ordinary user. Given that
+capability, a copy of walkthrough 08's demo loads its libraries and is refused
+`denied`
 ([Validate the Energy Steps](../demo/docs/08_RAPL_PROFILER.md#validate-the-energy-steps)).
 
 **`missing`: no device.** The msr driver is not loaded, or a container was
