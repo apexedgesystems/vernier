@@ -576,7 +576,8 @@ as ever. `G1` then reads about 0.9 ms a call instead of about 0.65 ms (see
 Nsight Systems report once, to a private temporary file, and reads the four
 summaries from that export with `nsys stats --format csv`; it imports an
 Nsight Compute report with `ncu --import ... --csv --print-summary
-per-kernel`. It is part of the `bench` CLI, so the rig's build has it, and it
+per-kernel --print-units base`, in the C numeric locale. It is part of the
+`bench` CLI, so the rig's build has it, and it
 needs only `nsys` and `ncu`. Here it reads the reports of Steps 2 and 4, laid
 out as `bench run` leaves them: in its folders, with the summaries and the
 SQLite export it writes beside the Nsight Systems report. These commands ran on
@@ -719,9 +720,12 @@ to 2.93 ms a call and `G1` 2.41 to 2.83 ms end to end.
   ...
   ```
 
-- **The report has no kernels.** `nsys stats` says a report "does not contain
-  CUDA kernel data" when the harness's CUPTI collector stayed registered inside
-  the capture of a kernel test (`G0` and `G1` do not use the collector). The harness recognizes a session only by the variables named in
+- **The report has no kernels.** `nsys stats` can say a report "does not
+  contain CUDA kernel data" when the harness's CUPTI collector registered with
+  CUPTI inside the capture of a kernel test (`G0` and `G1` do not use the
+  collector), and `bench run` then warns for each summary that came back empty
+  ([Troubleshooting](../../docs/TROUBLESHOOTING.md#nsight-not-generating-reports),
+  step 4). The harness recognizes a session only by the variables named in
   [What are Nsight Systems and Nsight Compute?](#what-are-nsight-systems-and-nsight-compute);
   with a tool version that does not set them, run again with
   `VERNIER_DISABLE_CUPTI=1`.

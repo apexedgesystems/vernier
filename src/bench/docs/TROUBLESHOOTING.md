@@ -1010,7 +1010,14 @@ ls -la profile.nsys-rep Suite.Case.nsight/
 **4. `nsys` runs but the report has no GPU activity**: nsys completes without
 error and writes a `.nsys-rep`, yet `nsys stats --report cuda_gpu_kern_sum`
 reports "does not contain CUDA kernel data" and `bench nsight-parse` writes 0
-rows. Two distinct, fixable causes:
+rows. `bench run --profile nsight` warns for each summary that came back
+empty, and the run goes on:
+
+```text
+[nsight] warning: cuda_gpu_kern_sum has no rows for bench-out/test.nsight/profile.nsys-rep: SKIPPED: bench-out/test.nsight/profile.sqlite does not contain CUDA kernel data.; see "nsys runs but the report has no GPU activity" in TROUBLESHOOTING.md
+```
+
+Two distinct, fixable causes:
 
 - **Build toolkit ahead of the driver.** A binary built with a CUDA toolkit
   whose minor version is higher than the CUDA the driver provides (the "CUDA

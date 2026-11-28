@@ -32,8 +32,8 @@
  * collector stood down). Compare runs made the same way: each a process of
  * its own, pinned to one CPU (a figure taken on a performance core against
  * one taken on an efficiency core compares the cores), the two settings
- * alternating, over several rounds, as below; the GPU guide gives the
- * laptop's figures per core type.
+ * alternating, over several rounds, as below; the GPU guide quotes the
+ * figures with the machine and conditions of each.
  *
  * Usage:
  *   @code{.sh}

@@ -181,8 +181,9 @@ memBandwidthGBs        -                                       -
 ```
 
 The header row names the rest: the device and its compute capability, the
-multi-GPU columns, which a single-GPU test leaves empty except `deviceCount`,
-1, and the unified-memory columns, empty in a run without `--capture-um`.
+multi-GPU columns, which a single-GPU test leaves empty except `deviceId`, the
+device it ran on, and `deviceCount`, 1, and the unified-memory columns, empty
+in a run without `--capture-um`.
 
 ## Where Each Column Comes From
 
@@ -221,9 +222,11 @@ this shape can keep resident on an SM by the warps an SM can hold. An SM of
 this GPU holds 1,536 threads (48 warps) and at most 24 blocks. One thread per
 block is one warp per block, and 24 blocks are 24 warps: 0.5. Blocks of 256
 threads are 8 warps each, and 6 of them fill the 1,536 threads: 48 warps, 1.0.
-The estimate counts the thread and block limits and the dynamic shared memory
-the launch declares, not registers or the kernel's static shared memory, and
-it knows nothing of how the kernel then runs. Nsight Compute measures the
+The estimate counts the warps an SM holds, a block's threads rounded up to
+whole warps, the SM's block limit and the dynamic shared memory the launch
+declares, taken in 128-byte units with the runtime's reserve for each block;
+it counts no registers and no static shared memory, and it knows nothing of
+how the kernel then runs. Nsight Compute measures the
 occupancy a kernel achieves; walkthrough 11 reads it for these two shapes
 ([Step 4 there](11_NSIGHT_PROFILER.md#step-4-what-limits-the-kernel-nsight-compute)),
 below the estimate in both. In code the estimate is
