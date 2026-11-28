@@ -77,6 +77,7 @@ anything runs:
 | `PERF_BPF_SCRIPTS` | the scripts directory, which `--bpf-scripts` sets; empty selects the bundled one (see Scripts)                                                                                                  |
 | `PERF_BPF_FMT`     | `text` or `json`, in any case: each report is `<name>.out.text` or `<name>.out.json`; unset or empty is `text`; another value is a configuration error                                          |
 | `PERF_BPF`         | a boolean, read as `BENCH_SUDO` is: on, a `BpftraceProfiler` made directly traces without `--profile bpftrace`; another value is a configuration error                                          |
+| `PERF_BPF_OUT`     | refused when set and not empty, a configuration error: each case's capture has a folder of its own, under `--profile-output-dir` when it is given                                               |
 
 ## The capture window
 

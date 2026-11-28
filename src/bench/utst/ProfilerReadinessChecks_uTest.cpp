@@ -865,6 +865,43 @@ TEST(BpftraceSettingsTest, FormatIsTextOrJson) {
   }
 }
 
+/**
+ * @test A PERF_BPF_OUT that is set and not empty is refused as configuration,
+ * naming --profile-output-dir, with bpftrace on PATH and before anything
+ * runs, whatever PERF_BPF says; an empty one goes on (here to look for
+ * bpftrace, not on PATH)
+ */
+TEST(BpftraceSettingsTest, OutputFolderVariableIsRefused) {
+  ReadinessRequest request;
+  request.backend = "bpftrace";
+  request.scope = ReadinessScope::PREFLIGHT;
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  dir.install("fake_bpftrace.sh", "bpftrace");
+  for (const std::map<std::string, std::string>& settings :
+       {std::map<std::string, std::string>{{"PERF_BPF_OUT", "/tmp/bpf-out"}},
+        std::map<std::string, std::string>{{"PERF_BPF_OUT", "/tmp/bpf-out"}, {"PERF_BPF", "1"}},
+        std::map<std::string, std::string>{{"PERF_BPF_OUT", "out"}, {"PERF_BPF", "0"}}}) {
+    std::map<std::string, std::string> extra = settings;
+    extra["FAKE_LOG"] = dir.logPath();
+    const ReadinessResult R =
+        ProfilerRegistry::instance().checkRequest(request, dir.context(extra));
+    const std::string VALUE = settings.at("PERF_BPF_OUT");
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << VALUE << ": " << R.report.message;
+    EXPECT_EQ(R.report.message, "configuration: PERF_BPF_OUT='" + VALUE +
+                                    "' would put every case's capture in one folder, each case "
+                                    "overwriting the last's files");
+    EXPECT_EQ(R.report.hint, "Unset PERF_BPF_OUT, and pass --profile-output-dir <dir> to put each "
+                             "case's capture folder, <Suite.Case>.bpf, under <dir>.");
+  }
+  EXPECT_EQ(dir.log(), "") << "the tracer was started";
+  FakeToolDir withoutBpftrace;
+  ASSERT_TRUE(withoutBpftrace.ok());
+  const ReadinessResult EMPTY = ProfilerRegistry::instance().checkRequest(
+      request, withoutBpftrace.context({{"PERF_BPF_OUT", ""}}));
+  EXPECT_EQ(EMPTY.cause, ReadinessCause::MISSING) << EMPTY.report.message;
+}
+
 /* ----------------------------- gperf ----------------------------- */
 
 namespace {

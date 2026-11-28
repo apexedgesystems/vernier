@@ -9,6 +9,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`PERF_BPF_OUT` is refused** -- a bpftrace run with `PERF_BPF_OUT` set and
+  not empty fails `--profile-check` and the run at the check, before anything
+  runs, naming `--profile-output-dir`: the variable put every case's capture in
+  one folder, each case overwriting the last's files, and every CSV row's
+  `profileDir` named that folder. `BpftracePlan` loses `outputDir`, and
+  `OffCpuPlan` gains the reader of the PID namespace its check and its run
+  use. **Action needed:** unset `PERF_BPF_OUT` and pass
+  `--profile-output-dir <dir>`, which puts each case's capture folder under
+  `<dir>`, and rebuild benchmarks against these headers (`BENCH_ABI_VERSION`
+  is 9).
 - **`PERF_BPF_FMT` is `text` or `json`** -- the bpftrace backend reads the
   variable in any case, and an empty value as `text`; any other value fails
   `--profile-check` and the run at the check, naming it, before anything runs,

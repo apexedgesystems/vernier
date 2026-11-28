@@ -1488,6 +1488,17 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
                            "bpftrace; 0, false, no, off or an empty value to trace only with it.");
   }
   plan->envEnabled = ENABLE == EnvBool::TRUE_VALUE;
+  // Every case's capture goes to a folder of its own: one folder for all of
+  // them, which PERF_BPF_OUT would name, has each case overwrite the last's
+  // files. --profile-output-dir names the root of the folders.
+  if (const std::optional<std::string> OUT = ctx.get("PERF_BPF_OUT"); OUT && !OUT->empty()) {
+    return readinessResult(ReadinessCause::CONFIGURATION,
+                           "PERF_BPF_OUT='" + *OUT +
+                               "' would put every case's capture in one folder, each case "
+                               "overwriting the last's files",
+                           "Unset PERF_BPF_OUT, and pass --profile-output-dir <dir> to put each "
+                           "case's capture folder, <Suite.Case>.bpf, under <dir>.");
+  }
   // PERF_BPF_FMT picks what bpftrace prints: text (also for an empty value)
   // or json, in any case, which names each script's report <name>.out.text
   // or <name>.out.json.
@@ -1507,7 +1518,6 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
   }
   plan->format = format;
   const std::string SCRIPTS_DIR = scriptsDirectory(ctx);
-  plan->outputDir = ctx.get("PERF_BPF_OUT").value_or("");
   plan->scripts = request.bpfScripts.empty()
                       ? std::vector<std::string>{"write_latency", "fsync_latency"}
                       : request.bpfScripts;
@@ -1681,16 +1691,11 @@ public:
   Impl(const PerfConfig& cfg, const std::string& testName, std::shared_ptr<const BpftracePlan> plan)
       : plan_(std::move(plan)), testName_(testName) {
     enabled_ = cfg.profileTool == "bpftrace" || plan_->envEnabled;
-    std::string outputDir = plan_->outputDir;
-    if (!cfg.artifactRoot.empty()) {
-      outputDir = cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
-    }
-    // PERF_BPF_OUT or the artifact root already fixed the folder; otherwise
-    // the shared rule names it.
-    if (outputDir.empty()) {
+    // The artifact root fixes the folder; without one the shared rule names it.
+    if (cfg.artifactRoot.empty()) {
       artifactDir_ = profiler_env::resolveArtifactDir(cfg.profileTool, "", testName, "bpf");
     } else {
-      artifactDir_ = outputDir;
+      artifactDir_ = cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
       std::error_code ec;
       std::filesystem::create_directories(artifactDir_, ec);
     }

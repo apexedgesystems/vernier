@@ -463,7 +463,6 @@ struct BpftracePlan final : ReadinessPlan {
   std::vector<std::string> scripts;     ///< Script names as requested.
   std::vector<std::string> scriptPaths; ///< Their resolved files, same order.
   std::string format = "text";          ///< Output format, text or json (PERF_BPF_FMT).
-  std::string outputDir;                ///< PERF_BPF_OUT, or empty.
   bool envEnabled = false;              ///< PERF_BPF asked for bpftrace.
   std::shared_ptr<const ReadinessContext> context;
   int armWaitMs = bpftrace_tool::ARM_WAIT_MS;       ///< Bound of the wait for every arm.
@@ -479,7 +478,9 @@ struct BpftracePlan final : ReadinessPlan {
  * Reads BENCH_SUDO, PERF_BPF_SUDO, PERF_BPF_SCRIPTS, PERF_BPF_FMT, PERF_BPF and
  * PERF_BPF_OUT from the snapshot. PERF_BPF_FMT is text or json in any case,
  * text when unset or empty; any other value is a CONFIGURATION error before
- * anything runs. A script name without a '/' is looked up as
+ * anything runs, as is a PERF_BPF_OUT that is set and not empty: each case's
+ * capture has a folder of its own, under --profile-output-dir when it is
+ * given. A script name without a '/' is looked up as
  * <name>.bt in PERF_BPF_SCRIPTS, or, when that is unset or empty, in the bpf/
  * directory of the source tree this library was built from, by absolute path;
  * a name with a '/' is a path to the script file, absolute or from the working
