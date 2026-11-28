@@ -371,6 +371,12 @@ TEST(Bpftrace, CountsEveryWrite) {
   std::printf("[Bpftrace.CountsEveryWrite]  write_latency.bt counted %ld writes; WritePerLine made "
               "%ld in its measured calls (%d x %d calls of %zu lines)\n",
               TOTAL, MADE, TRACED_REPEATS, TRACED_CALLS, PART_COUNT);
+  if (TOTAL > 0) {
+    const long UNDER_8_US = check::histogramBelow(REPORT, "@write_latency_us", 8);
+    std::printf("[Bpftrace.CountsEveryWrite]  %ld of those writes took under 8 us (%.3f%%):\n%s",
+                UNDER_8_US, 100.0 * static_cast<double>(UNDER_8_US) / static_cast<double>(TOTAL),
+                check::histogramText(REPORT, "@write_latency_us").c_str());
+  }
   if (TOTAL == -1) {
     ADD_FAILURE() << "the report holds no @write_latency_us histogram, so the tracer saw no write "
                      "of the process. The report:\n"
@@ -479,6 +485,76 @@ TEST(BpftraceReportTest, HistogramTotalAddsEveryBucket) {
 /** @test bpftrace 0.14's report, whose map name ends with a space, is read the same way */
 TEST(BpftraceReportTest, HistogramTotalAfterANameWithASpace) {
   EXPECT_EQ(check::histogramTotal(LAPTOP_REPORT, "@write_latency_us"), 40000);
+}
+
+/** @test The buckets below a bound are those whose every value is below it */
+TEST(BpftraceReportTest, HistogramBelowAddsTheBucketsUnderTheBound) {
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 0), 0);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 1), 1023352);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 2), 1023755);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 7), 1023759);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 8), 1023978);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 64), 1024002);
+  EXPECT_EQ(check::histogramBelow(LAPTOP_REPORT, "@write_latency_us", 8), 39996);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@fsync_latency_us", 8), -1);
+}
+
+/**
+ * @test bpftrace's K, M and G bucket ends are 2^10, 2^20 and 2^30, and the
+ * bucket of negative values ends at 0; the histogram is written for this
+ * case in bpftrace's layout.
+ */
+TEST(BpftraceReportTest, HistogramBelowReadsSuffixedEnds) {
+  const std::string REPORT = "@write_latency_us:\n"
+                             "(..., 0)              3 |@                                     |\n"
+                             "[0]                   5 |@@                                    |\n"
+                             "[512, 1K)           170 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|\n"
+                             "[1K, 2K)             12 |@@@                                   |\n"
+                             "[1M, 2M)              2 |                                      |\n"
+                             "[1G, 2G)              1 |                                      |\n"
+                             "\n";
+  EXPECT_EQ(check::histogramTotal(REPORT, "@write_latency_us"), 193);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 0), 3);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 8), 8);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 1023), 8);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 1024), 178);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2000), 178);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2048), 190);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2000000), 190);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2L << 20), 192);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2000000000), 192);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2L << 30), 193);
+}
+
+/**
+ * @test A bucket whose range is not a value, or is empty, or whose end
+ * carries a suffix bpftrace does not print, counts in the total and below no
+ * bound; a line cut before its range closes ends the histogram
+ */
+TEST(BpftraceReportTest, UnreadBucketIsBelowNoBound) {
+  const std::string REPORT = "@write_latency_us:\n"
+                             "[0]                   5 |@@                                    |\n"
+                             "[x]                   3 |@                                     |\n"
+                             "[1, 2x)               2 |@                                     |\n"
+                             "[]                    4 |@                                     |\n"
+                             "[2, 4\n"
+                             "[4, 8)                7 |@                                     |\n"
+                             "\n";
+  EXPECT_EQ(check::histogramTotal(REPORT, "@write_latency_us"), 14);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 1L << 40), 5);
+}
+
+/** @test A histogram's text is its name and its bucket lines, nothing after them */
+TEST(BpftraceReportTest, HistogramTextIsTheMapsLines) {
+  EXPECT_EQ(
+      check::histogramText(std::string(LAPTOP_REPORT) + "@start[4242]: 17\n", "@write_latency_us"),
+      "@write_latency_us:\n"
+      "[0]                39988 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|\n"
+      "[1]                    1 |                                                    |\n"
+      "[2, 4)                 1 |                                                    |\n"
+      "[4, 8)                 6 |                                                    |\n"
+      "[8, 16)                4 |                                                    |\n");
+  EXPECT_EQ(check::histogramText(RIG_REPORT, "@fsync_latency_us"), "");
 }
 
 /**

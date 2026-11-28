@@ -26,7 +26,9 @@
  *    first read with the backend's own parsers
  *  - boundThread(): the thread a run copy's capture window names
  *  - filledInPid(): the pid a run's copy of a script was given
- *  - histogramTotal(): the sum of a bpftrace histogram's counts
+ *  - histogramBuckets(): a bpftrace histogram's buckets; histogramTotal(),
+ *    histogramBelow() and histogramText(): their counts' sum, the sum of
+ *    those below a bound, and their lines
  *
  * Test support for 09_BpftraceProfiler_uTest.cpp; not part of the demo.
  */
@@ -251,9 +253,44 @@ inline std::string trimmedEnd(const std::string& text) {
 }
 
 /**
- * @brief The sum of the counts of the bpftrace histogram @p map in
- *        @p report, the text bpftrace printed at its exit; -1 when the report
- *        holds no such map.
+ * @brief The value a bucket end of a bpftrace histogram names: digits, with
+ *        bpftrace's K, M or G for 2^10, 2^20 or 2^30 ("[1K, 2K)"); -1 when
+ *        @p text is not such a value.
+ */
+inline long bucketValue(const std::string& text) {
+  char* end = nullptr;
+  const long VALUE = std::strtol(text.c_str(), &end, 10);
+  if (end == text.c_str()) {
+    return -1;
+  }
+  const std::string SUFFIX = end;
+  if (SUFFIX.empty()) {
+    return VALUE;
+  }
+  if (SUFFIX == "K") {
+    return VALUE << 10;
+  }
+  if (SUFFIX == "M") {
+    return VALUE << 20;
+  }
+  if (SUFFIX == "G") {
+    return VALUE << 30;
+  }
+  return -1;
+}
+
+/// One bucket of a bpftrace histogram, as its report prints it.
+struct HistogramBucket {
+  std::string line; ///< The bucket's line.
+  long end = -1;    ///< Every value the bucket holds is below it: v + 1 for [v], hi for
+                    ///< [lo, hi) and 0 for (..., 0); -1 when its range cannot be read.
+  long count = 0;   ///< Its count.
+};
+
+/**
+ * @brief The buckets of the bpftrace histogram @p map in @p report, the text
+ *        bpftrace printed at its exit, in their order; nullopt when the
+ *        report holds no such map.
  *
  * bpftrace prints a histogram as its name and a colon (bpftrace 0.14 adds a
  * space), then one line per bucket, the bucket's range in brackets and its
@@ -268,9 +305,10 @@ inline std::string trimmedEnd(const std::string& text) {
  * empty lines for a script whose probe never fired), so an absent map is a
  * script that saw no event.
  */
-inline long histogramTotal(const std::string& report, const std::string& map) {
+inline std::optional<std::vector<HistogramBucket>> histogramBuckets(const std::string& report,
+                                                                    const std::string& map) {
   bool found = false;
-  long total = 0;
+  std::vector<HistogramBucket> buckets;
   for (const std::string& line : linesOfText(report)) {
     if (!found) {
       found = trimmedEnd(line) == map + ":";
@@ -283,9 +321,75 @@ inline long histogramTotal(const std::string& report, const std::string& map) {
     if (CLOSE == std::string::npos) {
       break;
     }
-    total += std::strtol(line.c_str() + CLOSE + 1, nullptr, 10);
+    HistogramBucket bucket;
+    bucket.line = line;
+    const std::string RANGE = line.substr(1, CLOSE - 1);
+    const std::size_t COMMA = RANGE.find(", ");
+    if (COMMA == std::string::npos) {
+      const long VALUE = bucketValue(RANGE);
+      bucket.end = VALUE < 0 ? -1 : VALUE + 1;
+    } else {
+      bucket.end = bucketValue(RANGE.substr(COMMA + 2));
+    }
+    bucket.count = std::strtol(line.c_str() + CLOSE + 1, nullptr, 10);
+    buckets.push_back(bucket);
   }
-  return found ? total : -1;
+  if (!found) {
+    return std::nullopt;
+  }
+  return buckets;
+}
+
+/**
+ * @brief The sum of the counts of the bpftrace histogram @p map in
+ *        @p report; -1 when the report holds no such map.
+ */
+inline long histogramTotal(const std::string& report, const std::string& map) {
+  const std::optional<std::vector<HistogramBucket>> BUCKETS = histogramBuckets(report, map);
+  if (!BUCKETS) {
+    return -1;
+  }
+  long total = 0;
+  for (const HistogramBucket& bucket : *BUCKETS) {
+    total += bucket.count;
+  }
+  return total;
+}
+
+/**
+ * @brief The sum of the counts of the buckets of the bpftrace histogram
+ *        @p map in @p report whose every value is below @p bound ([0] to
+ *        [4, 8) for 8); -1 when the report holds no such map.
+ */
+inline long histogramBelow(const std::string& report, const std::string& map, long bound) {
+  const std::optional<std::vector<HistogramBucket>> BUCKETS = histogramBuckets(report, map);
+  if (!BUCKETS) {
+    return -1;
+  }
+  long below = 0;
+  for (const HistogramBucket& bucket : *BUCKETS) {
+    if (bucket.end >= 0 && bucket.end <= bound) {
+      below += bucket.count;
+    }
+  }
+  return below;
+}
+
+/**
+ * @brief The bpftrace histogram @p map in @p report as lines: its name and a
+ *        colon, then its buckets' lines, each line ending with a newline;
+ *        empty when the report holds no such map.
+ */
+inline std::string histogramText(const std::string& report, const std::string& map) {
+  const std::optional<std::vector<HistogramBucket>> BUCKETS = histogramBuckets(report, map);
+  if (!BUCKETS) {
+    return "";
+  }
+  std::string text = map + ":\n";
+  for (const HistogramBucket& bucket : *BUCKETS) {
+    text += bucket.line + "\n";
+  }
+  return text;
 }
 
 } // namespace bpftrace_check
