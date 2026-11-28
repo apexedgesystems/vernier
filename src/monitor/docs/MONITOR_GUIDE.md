@@ -179,24 +179,38 @@ monitor.setThreshold("decode", decoder.id, 5000);  // before start()
 so a threshold set afterwards applies only to a later `start()`.
 
 When a scope exceeds its threshold, the sample is flagged as
-`THRESHOLD_BREACH` and -- if `consoleLevel <= WARNING` -- a line is
-emitted immediately so an operator can react in real time.
+`THRESHOLD_BREACH`, and the console sink writes a line for it at once,
+whatever its level, so an operator can react in real time; the file sink
+records it too. A sink at `WARNING` writes breaches and nothing else, and so
+does one at `CRITICAL`.
 
 ## Output
 
-The end-of-run summary table groups samples by tag + scope:
+The end-of-run summary table groups samples by tag + scope. The shipped
+example, [`MonitorEnvVarExample.cpp`](../examples/MonitorEnvVarExample.cpp),
+run with breaches and the summary on the console:
+
+```bash
+VERNIER_MONITOR_CONSOLE=WARNING ./build/native-linux-release/bin/examples/MonitorEnvVarExample
+```
 
 ```
 vernier::monitor summary
---------------------------------------------------------------------------
- Tag           Scope              Calls   Median     P99      Max     Breaches
- decoder/1     process_frame      10421   1.23 ms   4.87 ms  12.1 ms   3
- decoder/1     decode              5210   0.61 ms   2.10 ms   8.4 ms   1
- decoder/1     render              5210   0.55 ms   1.91 ms   3.4 ms   0
- io/2          bytes_written (c)  10421   -         -         9043712  -
---------------------------------------------------------------------------
- Total samples: 31263 | Dropped: 0 | Wall time: 62.3 s
+Tag                  Scope                       Calls     Median        P99        Max Breaches
+-------------------- ------------------------ -------- ---------- ---------- ---------- --------
+decoder/1            decode                         50    0.857 ms    0.863 ms    0.863 ms        0
+decoder/1            frames (c)                     50          -          -         50        -
+decoder/1            render                         50    0.457 ms    0.462 ms    0.462 ms        0
+io/2                 queue_depth (g)                50      7.000     15.000     15.000        -
+
+Total samples: 200 | Dropped: 0 | Wall time: 0.1 s
 ```
+
+A scope's row gives the median, the 99th percentile and the largest of its
+durations, in milliseconds, and how many breached its threshold. A counter's
+row, marked `(c)`, gives the number of increments in `Calls` and their sum in
+`Max`. A gauge's row, marked `(g)`, gives the median, 99th percentile and
+largest of its readings, in the gauge's own unit.
 
 `stop()` writes it to stderr when the console sink is configured, after
 the queue has been drained: `Total samples` counts every sample the
