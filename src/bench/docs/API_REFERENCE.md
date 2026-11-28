@@ -24,9 +24,16 @@ Complete API documentation for the benchmarking framework. This reference covers
 
 ```cpp
 #include <gtest/gtest.h>
+#include <numeric>
+#include <vector>
 #include "Perf.hpp"
 
 namespace ub = vernier::bench;
+
+// Stands in for the code you measure
+static int processData(const std::vector<int>& data) {
+  return std::accumulate(data.begin(), data.end(), 0);
+}
 
 PERF_TEST(MyComponent, Throughput) {
   PERF_GUARD(perf);  // Creates PerfCase with config from command-line
@@ -57,6 +64,13 @@ PERF_MAIN()  // Standard main() with CSV export
 ```
 
 **Note:** See [demo/](../demo/) for complete working examples with step-by-step walkthroughs.
+
+The Quick Start is a whole file. The other C++ blocks are declarations, which
+list what the headers provide, or fragments. A test goes in a file laid out
+like the Quick Start, a block of statements in a test's body, and a GPU test
+in a `.cu` file that also includes `PerfGpu.hpp` and ends with
+`PERF_GPU_MAIN()`. A name a block uses without defining it, such as
+`MyComponent`, `algorithmA()` or `myKernel`, stands for your own code.
 
 ---
 
