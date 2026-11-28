@@ -1093,6 +1093,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   benchmark failed or crashed, with the benchmark's exit status, instead of
   reporting the run as a capture.
   ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- **A CSV row's `warmup` cell counts the warmup calls that ran for it** --
+  a measurement with no `warmup()` before it records 0, and each measurement
+  of a case records the calls made since the case's previous row.
 
 ## v1.0.3 - 2026-06-28
 

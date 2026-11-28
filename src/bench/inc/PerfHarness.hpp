@@ -858,6 +858,9 @@ public:
    *   - cycles >= 10000: warmup = 1 (large workloads already warm caches)
    *
    * Otherwise, use the explicitly specified warmup count.
+   *
+   * Each call of @p fn that returns counts toward the warmup cell of the next
+   * row the case publishes (see warmup() below).
    */
   void warmup(Fn fn) {
     if (!fn) {
@@ -865,21 +868,22 @@ public:
     }
 
     // Determine warmup count
-    actualWarmup_ = cfg_.warmup;
+    int count = cfg_.warmup;
 
     // Auto-scaling: if warmup is 0, calculate based on cycles
-    if (actualWarmup_ == 0) {
+    if (count == 0) {
       if (cfg_.cycles < 1000) {
-        actualWarmup_ = 5; // Small workloads need more warmup
+        count = 5; // Small workloads need more warmup
       } else if (cfg_.cycles < 10000) {
-        actualWarmup_ = 3; // Medium workloads
+        count = 3; // Medium workloads
       } else {
-        actualWarmup_ = 1; // Large workloads (already warmed by sheer volume)
+        count = 1; // Large workloads (already warmed by sheer volume)
       }
     }
 
-    for (int w = 0; w < actualWarmup_; ++w) {
+    for (int w = 0; w < count; ++w) {
       fn();
+      ++actualWarmup_;
     }
   }
 
@@ -990,6 +994,7 @@ public:
     // The row, untimed under Nsight Compute; its line, stats with automatic
     // hints or why there are none.
     PerfRow row = buildPerfRow(testName_, cfg_, actualWarmup_, /*threadCount=*/1, S, CPS, label);
+    actualWarmup_ = 0; // the next row counts the warmup calls made for it
     untimeUnderNcu(row);
     const std::string LABEL_STR = "[" + testName_ + "]";
     if (row.timed) {
@@ -1168,6 +1173,7 @@ public:
     // The row, untimed under Nsight Compute; its line, stats with automatic
     // hints or why there are none.
     PerfRow row = buildPerfRow(testName_, cfg_, actualWarmup_, THREAD_COUNT, S, CPS, label);
+    actualWarmup_ = 0; // the next row counts the warmup calls made for it
     untimeUnderNcu(row);
     const std::string LABEL_STR = "[" + testName_ + "]";
     if (row.timed) {
@@ -1190,6 +1196,7 @@ public:
   [[nodiscard]] int repeats() const noexcept { return cfg_.repeats; }
   /// Workers contentionRun() starts: the case's thread count (`--threads`), at least 1.
   [[nodiscard]] int threads() const noexcept { return (cfg_.threads > 0) ? cfg_.threads : 1; }
+  /// Warmup calls run since the case last published a row: the next row's warmup cell.
   [[nodiscard]] int warmup() const noexcept { return actualWarmup_; }
   [[nodiscard]] const PerfConfig& config() const noexcept { return cfg_; }
   [[nodiscard]] const std::string& testName() const noexcept { return testName_; }
@@ -1345,7 +1352,7 @@ private:
   std::string testName_;
   PerfConfig cfg_{};
   bool calibrated_ = false;
-  int actualWarmup_ = 1;
+  int actualWarmup_ = 0; ///< Warmup calls since the last published row
 
   // Optional hooks (no-ops unless set)
   BeforeHook beforeHook_{};

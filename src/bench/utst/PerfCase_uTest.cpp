@@ -3,7 +3,8 @@
  * @brief Unit tests for PerfCase's phases: setup() and teardown() run their
  * functions, warmup() runs its function as often as the configuration or the
  * auto-scaling says, repeats() is the configured count that measured() runs,
- * and each measurement's result carries its label.
+ * each measurement's result carries its label, and each row's warmup cell is
+ * the warmup calls made for it.
  */
 
 #include "src/bench/inc/PerfConfig.hpp"
@@ -12,11 +13,14 @@
 
 #include <gtest/gtest.h>
 
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 using vernier::bench::PerfCase;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfRegistry;
+using vernier::bench::PerfRow;
 
 namespace {
 
@@ -106,4 +110,88 @@ TEST_F(PerfCaseTest, ResultCarriesItsLabel) {
   EXPECT_EQ(perf.throughputLoop([] {}).label, "throughput");
   EXPECT_EQ(perf.contentionRun([] {}, "shared").label, "shared");
   EXPECT_EQ(perf.contentionRun([] {}).label, "contention");
+}
+
+namespace {
+
+/** @brief The warmup cells of the rows waiting in the registry, oldest first. */
+std::vector<int> warmupCells() {
+  std::vector<int> cells;
+  for (const PerfRow& row : PerfRegistry::instance().takeAll()) {
+    cells.push_back(row.warmup);
+  }
+  return cells;
+}
+
+} // namespace
+
+/**
+ * @test Each row's warmup cell is the warmup calls made since the case's last
+ * row: 0 with none, the configured or auto-scaled count, the calls of two
+ * warmup() calls together, a count of its own for each measurement of a case,
+ * and only the calls that completed when the warmup function throws
+ */
+TEST_F(PerfCaseTest, RowRecordsWarmupThatRan) {
+  {
+    PerfCase perf{"PerfCase.NoWarmup", smallConfig()};
+    EXPECT_EQ(perf.warmup(), 0);
+    (void)perf.throughputLoop([] {});
+    EXPECT_EQ(warmupCells(), std::vector<int>{0});
+  }
+  {
+    PerfConfig cfg = smallConfig();
+    cfg.warmup = 3;
+    PerfCase perf{"PerfCase.ThreeWarmups", cfg};
+    perf.warmup([] {});
+    (void)perf.throughputLoop([] {});
+    EXPECT_EQ(warmupCells(), std::vector<int>{3});
+  }
+  {
+    PerfConfig cfg = smallConfig();
+    cfg.warmup = 0; // auto: below 1000 cycles, 5
+    cfg.cycles = 500;
+    PerfCase perf{"PerfCase.AutoWarmup", cfg};
+    perf.warmup([] {});
+    (void)perf.throughputLoop([] {});
+    EXPECT_EQ(warmupCells(), std::vector<int>{5});
+  }
+  {
+    PerfConfig cfg = smallConfig();
+    cfg.warmup = 2;
+    PerfCase perf{"PerfCase.TwoWarmupCalls", cfg};
+    perf.warmup([] {});
+    perf.warmup([] {});
+    EXPECT_EQ(perf.warmup(), 4);
+    (void)perf.measured([] {});
+    EXPECT_EQ(warmupCells(), std::vector<int>{4});
+  }
+  {
+    // A warmup before the first and the third measurement; each row counts
+    // its own, and warmup() is 0 again once a row is published.
+    PerfConfig cfg = smallConfig();
+    cfg.warmup = 1;
+    PerfCase perf{"PerfCase.EachMeasurement", cfg};
+    perf.warmup([] {});
+    (void)perf.measured([] {}, "first");
+    EXPECT_EQ(perf.warmup(), 0);
+    (void)perf.contentionRun([] {}, "second");
+    perf.warmup([] {});
+    (void)perf.contentionRun([] {}, "third");
+    EXPECT_EQ(perf.warmup(), 0);
+    (void)perf.throughputLoop([] {}, "fourth");
+    EXPECT_EQ(warmupCells(), (std::vector<int>{1, 0, 1, 0}));
+  }
+  {
+    PerfConfig cfg = smallConfig();
+    cfg.warmup = 3;
+    PerfCase perf{"PerfCase.WarmupThatThrows", cfg};
+    int calls = 0;
+    EXPECT_THROW(perf.warmup([&] {
+      if (++calls == 2) {
+        throw std::runtime_error("the second warmup call fails");
+      }
+    }),
+                 std::runtime_error);
+    EXPECT_EQ(perf.warmup(), 1);
+  }
 }
