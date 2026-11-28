@@ -688,7 +688,10 @@ Three things check what this page shows, and all fail loudly:
   valgrind's allocator in the block's stack in `joinOffByOne` at the line
   that allocates it, `char* buf = new char[total];` (the function's lines and
   that line found in the wrong join's source, so an edit that moves them moves
-  what the check looks for), with valgrind exiting with the code it was given;
+  what the check looks for), memcheck reports an invalid read of size 1 once
+  per call, `0 bytes after` the same block (`strlen` reading the terminator),
+  its error summary counts two errors a call, and valgrind exits with the code
+  it was given;
   and unless `joinV1`'s log counts no error and valgrind exits 0. It skips only
   in a build with the address or the thread sanitizer (which valgrind cannot
   check), where valgrind is not installed, where valgrind gives up reading the

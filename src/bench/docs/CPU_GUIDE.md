@@ -599,8 +599,8 @@ perf script -i MyComponent.Throughput.perf/perf.data > profile.txt
 ```
 
 `stat.txt` holds perf's totals for cpu-cycles, instructions, branches,
-branch-misses and cache-misses. `perf.data` is written only when
-`--profile-args` starts with `record`; the rest of the string goes to
+branch-misses and cache-misses. `perf.data` is written only when the first
+word of `--profile-args` is `record`; the text after it goes to
 `perf record` (`-g` samples call stacks). The backend starts perf just before
 the measured phase, which begins once perf answers that its counters are on (a
 `ping` on perf's `--control` fifo, waited for up to 5 s), so the phase is
