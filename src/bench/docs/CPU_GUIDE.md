@@ -90,6 +90,17 @@ cmake --build build
 ./build/MyComponent_PTEST --profile perf --gtest_filter="*BasicThroughput"
 ```
 
+### The Examples in This Guide
+
+[Your First Benchmark](#your-first-benchmark) and
+[A Slow Call in the Repeat Averages](#a-slow-call-in-the-repeat-averages) are
+whole files. The other C++ blocks are fragments. A test goes in a file laid
+out like those two: `#include "Perf.hpp"` and the standard headers for the
+names it uses, `namespace ub = vernier::bench;`, and `PERF_MAIN()` at the end.
+A block of statements goes in a test's body, after `PERF_GUARD(perf);`. A
+name a block uses without defining it, such as `MyComponent`, `processData()`
+or `doWork()`, stands for your own code.
+
 ---
 
 ## Understanding the Basics
@@ -1020,7 +1031,7 @@ PERF_TEST(BranchPrediction, PredictableVsRandom) {
 
   volatile int sink = 0;
   auto predictable = perf.throughputLoop([&] {
-    int sum = 0;
+    volatile int sum = 0;
     for (int val : sortedData) {
       if (val < N/2) {
         sum += val;
@@ -1043,7 +1054,7 @@ PERF_TEST(BranchPrediction, PredictableVsRandom) {
   });
 
   auto random = perf.throughputLoop([&] {
-    int sum = 0;
+    volatile int sum = 0;
     for (int val : randomData) {
       if (val < N/2) {
         sum += val;
@@ -1059,12 +1070,17 @@ PERF_TEST(BranchPrediction, PredictableVsRandom) {
   std::printf("  Random: %.3f us\n", random.stats.median);
   std::printf("  Misprediction penalty: %.1f%%\n", penalty);
 
-  // Typical penalty: 20-50% for random branches
   EXPECT_GT(penalty, 10.0) << "Expected misprediction penalty";
 
   (void)sink;
 }
 ```
+
+The sums are `volatile` so that the branch stays a branch: the compiler may
+not make a volatile add unconditional. With a plain `int`, an optimized build
+can replace the branch with a select or a vector compare, and then the two
+orders take about the same time, which says nothing about the branch
+predictor.
 
 ### Allocation Overhead Testing
 
