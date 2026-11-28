@@ -1099,6 +1099,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - **`--target-time` sizes each measurement of a case for its own operation**
   -- a case that measures several operations runs each for about the
   requested time, and each row records the cycles it ran.
+- **A `PerfCase` refuses fewer than one repeat or cycle** -- `measured()`,
+  `throughputLoop()` and `contentionRun()` throw `std::invalid_argument`
+  naming the case and the count before they call anything or publish a row.
 
 ## v1.0.3 - 2026-06-28
 

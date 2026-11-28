@@ -3,8 +3,8 @@
  * @brief Unit tests for PerfCase's phases: setup() and teardown() run their
  * functions, warmup() runs its function as often as the configuration or the
  * auto-scaling says, repeats() is the configured count that measured() runs,
- * each measurement's result carries its label, and each row's warmup cell is
- * the warmup calls made for it.
+ * each measurement's result carries its label, each row's warmup cell is the
+ * warmup calls made for it, and a count below one is refused.
  */
 
 #include "src/bench/inc/PerfConfig.hpp"
@@ -194,4 +194,62 @@ TEST_F(PerfCaseTest, RowRecordsWarmupThatRan) {
                  std::runtime_error);
     EXPECT_EQ(perf.warmup(), 1);
   }
+}
+
+/**
+ * @test Refuses a repeat or cycle count below one before anything runs:
+ * measured(), throughputLoop() and contentionRun() throw
+ * std::invalid_argument naming the case and the field, call neither the
+ * before hook nor the operation, and publish no row. Under --target-time a
+ * zero-repeat case is refused before its calibration calls the operation,
+ * while zero cycles are the calibration's to set.
+ */
+TEST_F(PerfCaseTest, RejectsZeroRepeatsAndCycles) {
+  struct Bad {
+    const char* field;
+    int repeats;
+    int cycles;
+    int targetTimeUs;
+  };
+  for (const Bad B : {Bad{"repeats", 0, 4, 0}, Bad{"repeats", -1, 4, 0}, Bad{"cycles", 3, 0, 0},
+                      Bad{"cycles", 3, -1, 0}, Bad{"repeats", 0, 4, 2000}}) {
+    SCOPED_TRACE(std::string(B.field) + ", repeats " + std::to_string(B.repeats) + ", cycles " +
+                 std::to_string(B.cycles) + ", target " + std::to_string(B.targetTimeUs) + " us");
+    PerfConfig cfg = smallConfig();
+    cfg.repeats = B.repeats;
+    cfg.cycles = B.cycles;
+    cfg.targetTimeUs = B.targetTimeUs;
+    cfg.threads = 2;
+    int hooks = 0;
+    int calls = 0;
+    const auto expectRefused = [&](const std::string& name, auto&& measure) {
+      PerfCase perf{name, cfg};
+      perf.setBeforeMeasureHook([&](const PerfCase&) { ++hooks; });
+      try {
+        measure(perf);
+        ADD_FAILURE() << name << " measured";
+      } catch (const std::invalid_argument& e) {
+        const std::string WHAT = e.what();
+        EXPECT_NE(WHAT.find(name), std::string::npos) << WHAT;
+        EXPECT_NE(WHAT.find(B.field), std::string::npos) << WHAT;
+      }
+    };
+    expectRefused("Config.Measured",
+                  [&](PerfCase& perf) { (void)perf.measured([&] { ++calls; }); });
+    expectRefused("Config.Throughput",
+                  [&](PerfCase& perf) { (void)perf.throughputLoop([&] { ++calls; }); });
+    expectRefused("Config.Contention",
+                  [&](PerfCase& perf) { (void)perf.contentionRun([&] { ++calls; }); });
+    EXPECT_EQ(hooks, 0);
+    EXPECT_EQ(calls, 0);
+    EXPECT_TRUE(PerfRegistry::instance().takeAll().empty()) << "a row was published";
+  }
+
+  // Zero cycles under --target-time: the calibration sets them.
+  PerfConfig cfg = smallConfig();
+  cfg.cycles = 0;
+  cfg.targetTimeUs = 2000;
+  PerfCase perf{"Config.CalibratedCycles", cfg};
+  EXPECT_NO_THROW((void)perf.throughputLoop([] {}));
+  EXPECT_GE(perf.cycles(), 1);
 }

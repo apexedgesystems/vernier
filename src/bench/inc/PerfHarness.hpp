@@ -22,6 +22,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -913,6 +914,9 @@ public:
    *
    * Progress is printed to stderr every ~2 seconds for long-running measurements.
    *
+   * A repeats or cycles count below 1 throws std::invalid_argument, naming the
+   * case and the count, before the before hook or @p fn runs.
+   *
    * An exception from @p fn, or from starting the watchdog's thread under
    * --profile, ends the measurement: the watchdog is turned off, the abort
    * hook runs (attachProfilerHooks(): the profiler ends what its before hook
@@ -921,6 +925,8 @@ public:
    * case can then measure again.
    */
   PerfResult measured(Fn fn, std::string label = "measured") {
+    requireAtLeastOne("repeats", cfg_.repeats);
+    requireAtLeastOne("cycles", cfg_.cycles);
     if (beforeHook_) {
       beforeHook_(*this);
     }
@@ -1028,9 +1034,13 @@ public:
    * The lambda should perform one operation and be allocation-free in hot paths.
    *
    * Optional memory profile for bandwidth analysis.
+   *
+   * A repeats count below 1 is refused before the calibration calls @p op, and
+   * a cycles count below 1 after it, as measured() refuses them.
    */
   PerfResult throughputLoop(const std::function<void()>& op, std::string label = "throughput",
                             std::optional<MemoryProfile> memProfile = std::nullopt) {
+    requireAtLeastOne("repeats", cfg_.repeats);
     maybeCalibrate(op);
     auto loop = [&]() {
       for (int i = 0; i < cfg_.cycles; ++i) {
@@ -1120,11 +1130,16 @@ public:
    * exception from measured()'s callback ends that: the workers started are joined, the abort
    * hook runs, nothing is summarized or published, the after hook does not run, and the first
    * exception reaches the caller on the calling thread. The case can then measure again.
+   *
+   * A repeats count below 1 is refused before the calibration calls @p worker, and a cycles
+   * count below 1 after it, before the before hook runs, as measured() refuses them.
    */
   PerfResult contentionRun(const std::function<void()>& worker, std::string label = "contention") {
+    requireAtLeastOne("repeats", cfg_.repeats);
     // Calibrates from one uncontended call; contention only lengthens the
     // repeat, which errs the window in the safe (longer) direction.
     maybeCalibrate(worker);
+    requireAtLeastOne("cycles", cfg_.cycles);
     const int THREAD_COUNT = threads();
     std::vector<double> perCall;
     perCall.reserve(static_cast<std::size_t>(cfg_.repeats));
@@ -1251,6 +1266,15 @@ private:
     }
     const double TOTAL_CALLS = static_cast<double>(threadCount) * cfg_.cycles;
     return std::chrono::duration<double, std::micro>(T1 - T0).count() / TOTAL_CALLS;
+  }
+
+  /// Throws std::invalid_argument naming the case and @p field when @p value,
+  /// a repeats or cycles count, is below 1: no measurement runs on it.
+  void requireAtLeastOne(const char* field, int value) const {
+    if (value < 1) {
+      throw std::invalid_argument("PerfCase '" + testName_ + "': " + field + " is " +
+                                  std::to_string(value) + "; a measurement needs at least 1");
+    }
   }
 
   /// Run the abort hook, if any. What it throws is dropped, so the exception
