@@ -1658,22 +1658,10 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
 
 class BpftraceProfiler::Impl {
 public:
-  Impl(const PerfConfig& cfg, const std::string& testName, std::shared_ptr<const BpftracePlan> plan)
-      : plan_(std::move(plan)), testName_(testName) {
-    std::string outputDir = plan_->outputDir;
-    if (!cfg.artifactRoot.empty()) {
-      outputDir = cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
-    }
-    // PERF_BPF_OUT or the artifact root already fixed the folder; otherwise
-    // the shared rule names it.
-    if (outputDir.empty()) {
-      artifactDir_ = profiler_env::resolveArtifactDir(cfg.profileTool, "", testName, "bpf");
-    } else {
-      artifactDir_ = outputDir;
-      std::error_code ec;
-      std::filesystem::create_directories(artifactDir_, ec);
-    }
-  }
+  /// @p artifactDir is the folder the case's captures go into, already there.
+  Impl(std::shared_ptr<const BpftracePlan> plan, const std::string& testName,
+       std::string artifactDir)
+      : plan_(std::move(plan)), testName_(testName), artifactDir_(std::move(artifactDir)) {}
 
   /**
    * @brief Start the capture window's arm thread, launch every script's
@@ -1858,6 +1846,31 @@ ReadinessResult decideNow(const PerfConfig& cfg) {
   request.backend = "bpftrace";
   return checkBpftraceRequest(request, CTX);
 }
+
+/**
+ * @brief The folder the case @p testName's captures go into, created: under
+ * the artifact root, the case's own; without one, PERF_BPF_OUT's when it is
+ * set, which every case shares, and otherwise the shared rule's. std::nullopt
+ * when it cannot be created, once the case's failure is reported.
+ */
+std::optional<std::string> captureFolder(const PerfConfig& cfg, const std::string& testName,
+                                         const BpftracePlan& plan) {
+  if (cfg.artifactRoot.empty() && plan.outputDir.empty()) {
+    return profiler_env::caseArtifactDir("bpftrace", cfg.profileTool, "", testName, "bpf");
+  }
+  const std::string DIR =
+      cfg.artifactRoot.empty()
+          ? plan.outputDir
+          : cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
+  std::error_code ec;
+  std::filesystem::create_directories(DIR, ec);
+  if (ec) {
+    ProfilerRegistry::instance().reportFailure("bpftrace", testName,
+                                               profiler_env::artifactFolderFailure(DIR, ec));
+    return std::nullopt;
+  }
+  return DIR;
+}
 #endif
 
 } // namespace
@@ -1875,8 +1888,12 @@ BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName)
   if (!plan) {
     return;
   }
-  impl_ = std::make_unique<Impl>(cfg_, testName_, std::move(plan));
-  artifactDir_ = impl_->artifactDir();
+  // A folder that cannot be created is the case's failure, reported once:
+  // nothing then captures for it.
+  if (auto dir = captureFolder(cfg_, testName_, *plan)) {
+    impl_ = std::make_unique<Impl>(std::move(plan), testName_, std::move(*dir));
+    artifactDir_ = impl_->artifactDir();
+  }
 #endif
 }
 
@@ -1884,8 +1901,11 @@ BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const BpftracePlan> plan)
     : cfg_(cfg), testName_(std::move(testName)) {
 #ifdef __linux__
-  if (plan) {
-    impl_ = std::make_unique<Impl>(cfg_, testName_, std::move(plan));
+  if (!plan) {
+    return;
+  }
+  if (auto dir = captureFolder(cfg_, testName_, *plan)) {
+    impl_ = std::make_unique<Impl>(std::move(plan), testName_, std::move(*dir));
     artifactDir_ = impl_->artifactDir();
   }
 #else

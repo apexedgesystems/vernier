@@ -7,7 +7,8 @@
  * These checks live here (rather than duplicated in each TU) so the
  * Docker / valgrind / binary-on-PATH detection logic stays consistent
  * across backends. All functions are header-only; resolveArtifactDir() is the
- * only one that touches the filesystem.
+ * only one that touches the filesystem, and caseArtifactDir(), which takes a
+ * backend's folder through it, the only one that reports a failure.
  */
 
 #include <cstdio>
@@ -27,6 +28,7 @@
 #include <unistd.h>
 
 #include "src/bench/inc/ProfilerReadiness.hpp" // policy and probes the helpers delegate to
+#include "src/bench/inc/ProfilerRegistry.hpp"  // where a case's folder failure is reported
 
 namespace vernier {
 namespace bench {
@@ -337,20 +339,76 @@ inline std::string artifactDirName(std::string_view testName, std::string_view s
  *
  * @param profileTool  The `--profile` value this backend was selected by.
  * @param suffix       Folder suffix without the dot, e.g. "gperf".
+ * @param[out] ec      Why the folder this process owns could not be created;
+ *                     cleared when it exists, and for the runner's folder. The
+ *                     path is returned either way.
  * @note NOT RT-safe (filesystem, heap allocation).
  */
 inline std::string resolveArtifactDir(const std::string& profileTool,
                                       const std::string& artifactRoot, std::string_view testName,
-                                      std::string_view suffix) {
+                                      std::string_view suffix, std::error_code& ec) {
+  ec.clear();
   if (!profileTool.empty() &&
       canonicalToolName(externalWrapTool()) == canonicalToolName(profileTool)) {
     return externalWrapDir();
   }
   const std::string ROOT = artifactRoot.empty() ? std::string{"."} : artifactRoot;
   std::string dir = ROOT + "/" + artifactDirName(testName, suffix);
-  std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   return dir;
+}
+
+/**
+ * @brief resolveArtifactDir() without the reason: the folder may be missing.
+ * A backend takes its folder with caseArtifactDir(), which reports one it
+ * cannot create.
+ */
+inline std::string resolveArtifactDir(const std::string& profileTool,
+                                      const std::string& artifactRoot, std::string_view testName,
+                                      std::string_view suffix) {
+  std::error_code ec;
+  return resolveArtifactDir(profileTool, artifactRoot, testName, suffix, ec);
+}
+
+/**
+ * @brief The failure of a case whose artifact folder @p dir could not be
+ * created for @p reason: "cannot create the artifact folder <dir>: <reason>"
+ * at the collection stage, with the remedy to choose a --profile-output-dir
+ * this user can create folders in. Every backend reports such a folder with
+ * this result, so the run gives one reason for it whatever the backend.
+ */
+inline ReadinessResult artifactFolderFailure(const std::string& dir,
+                                             const std::error_code& reason) {
+  return readinessResult(ReadinessCause::UNUSABLE,
+                         "cannot create the artifact folder " + dir + ": " + reason.message(),
+                         "Choose a --profile-output-dir this user can create folders in.");
+}
+
+/**
+ * @brief The folder @p backend's profiler for the case @p testName writes
+ * into: resolveArtifactDir(), with a folder it cannot create reported as that
+ * case's failure.
+ *
+ * @return The folder as resolveArtifactDir() gives it ("" for the runner's
+ *         folder when the runner did not say where); std::nullopt when this
+ *         process owns the folder and could not create it, once
+ *         artifactFolderFailure() has been reported for @p backend and
+ *         @p testName (ProfilerRegistry::reportFailure()): the run then fails,
+ *         and the profiler collects nothing for the case and names no folder.
+ * @note NOT RT-safe (filesystem, heap allocation, may print).
+ */
+inline std::optional<std::string> caseArtifactDir(const std::string& backend,
+                                                  const std::string& profileTool,
+                                                  const std::string& artifactRoot,
+                                                  const std::string& testName,
+                                                  std::string_view suffix) {
+  std::error_code ec;
+  std::string dir = resolveArtifactDir(profileTool, artifactRoot, testName, suffix, ec);
+  if (!ec) {
+    return dir;
+  }
+  ProfilerRegistry::instance().reportFailure(backend, testName, artifactFolderFailure(dir, ec));
+  return std::nullopt;
 }
 
 /* ----------------------------- cuptiDecision ----------------------------- */

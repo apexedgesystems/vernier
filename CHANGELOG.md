@@ -1132,6 +1132,18 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   backends of your own, against these headers (`BENCH_ABI_VERSION` is 9); a
   backend whose collection should cover the measured calls alone overrides
   `endMeasure()`.
+- A case whose artifact folder cannot be created (a `--profile-output-dir`
+  that is a file, or one this user cannot write into) fails once, naming the
+  folder and why: `unusable: cannot create the artifact folder <dir>:
+<reason>`, with the remedy to choose a `--profile-output-dir` this user can
+  create folders in. Each backend gave its own guess before, or nothing: gperf
+  that the previous run's CPU profile could not be cleared, perf that it could
+  not open `stat.txt`, and the valgrind tools, heaptrack, jemalloc, rocprof,
+  Nsight and Compute Sanitizer nothing, their rows naming the missing folder
+  and the run exiting 0. The case's row names no folder, perf, gperf,
+  bpftrace, offcpu and rapl collect nothing for it, and the run exits with
+  status 4 once its tests pass. A backend of your own takes its folder with
+  `profiler_env::caseArtifactDir()` to report it the same way.
 
 ## v1.0.3 - 2026-06-28
 

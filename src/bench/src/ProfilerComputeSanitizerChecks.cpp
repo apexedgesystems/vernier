@@ -222,9 +222,12 @@ std::unique_ptr<Profiler> makePassiveComputeSanitizerProfiler(const PerfConfig& 
   if (!result.collectionReady()) {
     return nullptr;
   }
+  // A folder that cannot be created is the case's failure, reported once.
   return std::make_unique<detail::NoOpProfiler>(
-      "compute-sanitizer", profiler_env::resolveArtifactDir(cfg.profileTool, cfg.artifactRoot,
-                                                            testName, "compute-sanitizer"));
+      "compute-sanitizer",
+      profiler_env::caseArtifactDir("compute-sanitizer", cfg.profileTool, cfg.artifactRoot,
+                                    testName, "compute-sanitizer")
+          .value_or(""));
 }
 
 } // namespace

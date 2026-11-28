@@ -156,15 +156,19 @@ RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName)
   if (!plan_) {
     return;
   }
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "rocprof");
+  // A folder that cannot be created is the case's failure, reported once;
+  // the data is where the wrap writes it.
+  artifactDir_ = profiler_env::caseArtifactDir("rocprof", cfg_.profileTool, cfg_.artifactRoot,
+                                               testName_, "rocprof")
+                     .value_or("");
 }
 
 RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName,
                                  std::shared_ptr<const RocprofPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "rocprof");
+  artifactDir_ = profiler_env::caseArtifactDir("rocprof", cfg_.profileTool, cfg_.artifactRoot,
+                                               testName_, "rocprof")
+                     .value_or("");
 }
 
 void RocprofProfiler::beforeMeasure() {

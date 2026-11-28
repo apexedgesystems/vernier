@@ -12,6 +12,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -31,15 +32,20 @@ NsightProfiler::NsightProfiler(const PerfConfig& cfg, std::string testName)
 
   // The folder carries the name of the tool that was asked for: `.ncu` for
   // --profile ncu, `.nsight` for --profile nsight in any of its modes.
+  // A folder that cannot be created is the case's failure, reported once.
   const char* suffix = (cfg_.profileTool == "ncu") ? "ncu" : "nsight";
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, suffix);
+  const std::optional<std::string> DIR =
+      profiler_env::caseArtifactDir(suffix, cfg_.profileTool, cfg_.artifactRoot, testName_, suffix);
+  artifactDir_ = DIR.value_or("");
 
   // The mode, by the readiness check's own parser: --profile ncu is Nsight
   // Compute, and replay stays the same --profile-args opt-in for both names.
   // The registry refuses a request holding a word the parser does not take
   // before it builds a profiler; built directly, the other words decide.
   (void)parseNsightMode(cfg_.profileTool == "ncu" ? "ncu" : "nsight", cfg_.profileArgs, mode_);
+  if (!DIR) {
+    return; // A command would write into a folder that is not there.
+  }
 
   // Once per test: the session that owns the capture, or the command that
   // would capture this run.

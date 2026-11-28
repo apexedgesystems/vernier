@@ -607,19 +607,29 @@ OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName)
     outcome_ = DECISION;
     return;
   }
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "offcpu");
-  outputPath_ = artifactDir_ + "/offcpu.txt";
-  errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then starts no tracer.
+  if (const auto DIR = profiler_env::caseArtifactDir("offcpu", cfg_.profileTool, cfg_.artifactRoot,
+                                                     testName_, "offcpu")) {
+    artifactDir_ = *DIR;
+    outputPath_ = artifactDir_ + "/offcpu.txt";
+    errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  } else {
+    plan_.reset();
+  }
 }
 
 OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName,
                                std::shared_ptr<const OffCpuPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "offcpu");
-  outputPath_ = artifactDir_ + "/offcpu.txt";
-  errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  if (const auto DIR = profiler_env::caseArtifactDir("offcpu", cfg_.profileTool, cfg_.artifactRoot,
+                                                     testName_, "offcpu")) {
+    artifactDir_ = *DIR;
+    outputPath_ = artifactDir_ + "/offcpu.txt";
+    errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  } else {
+    plan_.reset();
+  }
 }
 
 OffCpuProfiler::~OffCpuProfiler() { stopBpftrace(); }

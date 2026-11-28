@@ -82,16 +82,20 @@ MemcheckProfiler::MemcheckProfiler(const PerfConfig& cfg, std::string testName)
   const ReadinessResult DECISION = decideNow(cfg_);
   if (ProfilerRegistry::instance().reportDecision("memcheck", DECISION)) {
     plan_ = valgrind_tool::readyPlan(DECISION);
-    artifactDir_ = profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_,
-                                                    "memcheck");
+    // A folder that cannot be created is the case's failure, reported once;
+    // the data is where the wrap writes it.
+    artifactDir_ = profiler_env::caseArtifactDir("memcheck", cfg_.profileTool, cfg_.artifactRoot,
+                                                 testName_, "memcheck")
+                       .value_or("");
   }
 }
 
 MemcheckProfiler::MemcheckProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "memcheck");
+  artifactDir_ = profiler_env::caseArtifactDir("memcheck", cfg_.profileTool, cfg_.artifactRoot,
+                                               testName_, "memcheck")
+                     .value_or("");
 }
 
 void MemcheckProfiler::beforeMeasure() {

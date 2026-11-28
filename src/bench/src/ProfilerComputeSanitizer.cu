@@ -85,8 +85,10 @@ ComputeSanitizerProfiler::ComputeSanitizerProfiler(const PerfConfig& cfg, std::s
   (void)parseSanitizerTool(cfg_.profileArgs, sanitizerTool_);
   runningUnderSanitizer_ = detectUnderSanitizer();
 
-  artifactDir_ = profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_,
-                                                  "compute-sanitizer");
+  // A folder that cannot be created is the case's failure, reported once.
+  artifactDir_ = profiler_env::caseArtifactDir("compute-sanitizer", cfg_.profileTool,
+                                               cfg_.artifactRoot, testName_, "compute-sanitizer")
+                     .value_or("");
 }
 
 void ComputeSanitizerProfiler::beforeMeasure() {
@@ -96,7 +98,12 @@ void ComputeSanitizerProfiler::beforeMeasure() {
   }
   // Not wrapped: print the exact invocations the user should run instead.
   // The parent is not re-executed here; that would surprise long-running
-  // test binaries.
+  // test binaries. Without the tool the folder is this process's own, so
+  // none means it could not be created: that is reported, and a command
+  // naming it would fail.
+  if (artifactDir_.empty()) {
+    return;
+  }
   std::fputs(notWrappedHint(sanitizerTool_, artifactDir_).c_str(), stderr);
 }
 

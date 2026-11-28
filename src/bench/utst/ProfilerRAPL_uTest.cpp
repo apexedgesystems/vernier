@@ -591,11 +591,11 @@ protected:
     return out;
   }
 
-  /** @brief A rapl request writing under @p root (this test's out/ by default). */
-  PerfConfig config(const std::string& root = "") const {
+  /** @brief A rapl request writing under this test's out/. */
+  PerfConfig config() const {
     PerfConfig cfg;
     cfg.profileTool = "rapl";
-    cfg.artifactRoot = root.empty() ? dir_.path() + "/out" : root;
+    cfg.artifactRoot = dir_.path() + "/out";
     return cfg;
   }
 
@@ -802,13 +802,14 @@ TEST_F(RaplCaptureTest, EndReadFailureIsReportedByEndMeasure) {
 }
 
 /**
- * @test A report that cannot be written (the output root is a regular file)
- * fails the run at the completion stage, naming the file; no summary is
- * printed for it.
+ * @test A report that cannot be written (a folder stands where it goes) fails
+ * the run at the completion stage, naming the file; no summary is printed for
+ * it.
  */
 TEST_F(RaplCaptureTest, UnwritableReportFailsTheRun) {
-  const std::string ROOT = dir_.writeFile("not-a-folder", "a regular file\n");
-  RAPLProfiler profiler(config(ROOT), "RaplCaptureTest.Case", plan());
+  RAPLProfiler profiler(config(), "RaplCaptureTest.Case", plan());
+  const std::string REPORT = profiler.artifactDir() + "/energy.txt";
+  std::filesystem::create_directories(REPORT);
   setCounter(100);
   profiler.beforeMeasure();
   setCounter(200);
@@ -822,9 +823,7 @@ TEST_F(RaplCaptureTest, UnwritableReportFailsTheRun) {
             std::vector<std::string>{"RaplCaptureTest.Case|" + COMPLETION +
                                      "|completion: unusable: window 1's energy report: cannot "
                                      "open " +
-                                     ROOT +
-                                     "/RaplCaptureTest.Case.rapl/energy.txt for writing: Not a "
-                                     "directory"});
+                                     REPORT + " for writing: Is a directory"});
   EXPECT_EQ(PRINTED.find("=== Energy"), std::string::npos)
       << "a summary announced a report that was not written:\n"
       << PRINTED;

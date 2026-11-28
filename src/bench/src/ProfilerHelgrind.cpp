@@ -77,16 +77,20 @@ HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string testName)
   const ReadinessResult DECISION = decideNow(cfg_);
   if (ProfilerRegistry::instance().reportDecision("helgrind", DECISION)) {
     plan_ = valgrind_tool::readyPlan(DECISION);
-    artifactDir_ = profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_,
-                                                    "helgrind");
+    // A folder that cannot be created is the case's failure, reported once;
+    // the data is where the wrap writes it.
+    artifactDir_ = profiler_env::caseArtifactDir("helgrind", cfg_.profileTool, cfg_.artifactRoot,
+                                                 testName_, "helgrind")
+                       .value_or("");
   }
 }
 
 HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "helgrind");
+  artifactDir_ = profiler_env::caseArtifactDir("helgrind", cfg_.profileTool, cfg_.artifactRoot,
+                                               testName_, "helgrind")
+                     .value_or("");
 }
 
 void HelgrindProfiler::beforeMeasure() {

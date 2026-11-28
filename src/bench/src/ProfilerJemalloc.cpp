@@ -600,16 +600,20 @@ JemallocProfiler::JemallocProfiler(const PerfConfig& cfg, std::string testName) 
   const ReadinessResult DECISION = decideNow(cfg);
   if (ProfilerRegistry::instance().reportDecision("jemalloc", DECISION)) {
     plan_ = readyPlan(DECISION);
-    artifactDir_ =
-        profiler_env::resolveArtifactDir(cfg.profileTool, cfg.artifactRoot, testName, "jemalloc");
+    // A folder that cannot be created is the case's failure, reported once;
+    // the data is where the wrap writes it.
+    artifactDir_ = profiler_env::caseArtifactDir("jemalloc", cfg.profileTool, cfg.artifactRoot,
+                                                 testName, "jemalloc")
+                       .value_or("");
   }
 }
 
 JemallocProfiler::JemallocProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const JemallocPlan> plan)
     : plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg.profileTool, cfg.artifactRoot, testName, "jemalloc");
+  artifactDir_ = profiler_env::caseArtifactDir("jemalloc", cfg.profileTool, cfg.artifactRoot,
+                                               testName, "jemalloc")
+                     .value_or("");
 }
 
 void JemallocProfiler::beforeMeasure() {

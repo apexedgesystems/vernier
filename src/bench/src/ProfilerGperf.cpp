@@ -518,17 +518,24 @@ GperfProfiler::GperfProfiler(const PerfConfig& cfg, std::string testName)
   if (!plan_) {
     return;
   }
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "gperf");
-  applyPlan();
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then captures nothing.
+  if (const auto DIR = profiler_env::caseArtifactDir("gperf", cfg_.profileTool, cfg_.artifactRoot,
+                                                     testName_, "gperf")) {
+    artifactDir_ = *DIR;
+    applyPlan();
+  }
 }
 
 GperfProfiler::GperfProfiler(const PerfConfig& cfg, std::string testName,
                              std::shared_ptr<const GperfPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  if (plan_) {
-    artifactDir_ =
-        profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "gperf");
+  if (!plan_) {
+    return;
+  }
+  if (const auto DIR = profiler_env::caseArtifactDir("gperf", cfg_.profileTool, cfg_.artifactRoot,
+                                                     testName_, "gperf")) {
+    artifactDir_ = *DIR;
     applyPlan();
   }
 }

@@ -347,16 +347,27 @@ RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName)
   if (!plan_) {
     return;
   }
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg.profileTool, cfg.artifactRoot, testName_, "rapl");
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then reads nothing.
+  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.profileTool, cfg.artifactRoot,
+                                                     testName_, "rapl")) {
+    artifactDir_ = *DIR;
+  } else {
+    plan_.reset();
+  }
 }
 
 RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName,
                            std::shared_ptr<const RaplPlan> plan)
     : testName_(std::move(testName)), plan_(std::move(plan)) {
-  if (plan_) {
-    artifactDir_ =
-        profiler_env::resolveArtifactDir(cfg.profileTool, cfg.artifactRoot, testName_, "rapl");
+  if (!plan_) {
+    return;
+  }
+  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.profileTool, cfg.artifactRoot,
+                                                     testName_, "rapl")) {
+    artifactDir_ = *DIR;
+  } else {
+    plan_.reset();
   }
 }
 

@@ -418,8 +418,14 @@ PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName)
     return;
   }
 #ifdef __linux__
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "perf");
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then launches nothing.
+  if (const auto DIR = profiler_env::caseArtifactDir("perf", cfg_.profileTool, cfg_.artifactRoot,
+                                                     testName_, "perf")) {
+    artifactDir_ = *DIR;
+  } else {
+    plan_.reset();
+  }
 #endif
 }
 
@@ -427,9 +433,14 @@ PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const PerfPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
 #ifdef __linux__
-  if (plan_) {
-    artifactDir_ =
-        profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "perf");
+  if (!plan_) {
+    return;
+  }
+  if (const auto DIR = profiler_env::caseArtifactDir("perf", cfg_.profileTool, cfg_.artifactRoot,
+                                                     testName_, "perf")) {
+    artifactDir_ = *DIR;
+  } else {
+    plan_.reset();
   }
 #endif
 }
