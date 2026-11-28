@@ -766,6 +766,21 @@ TEST_F(ReadinessFixtureRun, PerfStartFailureFails) {
 }
 
 /**
+ * @test One doctor run asked about --profile perf alone asks perf for its
+ * version once, in the JSON and the text alike: the selected row is the perf
+ * row's own decision
+ */
+TEST_F(ReadinessFixtureRun, PerfDoctorAsksPerfOnce) {
+  dir_.install("fake_perf.sh", "perf");
+  const std::string VERSION = "perf " + dir_.path() + "/perf --version";
+  EXPECT_EQ(selectedField(doctorJson({"--profile", "perf"}), "status"), "ok");
+  EXPECT_EQ(dir_.logLines(VERSION).size(), 1U) << dir_.log();
+  const RunResult TEXT = run({"--profile-check", "--profile", "perf"});
+  EXPECT_THAT(TEXT.out, HasSubstr("Selected request: --profile perf\n  [OK]"));
+  EXPECT_EQ(dir_.logLines(VERSION).size(), 2U) << dir_.log();
+}
+
+/**
  * @test The run's metadata (git describe) is taken when the first profiler is
  * created, so git runs once and before perf is first launched, for the
  * fixture and for a benchmark with its own main().

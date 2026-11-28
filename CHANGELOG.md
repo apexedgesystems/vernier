@@ -1137,6 +1137,11 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - **`--profile-args` text after `mem` or `c2c` reaches perf** -- the text
   after the mode word is given to `perf mem record` or `perf c2c record`, as
   the text after `record` is given to `perf record`.
+- **The doctor decides a selected request once when it is the backend's
+  default** -- `--profile-check` and `--profile-check-json` with `--profile`
+  and nothing more give the selected row its backend's own row, decided in
+  the same snapshot, so a backend's check, perf's probes among them, runs
+  once per doctor run instead of twice.
 
 ## v1.0.3 - 2026-06-28
 

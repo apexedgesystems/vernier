@@ -621,6 +621,62 @@ TEST(ProfilerReadinessRouting, DoctorJsonKeys) {
 }
 
 /**
+ * @test In one doctor run, a selected request that differs from its backend's
+ * row in nothing but its scope takes the row's report, in the text and the
+ * JSON alike, so the backend's check runs once; a request with text or an
+ * analysis of its own is decided on its own, and a name no backend has gets
+ * the unknown-profiler row
+ */
+TEST(ProfilerReadinessRouting, DoctorDecidesAnEqualSelectedRequestOnce) {
+  const EmptyToolPath NO_TOOLS;
+  ScopedBackend backend("once");
+  backend.readiness([](const ReadinessRequest& request) {
+    return readinessResult(ReadinessCause::CAVEAT, "asked about '" + request.profileArgs + "'",
+                           "a caveat");
+  });
+  const auto CHECKS = [&backend] { return backend.calls()->checks.load(); };
+
+  testing::internal::CaptureStdout();
+  (void)ProfilerRegistry::instance().printDoctor(configFor(backend.name()));
+  const std::string TEXT = testing::internal::GetCapturedStdout();
+  EXPECT_EQ(CHECKS(), 1) << TEXT;
+  EXPECT_NE(TEXT.find("Selected request: --profile " + backend.name() + "\n  [WARN] " +
+                      backend.name() + " "),
+            std::string::npos)
+      << TEXT;
+
+  testing::internal::CaptureStdout();
+  vernier::bench::runProfileCheckJson(configFor(backend.name()));
+  const std::string JSON = testing::internal::GetCapturedStdout();
+  EXPECT_EQ(CHECKS(), 2) << JSON;
+  EXPECT_NE(JSON.find("\"selected\": {\"name\": \"" + backend.name() +
+                      "\", \"profileArgs\": \"\", \"status\": \"warn\", \"message\": \"asked "
+                      "about ''\", \"hint\": \"a caveat\"}"),
+            std::string::npos)
+      << JSON;
+
+  PerfConfig analyzed = configFor(backend.name());
+  analyzed.profileAnalyze = true;
+  for (const PerfConfig& CFG : {configFor(backend.name(), "m"), analyzed}) {
+    const int BEFORE = CHECKS();
+    testing::internal::CaptureStdout();
+    (void)ProfilerRegistry::instance().printDoctor(CFG);
+    (void)testing::internal::GetCapturedStdout();
+    EXPECT_EQ(CHECKS(), BEFORE + 2) << "'" << CFG.profileArgs << "', analyze " << CFG.profileAnalyze
+                                    << ": a request of its own";
+  }
+
+  testing::internal::CaptureStdout();
+  (void)ProfilerRegistry::instance().printDoctor(configFor("no-such-doctor-row"));
+  const std::string UNKNOWN = testing::internal::GetCapturedStdout();
+  EXPECT_NE(UNKNOWN.find("Selected request: --profile no-such-doctor-row\n  [FAIL] "
+                         "no-such-doctor-row"),
+            std::string::npos)
+      << UNKNOWN;
+  EXPECT_NE(UNKNOWN.find("unknown profiler 'no-such-doctor-row'"), std::string::npos) << UNKNOWN;
+}
+
+/**
  * @test An analysis-stage Error is a failure in every view of the request, and its analysis-off
  * twin is Ok
  *
