@@ -22,6 +22,8 @@
 
 #include <gtest/gtest.h>
 
+#include <dlfcn.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -29,6 +31,7 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -3882,6 +3885,239 @@ TEST_F(OffCpuCaptureTest, ReportedCountIsTheStacksSum) {
   const std::vector<long> STOP = ackNumbers(C.output, "offcpu disarmed ");
   ASSERT_EQ(STOP.size(), 3U) << C.output;
   EXPECT_EQ(STOP[2], 27) << "the stop line carries the fake's count";
+}
+
+namespace offcpu_stand_in {
+
+/** @brief Writes the address it returns to, a point inside its caller, to @p at. */
+[[gnu::noinline]] void returnAddressInto(std::uintptr_t& at) {
+  at = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
+  asm volatile("" ::: "memory");
+}
+
+/** @brief A function a thread runs and leaves: @p at receives a point inside it. */
+[[gnu::noinline]] void leftByItsThread(std::uintptr_t& at) {
+  returnAddressInto(at);
+  asm volatile("" ::: "memory");
+}
+
+} // namespace offcpu_stand_in
+
+namespace {
+
+/** @brief @p address as bpftrace prints a frame it found no name for. */
+std::string printedAddress(std::uintptr_t address) {
+  std::ostringstream text;
+  text << "0x" << std::hex << address;
+  return text.str();
+}
+
+/** @brief The frames of each @offcpu_blocks entry of @p output, their indentation dropped. */
+std::vector<std::vector<std::string>> blockFrames(const std::string& output) {
+  std::vector<std::vector<std::string>> entries;
+  bool inEntry = false;
+  std::istringstream lines(output);
+  std::string line;
+  while (std::getline(lines, line)) {
+    if (line == "@offcpu_blocks[") {
+      entries.emplace_back();
+      inEntry = true;
+    } else if (inEntry && line.rfind(", ", 0) == 0) {
+      inEntry = false;
+    } else if (inEntry) {
+      entries.back().push_back(line.substr(line.find_first_not_of(' ')));
+    }
+  }
+  return entries;
+}
+
+/**
+ * @brief The stand-in dump for a thread that has exited by the stop, as
+ * bpftrace 0.20.2 prints its stack, every frame an address and indented by
+ * four: a point in the C library's pthread_mutex_lock, one in a function of
+ * this test the thread ran, and one on the heap; then an entry of the main
+ * thread's, one frame of which bpftrace named. @p frames receives the three
+ * addresses, in that order.
+ */
+std::string exitedThreadDump(std::vector<std::uintptr_t>& frames, const void* heap) {
+  std::uintptr_t inFunction = 0;
+  std::thread(offcpu_stand_in::leftByItsThread, std::ref(inFunction)).join();
+  void* const LOCK = ::dlsym(RTLD_DEFAULT, "pthread_mutex_lock");
+  frames = {LOCK == nullptr ? 0 : reinterpret_cast<std::uintptr_t>(LOCK) + 8, inFunction,
+            reinterpret_cast<std::uintptr_t>(heap)};
+  return "\n\n@armed: 2\n@offcpu_blocks[\n    " + printedAddress(frames[0]) + "\n    " +
+         printedAddress(frames[1]) + "\n    " + printedAddress(frames[2]) +
+         "\n, worker]: 3\n@offcpu_blocks[\n    " + printedAddress(frames[1]) +
+         "\n    std::thread::join()+36\n, main]: 2\n@offcpu_ns[1]: 5\n@recorded: 5\n";
+}
+
+} // namespace
+
+/**
+ * @test The stack of a thread that has exited by the stop, as bpftrace 0.20.2
+ * prints it: every frame an address, since that bpftrace names a user stack
+ * only while the thread that recorded it exists. The capture names each frame that an
+ * object of this process holds, "<symbol>+<offset>" as bpftrace names one,
+ * from the objects' symbols, and keeps an address no object holds as it was
+ * printed; an entry in which bpftrace named a frame is left as printed, and
+ * so is every other line. The thread ran a function of this test, then
+ * exited; the C library's pthread_mutex_lock is the other frame named.
+ */
+TEST_F(OffCpuCaptureTest, StackOfAnExitedThreadIsNamed) {
+  const auto HEAP = std::make_unique<char[]>(64);
+  std::vector<std::uintptr_t> frames;
+  const std::string DUMP = exitedThreadDump(frames, HEAP.get());
+  ASSERT_NE(frames[0], 0U) << "dlsym found no pthread_mutex_lock: " << ::dlerror();
+  const auto FUNCTION = reinterpret_cast<std::uintptr_t>(&offcpu_stand_in::leftByItsThread);
+  ASSERT_GT(frames[1], FUNCTION);
+  const Captured C =
+      capture(decided(), "OffCpu.ExitedThread",
+              {{"FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_exited.txt", DUMP)}});
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::READY) << C.err;
+  EXPECT_EQ(C.outcome->report.message,
+            "stacks written to " + C.outputPath + " (5 sleeping switch-outs)");
+  const std::vector<std::vector<std::string>> ENTRIES = blockFrames(C.output);
+  ASSERT_EQ(ENTRIES.size(), 2U) << C.output;
+  ASSERT_EQ(ENTRIES[0].size(), 3U) << C.output;
+  EXPECT_NE(ENTRIES[0][0].find("pthread_mutex_lock"), std::string::npos) << C.output;
+  EXPECT_TRUE(endsWith(ENTRIES[0][0], "+8")) << C.output;
+  EXPECT_EQ(ENTRIES[0][1].rfind("offcpu_stand_in::leftByItsThread(", 0), 0U) << C.output;
+  EXPECT_TRUE(endsWith(ENTRIES[0][1], ")+" + std::to_string(frames[1] - FUNCTION))) << C.output;
+  EXPECT_EQ(ENTRIES[0][2], printedAddress(frames[2])) << "an address no object holds stays";
+  EXPECT_EQ(ENTRIES[1],
+            (std::vector<std::string>{printedAddress(frames[1]), "std::thread::join()+36"}))
+      << "an entry with a frame bpftrace named stays as printed";
+  const std::size_t MAPS = C.output.find("\n\n@armed: 2\n");
+  ASSERT_NE(MAPS, std::string::npos) << C.output;
+  EXPECT_NE(C.output.find("\n    " + ENTRIES[0][0] + "\n    " + ENTRIES[0][1] + "\n    " +
+                          ENTRIES[0][2] + "\n, worker]: 3\n"),
+            std::string::npos)
+      << "the frames keep their indentation:\n"
+      << C.output;
+  EXPECT_TRUE(endsWith(C.output, "\n, main]: 2\n@offcpu_ns[1]: 5\n@recorded: 5\n")) << C.output;
+  EXPECT_FALSE(std::filesystem::exists(C.outputPath + ".named")) << "the named copy is renamed";
+}
+
+/**
+ * @test A capture whose folder refuses the named dump keeps the tracer's own
+ * output and says so in its outcome, which stays ready: the stacks are
+ * there, as addresses. The folder is made read-only between the start and
+ * the stop; root writes anyway, so the case skips as root.
+ */
+TEST_F(OffCpuCaptureTest, NamedStacksThatCannotBeWrittenLeaveTheTracersOutput) {
+  if (::geteuid() == 0) {
+    GTEST_SKIP() << "root writes into a read-only folder";
+  }
+  const auto HEAP = std::make_unique<char[]>(64);
+  std::vector<std::uintptr_t> frames;
+  const std::string DUMP = exitedThreadDump(frames, HEAP.get());
+  const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_exited.txt", DUMP));
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  const std::string FOLDER = captures() + "/OffCpu.Unwritable.offcpu";
+  std::optional<ReadinessResult> outcome;
+  StderrCapture err;
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.Unwritable",
+                            std::dynamic_pointer_cast<const OffCpuPlan>(decided().plan));
+    profiler.beforeMeasure();
+    ASSERT_EQ(::chmod(FOLDER.c_str(), 0555), 0) << FOLDER;
+    profiler.afterMeasure(vernier::bench::Stats{});
+    ::chmod(FOLDER.c_str(), 0755);
+    outcome = profiler.captureOutcome();
+  }
+  ASSERT_TRUE(outcome.has_value()) << err.text();
+  EXPECT_EQ(outcome->cause, ReadinessCause::READY) << err.text();
+  EXPECT_EQ(outcome->report.message, "stacks written to " + FOLDER +
+                                         "/offcpu.txt (5 sleeping switch-outs); the frames it "
+                                         "holds as addresses alone could not be named there: " +
+                                         std::generic_category().message(EACCES));
+  const std::string OUT = fileText(FOLDER + "/offcpu.txt");
+  EXPECT_TRUE(endsWith(OUT, DUMP)) << "the tracer's output, as it wrote it:\n" << OUT;
+  EXPECT_FALSE(std::filesystem::exists(FOLDER + "/offcpu.txt.named"));
+}
+
+/**
+ * @test A dump with nothing to name is not written again: in a folder that
+ * refuses writes, its capture is ready with no clause. Its one stack has a
+ * frame bpftrace named. The folder is made read-only between the start and
+ * the stop; root writes anyway, so the case skips as root.
+ */
+TEST_F(OffCpuCaptureTest, DumpWithNothingToNameIsLeftAlone) {
+  if (::geteuid() == 0) {
+    GTEST_SKIP() << "root writes into a read-only folder";
+  }
+  const std::string DUMP = "\n\n@armed: 2\n@offcpu_blocks[\n    0x10\n    start_thread+920\n"
+                           ", worker]: 2\n@offcpu_ns[1]: 5\n@recorded: 2\n";
+  const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_named.txt", DUMP));
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  const std::string FOLDER = captures() + "/OffCpu.NothingToName.offcpu";
+  std::optional<ReadinessResult> outcome;
+  StderrCapture err;
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.NothingToName",
+                            std::dynamic_pointer_cast<const OffCpuPlan>(decided().plan));
+    profiler.beforeMeasure();
+    ASSERT_EQ(::chmod(FOLDER.c_str(), 0555), 0) << FOLDER;
+    profiler.afterMeasure(vernier::bench::Stats{});
+    ::chmod(FOLDER.c_str(), 0755);
+    outcome = profiler.captureOutcome();
+  }
+  ASSERT_TRUE(outcome.has_value()) << err.text();
+  EXPECT_EQ(outcome->cause, ReadinessCause::READY) << err.text();
+  EXPECT_EQ(outcome->report.message,
+            "stacks written to " + FOLDER + "/offcpu.txt (2 sleeping switch-outs)");
+  EXPECT_TRUE(endsWith(fileText(FOLDER + "/offcpu.txt"), DUMP));
+}
+
+/**
+ * @test A named dump whose writing fails part way leaves no copy behind: the
+ * tracer's output stays as it wrote it, and the outcome names the error. The
+ * benchmark's file size limit is lowered between the start and the stop, its
+ * SIGXFSZ ignored, so the write fails with EFBIG once the copy exists; the
+ * tracer, started before, keeps its own limit.
+ */
+TEST_F(OffCpuCaptureTest, NamedDumpCutShortLeavesNoCopy) {
+  const auto HEAP = std::make_unique<char[]>(64);
+  std::vector<std::uintptr_t> frames;
+  const std::string DUMP = exitedThreadDump(frames, HEAP.get());
+  const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_exited.txt", DUMP));
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  const std::string FOLDER = captures() + "/OffCpu.CutShort.offcpu";
+  std::optional<ReadinessResult> outcome;
+  StderrCapture err;
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.CutShort",
+                            std::dynamic_pointer_cast<const OffCpuPlan>(decided().plan));
+    profiler.beforeMeasure();
+    struct rlimit saved{};
+    ASSERT_EQ(::getrlimit(RLIMIT_FSIZE, &saved), 0);
+    struct rlimit lowered = saved;
+    lowered.rlim_cur = 16;
+    void (*const DISPOSITION)(int) = std::signal(SIGXFSZ, SIG_IGN);
+    ASSERT_EQ(::setrlimit(RLIMIT_FSIZE, &lowered), 0);
+    profiler.afterMeasure(vernier::bench::Stats{});
+    ::setrlimit(RLIMIT_FSIZE, &saved);
+    std::signal(SIGXFSZ, DISPOSITION);
+    outcome = profiler.captureOutcome();
+  }
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_EQ(outcome->cause, ReadinessCause::READY);
+  EXPECT_EQ(outcome->report.message, "stacks written to " + FOLDER +
+                                         "/offcpu.txt (5 sleeping switch-outs); the frames it "
+                                         "holds as addresses alone could not be named there: " +
+                                         std::generic_category().message(EFBIG));
+  EXPECT_TRUE(endsWith(fileText(FOLDER + "/offcpu.txt"), DUMP));
+  EXPECT_FALSE(std::filesystem::exists(FOLDER + "/offcpu.txt.named")) << "the copy is removed";
 }
 
 /**

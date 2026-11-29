@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <optional>
 #include <sstream>
@@ -24,6 +25,7 @@
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
+#include "src/bench/src/FrameNames.hpp"
 
 namespace vernier {
 namespace bench {
@@ -390,6 +392,52 @@ DumpCounts countsIn(const std::string& dump) {
   }
   counts.wellFormed = counts.wellFormed && !inEntry;
   return counts;
+}
+
+/**
+ * @brief Name the frames of the stacks @p dump holds as addresses alone, the
+ * stacks of threads the tracer could no longer look up, from the objects this
+ * process has loaded (frame_names::namedAddressOnlyStacks()), and write the
+ * dump back to @p path when that names a frame.
+ * @return Empty, or the clause the capture's outcome adds when the named dump
+ *         could not be written; the file then stays as the tracer wrote it.
+ */
+std::string nameAddressOnlyStacks(const std::string& path, const std::string& dump) {
+#ifdef __linux__
+  frame_names::ProcessFrames frames;
+  const std::string NAMED = frame_names::namedAddressOnlyStacks(
+      dump, [&frames](std::uintptr_t address) { return frames.name(address); });
+  if (NAMED == dump) {
+    return {};
+  }
+  const std::string NEW_PATH = path + ".named";
+  const int FD = ::open(NEW_PATH.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  int error = FD < 0 ? errno : 0;
+  for (std::size_t at = 0; error == 0 && at < NAMED.size();) {
+    const ssize_t N = ::write(FD, NAMED.data() + at, NAMED.size() - at);
+    if (N > 0) {
+      at += static_cast<std::size_t>(N);
+    } else if (N < 0 && errno != EINTR) {
+      error = errno;
+    }
+  }
+  if (FD >= 0 && ::close(FD) != 0 && error == 0) {
+    error = errno;
+  }
+  if (error == 0 && std::rename(NEW_PATH.c_str(), path.c_str()) != 0) {
+    error = errno;
+  }
+  if (error == 0) {
+    return {};
+  }
+  (void)std::remove(NEW_PATH.c_str());
+  return "; the frames it holds as addresses alone could not be named there: " +
+         std::generic_category().message(error);
+#else
+  (void)path;
+  (void)dump;
+  return {};
+#endif
 }
 
 #ifdef __linux__
@@ -947,9 +995,13 @@ void OffCpuProfiler::stopBpftrace() {
                            ""));
     return;
   }
+  // A thread that had exited by the stop has every frame printed as an
+  // address by a tracer that names a user stack only while its thread exists
+  // (bpftrace 0.20); this process, alive, still holds the code it ran.
+  const std::string UNNAMED = nameAddressOnlyStacks(outputPath_, DUMP.text);
   finish(readinessResult(ReadinessCause::READY,
                          "stacks written to " + outputPath_ + " (" + std::to_string(RECORDED) +
-                             " sleeping switch-out" + (RECORDED == 1 ? "" : "s") + ")",
+                             " sleeping switch-out" + (RECORDED == 1 ? "" : "s") + ")" + UNNAMED,
                          ""));
 }
 

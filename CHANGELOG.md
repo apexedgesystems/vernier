@@ -400,6 +400,15 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **Off-CPU stacks of threads that exited are named** -- bpftrace 0.20 (the
+  Jetson AGX Thor's, and Ubuntu 24.04's) names a user stack only while the
+  thread that recorded it exists, so every frame of a thread that had exited
+  by the stop came back as an address: the workers `contentionRun()` joins
+  before the tracer prints named nothing, and walkthrough 16's check found no
+  wait in the lock on the Thor. The offcpu backend now names each frame of such a stack
+  in `offcpu.txt` from the objects the benchmark has loaded,
+  `<symbol>+<offset>` as bpftrace names a frame; a stack in which bpftrace
+  named a frame stays as it printed it.
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.
