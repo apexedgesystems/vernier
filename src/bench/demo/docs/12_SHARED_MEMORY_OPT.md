@@ -5,25 +5,14 @@
 **Example:** a 1,024 x 1,024 matrix transpose private to this demo
 ([`03_SharedMemoryOpt_Transpose.cu`](../gpu/03_SharedMemoryOpt_Transpose.cu)):
 no shared example has a bank conflict to show
-**Captured:** 2026-09-30 (UTC). Written for the Vernier 1.0.4 release;
-captured from the development tree at project version 1.0.3, whose CLI
-reported `bench 1.0.3`; Nsight Compute 2025.3.1. The RTX 5000 Ada counts and
-occupancy in [What Should Reproduce](#what-should-reproduce) come from one
-run of the same tree in the project's `dev-cuda` container on the same day,
-and its time ratios from three runs there on 2026-11-17 (UTC), on a later
-development tree at the same version.
-Steps 1 and 2, the reference CSV, the five locked runs and
-three as found that What Should Reproduce and If It Does Not Match count, and
-the run in Check Against the Reference come from a session of 2026-11-16 (UTC)
-on a later development tree at the same version, whose collector records
-CUPTI's kernels in an untimed batch after the measured repeats.
+**Tools:** Nsight Compute 2025.3.1
 
 ## Overview
 
 A matrix transpose three ways: through global memory alone, through a tile
 in shared memory, and through the same tile with each row padded by one
-float. On this rig the tile takes the kernel from 102.6 to 75.9 us per
-launch, and the padding takes it to 40.8 us: 2.5x end to end, 1.9x from one
+float. On this rig the tile takes the kernel from 102.56 to 75.95 us per
+launch, and the padding takes it to 40.90 us: 2.5x end to end, 1.9x from one
 float per row. The timer says the padding mattered; it cannot say why. Nsight
 Compute can: the tiled kernel's reads of one tile column land in one
 shared-memory bank and are served 32 times over, and the padded tile's land
@@ -65,16 +54,16 @@ them into a sentence naming the conflict's degree.
 **In Vernier:** `--profile ncu` selects the Nsight Compute backend, and
 `bench run <binary> --profile ncu` starts the binary under
 `ncu -o bench-out/<binary>.ncu/kernel_profile -f --target-processes all`. That
-wrap collects ncu's default sections (launch statistics, occupancy and
-throughput, as walkthrough 11 reads them) into
-`bench-out/<binary>.ncu/kernel_profile.ncu-rep`, and none of them carries a
-bank-conflict figure. `bench run` passes ncu the set, sections and metrics
-named with `--profile-args` (`--set`, `--section`, `--metrics`) and no other
-option; this page types the ncu command itself, with the sections and
-metrics it reads. The CSV's `occupancy` column is the harness's
-estimate from the launch shape, the device's limits and the static shared
-memory the demo hands `withLaunchConfig()`; its `cuptiStaticSmemBytes` column
-is CUPTI's reading of the kernel's static shared memory.
+wrap collects ncu's default sections (on this rig throughput, workload
+distribution, launch statistics and occupancy; walkthrough 11 reads the last
+two) into `bench-out/<binary>.ncu/kernel_profile.ncu-rep`, and none of them
+carries a bank-conflict figure. `bench run` passes ncu the set, sections and
+metrics named with `--profile-args` (`--set`, `--section`, `--metrics`) and no
+other option; this page types the ncu command itself, with the sections and
+metrics it reads. The CSV's `occupancy` column is the harness's estimate from
+the launch shape, the device's limits and the static shared memory the demo
+hands `withLaunchConfig()`; its `cuptiStaticSmemBytes` column is CUPTI's reading
+of the kernel's static shared memory.
 
 **Needs:** the CUDA toolkit on `PATH` with `ncu`, and a GPU build: the rig's
 [setup](../../docs/rigs/RIG_THOR_AGX.md#2-one-time-setup) and
@@ -219,7 +208,7 @@ taskset -c 13 ./build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt --repeats 10 -
 ```
 
 The CSV lands in the working directory under the name given; the demo writes
-nothing else. Captured output (the reference run):
+nothing else. Captured output:
 
 ```
 [==========] Running 3 tests from 1 test suite.
@@ -227,32 +216,32 @@ nothing else. Captured output (the reference run):
 [----------] 3 tests from SharedMemoryOpt
 [ RUN      ] SharedMemoryOpt.NaiveGlobalMemory
 [gpu] NVML reported no SM clock, maximum SM clock, power draw, power limit or GPU temperature (Not Supported): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
-[SharedMemoryOpt.NaiveGlobalMemory]  102.565 us/call  CV=0.0%  ~9.7K calls/s  (p10=102.556 p90=102.566 sd=0.010)
-[       OK ] SharedMemoryOpt.NaiveGlobalMemory (10559 ms)
+[SharedMemoryOpt.NaiveGlobalMemory]  102.564 us/call  CV=0.0%  ~9.8K calls/s  (p10=102.562 p90=102.564 sd=0.002)
+[       OK ] SharedMemoryOpt.NaiveGlobalMemory (10558 ms)
 [ RUN      ] SharedMemoryOpt.SharedWithBankConflicts
-[SharedMemoryOpt.SharedWithBankConflicts]  75.947 us/call  CV=0.0%  ~13.2K calls/s  (p10=75.941 p90=75.952 sd=0.004)
-[       OK ] SharedMemoryOpt.SharedWithBankConflicts (7704 ms)
+[SharedMemoryOpt.SharedWithBankConflicts]  75.950 us/call  CV=0.0%  ~13.2K calls/s  (p10=75.946 p90=75.956 sd=0.004)
+[       OK ] SharedMemoryOpt.SharedWithBankConflicts (7705 ms)
 [ RUN      ] SharedMemoryOpt.SharedPadded
-[SharedMemoryOpt.SharedPadded]  40.808 us/call  CV=0.0%  ~24.5K calls/s  (p10=40.805 p90=40.817 sd=0.006)
-[       OK ] SharedMemoryOpt.SharedPadded (4155 ms)
-[----------] 3 tests from SharedMemoryOpt (22419 ms total)
+[SharedMemoryOpt.SharedPadded]  40.902 us/call  CV=0.0%  ~24.4K calls/s  (p10=40.886 p90=40.915 sd=0.012)
+[       OK ] SharedMemoryOpt.SharedPadded (4162 ms)
+[----------] 3 tests from SharedMemoryOpt (22426 ms total)
 
 [----------] Global test environment tear-down
-[==========] 3 tests from 1 test suite ran. (22420 ms total)
+[==========] 3 tests from 1 test suite ran. (22426 ms total)
 [  PASSED  ] 3 tests.
 
 =========================================================================================
 Test                                      Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------------------------------
-SharedMemoryOpt.NaiveGlobalMemory             102.565    0.0%        9.7K  OK
-SharedMemoryOpt.SharedWithBankConflicts        75.947    0.0%       13.2K  OK
-SharedMemoryOpt.SharedPadded                   40.808    0.0%       24.5K  OK
+SharedMemoryOpt.NaiveGlobalMemory             102.564    0.0%        9.8K  OK
+SharedMemoryOpt.SharedWithBankConflicts        75.950    0.0%       13.2K  OK
+SharedMemoryOpt.SharedPadded                   40.902    0.0%       24.4K  OK
 -----------------------------------------------------------------------------------------
 3 tests | 3 stable | 0 unstable
 ```
 
 What to read: the three medians and their CVs. The naive transpose takes
-102.6 us per launch, the tiled one 75.9 us and the padded one 40.8 us, each
+102.56 us per launch, the tiled one 75.95 us and the padded one 40.90 us, each
 steady within its run (CV 0.1% or less): the tile is worth 1.35x, the
 padding another 1.86x, 2.51x in all.
 
@@ -266,9 +255,9 @@ bench summary shared_memory_opt.csv
 ```
 Test                                      Median (us)       P10       P90        CV       Calls/sec  Stable
 ---------------------------------------  ------------  --------  --------  --------  --------------  ------
-SharedMemoryOpt.NaiveGlobalMemory           102.56500  102.55600  102.56600      0.0%            9750  yes
-SharedMemoryOpt.SharedPadded                 40.80820  40.80510  40.81740      0.0%           24505  yes
-SharedMemoryOpt.SharedWithBankConflicts      75.94700  75.94100  75.95190      0.0%           13167  yes
+SharedMemoryOpt.NaiveGlobalMemory           102.56400  102.56200  102.56400      0.0%            9750  yes
+SharedMemoryOpt.SharedPadded                 40.90160  40.88640  40.91480      0.0%           24449  yes
+SharedMemoryOpt.SharedWithBankConflicts      75.94960  75.94600  75.95610      0.0%           13167  yes
 
   3 tests, sorted by name
 ```
@@ -283,9 +272,9 @@ awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print "test kernelTime
 
 ```
 test                                     kernelTimeUs  occupancy  cuptiStaticSmemBytes  cuptiKernelLaunches
-SharedMemoryOpt.NaiveGlobalMemory        102.564661    0.666667   0                     1000
-SharedMemoryOpt.SharedWithBankConflicts  75.947049     0.666667   4096                  1000
-SharedMemoryOpt.SharedPadded             40.808215     0.666667   4224                  1000
+SharedMemoryOpt.NaiveGlobalMemory        102.563745    0.666667   0                     1000
+SharedMemoryOpt.SharedWithBankConflicts  75.949634     0.666667   4096                  1000
+SharedMemoryOpt.SharedPadded             40.901564     0.666667   4224                  1000
 ```
 
 `kernelTimeUs` is the wall median: these tests declare no transfers, so a
@@ -319,14 +308,15 @@ sudo chown "$(id -u):$(id -g)" shared_memory_opt.ncu-rep
 ```
 
 Captured output, with all but the first `==PROF== Profiling` line of each
-kernel cut, and the checkout's path shortened to `...` here and below:
+kernel cut, and the absolute paths of the checkout and of the working
+directory written `...`:
 
 ```
 [==========] Running 3 tests from 1 test suite.
 [----------] Global test environment set-up.
 [----------] 3 tests from SharedMemoryOpt
 [ RUN      ] SharedMemoryOpt.NaiveGlobalMemory
-==PROF== Connected to process 102237 (.../build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt)
+==PROF== Connected to process 622877 (.../build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt)
 ==PROF== Profiling "transposeNaive" - 0: 0%....50%....100% - 31 passes
 ...
 [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
@@ -334,25 +324,25 @@ kernel cut, and the checkout's path shortened to `...` here and below:
 [gpu] NVML reported no SM clock, maximum SM clock, power draw, power limit or GPU temperature (Not Supported): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
 [bench] Nsight Compute (ncu) profiles this process, and its instrumentation adds to what host timers and CUDA events measure, so no measurement is timed: every row's wallMedian, wallP10, wallP90, wallP99, wallP999, wallMin, wallMax, wallMean, wallStddev, wallCV, callsPerSecond and stable cells stay empty, and so do a GPU row's kernelTimeUs, transferTimeUs, speedupVsCpu, memBandwidthGBs, multiGpuEfficiency and p2pBandwidthGBs. ncu's own measurements are in its report.
 [SharedMemoryOpt.NaiveGlobalMemory]  not timed: Nsight Compute (ncu) profiles this process
-[       OK ] SharedMemoryOpt.NaiveGlobalMemory (20447 ms)
+[       OK ] SharedMemoryOpt.NaiveGlobalMemory (20374 ms)
 [ RUN      ] SharedMemoryOpt.SharedWithBankConflicts
 ==PROF== Profiling "transposeSharedConflict" - 14: 0%....50%....100% - 31 passes
 ...
 [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
 ...
 [SharedMemoryOpt.SharedWithBankConflicts]  not timed: Nsight Compute (ncu) profiles this process
-[       OK ] SharedMemoryOpt.SharedWithBankConflicts (15645 ms)
+[       OK ] SharedMemoryOpt.SharedWithBankConflicts (15470 ms)
 [ RUN      ] SharedMemoryOpt.SharedPadded
 ==PROF== Profiling "transposeSharedPadded" - 28: 0%....50%....100% - 31 passes
 ...
 [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
 ...
 [SharedMemoryOpt.SharedPadded]  not timed: Nsight Compute (ncu) profiles this process
-[       OK ] SharedMemoryOpt.SharedPadded (15319 ms)
-[----------] 3 tests from SharedMemoryOpt (51411 ms total)
+[       OK ] SharedMemoryOpt.SharedPadded (15316 ms)
+[----------] 3 tests from SharedMemoryOpt (51161 ms total)
 
 [----------] Global test environment tear-down
-[==========] 3 tests from 1 test suite ran. (51411 ms total)
+[==========] 3 tests from 1 test suite ran. (51161 ms total)
 [  PASSED  ] 3 tests.
 
 =========================================================================================
@@ -363,7 +353,7 @@ SharedMemoryOpt.SharedWithBankConflicts             -       -           -  NOT T
 SharedMemoryOpt.SharedPadded                        -       -           -  NOT TIMED
 -----------------------------------------------------------------------------------------
 3 tests | 0 stable | 0 unstable | 3 not timed
-==PROF== Disconnected from process 102237
+==PROF== Disconnected from process 622877
 ==PROF== Report: .../shared_memory_opt.ncu-rep
 ```
 
@@ -377,9 +367,10 @@ working directory. Read it with the same `ncu`:
 ncu --import shared_memory_opt.ncu-rep --print-summary per-kernel
 ```
 
-The metrics and four rows of the Occupancy section, per kernel, minimum,
-maximum and average over its 14 launches (the Launch Statistics section and
-the other Occupancy rows are cut):
+Per kernel, the minimum, maximum and average over its 14 launches of the
+metrics, of the four shared-memory rows of the Launch Statistics section and
+of the last six rows of the Occupancy section (the line naming the process,
+the sections' other rows and ncu's closing note on averages are cut):
 
 ```
   transposeNaive(const float *, float *, int) (32, 32, 1)x(32, 32, 1), Device 0, CC 11.0, Invocations 14
@@ -392,12 +383,21 @@ the other Occupancy rows are cut):
     smsp__sass_l1tex_data_pipe_lsu_wavefronts_mem_shared_op_ld.sum                0.00    0.00    0.00
     -------------------------------------------------------------- ----------- ------- ------- -------
 
+    Section: Launch Statistics
+    ...
+    Shared Memory Configuration Size           Kbyte         8.19         8.19         8.19
+    Driver Shared Memory Per Block       Kbyte/block         1.02         1.02         1.02
+    Dynamic Shared Memory Per Block       byte/block         0.00         0.00         0.00
+    Static Shared Memory Per Block        byte/block         0.00         0.00         0.00
+    ...
     Section: Occupancy
     ...
     Block Limit Shared Mem                block    8.00    8.00    8.00
     Block Limit Warps                     block    1.00    1.00    1.00
+    Theoretical Active Warps per SM        warp   32.00   32.00   32.00
     Theoretical Occupancy                     %   66.67   66.67   66.67
-    Achieved Occupancy                        %   34.68   35.78   35.26
+    Achieved Occupancy                        %   34.72   42.01   35.96
+    Achieved Active Warps Per SM           warp   16.66   20.16   17.26
     ------------------------------- ----------- ------- ------- -------
 
   transposeSharedConflict(const float *, float *, int) (32, 32, 1)x(32, 32, 1), Device 0, CC 11.0, Invocations 14
@@ -405,17 +405,26 @@ the other Occupancy rows are cut):
     -------------------------------------------------------------- ----------- ------------ ------------ ------------
     Metric Name                                                    Metric Unit      Minimum      Maximum      Average
     -------------------------------------------------------------- ----------- ------------ ------------ ------------
-    l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum                   1,016,796.00 1,016,893.00 1,016,842.21
+    l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum                   1,016,809.00 1,016,936.00 1,016,871.43
     smsp__inst_executed_op_shared_ld.sum                                  inst    32,768.00    32,768.00    32,768.00
     smsp__sass_l1tex_data_pipe_lsu_wavefronts_mem_shared_op_ld.sum             1,048,576.00 1,048,576.00 1,048,576.00
     -------------------------------------------------------------- ----------- ------------ ------------ ------------
 
+    Section: Launch Statistics
+    ...
+    Shared Memory Configuration Size           Kbyte         8.19         8.19         8.19
+    Driver Shared Memory Per Block       Kbyte/block         1.02         1.02         1.02
+    Dynamic Shared Memory Per Block       byte/block         0.00         0.00         0.00
+    Static Shared Memory Per Block       Kbyte/block         4.10         4.10         4.10
+    ...
     Section: Occupancy
     ...
     Block Limit Shared Mem                block    1.00    1.00    1.00
     Block Limit Warps                     block    1.00    1.00    1.00
+    Theoretical Active Warps per SM        warp   32.00   32.00   32.00
     Theoretical Occupancy                     %   66.67   66.67   66.67
-    Achieved Occupancy                        %   65.08   65.36   65.27
+    Achieved Occupancy                        %   65.02   65.35   65.16
+    Achieved Active Warps Per SM           warp   31.21   31.37   31.28
     ------------------------------- ----------- ------- ------- -------
 
   transposeSharedPadded(const float *, float *, int) (32, 32, 1)x(32, 32, 1), Device 0, CC 11.0, Invocations 14
@@ -423,18 +432,28 @@ the other Occupancy rows are cut):
     -------------------------------------------------------------- ----------- --------- --------- ---------
     Metric Name                                                    Metric Unit   Minimum   Maximum   Average
     -------------------------------------------------------------- ----------- --------- --------- ---------
-    l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum                      314.00    375.00    343.21
+    l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum                      326.00    374.00    345.29
     smsp__inst_executed_op_shared_ld.sum                                  inst 32,768.00 32,768.00 32,768.00
     smsp__sass_l1tex_data_pipe_lsu_wavefronts_mem_shared_op_ld.sum             32,768.00 32,768.00 32,768.00
     -------------------------------------------------------------- ----------- --------- --------- ---------
 
+    Section: Launch Statistics
+    ...
+    Shared Memory Configuration Size           Kbyte         8.19         8.19         8.19
+    Driver Shared Memory Per Block       Kbyte/block         1.02         1.02         1.02
+    Dynamic Shared Memory Per Block       byte/block         0.00         0.00         0.00
+    Static Shared Memory Per Block       Kbyte/block         4.22         4.22         4.22
+    ...
     Section: Occupancy
     ...
     Block Limit Shared Mem                block    1.00    1.00    1.00
     Block Limit Warps                     block    1.00    1.00    1.00
+    Theoretical Active Warps per SM        warp   32.00   32.00   32.00
     Theoretical Occupancy                     %   66.67   66.67   66.67
-    Achieved Occupancy                        %   63.75   63.92   63.80
+    Achieved Occupancy                        %   63.71   63.80   63.77
+    Achieved Active Warps Per SM           warp   30.58   30.62   30.61
     ------------------------------- ----------- ------- ------- -------
+    ...
 ```
 
 ## Step 4: Read the Report
@@ -445,15 +464,22 @@ the other Occupancy rows are cut):
 ncu --import shared_memory_opt.ncu-rep --page details
 ```
 
-For the first launch of the tiled kernel, under its Memory Workload Analysis
-Tables section:
+For the first launch of the tiled kernel, the two rules under its Memory
+Workload Analysis Tables section, the first for its shared loads and the
+second for its shared stores:
 
 ```
     OPT   Est. Local Speedup: 96.88%
           The memory access pattern for shared loads might not be optimal and causes on average a 32.0 - way bank
-          conflict across all 32768 shared load requests.This results in 1016797 bank conflicts,  which represent
-          96.88% of the overall 1049565 wavefronts for shared loads. Check the Source Counters section for uncoalesced
+          conflict across all 32768 shared load requests.This results in 1016846 bank conflicts,  which represent
+          96.88% of the overall 1049614 wavefronts for shared loads. Check the Source Counters section for uncoalesced
           shared loads.
+    ----- --------------------------------------------------------------------------------------------------------------
+    OPT   Est. Local Speedup: 13.47%
+          The memory access pattern for shared stores might not be optimal and causes on average a 1.2 - way bank
+          conflict across all 32768 shared store requests.This results in 5100 bank conflicts,  which represent 13.47%
+          of the overall 37868 wavefronts for shared stores. Check the Source Counters section for uncoalesced shared
+          stores.
 ```
 
 - **The tiled kernel's column reads conflict 32 ways.** 32,768 requests per
@@ -461,26 +487,26 @@ Tables section:
   (`smsp__inst_executed_op_shared_ld.sum`). They took 1,048,576 wavefronts
   (`smsp__sass_l1tex_data_pipe_lsu_wavefronts_mem_shared_op_ld.sum`): 32
   per request, the same on all 14 launches. That is the "32.0 - way bank
-  conflict" of the rule: every lane of the warp reading the same bank, served
-  one after another. ncu's counter reads 1,016,796 to 1,016,893 per launch,
-  31.03 per request: the wavefronts its L1TEX unit served beyond one per
-  request (on this launch, 1,049,565 - 32,768 = 1,016,797, the rule's own
+  conflict" of the first rule: every lane of the warp reading the same bank,
+  served one after another. ncu's counter reads 1,016,809 to 1,016,936 per
+  launch, 31.03 per request: the wavefronts its L1TEX unit served beyond one
+  per request (on this launch, 1,049,614 - 32,768 = 1,016,846, the rule's own
   figures), which is 96.88% of them, 31 of every 32.
 - **The padded kernel's do not.** 32,768 requests, 32,768 wavefronts: one
-  each, on every launch. The counter reads 314 to 375, one for about every
-  hundred requests, and ncu prints no rule for its shared loads. The L1TEX
-  unit's wavefront counts run a little above the instruction stream's (989
-  of 1,049,565 on the tiled kernel's launch above, and those few hundred
-  here), an extra the tile's access pattern does not predict and this page
-  does not explain; the check bounds it at 2% of the tiled kernel's count.
+  each, on every launch. The counter reads 326 to 374, one for every 88 to
+  101 requests, and ncu prints no rule for its shared loads. The L1TEX unit's
+  wavefront counts run a little above the instruction stream's (1,038 of
+  1,049,614 on the tiled kernel's launch above, and those few hundred here),
+  an extra the tile's access pattern does not predict and this page does not
+  explain; the check bounds it at 2% of the tiled kernel's count.
 - **The naive kernel loads nothing from shared memory.** 0 requests, 0
   wavefronts, 0 conflicts. Its rule is about the writes the tile was
   introduced to fix, under the same section of its first launch:
 
   ```
-      OPT   Est. Speedup: 49.27%
+      OPT   Est. Speedup: 48.44%
             The memory access pattern for global stores to L2 might not be optimal. On average, only 4.0 of the 32 bytes
-            transmitted per sector are utilized by each thread. This applies to the 97.0% of sectors missed in L1TEX.
+            transmitted per sector are utilized by each thread. This applies to the 96.8% of sectors missed in L1TEX.
             This could possibly be caused by a stride between threads. Check the Source Counters section for uncoalesced
             global stores.
   ```
@@ -501,11 +527,13 @@ Tables section:
   ```
 
   `Block Limit Shared Mem` is 8 for the naive kernel and 1 for the tiled
-  ones, because the driver gave the tiled kernels an 8.19 KB shared-memory
-  configuration that holds one tile plus its own 1.02 KB per block; the
-  limit that binds is still the warps. The harness's `occupancy` column in
-  Step 2 is this theoretical figure; the achieved figures (35.26%, 65.27%
-  and 63.80% on average) are ncu's measurement.
+  ones. All three run with an 8.19 KB shared-memory configuration, and a
+  block takes the driver's 1.02 KB of it plus its own static shared memory
+  (Step 3's Launch Statistics rows): none in the naive kernel, so eight
+  blocks fit, and a 4.10 KB or 4.22 KB tile in the tiled ones, so one does.
+  The limit that binds is still the warps. The harness's `occupancy` column
+  in Step 2 is this theoretical figure; the achieved figures (35.96%, 65.16%
+  and 63.77% on average) are ncu's measurement.
 
 What not to conclude:
 
@@ -514,73 +542,84 @@ What not to conclude:
   also reads and writes global memory, and the padding took 1.86x off its
   time, not 32x.
 - **That "conflict free" is what the counter reads.** The padded kernel
-  still counts a few hundred conflicts per launch, and the counter moves by
-  about a hundred between launches of the same kernel; the exact figures are
-  the wavefronts per request, 32 and 1.
-- **That every rule is about the loads.** In this session ncu also printed,
-  for the padded kernel's stores, a rule of the same shape:
+  still counts a few hundred conflicts per launch, and the counter moves
+  between launches of the same kernel, by up to 127 on the tiled kernel and
+  48 on the padded one; the exact figures are the wavefronts per request, 32
+  and 1.
+- **That every rule is about the loads.** The tiled kernel's first launch,
+  above, has a second rule, for its shared stores, and every launch of both
+  tiled kernels has one; under the same section, the padded kernel's first
+  launch has that rule alone:
 
   ```
-      OPT   Est. Local Speedup: 11.32%
+      OPT   Est. Local Speedup: 10.53%
             The memory access pattern for shared stores might not be optimal and causes on average a 1.1 - way bank
-            conflict across all 32768 shared store requests.This results in 4183 bank conflicts,  which represent 11.32%
-            of the overall 36951 wavefronts for shared stores. Check the Source Counters section for uncoalesced shared
+            conflict across all 32768 shared store requests.This results in 3857 bank conflicts,  which represent 10.53%
+            of the overall 36625 wavefronts for shared stores. Check the Source Counters section for uncoalesced shared
             stores.
   ```
 
-  A 1.1-way conflict on the stores is the same few-percent extra as above, on
-  the store side; the tile's store pattern predicts none, and the rule did
-  not appear on the tiled kernel's first launch in this session.
+  Each warp stores one row of the tile, 32 consecutive floats in 32 banks, so
+  the tile's store pattern predicts no conflict. Yet ncu counts 5,034 to
+  5,400 store conflicts on each launch of the tiled kernel and 3,788 to 6,031
+  on each launch of the padded one, against 32,768 store requests: 12% to
+  18% more wavefronts than requests. Like the loads' smaller extra, it is
+  not in the access pattern, and this page does not explain it.
 
 - **That a time under ncu means anything.** The harness takes none there
   (Step 3): ncu's replays add to every measured call.
   ncu also prints, on every launch of the details page, that "Data
   collection happened without fixed GPU frequencies": it did not fix the
-  clocks itself. This session had locked them with `jetson_clocks`, and the
-  counts do not depend on them: with the clocks as found the counter read
-  1,016,826 to 1,016,973 on this rig.
+  clocks itself. Step 3 runs with the clocks locked by `jetson_clocks` (the
+  rig's measurement procedure), and the counts do not depend on them: run
+  with the clocks left to the governor, Step 3's command counted the same
+  requests and wavefronts, and a counter of 1,016,815 to 1,016,942 on the
+  tiled kernel and 326 to 391 on the padded one.
 
 ## What Should Reproduce
 
-| Reading                                            | On this rig                                                                                                | Elsewhere                                                                                                                          |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| wavefronts per shared-load request, tiled / padded | 32 / 1, on every one of 14 launches each                                                                   | should match on a GPU with 32 four-byte banks: 32 / 1 on an RTX 5000 Ada laptop GPU                                                |
-| ncu's bank-conflict counter per launch             | 1,016,796 to 1,016,893 / 314 to 375 over 14 launches each; 1,016,826 to 1,016,973 with the clocks as found | the same shape, with a larger extra on the padded kernel: 1,017,170 to 1,017,223 / 3,375 to 3,626 on the RTX 5000 Ada (ncu 2026.2) |
-| padded against tiled, time                         | 1.86x (75.9 against 40.8 us); 1.86x to 1.88x over five locked runs                                         | the padded kernel should be faster; 1.8x on the RTX 5000 Ada                                                                       |
-| tiled against naive                                | 1.35x; 1.35x in all five                                                                                   | depends on the memory system: 2.5x on the RTX 5000 Ada                                                                             |
-| padded against naive                               | 2.51x; 2.50x to 2.53x                                                                                      | 4.7x on the RTX 5000 Ada                                                                                                           |
-| `occupancy` column                                 | 0.667 for all three                                                                                        | depends on the GPU's block and warp limits; 0.667 for all three on the RTX 5000 Ada                                                |
-| absolute times                                     | 102.6 / 75.9 / 40.8 us                                                                                     | will differ                                                                                                                        |
+| Reading                                            | On this rig                                                                                                                         | Elsewhere                                                                                                                |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| wavefronts per shared-load request, tiled / padded | 32 / 1, on every one of 14 launches each                                                                                            | should match on a GPU with 32 four-byte banks                                                                            |
+| ncu's bank-conflict counter per launch             | 1,016,809 to 1,016,936 / 326 to 374 over 14 launches each; 1,016,815 to 1,016,942 / 326 to 391 with the clocks left to the governor | the shape the check holds: at least 30 per request on the tiled kernel, under 2% of the tiled kernel's on the padded one |
+| padded against tiled, time                         | 1.86x (75.95 against 40.90 us); 1.85x to 1.86x over five locked runs                                                                | the padded kernel should be faster                                                                                       |
+| tiled against naive                                | 1.35x; 1.35x in all five                                                                                                            | depends on the memory system                                                                                             |
+| padded against naive                               | 2.51x; 2.50x to 2.51x                                                                                                               | depends on the memory system; the padded kernel should be the fastest                                                    |
+| `occupancy` column                                 | 0.667 for all three                                                                                                                 | depends on the GPU's block and warp limits                                                                               |
+| absolute times                                     | 102.56 / 75.95 / 40.90 us                                                                                                           | will differ                                                                                                              |
 
 The wavefronts per request are the reading to carry elsewhere; they depend
 on the code and on the bank width, not on the machine. The five locked runs
-are Step 1's command run five times in one session, the reference among
-them; a range describes those runs, not a bound, and another run of the same
-command can land outside it. The naive kernel is the noisiest measurement on
-this page: CV under 0.1% with the clocks locked, 0.9% to 1.0% as found. The RTX
-5000 Ada ratios are what three runs of Step 1's command measured in the
-project's `dev-cuda` container, with the clocks as found and other work
-running on the laptop (a load average of 4 to 14), and its counts what the
-check read there (six launches per kernel); they are stated for their
-direction, not their size.
+are five runs of Step 1's command with the clocks locked, the reference and
+Step 1's run among them; a range describes those runs, not a bound, and
+another run of the same command can land outside it. With the clocks locked
+every CV over the five runs is under 0.1%, the padded kernel's the highest at
+0.03%; with them left to the governor the naive kernel's rises to 0.9% to
+1.0% over three runs while the other two stay under 0.1%, which makes it the
+noisiest measurement on this page.
 
 ## If It Does Not Match
 
-- **`ncu` has no permission for the counters.** Run without `sudo` on this
-  rig, the tests pass, ncu writes no metrics and exits 1:
+- **`ncu` has no permission for the counters.** Run Step 3's ncu command as
+  your user, without `sudo env PATH="$PATH"`, and ncu refuses the counters at
+  the first launch; the three tests pass untimed, and ncu writes no report
+  and exits 1. Its output, with the lines before the first test, the CUPTI
+  and NVML notices, the other two tests and the end-of-run table cut, and the
+  checkout's absolute path written `...`:
 
   ```
   ...
   [ RUN      ] SharedMemoryOpt.NaiveGlobalMemory
-  ==PROF== Connected to process 103850 (.../build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt)
+  ==PROF== Connected to process 624284 (.../build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt)
   ==ERROR== ERR_NVGPUCTRPERM - The user does not have permission to access NVIDIA GPU Performance Counters on the target device 0. For instructions on enabling permissions and to get more information see https://developer.nvidia.com/ERR_NVGPUCTRPERM
   ...
   [bench] Nsight Compute (ncu) profiles this process, and its instrumentation adds to what host timers and CUDA events measure, so no measurement is timed: every row's wallMedian, wallP10, wallP90, wallP99, wallP999, wallMin, wallMax, wallMean, wallStddev, wallCV, callsPerSecond and stable cells stay empty, and so do a GPU row's kernelTimeUs, transferTimeUs, speedupVsCpu, memBandwidthGBs, multiGpuEfficiency and p2pBandwidthGBs. ncu's own measurements are in its report.
   [SharedMemoryOpt.NaiveGlobalMemory]  not timed: Nsight Compute (ncu) profiles this process
-  [       OK ] SharedMemoryOpt.NaiveGlobalMemory (402 ms)
+  [       OK ] SharedMemoryOpt.NaiveGlobalMemory (412 ms)
   ...
-  [  PASSED  ] 1 test.
-  ==PROF== Disconnected from process 103850
+  [  PASSED  ] 3 tests.
+  ...
+  ==PROF== Disconnected from process 624284
   ```
 
   Run it as Step 3 does, with `sudo env PATH="$PATH"`.
@@ -588,11 +627,19 @@ direction, not their size.
 - **`bench run --profile ncu` shows no bank conflicts.** Its wrap collects
   ncu's default sections. Run on the padded kernel alone, as root:
 
+  ```bash
+  sudo env PATH="$PATH" bench run ./build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt --profile ncu --cycles 1 --repeats 1 -- --gpu-warmup 1 --gtest_filter=SharedMemoryOpt.SharedPadded
+  ```
+
+  Its output, with GoogleTest's framing, ncu's three `==PROF== Profiling`
+  lines and the NVML notice cut, and the absolute paths of the checkout and
+  of the working directory written `...`:
+
   ```
   Running: ncu -o bench-out/BenchDemo_Gpu_03_SharedMemoryOpt.ncu/kernel_profile -f --target-processes all ./build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt --cycles 1 --repeats 1 --profile ncu --gpu-warmup 1 --gtest_filter=SharedMemoryOpt.SharedPadded
   ...
   [ RUN      ] SharedMemoryOpt.SharedPadded
-  ==PROF== Connected to process 103898 (.../build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt)
+  ==PROF== Connected to process 624327 (.../build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt)
 
   [WARN] Profiler 'ncu': unverified: ncu started this process and writes its report when the process exits; whether it captured the benchmark's GPU work is not checked from inside the process
 
@@ -601,14 +648,14 @@ direction, not their size.
   ...
   [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
   ...
-  [SharedMemoryOpt.SharedPadded]  not timed: Nsight Compute (ncu) profiles this process
   [bench] Nsight Compute (ncu) profiles this process, and its instrumentation adds to what host timers and CUDA events measure, so no measurement is timed: every row's wallMedian, wallP10, wallP90, wallP99, wallP999, wallMin, wallMax, wallMean, wallStddev, wallCV, callsPerSecond and stable cells stay empty, and so do a GPU row's kernelTimeUs, transferTimeUs, speedupVsCpu, memBandwidthGBs, multiGpuEfficiency and p2pBandwidthGBs. ncu's own measurements are in its report.
-  [       OK ] SharedMemoryOpt.SharedPadded (7580 ms)
+  [SharedMemoryOpt.SharedPadded]  not timed: Nsight Compute (ncu) profiles this process
+  [       OK ] SharedMemoryOpt.SharedPadded (7587 ms)
   ...
   [  PASSED  ] 1 test.
-  ...
+  ==PROF== Disconnected from process 624327
   ==PROF== Report: .../bench-out/BenchDemo_Gpu_03_SharedMemoryOpt.ncu/kernel_profile.ncu-rep
-  [bench] ncu wrote bench-out/BenchDemo_Gpu_03_SharedMemoryOpt.ncu/kernel_profile.ncu-rep (206815 bytes)
+  [bench] ncu wrote bench-out/BenchDemo_Gpu_03_SharedMemoryOpt.ncu/kernel_profile.ncu-rep (206328 bytes)
   ```
 
   The `[WARN]` line is the harness's readiness report for the profiler
@@ -617,34 +664,46 @@ direction, not their size.
   process, so it reports the request unverified (walkthrough 11 explains it).
   `bench run` checks the report after the process exits and names its size.
   The eight `mcc__` metrics are not readable on this rig. The report holds
-  four sections and no counter:
+  four sections and no counter. Read as Step 3 reads its report:
+
+  ```bash
+  ncu --import bench-out/BenchDemo_Gpu_03_SharedMemoryOpt.ncu/kernel_profile.ncu-rep --print-summary per-kernel
+  ```
+
+  The padded kernel's three launches, with the line naming the process,
+  every section's rows and ncu's closing note cut:
 
   ```
     transposeSharedPadded(const float *, float *, int) (32, 32, 1)x(32, 32, 1), Device 0, CC 11.0, Invocations 3
       Section: GPU Speed Of Light Throughput
+      ...
       Section: GPU and Memory Workload Distribution
+      ...
       Section: Launch Statistics
+      ...
       Section: Occupancy
+      ...
   ```
 
   Use Step 3's command for the counter.
 
 - **`ncu` runs for minutes.** It replays every launch, 31 passes each with
-  Step 3's sections and metrics, about 1.1 s per launch here. Keep
+  Step 3's sections and metrics, about 1.1 s per launch here (Step 3's tiled
+  and padded tests, 14 launches each, took 15.5 and 15.3 s). Keep
   `--cycles 3 --repeats 1`; the default 10,000 cycles per repeat would take
   hours per kernel.
 
 - **The clocks were not locked.** The launches read a few percent slower and
-  the naive kernel's CV rises to about 1%; the ratios hold (1.88x to 1.89x and
-  2.58x to 2.59x over three runs as found). One of them against the
-  reference:
+  the naive kernel's CV rises to about 1%; the ratios hold (1.89x, and 2.58x
+  to 2.59x, over three runs with the clocks left to the governor). The third
+  of them against the reference:
 
   ```
   Test                                         Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
   ---------------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-  SharedMemoryOpt.NaiveGlobalMemory           102.56500     106.33500    +3.77000     +3.7%      0.0%      0.9%  neutral
-  SharedMemoryOpt.SharedPadded                 40.80820      41.13070    +0.32250     +0.8%      0.0%      0.0%  neutral
-  SharedMemoryOpt.SharedWithBankConflicts      75.94700      77.67960    +1.73260     +2.3%      0.0%      0.0%  neutral
+  SharedMemoryOpt.NaiveGlobalMemory           102.56400     106.24300    +3.67900     +3.6%      0.0%      0.9%  neutral
+  SharedMemoryOpt.SharedPadded                 40.92080      41.12510    +0.20430     +0.5%      0.0%      0.0%  neutral
+  SharedMemoryOpt.SharedWithBankConflicts      75.95540      77.65890    +1.70350     +2.2%      0.0%      0.0%  neutral
 
     3 neutral
 
@@ -664,14 +723,14 @@ direction, not their size.
 bench compare src/bench/demo/reference/thor/12_shared_memory_opt.csv shared_memory_opt.csv
 ```
 
-A later run in the same session, clocks locked:
+Step 1's run against the reference, clocks locked:
 
 ```
 Test                                         Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ---------------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-SharedMemoryOpt.NaiveGlobalMemory           102.56500     102.56400    -0.00100     -0.0%      0.0%      0.0%  neutral
-SharedMemoryOpt.SharedPadded                 40.80820      40.96830    +0.16010     +0.4%      0.0%      0.0%  neutral
-SharedMemoryOpt.SharedWithBankConflicts      75.94700      75.95070    +0.00370     +0.0%      0.0%      0.0%  neutral
+SharedMemoryOpt.NaiveGlobalMemory           102.56400     102.56400    +0.00000     +0.0%      0.0%      0.0%  neutral
+SharedMemoryOpt.SharedPadded                 40.92080      40.90160    -0.01920     -0.0%      0.0%      0.0%  neutral
+SharedMemoryOpt.SharedWithBankConflicts      75.95540      75.94960    -0.00580     -0.0%      0.0%      0.0%  neutral
 
   3 neutral
 
@@ -686,13 +745,12 @@ threshold (5% unless `--threshold` says otherwise) above the reference's,
 labels describe the difference between two runs and are not a significance
 test; the two CV columns are each run's own spread, not the spread between
 the runs. The kernel rows on this page hold still: the widest spread across
-the five locked runs was the padded kernel's, 40.46 to 40.94 us.
+the five locked runs was the padded kernel's, 40.85 to 41.00 us.
 
-The reference CSV is one of five runs of Step 1's command captured with the
-clocks locked: the one whose three medians sit closest to the median of each
-test across the five. It was captured from a copy of the development tree
-without its git metadata, so its `gitHash` column reads `unknown`; its
-`hostname` column reads `kalex`, the name this board reports.
+The reference CSV is the first of the five locked runs of Step 1's command.
+Its `gitHash` column reads `unknown`, which the harness records when
+`git describe` fails in the folder the run starts in, as it does outside a
+git checkout; its `hostname` column holds `kalex`, this board's host name.
 
 ## What Keeps This Page True
 
@@ -712,24 +770,36 @@ Three things check what this page shows, and all fail loudly:
   other than a whole number. It skips where `ncu` is not on `PATH` or no CUDA
   device is present, and where ncu refuses the counters or has no value for a
   metric, quoting ncu's own line. It is registered with `ctest` under the
-  `demo` and `ncu` labels, so an ordinary test run includes it. On this rig
-  the counters are for administrators, so as your user
-  `ctest --test-dir build -L demo` reports it skipped, quoting the refusal;
-  to run it:
+  `demo` and `ncu` labels, as a component test labelled `gpu` and `rig`:
+  `ctest --test-dir build` runs it, and so do its `-L demo` and `-L ncu`
+  selections, while a run of the unit class alone (`make test`) leaves it
+  out. On this rig the counters are for administrators, so as your user the
+  check skips: `ctest --test-dir build -L demo` lists it as skipped without
+  saying why, and its output, which ctest keeps in
+  `build/Testing/Temporary/LastTest.log`, quotes ncu's refusal. To run it:
 
   ```bash
   sudo env PATH="$PATH" ctest --test-dir build -L ncu
   sudo chown -R "$(id -u):$(id -g)" build
   ```
 
+  Run so on this rig, ctest selects eleven tests, the check and the ten that
+  hold its reading of ncu's CSV and its verdict to logs ncu printed, and all
+  eleven pass; the check's line in `LastTest.log` gives each launch's loads,
+  wavefronts and conflicts.
+
   A run that fails keeps the check's temporary directory,
   `vernier-demo-gpu03-` followed by six random characters, with ncu's CSV and
-  the demo's output in it. Run as root, the check leaves it under `/tmp`,
-  owned by root, and the `chown` of `build` above does not reach it. Read it
-  as root, then remove it:
+  the demo's output in it. The failure in `LastTest.log` names it
+  (`ncu output kept in ...`), or a file in it; where it names neither, as when
+  the demo did not start under ncu, `ls -ld /tmp/vernier-demo-gpu03-*` lists
+  such directories with their times. Run as root, the check leaves it under
+  `/tmp`, owned by root, and the `chown` of `build` above does not reach it.
+  Read it as root, then remove that directory alone, with your run's name in
+  place of this example's:
 
   ```bash
-  sudo rm -rf /tmp/vernier-demo-gpu03-*
+  sudo rm -rf -- '/tmp/vernier-demo-gpu03-Ab12Cd'
   ```
 
 - `TestDemoTranspose`
@@ -740,18 +810,29 @@ Three things check what this page shows, and all fail loudly:
 - The demo's own tests fail unless the kernel they measured transposed the
   input.
 
-An ordinary test run includes the first two, and every test it runs should
-pass:
+The `demo` label runs the first two with every other demo check, and every
+test it runs should pass, or skip saying why:
 
 ```bash
 ctest --test-dir build -L demo
 ```
 
+Run so on this rig as your user, with `TMPDIR` set to a folder of your own
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), it selects 177 tests:
+171 pass, 5 skip and 1 fails. The five skips are this page's check (ncu's
+refusal, above); the two jemalloc checks, because the jemalloc this rig
+preloads is built without profiling; the bpftrace write count, because this
+rig's kernel has no `syscalls:sys_enter_write` tracepoint; and the RAPL energy
+check, which reads Intel's energy registers. The failure is
+`OffCpu.CapturesTheLockWait`, a bpftrace check that fails on this rig (see the
+[rig page](../../docs/rigs/RIG_THOR_AGX.md)). Run without that `TMPDIR` while
+`/tmp/nvidia` is root's, as a root `ncu` run such as the one above can leave
+it, `NvtxRanges.RecordedByNsightSystems` skips as well, because `nsys` cannot
+write there ([walkthrough 13](13_NVTX_ANNOTATION.md#if-it-does-not-match)):
+170 pass, 6 skip and 1 fails.
+
 The demo's timing tests are not registered: what they measure belongs to the
-machine they run on. This repository has no continuous-integration lane on
-the reference board, so before a release the page's commands are run on the
-rig by hand, and the page and its reference CSV are re-captured when what
-they show changes.
+machine they run on.
 
 ## See Also
 

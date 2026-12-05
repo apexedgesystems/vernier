@@ -3,14 +3,7 @@
 **Reference rig:** [Raspberry Pi 4](../../docs/rigs/RIG_PI4.md)
 **Build:** Release
 **Example:** [`join`](../examples/join/inc/Join.hpp) and [`filter`](../examples/filter/inc/Filter.hpp) (see [Shared Workloads](../README.md#5-shared-workloads))
-**Captured:** 2026-09-27 (UTC), written for the Vernier 1.0.4 release; captured from
-the development tree at project version 1.0.3, whose CLI reported `bench 1.0.3`;
-perf 6.18.39. Step 2's console output, the record step's check and the
-doctor's rows under If It Does Not Match come from this rig on 2026-10-03
-(UTC), a later tree at the same version; the reports of step 3 and of Record
-Mode are the first session's. The refused run quoted under If It Does Not Match comes from
-the project's development container on an x86-64 laptop whose kernel sets
-`perf_event_paranoid` to 4.
+**Tools:** perf 6.18.39
 
 ## Overview
 
@@ -36,47 +29,53 @@ not zero. What it cannot do is say where in the program the events happened;
 that is `perf record`, below, and the sampling profiler of
 [walkthrough 03](03_GPERF_PROFILER.md).
 
-A count is the processor's own tally of an event, and what it tallies depends
-on the processor and on scheduling. Which events exist, and what each one
-means, differ between processors. This rig's Cortex-A72 has no event for
-perf's generic `branches`, so that line reads `<not supported>` on every
-report below, and its `cache-misses` reports the same count as its
-`L1-dcache-load-misses` (the run in [Adding an Event](#adding-an-event) shows
-both), so it is the level-1 data cache's misses here. On the x86 laptop this
-tree was also run on, `branches` counts, and `cache-misses` is a different,
-far rarer event. And a processor has a fixed number of counters: when more
-events are open than it has, perf takes turns among them and scales each count
-up from the share of the time it was counted, printing that share at the end
-of its line, and such a count is an estimate. None of the lines on this rig
-carries a share. Read the events per machine, and compare counts between runs
-on the same machine.
+A count is the processor's own tally of an event, and what it tallies depends on
+the processor and on scheduling. Which events exist, and what each one means,
+differ between processors. This rig's Cortex-A72 has no event for perf's generic
+`branches`, so that line reads `<not supported>` on every report below, and its
+`cache-misses` reports the same count as its `L1-dcache-load-misses` (the run in
+[Adding an Event](#adding-an-event) shows both), so it is the level-1 data
+cache's misses here. On x86 processors `branches` counts, and `cache-misses` is
+a different, far rarer event. And a processor has a fixed number of counters:
+when more events are open than it has, perf takes turns among them and scales
+each count up from the share of the time it was counted, printing that share at
+the end of its line, and such a count is an estimate. None of the lines on this
+rig carries a share. Read the events per machine, and compare counts between
+runs on the same machine.
 
 **In Vernier:** `--profile perf` starts `perf stat -e
-cpu-cycles,instructions,branches,branch-misses,cache-misses -p <pid>` on the
-benchmark's own process just before a test's measured repeats and stops it
-after them, so warmup and the `--target-time` calibration are not counted. It
-starts the measured calls once perf answers that it is counting, and after
-them stops perf and waits until perf has written its report: the per-call
-timings cover the measured calls alone, and a profiled test takes perf's
-start and stop longer than its calls. perf's report is
+cpu-cycles,instructions,branches,branch-misses,cache-misses -p <pid> --control
+fifo:<dir>/ctl,<dir>/ack` on the benchmark's own process just before a test's
+measured repeats and stops it after them, so warmup and the `--target-time`
+calibration are not counted. The two fifos, in a private temporary folder, are
+how the backend knows perf is counting: it writes `ping` into the first, perf
+answers on the second once its counters are on, and only then do the measured
+calls start; a perf that gives no answer within 5 s is stopped, and the run
+fails. After the calls the backend stops perf and waits until perf has written
+its report: the per-call timings cover the measured calls alone. A profiled
+test still takes longer than its calls: perf's start and stop, and the
+backend's check of perf, made once per run inside the first profiled test
+(`perf --version`, then a 100 ms `perf stat` of the process). perf's report is
 written to `<Suite.Case>.perf/stat.txt` under the working directory
 (`--profile-output-dir DIR` moves the root), and that is the only file stat
-mode writes. The totals are for the whole measured window, so a per-call
+mode leaves. The totals are for the whole measured window, so a per-call
 figure is a total divided by the number of measured calls, `--cycles` times
 `--repeats`; the steps below pass both explicitly so the division is in plain
-sight. Two flags change what runs: `--profile-args "record -g"` runs `perf
-record` instead and writes `perf.data` (see [Record Mode](#record-mode)), and
-any other `--profile-args` text is appended to the `perf stat` command (see
+sight. `--profile-args` changes what runs: text that starts with `record` runs
+`perf record` instead and writes `perf.data` (see [Record Mode](#record-mode)),
+`mem` and `c2c` select `perf mem record` and `perf c2c record`, and any other
+text is appended to the `perf stat` command (see
 [Adding an Event](#adding-an-event)).
 
 **Needs:** perf installed (`linux-perf` on Debian, in the rig's
 [one-time setup](../../docs/rigs/RIG_PI4.md#2-one-time-setup)), and permission
-to count. With `kernel.perf_event_paranoid` at 2, the kernel's default and
-this rig's, a user may count the user-space events of its own processes,
-which is what the backend asks for; every event then carries a
-`:u` suffix in the report. At 3 or above the kernel refuses, and `stat.txt`
-holds perf's refusal instead of counts; [If It Does Not Match](#if-it-does-not-match)
-shows it. No root is needed on the rig.
+to count. With `kernel.perf_event_paranoid` at 2, the kernel's default and this
+rig's, a user may count the user-space events of its own processes, which is
+what the backend asks for; every event then carries a `:u` suffix in the report.
+At 3 or above the kernel refuses. The backend's check finds the refusal before
+the measured phase: the test runs without perf, no `stat.txt` is written, and
+the run fails ([If It Does Not Match](#if-it-does-not-match) shows it). No root
+is needed on the rig.
 
 ## The Example
 
@@ -110,48 +109,48 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 5 tests from PerfProfiler
 [ RUN      ] PerfProfiler.JoinV0
-[target-time] 50.000 ms -> cycles=52 (calibrated 948.0000 us/call, batch of 2)
-[PerfProfiler.JoinV0]  959.577 us/call  CV=0.1%  ~1.0K calls/s  (p10=959.325 p90=960.410 sd=1.075)
-[       OK ] PerfProfiler.JoinV0 (508 ms)
+[target-time] 50.000 ms -> cycles=53 (calibrated 930.7185 us/call, batch of 2)
+[PerfProfiler.JoinV0]  929.523 us/call  CV=0.2%  ~1.1K calls/s  (p10=926.832 p90=931.541 sd=1.879)
+[       OK ] PerfProfiler.JoinV0 (510 ms)
 [ RUN      ] PerfProfiler.JoinV1
-[target-time] 50.000 ms -> cycles=2476 (calibrated 20.1875 us/call, batch of 64)
-[PerfProfiler.JoinV1]  21.933 us/call  CV=0.8%  ~45.6K calls/s  (p10=21.530 p90=21.963 sd=0.175)
-[       OK ] PerfProfiler.JoinV1 (544 ms)
+[target-time] 50.000 ms -> cycles=2447 (calibrated 20.4322 us/call, batch of 64)
+[PerfProfiler.JoinV1]  20.157 us/call  CV=0.3%  ~49.6K calls/s  (p10=20.057 p90=20.185 sd=0.053)
+[       OK ] PerfProfiler.JoinV1 (496 ms)
 [ RUN      ] PerfProfiler.FilterBranchyRandom
-[target-time] 50.000 ms -> cycles=56 (calibrated 881.0000 us/call, batch of 2)
-[PerfProfiler.FilterBranchyRandom]  882.768 us/call  CV=0.1%  ~1.1K calls/s  (p10=881.759 p90=883.671 sd=0.990)
+[target-time] 50.000 ms -> cycles=56 (calibrated 878.8780 us/call, batch of 2)
+[PerfProfiler.FilterBranchyRandom]  882.987 us/call  CV=0.1%  ~1.1K calls/s  (p10=881.963 p90=883.566 sd=0.778)
 [       OK ] PerfProfiler.FilterBranchyRandom (502 ms)
 [ RUN      ] PerfProfiler.FilterBranchySorted
-[target-time] 50.000 ms -> cycles=200 (calibrated 249.6250 us/call, batch of 8)
-[PerfProfiler.FilterBranchySorted]  243.050 us/call  CV=0.4%  ~4.1K calls/s  (p10=241.875 p90=243.922 sd=0.933)
-[       OK ] PerfProfiler.FilterBranchySorted (506 ms)
+[target-time] 50.000 ms -> cycles=202 (calibrated 246.8020 us/call, batch of 8)
+[PerfProfiler.FilterBranchySorted]  246.743 us/call  CV=0.2%  ~4.1K calls/s  (p10=246.300 p90=247.417 sd=0.436)
+[       OK ] PerfProfiler.FilterBranchySorted (519 ms)
 [ RUN      ] PerfProfiler.FilterBranchless
-[target-time] 50.000 ms -> cycles=317 (calibrated 157.6250 us/call, batch of 8)
-[PerfProfiler.FilterBranchless]  153.891 us/call  CV=0.8%  ~6.5K calls/s  (p10=153.542 p90=155.049 sd=1.161)
-[       OK ] PerfProfiler.FilterBranchless (496 ms)
-[----------] 5 tests from PerfProfiler (2559 ms total)
+[target-time] 50.000 ms -> cycles=329 (calibrated 151.7889 us/call, batch of 8)
+[PerfProfiler.FilterBranchless]  153.823 us/call  CV=0.5%  ~6.5K calls/s  (p10=153.255 p90=154.527 sd=0.724)
+[       OK ] PerfProfiler.FilterBranchless (513 ms)
+[----------] 5 tests from PerfProfiler (2543 ms total)
 
 [----------] Global test environment tear-down
-[==========] 5 tests from 1 test suite ran. (2559 ms total)
+[==========] 5 tests from 1 test suite ran. (2543 ms total)
 [  PASSED  ] 5 tests.
 
 ==================================================================================
 Test                               Median (us)     CV%     Calls/s  Status
 ----------------------------------------------------------------------------------
-PerfProfiler.JoinV0                    959.577    0.1%        1.0K  OK
-PerfProfiler.JoinV1                     21.933    0.8%       45.6K  OK
-PerfProfiler.FilterBranchyRandom       882.768    0.1%        1.1K  OK
-PerfProfiler.FilterBranchySorted       243.050    0.4%        4.1K  OK
-PerfProfiler.FilterBranchless          153.891    0.8%        6.5K  OK
+PerfProfiler.JoinV0                    929.523    0.2%        1.1K  OK
+PerfProfiler.JoinV1                     20.157    0.3%       49.6K  OK
+PerfProfiler.FilterBranchyRandom       882.987    0.1%        1.1K  OK
+PerfProfiler.FilterBranchySorted       246.743    0.2%        4.1K  OK
+PerfProfiler.FilterBranchless          153.823    0.5%        6.5K  OK
 ----------------------------------------------------------------------------------
 5 tests | 5 stable | 0 unstable
 ```
 
-`joinV0` takes 959.6 us per call and `joinV1` 21.9 us, 44 times less. The
-three filter rows are one function twice and its branchless twin once: 882.8 us
-per call on values in random order, 243.1 us on the same values in ascending
-order, 153.9 us with no branch on the data. Each median is steady within its
-run (CV 0.1% to 0.8%). The next steps count what the processor did in each
+`joinV0` takes 929.5 us per call and `joinV1` 20.2 us, 46 times less. The
+three filter rows are one function twice and its branchless twin once: 883.0 us
+per call on values in random order, 246.7 us on the same values in ascending
+order, 153.8 us with no branch on the data. Each median is steady within its
+run (CV 0.1% to 0.5%). The next steps count what the processor did in each
 test, one test at a time, through `perf stat`, and read the counts.
 
 ## Step 2: Profile the Slow Version
@@ -173,12 +172,12 @@ Note: Google Test filter = PerfProfiler.JoinV0
 
 [WARN] Profiler 'perf': perf stat counts this process, but branches:u <not supported> here; those columns stay empty; kernel.perf_event_paranoid=2 limits this user to user-space events
 
-[PerfProfiler.JoinV0]  919.675 us/call  CV=0.1%  ~1.1K calls/s  (p10=919.083 p90=920.424 sd=1.169)
-[       OK ] PerfProfiler.JoinV0 (1161 ms)
-[----------] 1 test from PerfProfiler (1162 ms total)
+[PerfProfiler.JoinV0]  934.983 us/call  CV=0.1%  ~1.1K calls/s  (p10=934.724 p90=936.372 sd=0.981)
+[       OK ] PerfProfiler.JoinV0 (1197 ms)
+[----------] 1 test from PerfProfiler (1197 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (1162 ms total)
+[==========] 1 test from 1 test suite ran. (1197 ms total)
 [  PASSED  ] 1 test.
 ```
 
@@ -188,11 +187,12 @@ Note: Google Test filter = PerfProfiler.JoinV0
 The `[WARN]` line is the perf backend's readiness report, printed once per
 run: perf counts this process, but this processor has no `branches:u` event,
 and `perf_event_paranoid` 2 keeps the counting to user space, which is all
-this page needs. The timing covers the measured calls alone: 919.7 us per
-call, a little below the twelve runs of step 1 (926.9 to 1,002.6). The test
-took 1,161 ms for about 920 ms of calls; the rest is perf's start, on which
-the backend waits until perf answers that it is counting, perf's stop, on
-which it waits until perf has written its report, and the test's setup and
+this page needs. The timing covers the measured calls alone: 935.0 us per
+call, within the twelve runs of step 1 (922.3 to 1,038.4). The test took
+1,197 ms for about 935 ms of calls. The rest is the backend's check of perf,
+which this test makes as the run's first profiled one; perf's start, on which
+the backend waits until perf answers that it is counting; perf's stop, on
+which it waits until perf has written its report; and the test's setup and
 warmup.
 `--cycles 100 --repeats 10` makes the measured window exactly 1,000 calls, the
 number every count in the next step is divided by. perf's report is
@@ -207,43 +207,44 @@ cat PerfProfiler.JoinV0.perf/stat.txt
 Captured output:
 
 ```
- Performance counter stats for process id '115164':
+ Performance counter stats for process id '175242':
 
-     1,700,528,786      cpu-cycles:u
-     2,129,196,778      instructions:u                   #    1.25  insn per cycle
+     1,681,080,720      cpu-cycles:u
+     2,114,883,758      instructions:u                   #    1.26  insn per cycle
    <not supported>      branches:u
-         6,631,451      branch-misses:u
-        16,642,608      cache-misses:u
+         5,612,034      branch-misses:u
+        17,462,681      cache-misses:u
 
-       1.093726453 seconds time elapsed
+       0.935779113 seconds time elapsed
 ```
 
 Each line is one event: its total over the window, and perf's name for it
 with `:u` for user space. Divided by the 1,000 calls:
 
-- `cpu-cycles`: 1,700,528,786, so 1,700,529 cycles per call. At this rig's
-  1.8 GHz that is 944.7 us; the counter and the clock agree, and the core
-  ran at full speed for the whole window.
-- `instructions`: 2,129,196,778, so 2,129,197 instructions per call, 1.25 of
+- `cpu-cycles`: 1,681,080,720, so 1,681,081 cycles per call. At this rig's
+  1.8 GHz that is 933.9 us, and the run measured 935.0 us per call: the
+  counter and the clock agree, and the core ran at full speed for the whole
+  window.
+- `instructions`: 2,114,883,758, so 2,114,884 instructions per call, 1.26 of
   them retired per cycle (the `insn per cycle` figure perf adds). This is
   V0's problem in one number: joining 1,000 words takes two million
   instructions, because `out + part + sep` copies everything joined so far
   once per part and builds two temporary strings to do it.
 - `branches`: `<not supported>`. This processor has no event perf can map
   that name to, so the column is empty here; it counts on an x86 processor.
-- `branch-misses`: 6,631,451, so 6,631 per call: one mispredicted branch
-  for every 321 instructions.
-- `cache-misses`: 16,642,608, so 16,643 per call. On this rig the event
+- `branch-misses`: 5,612,034, so 5,612 per call: one mispredicted branch
+  for every 377 instructions.
+- `cache-misses`: 17,462,681, so 17,463 per call. On this rig the event
   reports the same count as `L1-dcache-load-misses` (see
   [Adding an Event](#adding-an-event)), so read it as the level-1 data
   cache's misses here: V0 streams its growing result through the cache once
   per part.
 
-The `time elapsed` line is perf's own clock, 1.09 s: the 1,000 calls of about
-0.95 ms, plus most of the 200 ms that the tree this report comes from waited
-for perf before the loop. The backend now starts the loop once perf answers
-that it is counting, so a current run's window holds little more than the
-calls.
+The `time elapsed` line is perf's own clock, 0.936 s: the 1,000 calls of about
+0.935 ms each and little more, because the backend starts the calls once perf
+answers that it is counting and stops perf as soon as they end. A perf that
+cannot answer on its `--control` fifo would get a fixed 200 ms start instead,
+and the backend's `[WARN]` line would say so.
 
 ## Step 4: Confirm the Fix
 
@@ -256,37 +257,39 @@ cat PerfProfiler.JoinV1.perf/stat.txt
 Captured output of the second command:
 
 ```
- Performance counter stats for process id '115172':
+ Performance counter stats for process id '175260':
 
-     1,751,316,001      cpu-cycles:u
-     3,182,198,527      instructions:u                   #    1.82  insn per cycle
+     1,767,788,181      cpu-cycles:u
+     3,179,565,738      instructions:u                   #    1.80  insn per cycle
    <not supported>      branches:u
-        16,157,909      branch-misses:u
-         9,684,373      cache-misses:u
+        16,563,424      branch-misses:u
+        13,110,815      cache-misses:u
 
-       1.129955419 seconds time elapsed
+       0.983796946 seconds time elapsed
 ```
 
 This window is 50,000 calls (`--cycles 5000 --repeats 10`), so the per-call
-figures are the totals divided by 50,000: 35,026 cycles (19.5 us at 1.8 GHz;
-the run itself measured 19.6 us per call), 63,644 instructions, 323 branch
-misses, 194 cache misses, and 1.82 instructions per cycle.
+figures are the totals divided by 50,000: 35,356 cycles (19.6 us at 1.8 GHz;
+the run itself measured 19.8 us per call), 63,591 instructions, 331 branch
+misses, 262 cache misses, and 1.80 instructions per cycle.
 
-Per call, V1 retires 33.5 times fewer instructions than V0 (63,644 against
-2,129,197) and spends 48.6 times fewer cycles (35,026 against 1,700,529). The
-cycles ratio is the timing ratio; the instructions ratio says what most of
-that time was: work, two million instructions of copying and allocating that
-V1 does not ask for. The cache misses fall further still, 86 times, because
-V1 writes each part once into a buffer reserved at the final size instead of
-copying the result so far. V1 also gets more done per cycle, 1.82 against
-1.25; that remaining gap is the memory system's, not the instruction
-count's.
+Per call, V1 retires 33.3 times fewer instructions than V0 (63,591 against
+2,114,884) and spends 47.5 times fewer cycles (35,356 against 1,681,081). The
+cycles ratio is the timing ratio, 47.3 from the two runs' 935.0 and 19.8 us;
+the instructions ratio says what most of that time was: work, two million
+instructions of copying and allocating that V1 does not ask for. The cache
+misses fall further still, 67 times, because V1 writes each part once into a
+buffer reserved at the final size instead of copying the result so far. V1
+also gets more done per cycle, 1.80 against 1.26; that remaining gap is the
+memory system's, not the instruction count's.
 
 ## The Second Example: a Filter
 
 The join shows slowness that is more work. The filter shows slowness that is
-the same work done slowly. [`Filter.hpp`](../examples/filter/inc/Filter.hpp)
-copies the values above a threshold into an output buffer, two ways:
+the same work done slowly. The filter example copies the values above a
+threshold into an output buffer, two ways, declared in
+[`Filter.hpp`](../examples/filter/inc/Filter.hpp) and defined in
+[`Filter.cpp`](../examples/filter/src/Filter.cpp):
 
 ```cpp
 std::size_t filterBranchy(std::span<const double> values, double threshold, std::span<double> out) {
@@ -327,11 +330,9 @@ The store in `filterBranchy` is conditional on purpose. A compiler may not add
 a store the source does not make, which leaves it fewer ways to remove the
 branch than a conditional sum gives it: an optimizer can turn a conditional
 sum into a conditional select, and then the two versions are the same machine
-code and the three cases below time the same. In every build this page reports
-on, `filterBranchy` kept its branch: GCC 14 on this rig, where steps 5 to 7
-count its mispredictions; clang 21 on the x86 laptop, where the example's unit
-tests count them; and GCC 11 on the laptop, whose machine code for it has the
-branch. A build that loses the branch fails those unit tests (see [What Keeps
+code and the three cases below time the same. In this rig's build, with GCC
+14, `filterBranchy` kept its branch: steps 5 to 7 count its mispredictions. A
+build that loses the branch fails the example's unit tests (see [What Keeps
 This Page True](#what-keeps-this-page-true)). The demo measures the three
 cases over the same 100,000 values in `PerfProfiler.FilterBranchyRandom`,
 `PerfProfiler.FilterBranchySorted` and `PerfProfiler.FilterBranchless`, and
@@ -348,19 +349,19 @@ cat PerfProfiler.FilterBranchyRandom.perf/stat.txt
 Captured output of the second command:
 
 ```
- Performance counter stats for process id '115180':
+ Performance counter stats for process id '175277':
 
-     1,588,661,544      cpu-cycles:u
-       750,849,761      instructions:u                   #    0.47  insn per cycle
+     1,589,252,212      cpu-cycles:u
+       750,367,687      instructions:u                   #    0.47  insn per cycle
    <not supported>      branches:u
-        50,095,324      branch-misses:u
-           663,131      cache-misses:u
+        50,116,494      branch-misses:u
+           645,614      cache-misses:u
 
-       1.032246674 seconds time elapsed
+       0.885530740 seconds time elapsed
 ```
 
-Per call, over the 1,000 calls: 1,588,662 cycles (882.6 us at 1.8 GHz; the
-run measured 883.8 us), 750,850 instructions, 50,095 branch misses, 663 cache
+Per call, over the 1,000 calls: 1,589,252 cycles (882.9 us at 1.8 GHz; the
+run measured 884.8 us), 750,368 instructions, 50,116 branch misses, 646 cache
 misses, and 0.47 instructions per cycle. Per value: 7.5 instructions, 15.9
 cycles, and 0.50 mispredictions. The branch is guessed wrong for one value in
 two, as a coin toss deserves, and the core retires less than half an
@@ -377,23 +378,23 @@ cat PerfProfiler.FilterBranchySorted.perf/stat.txt
 Captured output of the second command:
 
 ```
- Performance counter stats for process id '115188':
+ Performance counter stats for process id '175294':
 
-       440,905,132      cpu-cycles:u
-       750,849,358      instructions:u                   #    1.70  insn per cycle
+       441,584,863      cpu-cycles:u
+       750,366,988      instructions:u                   #    1.70  insn per cycle
    <not supported>      branches:u
-            13,163      branch-misses:u
-           636,025      cache-misses:u
+             3,853      branch-misses:u
+           627,742      cache-misses:u
 
-       0.405215426 seconds time elapsed
+       0.246555901 seconds time elapsed
 ```
 
-The same code on the same values in a different order: 750,849 instructions
-per call against 750,850, one instruction apart, and 13 branch misses per
-call in place of 50,095. The cycles fall from 1,588,662 to 440,905 per call,
-3.60 times, and the instructions per cycle rise from 0.47 to 1.70. Nothing
-else moved: 636 cache misses per call against 663. Divide the difference:
-1,147,756 cycles per call over 50,082 fewer mispredictions is 22.9 cycles for
+The same code on the same values in a different order: 750,367 instructions
+per call against 750,368, less than one apart, and 4 branch misses per call
+in place of 50,116. The cycles fall from 1,589,252 to 441,585 per call, 3.60
+times, and the instructions per cycle rise from 0.47 to 1.70. Nothing else
+moved: 628 cache misses per call against 646. Divide the difference:
+1,147,667 cycles per call over 50,113 fewer mispredictions is 22.9 cycles for
 each one, the price of a wrong guess on this core, whose pipeline is flushed
 and refilled from the right path. The whole gap between the two runs is in
 the `branch-misses` line.
@@ -409,30 +410,29 @@ cat PerfProfiler.FilterBranchless.perf/stat.txt
 Captured output of the second command:
 
 ```
- Performance counter stats for process id '115196':
+ Performance counter stats for process id '175311':
 
-       281,458,881      cpu-cycles:u
-       600,582,636      instructions:u                   #    2.13  insn per cycle
+       284,122,060      cpu-cycles:u
+       600,100,495      instructions:u                   #    2.11  insn per cycle
    <not supported>      branches:u
-            11,964      branch-misses:u
-           900,322      cache-misses:u
+             2,782      branch-misses:u
+           905,613      cache-misses:u
 
-       0.316425860 seconds time elapsed
+       0.159086729 seconds time elapsed
 ```
 
-No branch on the data, and no order to care about: 12 branch misses per
-call on the random input, as few as the sorted case had. It retires fewer
-instructions too, 600,583 per call, 6.0 per value against 7.5, because the
+No branch on the data, and no order to care about: 3 branch misses per call
+on the random input, no more than the sorted case's 4. It retires fewer
+instructions too, 600,100 per call, 6.0 per value against 7.5, because the
 loop has no test-and-jump and no separate path for a kept value, and it
-retires more of them per cycle, 2.13, because nothing waits on a guess. The
-result is 281,459 cycles per call (156.4 us at 1.8 GHz; the run measured
-155.9 us): 5.6 times faster than the branchy filter on random input, and on
+retires more of them per cycle, 2.11, because nothing waits on a guess. The
+result is 284,122 cycles per call (157.8 us at 1.8 GHz; the run measured
+157.7 us): 5.6 times faster than the branchy filter on random input, and on
 this rig 1.6 times faster than the branchy filter on sorted input as well.
-Its cache misses are the highest of the three, 900 per call, because it
+Its cache misses are the highest of the three, 906 per call, because it
 writes every value and so doubles the output traffic. That is the trade: an
-unconditional store per value for no misprediction, ever. Which of the
-sorted and the branchless cases is faster depends on the processor; on an
-x86 laptop runs of this tree measured the sorted case faster (see
+unconditional store per value for no misprediction on the data. Which of the
+sorted and the branchless cases is faster depends on the processor (see
 [What Should Reproduce](#what-should-reproduce)).
 
 ## Record Mode
@@ -461,7 +461,7 @@ grep "Captured and wrote" PerfProfiler.JoinV0.perf/record.err.txt
 Run straight after `bench run` on this rig, it printed:
 
 ```
-[ perf record: Captured and wrote 1.857 MB ./PerfProfiler.JoinV0.perf/perf.data (9868 samples) ]
+[ perf record: Captured and wrote 1.879 MB ./PerfProfiler.JoinV0.perf/perf.data (9992 samples) ]
 ```
 
 With `--threads` added to the record flags, perf writes `perf.data` as a
@@ -475,43 +475,46 @@ Then read the report:
 perf report -i PerfProfiler.JoinV0.perf/perf.data --stdio --no-children
 ```
 
-Captured output, cut to the first two functions and, within the first, to
-the two frames that matter; the rows below them are the chain of callers out
-to `_start`:
+Captured output, cut to the first two functions, without the header lines
+above them, and, within the first, to the two frames that matter; the rows
+below them are the chain of callers out to `_start`:
 
 ```
-    66.15%  BenchDemo_02_Pe  libc.so.6                  [.] __memcpy_generic
+    68.97%  BenchDemo_02_Pe  libc.so.6                  [.] __memcpy_generic
             |
             ---__memcpy_generic
                vernier::bench::demo::joinV0(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char)
                ...
-    12.47%  BenchDemo_02_Pe  libc.so.6                  [.] _int_malloc
+    11.36%  BenchDemo_02_Pe  libc.so.6                  [.] _int_malloc
 ...
 ```
 
-The report puts 66.2% of the samples in the C library's `memcpy` and 12.5%
+The report puts 69.0% of the samples in the C library's `memcpy` and 11.4%
 in the allocator's `_int_malloc`, both under `joinV0`: the reading
 [walkthrough 03](03_GPERF_PROFILER.md) gets from gperftools, from perf.
 
-The check, not a fixed wait, is what says the file is complete. In a second
-run on this rig, `perf report` run straight after `bench run`, with perf still
-writing, printed
+perf's line in `record.err.txt` is what says the file is complete; `perf report`
+does not. `bench run` returns only once perf has written `perf.data`, so a
+report read after it finds the whole file. Read from a second shell while a
+second run of the same `bench run` command was still recording, `perf report`
+printed these lines on stderr (the two header lines it wrote on stdout are cut):
 
 ```
 WARNING: The PerfProfiler.JoinV0.perf/perf.data file's data size field is 0 which is unexpected.
 Was the 'perf record' command properly terminated?
 Error:
 failed to process sample
+...
 ```
 
 and exited with status 0, so its own status does not tell you either.
 
 ## Adding an Event
 
-In stat mode, `--profile-args` text that does not start with `record` is
-appended to the `perf stat` command, so `-e <event>` adds an event to the
-five. `bench run` takes the value attached with `=`, as below, or after a
-space:
+`--profile-args` text that starts with none of `record`, `mem` and `c2c` keeps
+stat mode and is appended to the `perf stat` command, so `-e <event>` adds an
+event to the five. `bench run` takes the value attached with `=`, as below, or
+after a space:
 
 ```bash
 bench run ./build/bin/ptests/BenchDemo_02_PerfProfiler --taskset 3 --profile perf \
@@ -522,51 +525,46 @@ cat PerfProfiler.JoinV0.perf/stat.txt
 Captured output of the second command:
 
 ```
- Performance counter stats for process id '115248':
+ Performance counter stats for process id '175394':
 
-     1,705,579,008      cpu-cycles:u
-     2,129,196,564      instructions:u                   #    1.25  insn per cycle
+     1,691,779,935      cpu-cycles:u
+     2,113,854,050      instructions:u                   #    1.25  insn per cycle
    <not supported>      branches:u
-         6,583,317      branch-misses:u
-        16,232,627      cache-misses:u
-        16,232,627      L1-dcache-load-misses:u
+         5,447,914      branch-misses:u
+        18,299,324      cache-misses:u
+        18,299,324      L1-dcache-load-misses:u
 
-       1.096468732 seconds time elapsed
+       0.941731396 seconds time elapsed
 ```
 
 The sixth line counts the level-1 data cache's load misses, and on this rig it
-equals `cache-misses` to the count, 16,232,627: that is what perf's generic
+equals `cache-misses` to the count, 18,299,324: that is what perf's generic
 event is on this processor. `perf list` shows the events perf knows on a
 machine. Run without `bench run`, the binary takes
 `--profile-args "-e L1-dcache-load-misses"` with a space.
 
 ## What Should Reproduce
 
-| Reading                                       | On this rig                                                                                                                                                               | Elsewhere                                                                                                                  |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| V1 against V0                                 | 44x faster here; 43.8x to 49.4x over twelve runs                                                                                                                          | tens of times faster in an optimized build; 30x on the x86 laptop                                                          |
-| instructions per call, V0 against V1          | 33.5x in the reports (2,129,197 against 63,644)                                                                                                                           | should match within a few times: about 20x on the x86 laptop (19.8x to 20.6x in the join's unit test)                      |
-| filter, random against sorted input           | 3.63x slower here; 3.60x to 3.69x over twelve runs; 3.60x in cycles                                                                                                       | slower on random input everywhere, by the core's own misprediction penalty: 9.5x on the x86 laptop (325.2 against 34.2 us) |
-| filter, random against branchless             | 5.7x slower here; 5.27x to 5.85x over twelve runs                                                                                                                         | slower everywhere; 6.8x on the x86 laptop (325.2 against 47.6 us)                                                          |
-| filter, sorted against branchless             | branchless 1.6x faster here; 1.44x to 1.61x over twelve runs                                                                                                              | either way: the sorted case was 1.4x faster on the x86 laptop (34.2 against 47.6 us)                                       |
-| branch misses per value, random input         | 0.50                                                                                                                                                                      | about 0.5 on any processor, 0.45 on the x86 laptop: a coin toss cannot be predicted                                        |
-| branch misses per call, sorted and branchless | 13 and 12 in the reports                                                                                                                                                  | a handful: 2 to 5 and 1 to 2 in the filter's unit tests on the x86 laptop                                                  |
-| instructions, random against sorted input     | equal to within one per call                                                                                                                                              | equal: the same code runs                                                                                                  |
-| `branches`                                    | `<not supported>`                                                                                                                                                         | counts on x86: 299,453 per call of V0 on the laptop                                                                        |
-| `cache-misses`                                | the level-1 data cache's misses; per call of V0, 16,643 in step 3's run and 16,233 and 20,513 in the two runs behind [Adding an Event](#adding-an-event)                  | a different event elsewhere: 76 per call of V0 on the x86 laptop                                                           |
-| absolute times                                | V0 959.6 and V1 21.9 us per call, 926.9 to 1,002.6 and 20.2 to 21.9 over twelve runs; filter 882.8, 243.1 and 153.9 us, 880.9 to 884.1, 239.8 to 245.6 and 151.0 to 167.3 | will differ                                                                                                                |
+| Reading                                       | On this rig                                                                                                                                                               | Elsewhere                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| V1 against V0                                 | 46x faster here; 43.9x to 52.2x over twelve runs                                                                                                                          | tens of times faster in an optimized build                                 |
+| instructions per call, V0 against V1          | 33.3x in the reports (2,114,884 against 63,591); 33.0x in the join's unit test                                                                                            | tens of times                                                              |
+| filter, random against sorted input           | 3.58x slower here; 3.56x to 3.64x over twelve runs; 3.60x in cycles                                                                                                       | slower on random input everywhere, by the core's own misprediction penalty |
+| filter, random against branchless             | 5.7x slower here; 5.26x to 5.74x over twelve runs                                                                                                                         | slower everywhere                                                          |
+| filter, sorted against branchless             | branchless 1.6x faster here; 1.44x to 1.60x over twelve runs                                                                                                              | either way, depending on the processor                                     |
+| branch misses per value, random input         | 0.50                                                                                                                                                                      | about 0.5 on any processor: a coin toss cannot be predicted                |
+| branch misses per call, sorted and branchless | 4 and 3 in the reports; 3 to 4 and 1 to 2 in the filter's unit tests over ten runs                                                                                        | a handful                                                                  |
+| instructions, random against sorted input     | equal to within one per call                                                                                                                                              | equal: the same code runs                                                  |
+| `branches`                                    | `<not supported>`                                                                                                                                                         | counts on x86 processors                                                   |
+| `cache-misses`                                | the level-1 data cache's misses; per call of V0, 17,463 in step 3's report and 18,299 and 25,209 in two runs of [Adding an Event](#adding-an-event)'s command             | a different event elsewhere                                                |
+| absolute times                                | V0 929.5 and V1 20.2 us per call, 922.3 to 1,038.4 and 19.8 to 21.6 over twelve runs; filter 883.0, 246.7 and 153.8 us, 882.5 to 885.3, 243.0 to 248.5 and 153.8 to 168.2 | will differ                                                                |
 
-The twelve runs are step 1's command in one session on this rig: one a minute
-before the reference capture, the reference capture, and ten more, the first
-of them step 1's. They describe those runs, not a bound a run has to meet: the
-noisiest readings, the branchless filter's median and both joins', moved 8% to
-11% across the twelve with nothing changed, more than any run's own CV says,
-and another run can land outside them. The x86 figures come from runs of this
-tree on a laptop with a hybrid x86 processor (performance and efficiency
-cores): GCC 11 and Release for the timings, clang 21 as root in the
-development container for the unit tests' counts and the `perf stat` reports.
-Other work was running on the laptop, so its timings are noisier than the
-rig's.
+The twelve runs are runs of step 1's command on this rig, with the frequency
+governor pinned as the rig page's measurement procedure pins it, the reference
+and step 1's among them. They describe those runs, not a bound a run has to
+meet: the noisiest readings, the branchless filter's median and both joins',
+moved 9% to 13% across the twelve with nothing changed, more than any run's own
+CV says, and another run can land outside them.
 
 ## If It Does Not Match
 
@@ -575,7 +573,9 @@ user`.** With `kernel.perf_event_paranoid` at 3 or above (some
   distributions default to it, and a locked-down host can be at 4), perf
   refuses to count for a user that is not root. The perf backend checks
   before the measured phase, so the test runs without perf, no `stat.txt` is
-  written, and the run exits with status 4 after a report of the request:
+  written, and the run exits with status 4 after a report of the request,
+  here with `kernel.perf_event_paranoid` at 4, on an x86-64 laptop in the
+  project's development container:
 
   ```
   [FAIL] Profiler 'perf': denied: perf stat cannot open the counters as this user: Access to performance monitoring and observability operations is limited.
@@ -588,11 +588,13 @@ user`.** With `kernel.perf_event_paranoid` at 3 or above (some
   this page runs on a `Selected request` row as well. On this rig both rows
   read
   `[WARN] perf       perf stat counts this process, but branches:u <not supported> here; those columns stay empty; kernel.perf_event_paranoid=2 limits this user to user-space events`,
-  a warning because this core has no `branches:u` event and because
-  kernel-side events are off limits at 2, which this page never needs. Lower
-  the setting (`sudo sysctl -w kernel.perf_event_paranoid=2`), grant
-  `CAP_PERFMON` to the binary, or run as root. The examples' counting tests
-  skip with the same reason, and say so.
+  a warning because this core has no `branches:u` event. The clause after it,
+  that `perf_event_paranoid` at 2 keeps this user to user-space events, is a
+  note that does not make the row a warning, and this page never needs
+  kernel-side events. Lower the setting
+  (`sudo sysctl -w kernel.perf_event_paranoid=2`), grant `CAP_PERFMON` to the
+  binary, or run as root. The examples' counting tests skip with the same
+  reason, and say so.
 
 - **`<not supported>` on other lines.** A processor without the event, or a
   virtual machine without a performance monitoring unit. The count stays
@@ -603,81 +605,85 @@ user`.** With `kernel.perf_event_paranoid` at 3 or above (some
   test pinned to a performance core counts on `cpu_core` only. Read the
   `cpu_core` rows.
 - **`perf report` says the data size field is 0.** perf record had not
-  finished writing: the file was read during the run, or it came from a
-  build of Vernier older than this page, which did not wait for perf to
-  finish (see [Record Mode](#record-mode)).
+  finished writing: the file was read during the run (see
+  [Record Mode](#record-mode)).
 - **Different per-call figures.** Check the call count: the totals cover
   `--cycles` times `--repeats` calls, and with `--target-time` the calibrated
   cycle count is the one the `[target-time]` line prints.
 
 ## Check Against the Reference
 
-A capture from this rig is committed with the demo, so you can compare a run
-of your own against it:
+A reference CSV from this rig, a run of step 1's command, ships with the demo,
+so you can compare a run of your own against it:
 
 ```bash
 bench compare src/bench/demo/reference/pi4/02_perf_profiler.csv run1.csv
 ```
 
-Output for step 1's `run1.csv`, printed by the `bench` CLI built from the tree
-this page ships in (`bench 1.0.3`):
+Captured output, for step 1's `run1.csv`:
 
 ```
 Test                                  Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 --------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-PerfProfiler.FilterBranchless        151.04200     153.89100    +2.84900     +1.9%      1.1%      0.8%  neutral
-PerfProfiler.FilterBranchyRandom     883.80000     882.76800    -1.03200     -0.1%      0.1%      0.1%  neutral
-PerfProfiler.FilterBranchySorted     239.75600     243.05000    +3.29400     +1.4%      0.4%      0.4%  neutral
-PerfProfiler.JoinV0                  926.87500     959.57700   +32.70200     +3.5%      0.1%      0.1%  neutral
-PerfProfiler.JoinV1                   20.93900      21.93260    +0.99360     +4.7%      0.9%      0.8%  neutral
+PerfProfiler.FilterBranchless        160.28800     153.82300    -6.46500     -4.0%      0.9%      0.5%  neutral
+PerfProfiler.FilterBranchyRandom     883.39500     882.98700    -0.40800     -0.0%      0.1%      0.1%  neutral
+PerfProfiler.FilterBranchySorted     243.91300     246.74300    +2.83000     +1.2%      0.3%      0.2%  neutral
+PerfProfiler.JoinV0                 1003.14000     929.52300   -73.61700     -7.3%      0.1%      0.2%  IMPROVEMENT
+PerfProfiler.JoinV1                   20.86140      20.15710    -0.70430     -3.4%      2.3%      0.3%  neutral
 
-  5 neutral
+  1 improvement(s)  4 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
   the CV of each run is its own spread, not the spread between the runs.
 ```
 
-The reference was captured by the same binary seconds before step 1. Every
-row is labelled neutral against the 5% threshold; the joins moved most, V1 by
-4.7% and V0 by 3.5%. `Base CV` and `Cand CV` are each run's spread across its
-own repeats. Over the twelve runs of step 1's command in this session, V0's
-median ranged from 926.9 to 1,002.6 us per call and V1's from 20.2 to 21.9,
-8% and 9%, with nothing changed, while the filter's random case stayed within
-0.4%. What should hold on this rig is the relationships the steps read: V0
-retiring about 33 times V1's instructions per call; the branchy filter
-retiring the same instructions on both inputs while mispredicting about once
-every two values on random input and a handful of times per call on sorted
-input; the branchless filter mispredicting as rarely as the sorted case. The
-times and the cache-miss counts move from run to run. The `hostname` column
-holds the board's hostname as the capture recorded it.
+The reference is one of the twelve runs of step 1's command, by the same
+binary on this rig, and nothing changed between it and step 1's run, yet one
+row carries a label: V0's median is 7.3% lower in step 1's run than in the
+reference, more than the 5% threshold, so its row reads `IMPROVEMENT`. That is
+all the label says: the two runs are the same binary on the same board. Of
+the four `neutral` rows, the branchless filter moved most, by 4.0%. `Base CV`
+and `Cand CV` are each run's spread across its own repeats, 0.1% and 0.2% for
+V0, far less than the 7.3% between the two runs. Over the twelve runs of step
+1's command, V0's median ranged from 922.3 to 1,038.4 us per call and V1's
+from 19.8 to 21.6, 13% and 9%, with nothing changed, while the filter's random
+case moved 0.3%. What should hold on this rig is the relationships the steps
+read: V0 retiring about 33 times V1's instructions per call; the branchy
+filter retiring the same instructions on both inputs while mispredicting
+about once every two values on random input and a handful of times per call
+on sorted input; the branchless filter mispredicting as rarely as the sorted
+case. The times and the cache-miss counts move from run to run. The CSVs'
+`hostname` column holds `raspberrypi`, the board's host name as the runs
+recorded it, and their `gitHash` column reads `unknown`, which the harness
+records when `git describe` gives nothing in the folder a run starts in.
 
 ## What Keeps This Page True
 
 The demo only measures. What this page reads from the counters is checked by
-the examples' own unit tests, in the examples' test binary, so that the demo
+the examples' own unit tests, in the examples' test binaries, so that the demo
 stays the program you would write; each of them fails loudly:
 
 - `JoinInstructionTest.V0RetiresFarMoreThanV1` counts the instructions each
   join version retires per call over ten calls at the demo's 1,000 words,
   through the kernel's perf interface that `perf stat` reads, and fails
-  unless V0 retires at least ten times V1's. On this rig it read 33.0 to 35.1
-  in the runs kept for this page (its binary counts allocations with an
-  `operator new` of its own, so its counts differ a little from the
-  reports'); with `joinV1` given `joinV0`'s body it reads 1.0 and fails, and
-  so do the join's allocation tests.
+  unless V0 retires at least ten times V1's. On this rig it read 33.0 in
+  each of ten runs, V0 2,100,708 and V1 63,606 instructions per call (its
+  binary counts allocations with an `operator new` of its own, so its counts
+  differ a little from the reports'). A `joinV1` given `joinV0`'s body fails
+  it, and fails the join's allocation tests too.
 - `FilterBranchTest.ConditionalStoreKeepsItsBranch` counts the branchy
   filter's mispredictions per call on random and on sorted input and fails
   unless the random input mispredicts at least a tenth of a branch per value
   and at least ten times as often as the sorted input: it is what keeps the
-  conditional store from being simplified into a select. On this rig it read
-  50,100 to 50,194 against 3.
+  conditional store from being simplified into a select. Over ten runs on
+  this rig it read 50,013 to 50,207 against 3 to 4.
 - `FilterBranchTest.BranchlessFormRemovesTheMisses` counts the branchy and
   the branchless filter on the same random input and fails unless the
-  branchy one mispredicts at least ten times as often: 50,042 to 50,147
-  against 1 to 2 on this rig. With `filterBranchy` given `filterBranchless`'s
-  body both filter tests fail (1 against 1, and 2 against 1); with
-  `filterBranchless` given a branch the second fails (50,164 against 50,057).
+  branchy one mispredicts at least ten times as often: 50,026 to 50,172
+  against 1 to 2 over the same ten runs. A `filterBranchy` given
+  `filterBranchless`'s body fails both filter tests, and a `filterBranchless`
+  given a branch fails the second.
 - The examples' other unit tests hold both filter versions to the same
   answers as the standard library's `copy_if` at every size.
 
@@ -687,6 +693,12 @@ join example's other tests, so an ordinary test run includes them:
 ```bash
 ctest --test-dir build -L demo
 ```
+
+On this rig the label selects 161 tests, and none fails. The three counting
+tests pass. Four others skip, each saying why: the two jemalloc tests, because
+the system's jemalloc is built without profiling; RAPL's energy test, because
+RAPL reads Intel's energy registers; and a test that runs a probe under
+compute-sanitizer, which this rig does not have.
 
 To run only the three counting tests, pin them to one core, so that a hybrid
 processor keeps them on the kind of core whose counter they read:
@@ -710,12 +722,8 @@ reading carries the share of the thread's time its counter was running, as
 with that share.
 
 The demo's timing tests are not registered: what they measure belongs to the
-machine they run on. This repository has no continuous-integration lane on
-the reference board, and a hosted test run is not this page's evidence:
-where its machine cannot count, it reports the three counting tests skipped.
-Before a release the page's commands and the counting tests are run on the
-rig by hand, and the page and its reference CSV are re-captured when what
-they show changes.
+machine they run on. Run the page's commands and the counting tests on the
+rig; a machine that cannot count reports the three counting tests skipped.
 
 ## See Also
 

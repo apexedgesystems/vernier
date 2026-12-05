@@ -65,11 +65,10 @@ constexpr const char* COUNT_CALLS_VARIABLE = "VERNIER_JOIN_COUNT_CALLS";
 constexpr int COUNT_CALLS_LOW = 10;
 constexpr int COUNT_CALLS_HIGH = 20;
 
-/// V0 must execute more than this many times V1's instructions per call. The
-/// smallest ratio measured while choosing it came from an unoptimized x86 build
-/// (6.9x); optimized builds measure several times more, on x86 and on the Arm
-/// reference rig. Instruction counts carry no noise, so the margin only has to
-/// cover build and platform differences.
+/// V0 must execute more than this many times V1's instructions per call; the
+/// reference rig's Release build counts 33.5 times (walkthrough 07).
+/// Instruction counts carry no noise, so the margin only has to cover build and
+/// platform differences.
 constexpr double MIN_INSTRUCTION_RATIO = 5.0;
 
 /// The sanitizer this program is built with, as the build set it: "asan",
