@@ -1096,8 +1096,8 @@ does.
 int sum = computeSum(data);
 volatile int result = sum;  // Prevents dead code elimination
 
-// OR: Assign each call's result to a volatile, so the call is not
-// optimized away
+// OR: Store each call's result in a volatile sink. The store stays
+// observable; the compiler may still fold or reuse the computation
 volatile int sink = 0;
 auto result = perf.throughputLoop([&] {
   sink = computeValue();

@@ -398,8 +398,8 @@ for (int i = 0; i < N; ++i) {
 volatile int result = sum;  // Tells compiler: "sum must be computed"
 (void)result;  // Suppresses unused variable warning
 
-// ALSO GOOD: Assign each call's result to a volatile variable, so the call
-// is not optimized away
+// ALSO GOOD: Store each call's result in a volatile sink. The store stays
+// observable; the compiler may still fold or reuse the computation
 volatile int sink = 0;
 auto result = perf.throughputLoop([&] {
   sink = computeValue();
@@ -416,8 +416,9 @@ auto result = perf.throughputLoop([&] {
   (void)_sink;
 }
 
-// Pattern 2: Each call's result in a throughput loop, assigned to a
-// volatile, so the call is not optimized away
+// Pattern 2: In a throughput loop, store each call's result in a volatile
+// sink. The store stays observable; the compiler may still fold or reuse
+// the computation
 {
   volatile int sink = 0;
   auto result = perf.throughputLoop([&] {
@@ -1185,8 +1186,9 @@ int result = compute();
 volatile int _sink = result;
 (void)_sink;
 
-// BEST: In the benchmark loop, assign each call's result to a volatile, so
-// the call is not optimized away
+// BEST: In the benchmark loop, store each call's result in a volatile sink.
+// The store stays observable; the compiler may still fold or reuse the
+// computation, so check for your build that the work runs each call
 volatile int sink = 0;
 auto result = perf.throughputLoop([&] {
   sink = compute();
