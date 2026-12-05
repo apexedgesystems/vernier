@@ -409,8 +409,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **The bpftrace check runs the probe copies of every selected script at
   once** -- `--profile bpftrace` with several `--bpf` scripts takes about one
   copy's time to check in the doctor and at a run's start, where each copy
-  ran after the last had stopped, a second or more each. The row and its
-  verdicts are the same.
+  ran after the last had stopped, a second or more each. The row reads the
+  same; a copy that cannot be written is reported before any copy runs.
 
 ### Deprecated
 
