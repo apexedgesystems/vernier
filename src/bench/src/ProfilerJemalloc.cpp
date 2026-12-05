@@ -25,7 +25,6 @@
 #include <fstream>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -35,6 +34,7 @@
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
 #include "src/bench/src/ProcMaps.hpp"
+#include "src/bench/src/TextLines.hpp"
 
 namespace vernier {
 namespace bench {
@@ -101,21 +101,6 @@ std::string probeByHand() {
 /** @brief The path of the first libjemalloc a memory map holds, "" when it holds none. */
 std::string mappedJemalloc(const std::string& mapsText) {
   return proc_maps::firstFileNamed(mapsText, "libjemalloc");
-}
-
-/** @brief The first line of @p text that contains @p needle, trimmed; "" when none does. */
-std::string lineWith(const std::string& text, const std::string& needle) {
-  std::istringstream lines(text);
-  std::string line;
-  while (std::getline(lines, line)) {
-    if (line.find(needle) != std::string::npos) {
-      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
-        line.pop_back();
-      }
-      return line;
-    }
-  }
-  return {};
 }
 
 /** @brief True for a final dump's name: jeprof.<pid>.<n>.f.heap. */
@@ -185,7 +170,7 @@ ReadinessResult probeVerdict(const JemallocProbeFacts& probe, const ReadinessCon
     return readinessResult(ReadinessCause::UNUSABLE, ENDED, CHILD_STATUS_REMEDY);
   }
   // The loader's refusal: ld.so says why and runs the program without it.
-  const std::string REFUSAL = lineWith(RUN.errorOutput, "cannot be preloaded");
+  const std::string REFUSAL = text_lines::lineWith(RUN.errorOutput, "cannot be preloaded");
   if (!REFUSAL.empty()) {
     const std::size_t OPEN = REFUSAL.find(PRELOAD_REFUSED);
     const std::size_t FROM = OPEN == std::string::npos ? OPEN : OPEN + PRELOAD_REFUSED.size();
@@ -199,7 +184,7 @@ ReadinessResult probeVerdict(const JemallocProbeFacts& probe, const ReadinessCon
                            PROFILING_REMEDY);
   }
   plan.library = mappedJemalloc(RUN.output);
-  const std::string REJECTION = lineWith(RUN.errorOutput, PROFILING_REJECTED);
+  const std::string REJECTION = text_lines::lineWith(RUN.errorOutput, PROFILING_REJECTED);
   if (!REJECTION.empty()) {
     return readinessResult(ReadinessCause::MISSING,
                            libraryOrLoader(plan.library) +
@@ -212,7 +197,7 @@ ReadinessResult probeVerdict(const JemallocProbeFacts& probe, const ReadinessCon
     return readinessResult(ReadinessCause::UNUSABLE, ENDED,
                            "Run the probe by hand to see why: " + probeByHand());
   }
-  const std::string COMPLAINT = lineWith(RUN.errorOutput, "<jemalloc>:");
+  const std::string COMPLAINT = text_lines::lineWith(RUN.errorOutput, "<jemalloc>:");
   if (!COMPLAINT.empty()) {
     return readinessResult(ReadinessCause::UNUSABLE,
                            libraryOrLoader(plan.library) +

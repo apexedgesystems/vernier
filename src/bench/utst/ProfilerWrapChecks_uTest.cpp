@@ -831,7 +831,11 @@ TEST(HeaptrackCheck, DoctorRecordsTheProbe) {
   }
 }
 
-/** @test A heaptrack that fails, or exits 0 without a trace, is UNUSABLE; none is MISSING. */
+/**
+ * @test A heaptrack that fails, or exits 0 without a trace, is UNUSABLE; none
+ * is MISSING. The failing one's row quotes what it printed, which heaptrack
+ * 1.5 prints on stdout when its preload library is missing.
+ */
 TEST(HeaptrackCheck, BrokenSilentOrMissingHeaptrack) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
@@ -843,8 +847,10 @@ TEST(HeaptrackCheck, BrokenSilentOrMissingHeaptrack) {
   const ReadinessResult BROKEN = vernier::bench::checkHeaptrackRequestWithMaps(
       REQUEST, dir.context({{"FAKE_HEAPTRACK_MODE", "broken"}}), "");
   EXPECT_EQ(BROKEN.cause, ReadinessCause::UNUSABLE);
-  EXPECT_NE(BROKEN.report.message.find("cannot find libheaptrack_preload.so"), std::string::npos)
-      << BROKEN.report.message;
+  const std::string SAID = "exit status 1: Could not find heaptrack preload library " +
+                           std::filesystem::canonical(dir.path()).string() +
+                           "/../lib/heaptrack/libheaptrack_preload.so";
+  EXPECT_NE(BROKEN.report.message.find(SAID), std::string::npos) << BROKEN.report.message;
   const ReadinessResult SILENT = vernier::bench::checkHeaptrackRequestWithMaps(
       REQUEST, dir.context({{"FAKE_HEAPTRACK_MODE", "empty"}}), "");
   EXPECT_EQ(SILENT.cause, ReadinessCause::UNUSABLE);
