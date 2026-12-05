@@ -388,8 +388,8 @@ locked runs and up to 1.3% as found, against 0.0% for the one-thread kernel.
 ## If It Does Not Match
 
 - **The `cupti*` cells are empty.** The common causes each say so. Inside an
-  Nsight session (Step 4), or with `VERNIER_DISABLE_CUPTI=1`, every
-  measurement prints:
+  Nsight session (Step 4), or with `VERNIER_DISABLE_CUPTI=1`, the run prints,
+  once:
 
   ```
   [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.

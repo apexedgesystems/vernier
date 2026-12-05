@@ -422,6 +422,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   rows.
 - **A process opens NVML once per GPU** -- where each GPU case initialized and
   shut it down.
+- **The CUPTI stand-down line is printed once per process** -- the GPU
+  harness's line saying the in-process CUPTI collector is off for the run
+  (inside an Nsight session, or with `VERNIER_DISABLE_CUPTI=1`) comes at the
+  first kernel measurement, where every kernel measurement printed it.
 - **`bench nsight-parse` reads a report whose name holds commas** -- an Nsight
   Systems report whose name, or whose temporary directory's name, holds
   commas: nsys's `Processing [...]` line is not taken for the CSV header.

@@ -972,8 +972,10 @@ struct YieldEnvCleared {
   ScopedEnv ncuSession{"NV_NSIGHT_INJECTION_PORT_BASE", nullptr};
 };
 
-/** @brief The stderr line the harness prints when the collector stood down. */
-constexpr const char* YIELD_LINE = "[gpu] in-process CUPTI collection disabled";
+/** @brief The stderr line the harness prints, once per process, when the collector stood down. */
+constexpr const char* YIELD_LINE =
+    "[gpu] in-process CUPTI collection disabled for this run (external Nsight session or "
+    "VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.";
 
 } // namespace
 
@@ -995,7 +997,7 @@ TEST_F(PerfGpuHarnessTest, CuptiCollectsWithoutASessionWhateverTheSpelling) {
   }
 }
 
-/** @test Each kind of Nsight session stands the collector down, and says so */
+/** @test Each kind of Nsight session stands the collector down */
 TEST_F(PerfGpuHarnessTest, CuptiStandsDownUnderASession) {
   const YieldEnvCleared CLEARED;
   SaxpyFixtureData data;
@@ -1012,17 +1014,8 @@ TEST_F(PerfGpuHarnessTest, CuptiStandsDownUnderASession) {
                   {"NV_NSIGHT_INJECTION_PORT_BASE", "49152"}};
   for (const auto& session : SESSIONS) {
     const ScopedEnv SET(session.name, session.value);
-    std::string captured;
-    std::size_t launches = 0;
-    {
-      vernier::bench::test::StderrCapture capture;
-      launches = cuptiLaunches(uniqueSuite("GpuCuptiSession"), "", data);
-      captured = capture.text();
-    }
-    EXPECT_EQ(launches, 0U) << session.name << "=" << session.value;
-    EXPECT_NE(captured.find(YIELD_LINE), std::string::npos)
-        << session.name << "=" << session.value << ", stderr said:\n"
-        << captured;
+    EXPECT_EQ(cuptiLaunches(uniqueSuite("GpuCuptiSession"), "", data), 0U)
+        << session.name << "=" << session.value;
   }
 }
 
@@ -1213,7 +1206,7 @@ TEST_F(PerfGpuHarnessTest, CuptiDisableFalseDoesNotOverrideASession) {
   }
 }
 
-/** @test VERNIER_DISABLE_CUPTI set to a true spelling, in any case, stands it down, and says so */
+/** @test VERNIER_DISABLE_CUPTI set to a true spelling, in any case, stands it down */
 TEST_F(PerfGpuHarnessTest, CuptiDisableTrueSpellingsStandItDown) {
   const YieldEnvCleared CLEARED;
   SaxpyFixtureData data;
@@ -1222,16 +1215,8 @@ TEST_F(PerfGpuHarnessTest, CuptiDisableTrueSpellingsStandItDown) {
   }
   for (const char* value : {"1", "TRUE", "yes", "On"}) {
     const ScopedEnv DISABLE("VERNIER_DISABLE_CUPTI", value);
-    std::string captured;
-    std::size_t launches = 0;
-    {
-      vernier::bench::test::StderrCapture capture;
-      launches = cuptiLaunches(uniqueSuite("GpuCuptiDisableOn"), "", data);
-      captured = capture.text();
-    }
-    EXPECT_EQ(launches, 0U) << "VERNIER_DISABLE_CUPTI='" << value << "'";
-    EXPECT_NE(captured.find(YIELD_LINE), std::string::npos) << value << ", stderr said:\n"
-                                                            << captured;
+    EXPECT_EQ(cuptiLaunches(uniqueSuite("GpuCuptiDisableOn"), "", data), 0U)
+        << "VERNIER_DISABLE_CUPTI='" << value << "'";
   }
 }
 
@@ -1652,6 +1637,23 @@ TEST_F(PerfGpuHarnessDeathTest, ACollectorThatCollectsFillsItsCellsAndStatesNoth
   const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(reportCuptiStatements(cfg_, STATEMENT), ::testing::ExitedWithCode(0), EXPECTED);
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
+}
+
+/**
+ * @test A collector that stands down is said once per process, however many
+ *       cases measure: the line once, no other CUPTI statement, no CUPTI cell
+ *       filled
+ */
+TEST_F(PerfGpuHarnessDeathTest, ACollectorThatStandsDownIsStatedOncePerProcess) {
+  const YieldEnvCleared CLEARED;
+  const ScopedEnv DISABLE("VERNIER_DISABLE_CUPTI", "1");
+  // "threadsafe" re-executes the test binary for the child, so no stand-down
+  // before this case has said the line in the process that counts it.
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(reportCuptiStatements(cfg_, YIELD_LINE), ::testing::ExitedWithCode(0),
+              "statements=1 emptyCuptiLines=0 filledRows=0");
   GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 

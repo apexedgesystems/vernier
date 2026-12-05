@@ -227,12 +227,12 @@ double sharedSuiteBaselineUs(const std::string& testName) {
 
 // ============================================================================
 // A GPU cell a run cannot measure is left empty, and the run says why. What
-// holds for the whole run (this build has no CUPTI, a provider refused, the
-// run asked for unified-memory counters CUPTI cannot record here, which also
-// fails the run) is said once per process, at the first measurement it
-// empties cells of; what went wrong in one measured window is said for that
-// window, naming the test (for requested unified-memory counters, that also
-// fails the run).
+// holds for the whole run (the collector stood down for an Nsight session or
+// VERNIER_DISABLE_CUPTI, this build has no CUPTI, a provider refused, the run
+// asked for unified-memory counters CUPTI cannot record here, which also fails
+// the run) is said once per process, at the first measurement it empties cells
+// of; what went wrong in one measured window is said for that window, naming
+// the test (for requested unified-memory counters, that also fails the run).
 // ============================================================================
 
 namespace {
@@ -692,9 +692,9 @@ public:
     // come from an untimed batch after the repeats (below).
     const bool cuptiEnabled = !cuptiYields_;
     if (!cuptiEnabled) {
-      std::fprintf(stderr, "[gpu] in-process CUPTI collection disabled for this run "
-                           "(external Nsight session or VERNIER_DISABLE_CUPTI); "
-                           "CUPTI CSV columns will be empty.\n");
+      stateOnce("[gpu] in-process CUPTI collection disabled for this run "
+                "(external Nsight session or VERNIER_DISABLE_CUPTI); "
+                "CUPTI CSV columns will be empty.");
     }
     const bool UM_WINDOW = cuptiEnabled && gpuCfg_.captureUnifiedMemory;
     if (UM_WINDOW) {
