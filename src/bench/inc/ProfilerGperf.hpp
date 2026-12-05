@@ -9,6 +9,11 @@
  *  - heap: starts gperftools' heap profiler
  *  - both, or cpu and heap together: both captures
  *
+ * `<artifactDir>` is the case's folder `<Test>.gperf/` for its first measured
+ * window and `<Test>.gperf.<n>/` for its n-th, created as that window starts
+ * (profiler_env::windowArtifactDir()); artifactDir() names the folder of the
+ * window begun last.
+ *
  * Readiness (checkGperfRequest): any other word is refused as a configuration
  * error; every requested mode must be compiled in, and a request that is not
  * is a collection error. With --profile-analyze the analyzer is the first of
@@ -201,9 +206,9 @@ ReadinessResult checkGperfRequest(const ReadinessRequest& request, const Readine
 class GperfProfiler final : public Profiler {
 public:
   /**
-   * @brief Construct, deciding the request itself and reporting it as the
-   * registry does: one that cannot run fails the run, creates no folder and
-   * does nothing in the hooks.
+   * @brief Construct from the run's decision for the request, which the
+   * registry makes and reports (ProfilerRegistry::decideFor()): one that
+   * cannot run fails the run, creates no folder and does nothing in the hooks.
    */
   GperfProfiler(const PerfConfig& cfg, std::string testName);
 
@@ -220,6 +225,10 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+  /** @brief Ends the captures beforeMeasure() started: the CPU profile flushed, the heap dumped. */
+  void endMeasure() noexcept override;
+  /** @brief Checks the window's captures and analyzes the CPU profile; ends them first if needed.
+   */
   void afterMeasure(const Stats& s) override;
   /** @brief Stops the captures beforeMeasure() started, unanalyzed. */
   void abortMeasure() noexcept override;
@@ -247,11 +256,21 @@ private:
   bool wantHeap_{false};
 
   // True while a capture beforeMeasure() started runs, so it is stopped
-  // exactly once: by afterMeasure(); with no analysis, by abortMeasure() when
-  // the measured window ended by an exception, or, when a window ended
-  // through neither, by the next beforeMeasure() or the destructor.
+  // exactly once: by endMeasure(), or by afterMeasure() when endMeasure() did
+  // not; with no analysis, by abortMeasure() when the measurement ended by an
+  // exception, or, when a window ended through none of them, by the next
+  // beforeMeasure() or the destructor.
   bool cpuActive_{false};
   bool heapActive_{false};
+
+  // True once endMeasure() has ended a capture of this window, until
+  // afterMeasure() checks it; abortMeasure() and the next beforeMeasure()
+  // drop it unchecked.
+  bool cpuEnded_{false};
+  bool heapEnded_{false};
+
+  /// The measured windows begun, which number the folders after the first.
+  unsigned windows_{0};
 
   std::string cpuPath_;
   std::string heapPrefix_;
@@ -262,8 +281,8 @@ private:
 /**
  * @brief Factory function for gperftools profiler.
  *
- * Decides the request in a snapshot of this process first and reports it
- * as the registry does.
+ * Takes the run's decision for the request first, which the registry makes
+ * and reports (ProfilerRegistry::decideFor()).
  * @return Profiler instance, or nullptr (the run then fails) if collection
  *         cannot run here.
  */

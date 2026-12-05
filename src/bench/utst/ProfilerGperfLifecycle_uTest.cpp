@@ -237,9 +237,14 @@ protected:
     return out;
   }
 
-  /** @brief The CPU profile of case @p test. */
-  std::string cpuProf(const std::string& test) const {
-    return dir_.path() + "/" + test + ".gperf/cpu.prof";
+  /** @brief The folder of case @p test's @p window-th measured window, as the root names it. */
+  static std::string windowFolder(const std::string& test, unsigned window) {
+    return test + ".gperf" + (window > 1 ? "." + std::to_string(window) : std::string{});
+  }
+
+  /** @brief The CPU profile of case @p test's @p window-th measured window. */
+  std::string cpuProf(const std::string& test, unsigned window = 1) const {
+    return dir_.path() + "/" + windowFolder(test, window) + "/cpu.prof";
   }
 
   /**
@@ -254,9 +259,9 @@ protected:
     return out;
   }
 
-  /** @brief True when the fake analyzer was run on case @p test's profile. */
-  bool analyzed(const std::string& test) const {
-    return dir_.log().find(test + ".gperf/cpu.prof") != std::string::npos;
+  /** @brief True when the fake analyzer was run on the profile of @p test's @p window-th window. */
+  bool analyzed(const std::string& test, unsigned window = 1) const {
+    return dir_.log().find(windowFolder(test, window) + "/cpu.prof") != std::string::npos;
   }
 
   FakeToolDir dir_;
@@ -345,8 +350,9 @@ TEST_F(GperfLifecycleTest, AnotherCaseCapturesWhileTheThrowingOneIsKept) {
 }
 
 /**
- * @test A case whose callback threw measures again: that measurement starts,
- * writes and analyzes its own capture, and nothing is on once the case ends.
+ * @test A case whose callback threw measures again: that measurement, the
+ * case's second window, starts, writes and analyzes its own capture in its
+ * own folder, and nothing is on once the case ends.
  */
 TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
   FakeAnalyzerFirst analyzer(dir_);
@@ -358,11 +364,11 @@ TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
     EXPECT_FALSE(analyzed("Gperf.Retried")) << dir_.log();
     pc.measured(work);
     EXPECT_EQ(runningCpuProfile(), "") << "a capture is still on after the measurement ended";
-    EXPECT_TRUE(analyzed("Gperf.Retried")) << "the measurement again was not captured\n"
-                                           << dir_.log();
+    EXPECT_TRUE(analyzed("Gperf.Retried", 2)) << "the measurement again was not captured\n"
+                                              << dir_.log();
   }
   EXPECT_EQ(runningCpuProfile(), "") << "a capture outlived its case";
-  EXPECT_GT(fileSize(cpuProf("Gperf.Retried")), 0);
+  EXPECT_GT(fileSize(cpuProf("Gperf.Retried", 2)), 0);
   const std::vector<std::string> FAILED = failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front();
 }
@@ -371,8 +377,9 @@ TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
  * @test A window that ended through neither afterMeasure() nor
  * abortMeasure(), as hooks attached without the abort hook leave it, leaves
  * its capture on; the profiler's next start stops that capture first, as its
- * own, and starts this window's. Nothing is refused, the profiler stops what
- * it started, and nothing is on once it is done.
+ * own, and starts this window's, in the second window's folder. Nothing is
+ * refused, the profiler stops what it started, and nothing is on once it is
+ * done.
  */
 TEST_F(GperfLifecycleTest, StartOverItsOwnCaptureStopsThatFirst) {
   StderrCapture quiet;
@@ -381,13 +388,13 @@ TEST_F(GperfLifecycleTest, StartOverItsOwnCaptureStopsThatFirst) {
     profiler.beforeMeasure();
     work();
     profiler.beforeMeasure();
-    EXPECT_EQ(runningCpuProfile(), cpuProf("Gperf.Again"));
+    EXPECT_EQ(runningCpuProfile(), cpuProf("Gperf.Again", 2));
     work();
     profiler.afterMeasure(Stats{});
     EXPECT_EQ(runningCpuProfile(), "") << "the profiler lost the capture it started";
   }
   EXPECT_EQ(runningCpuProfile(), "") << "a capture outlived its profiler";
-  EXPECT_GT(fileSize(cpuProf("Gperf.Again")), 0);
+  EXPECT_GT(fileSize(cpuProf("Gperf.Again", 2)), 0);
   const std::vector<std::string> FAILED = failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front();
 }
@@ -487,6 +494,155 @@ TEST_F(GperfLifecycleTest, CaptureWritesItsFileAndIsAnalyzed) {
 }
 
 /**
+ * @test A gperf profiler a benchmark builds itself, by the constructor or the
+ * factory, captures as the registry's does: its own profile written, nothing
+ * recorded, and a run that exits 0 without saying that nothing was profiled.
+ */
+TEST_F(GperfLifecycleTest, BuiltDirectlyCapturesAsTheRegistrysDoes) {
+  const ScopedEnv rate("CPUPROFILE_FREQUENCY", nullptr);
+  for (const bool BY_FACTORY : {false, true}) {
+    const std::string TEST = BY_FACTORY ? "Gperf.DirectFactory" : "Gperf.DirectConstructor";
+    ProfilerRegistry& registry = ProfilerRegistry::instance();
+    registry.resetFailures();
+    registry.resetReadiness();
+    StderrCapture err;
+    {
+      const std::unique_ptr<vernier::bench::Profiler> PROFILER =
+          BY_FACTORY ? vernier::bench::makeGperfProfiler(config(false), TEST)
+                     : std::make_unique<GperfProfiler>(config(false), TEST);
+      ASSERT_NE(PROFILER, nullptr) << TEST;
+      PROFILER->beforeMeasure();
+      EXPECT_EQ(runningCpuProfile(), cpuProf(TEST)) << TEST;
+      work();
+      PROFILER->afterMeasure(Stats{});
+    }
+    const int STATUS = registry.finishRun(config(false), 0, 1);
+    const std::string TEXT = err.text();
+    EXPECT_GT(fileSize(cpuProf(TEST)), 0) << TEST;
+    EXPECT_TRUE(failures().empty()) << TEST << ": " << failures().front();
+    EXPECT_EQ(STATUS, 0) << TEST;
+    EXPECT_EQ(TEXT.find("nothing was profiled"), std::string::npos) << TEST << "\n" << TEXT;
+  }
+}
+
+/**
+ * @test endMeasure() ends the captures, the CPU profile flushed and stopped
+ * and the heap profile dumped and stopped, and checks and analyzes nothing:
+ * afterMeasure() checks both and analyzes the profile. A second endMeasure()
+ * changes nothing.
+ */
+TEST_F(GperfLifecycleTest, EndMeasureEndsTheCapturesAndAfterMeasureChecksThem) {
+  ScopedEnv log("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  auto both = std::make_shared<GperfPlan>(*plan(true));
+  both->modes.heap = UB_HAS_GPERF_HEAP != 0;
+  GperfProfiler profiler(config(), "Gperf.Ended", both);
+  profiler.beforeMeasure();
+  work();
+  profiler.endMeasure();
+  EXPECT_EQ(runningCpuProfile(), "") << "endMeasure() left the CPU profile running";
+  EXPECT_FALSE(heapProfileRuns()) << "endMeasure() left the heap profile running";
+  EXPECT_GT(fileSize(cpuProf("Gperf.Ended")), 0) << "endMeasure() left no CPU profile";
+  if (UB_HAS_GPERF_HEAP != 0) {
+    EXPECT_FALSE(heapDumpsIn(dir_.path() + "/Gperf.Ended.gperf").empty())
+        << "endMeasure() left no heap dump";
+  }
+  EXPECT_FALSE(analyzed("Gperf.Ended")) << "endMeasure() analyzed the profile";
+  profiler.endMeasure();
+  profiler.afterMeasure(Stats{});
+  EXPECT_TRUE(analyzed("Gperf.Ended")) << dir_.log();
+  EXPECT_TRUE(failures().empty()) << failures().front();
+}
+
+/**
+ * @test abortMeasure() after endMeasure() checks nothing: an empty CPU
+ * profile, which afterMeasure() fails, records no failure, and
+ * afterMeasure() then has nothing to check.
+ */
+TEST_F(GperfLifecycleTest, AbortAfterTheEndChecksNothing) {
+  StderrCapture quiet;
+  GperfProfiler profiler(config(false), "Gperf.EndedAborted", plan(false));
+  profiler.beforeMeasure();
+  profiler.endMeasure();
+  std::ofstream(cpuProf("Gperf.EndedAborted"), std::ios::trunc).close();
+  profiler.abortMeasure();
+  profiler.afterMeasure(Stats{});
+  EXPECT_TRUE(failures().empty()) << failures().front();
+
+  // The control: the same empty profile, checked by afterMeasure().
+  GperfProfiler checked(config(false), "Gperf.EndedChecked", plan(false));
+  checked.beforeMeasure();
+  checked.endMeasure();
+  std::ofstream(cpuProf("Gperf.EndedChecked"), std::ios::trunc).close();
+  checked.afterMeasure(Stats{});
+  ASSERT_EQ(failures().size(), 1U);
+  EXPECT_NE(failures()[0].find("Gperf.EndedChecked.gperf/cpu.prof is empty"), std::string::npos)
+      << failures()[0];
+}
+
+/**
+ * @test A window endMeasure() ended that no afterMeasure() checked is no
+ * part of the next: the next window's checks are its own.
+ */
+TEST_F(GperfLifecycleTest, EndedWindowLeftUncheckedIsNotTheNextOnes) {
+#if UB_HAS_GPERF_CPU
+  StderrCapture quiet;
+  GperfProfiler profiler(config(false), "Gperf.Unchecked", plan(false));
+  profiler.beforeMeasure();
+  profiler.endMeasure();
+  std::ofstream(cpuProf("Gperf.Unchecked"), std::ios::trunc).close();
+  // The next window is refused its start (another CPU profile runs), so it
+  // has no capture to check, and the first window's empty profile is not its.
+  ASSERT_NE(ProfilerStart((dir_.path() + "/other.prof").c_str()), 0);
+  profiler.beforeMeasure();
+  ProfilerStop();
+  profiler.afterMeasure(Stats{});
+  ASSERT_EQ(failures().size(), 1U);
+  EXPECT_NE(failures()[0].find("did not start a CPU profile"), std::string::npos) << failures()[0];
+#endif
+}
+
+/**
+ * @test A profiler that measures again captures each window into a folder of
+ * its own: the case's for the first, `<case>.gperf.2/` for the second, each
+ * holding its own window's profile, which is analyzed there; artifactDir()
+ * names the window begun last, so each row names its own window's folder. A
+ * third window whose folder cannot be created (a file holds its name) is the
+ * case's one failure: it starts no capture and names no folder.
+ */
+TEST_F(GperfLifecycleTest, EachWindowKeepsItsOwnProfile) {
+  ScopedEnv log("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  const std::string FIRST = dir_.path() + "/" + windowFolder("Gperf.Windows", 1);
+  const std::string SECOND = dir_.path() + "/" + windowFolder("Gperf.Windows", 2);
+  const std::string BLOCKED = dir_.writeFile(windowFolder("Gperf.Windows", 3), "a file\n");
+  std::vector<std::string> folders;
+  {
+    GperfProfiler profiler(config(), "Gperf.Windows", plan(true));
+    for (int window = 1; window <= 3; ++window) {
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+      EXPECT_EQ(runningCpuProfile(), window < 3 ? folders.back() + "/cpu.prof" : "")
+          << "window " << window;
+      work();
+      profiler.afterMeasure(Stats{});
+      EXPECT_EQ(profiler.artifactDir(), folders.back()) << "the row's folder, window " << window;
+    }
+  }
+  EXPECT_EQ(folders, (std::vector<std::string>{FIRST, SECOND, ""}));
+  for (unsigned window = 1; window <= 2; ++window) {
+    EXPECT_FALSE(contents(cpuProf("Gperf.Windows", window)).empty()) << "window " << window;
+    EXPECT_TRUE(analyzed("Gperf.Windows", window)) << "window " << window << ": " << dir_.log();
+  }
+  const std::vector<std::string> FAILED = failures();
+  ASSERT_EQ(FAILED.size(), 1U);
+  EXPECT_EQ(FAILED[0].rfind(
+                "Gperf.Windows: unusable: cannot create the artifact folder " + BLOCKED + ": ", 0),
+            0U)
+      << FAILED[0];
+}
+
+/**
  * @test The writable-reuse control: a previous run's CPU profile in a folder
  * this user can write is removed first, and this capture's file takes its
  * place and is analyzed.
@@ -546,12 +702,13 @@ TEST_F(GperfLifecycleTest, PreviousCaptureThatCannotBeRemovedFailsTheStart) {
 }
 
 /**
- * @test In a build with heap profiling, three heap captures of one case:
- * its first heap capture writes a dump (the fresh control); its second, in
- * the same folder, removes that dump and writes its own (the writable-reuse
- * control); with the folder then made read-only, its third fails at
- * collection before the heap profile starts, naming the dump it could not
- * remove, which is left as it was and never taken for this attempt's.
+ * @test In a build with heap profiling, three runs of one case, each a
+ * profiler of its own that measures once, into the case's folder: the first
+ * writes a dump (the fresh control); the second removes that dump and writes
+ * its own (the writable-reuse control); with the folder then made read-only,
+ * the third fails at collection before the heap profile starts, naming the
+ * dump it could not remove, which is left as it was and never taken for this
+ * attempt's.
  */
 TEST_F(GperfLifecycleTest, PreviousHeapDumpThatCannotBeRemovedFailsTheStart) {
   if (UB_HAS_GPERF_HEAP == 0) {
@@ -562,15 +719,20 @@ TEST_F(GperfLifecycleTest, PreviousHeapDumpThatCannotBeRemovedFailsTheStart) {
   }
   StderrCapture quiet;
   const std::string CASE_DIR = dir_.path() + "/Gperf.HeapStale.gperf";
-  GperfProfiler profiler(config(false), "Gperf.HeapStale", plan(false, true));
-  profiler.beforeMeasure();
-  profiler.afterMeasure(Stats{});
+  // One run of the case; true when its heap profile ran during the window.
+  const auto RUN = [this] {
+    GperfProfiler profiler(config(false), "Gperf.HeapStale", plan(false, true));
+    profiler.beforeMeasure();
+    const bool RAN = heapProfileRuns();
+    profiler.afterMeasure(Stats{});
+    return RAN;
+  };
+  (void)RUN();
   const std::vector<std::string> FIRST = heapDumpsIn(CASE_DIR);
-  ASSERT_EQ(FIRST.size(), 1U) << "the first capture wrote no dump";
-  profiler.beforeMeasure();
-  profiler.afterMeasure(Stats{});
+  ASSERT_EQ(FIRST.size(), 1U) << "the first run wrote no dump";
+  (void)RUN();
   const std::vector<std::string> SECOND = heapDumpsIn(CASE_DIR);
-  ASSERT_EQ(SECOND.size(), 1U) << "the second capture did not replace the first's dump";
+  ASSERT_EQ(SECOND.size(), 1U) << "the second run did not replace the first's dump";
   ASSERT_GT(fileSize(SECOND[0]), 0);
   {
     const std::vector<std::string> FAILED = failures();
@@ -579,9 +741,7 @@ TEST_F(GperfLifecycleTest, PreviousHeapDumpThatCannotBeRemovedFailsTheStart) {
   {
     const ReadOnlyFolder LOCKED(CASE_DIR);
     ASSERT_TRUE(LOCKED.ok());
-    profiler.beforeMeasure();
-    EXPECT_FALSE(heapProfileRuns()) << "a heap capture started over the previous run's dump";
-    profiler.afterMeasure(Stats{});
+    EXPECT_FALSE(RUN()) << "a heap capture started over the previous run's dump";
   }
   EXPECT_EQ(heapDumpsIn(CASE_DIR), SECOND) << "the previous run's dump was not left as it was";
   EXPECT_EQ(failures(), std::vector<std::string>{

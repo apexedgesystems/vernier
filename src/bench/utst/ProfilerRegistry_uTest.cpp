@@ -30,7 +30,6 @@
 
 #include <unistd.h>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -96,52 +95,18 @@ TEST(ProfilerRegistryTest, CpuBackendsRegistered) {
   }
 }
 
-/** @test backendNames() is non-empty, sorted, and lists the v1.0.2 additions. */
-TEST(ProfilerRegistryTest, BackendNamesSortedAndComplete) {
-  const std::vector<std::string> names = ProfilerRegistry::instance().backendNames();
-  EXPECT_FALSE(names.empty());
-  EXPECT_TRUE(std::is_sorted(names.begin(), names.end()));
-  for (const char* NAME : {"helgrind", "heaptrack", "massif", "memcheck", "offcpu"}) {
-    EXPECT_NE(std::find(names.begin(), names.end(), NAME), names.end())
-        << "backendNames() missing: " << NAME;
-  }
-}
-
-/** @test An unregistered name reports as absent. */
-TEST(ProfilerRegistryTest, UnknownBackendNotRegistered) {
-  EXPECT_FALSE(ProfilerRegistry::instance().hasBackend("not-a-real-backend"));
-}
-
-/** @test make() never returns nullptr: real backend or named no-op. */
-TEST(ProfilerRegistryTest, MakeNeverReturnsNull) {
-  const ProfilerRegistry& reg = ProfilerRegistry::instance();
-  const PerfConfig cfg{};
-  EXPECT_NE(reg.make("perf", cfg, "RegistryTest"), nullptr);
-  EXPECT_NE(reg.make("not-a-real-backend", cfg, "RegistryTest"), nullptr);
-}
-
-/** @test runCheck() yields a valid status per backend, Error for unknown. */
-TEST(ProfilerRegistryTest, RunCheckReturnsStatus) {
+/**
+ * @test With no tool on PATH every registered backend answers its default
+ * mode itself: no inventory row is an internal error, which is what a check
+ * that throws, or a registration without a check, gives instead.
+ */
+TEST(ProfilerRegistryTest, EveryBackendAnswersItsInventory) {
   const EmptyToolPath NO_TOOLS;
-  const ProfilerRegistry& reg = ProfilerRegistry::instance();
-  for (const std::string& NAME : CPU_BACKENDS) {
-    const EnvReport report = reg.runCheck(NAME);
-    EXPECT_TRUE(report.status == EnvReport::Status::Ok ||
-                report.status == EnvReport::Status::Warning ||
-                report.status == EnvReport::Status::Error);
-  }
-  EXPECT_EQ(reg.runCheck("not-a-real-backend").status, EnvReport::Status::Error);
-}
-
-/** @test runAllChecks() reports one entry per registered backend, name-aligned. */
-TEST(ProfilerRegistryTest, RunAllChecksMatchesBackendNames) {
-  const EmptyToolPath NO_TOOLS;
-  const ProfilerRegistry& reg = ProfilerRegistry::instance();
-  const std::vector<std::string> names = reg.backendNames();
-  const std::vector<std::pair<std::string, EnvReport>> checks = reg.runAllChecks();
-  ASSERT_EQ(checks.size(), names.size());
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    EXPECT_EQ(checks[i].first, names[i]);
+  const std::vector<std::pair<std::string, EnvReport>> ROWS =
+      ProfilerRegistry::instance().runAllChecks();
+  ASSERT_GE(ROWS.size(), CPU_BACKENDS.size());
+  for (const auto& [NAME, REPORT] : ROWS) {
+    EXPECT_NE(REPORT.message.rfind("internal:", 0), 0U) << NAME << ": " << REPORT.message;
   }
 }
 
@@ -202,6 +167,13 @@ public:
         "install the test tool", std::move(contextKeys));
   }
 
+  // The zero-argument route is deprecated and still ships: the legacy
+  // routing cases check it through this helper.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
   /** @brief Register a legacy backend; an empty @p check registers none. */
   void legacy(std::function<EnvReport()> check) {
     auto calls = calls_;
@@ -220,6 +192,10 @@ public:
         },
         counted, "install the test tool");
   }
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 private:
   static int& serial() {
@@ -280,6 +256,50 @@ TEST(ProfilerReadinessRouting, LegacyCheckDoesNotVouchForAMode) {
   EXPECT_EQ(F.report.status, EnvReport::Status::Error);
   EXPECT_EQ(F.report.message, "tool missing");
   EXPECT_EQ(F.report.hint, "install");
+}
+
+/**
+ * @test A zero-argument check that passed vouches for no analysis and no
+ * script selection: --profile-analyze is an analysis-stage error, collection
+ * still runs, the run records it and ends with status 4; --bpf is unverified.
+ */
+TEST(ProfilerReadinessRouting, LegacyCheckVouchesForNoAnalysisOrScripts) {
+  ScopedBackend backend("legacy-analysis");
+  backend.legacy([] { return EnvReport{EnvReport::Status::Ok, "legacy ok", ""}; });
+  ProfilerRegistry& reg = ProfilerRegistry::instance();
+  ReadinessRequest analyzed = requestOf(backend.name(), ReadinessScope::RUNTIME);
+  analyzed.analyze = true;
+  const ReadinessResult A = reg.checkRequest(analyzed, contextWith());
+  EXPECT_EQ(A.report.status, EnvReport::Status::Error);
+  EXPECT_EQ(A.stage, ReadinessStage::ANALYSIS);
+  EXPECT_EQ(A.cause, ReadinessCause::UNSUPPORTED);
+  EXPECT_TRUE(A.collectionReady()) << "the capture still runs";
+  EXPECT_EQ(A.report.message, "analysis: unsupported: --profile-analyze: " + backend.name() +
+                                  " has no automatic analysis; the capture still runs");
+  EXPECT_EQ(A.report.hint, "Drop --profile-analyze.");
+
+  ReadinessRequest scripted = requestOf(backend.name(), ReadinessScope::RUNTIME);
+  scripted.bpfScripts = {"x", "y"};
+  const ReadinessResult S = reg.checkRequest(scripted, contextWith());
+  EXPECT_EQ(S.report.status, EnvReport::Status::Warning);
+  EXPECT_EQ(S.report.message, "unverified: " + backend.name() +
+                                  " checks its default mode only; '--bpf x,y' was not checked");
+
+  reg.resetFailures();
+  PerfConfig cfg = configFor(backend.name());
+  cfg.profileAnalyze = true;
+  StderrCapture capture;
+  const auto PROFILER = reg.make(backend.name(), cfg, "T.L", contextWith());
+  const std::vector<ProfileFailure> FAILED = reg.failures();
+  const int STATUS = reg.finishRun(cfg, 0, 1);
+  reg.resetFailures();
+  EXPECT_EQ(PROFILER->artifactDir(), "fake-artifacts") << "collection still runs";
+  ASSERT_EQ(FAILED.size(), 1U);
+  EXPECT_EQ(FAILED[0].result.stage, ReadinessStage::ANALYSIS);
+  EXPECT_EQ(STATUS, 4);
+  EXPECT_NE(capture.text().find("[FAIL] Profiler '" + backend.name() +
+                                "': analysis: unsupported: --profile-analyze: "),
+            std::string::npos);
 }
 
 /** @test A backend registered without a check is unverified, never Ok. */
@@ -522,7 +542,11 @@ TEST(ProfilerReadinessRouting, ThrowingCheckIsInternalError) {
             "");
 }
 
-/** @test An unknown backend is an error in checkRequest(), as in runCheck(), naming the others. */
+/**
+ * @test An unknown backend is an error in checkRequest(), as in runCheck(),
+ * naming the others; make() for it returns a no-op, never nullptr, which the
+ * profiler guard calls through.
+ */
 TEST(ProfilerReadinessRouting, UnknownBackendIsError) {
   const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
       requestOf("not-a-real-backend", ReadinessScope::PREFLIGHT), contextWith());
@@ -531,6 +555,55 @@ TEST(ProfilerReadinessRouting, UnknownBackendIsError) {
   EXPECT_EQ(R.report.message, "unknown profiler 'not-a-real-backend'");
   EXPECT_EQ(R.report.hint.rfind("Available: ", 0), 0U) << R.report.hint;
   EXPECT_NE(R.report.hint.find("gperf, "), std::string::npos) << R.report.hint;
+  StderrCapture quiet;
+  const auto PROFILER = ProfilerRegistry::instance().make(
+      "not-a-real-backend", configFor("not-a-real-backend"), "T.U", contextWith());
+  ASSERT_NE(PROFILER, nullptr);
+  EXPECT_EQ(PROFILER->artifactDir(), "");
+}
+
+/**
+ * @test --profile cupti is answered as a run answers it: no error, but the
+ * note that it needs no --profile, in checkRequest(), the doctor's selected
+ * row and its JSON; and a run prints the note once, not once per case.
+ */
+TEST(ProfilerReadinessRouting, CuptiIsAnsweredAsTheRunAnswersIt) {
+  const EmptyToolPath NO_TOOLS;
+  ProfilerRegistry& reg = ProfilerRegistry::instance();
+  const std::string NOTE = "'cupti' needs no --profile: per-kernel columns (kernelTimeUs, "
+                           "cuptiKernelLaunches) are always collected in GPU builds";
+  const ReadinessResult R =
+      reg.checkRequest(requestOf("cupti", ReadinessScope::PREFLIGHT), contextWith());
+  EXPECT_EQ(R.report.status, EnvReport::Status::Ok) << R.report.message;
+  EXPECT_EQ(R.report.message, NOTE);
+  EXPECT_TRUE(R.collectionReady());
+
+  testing::internal::CaptureStdout();
+  (void)reg.printDoctor(configFor("cupti"));
+  const std::string TEXT = testing::internal::GetCapturedStdout();
+  EXPECT_NE(TEXT.find("Selected request: --profile cupti\n  [OK]   cupti      " + NOTE + "\n"),
+            std::string::npos)
+      << TEXT;
+  EXPECT_EQ(TEXT.find("[FAIL] cupti"), std::string::npos) << TEXT;
+
+  testing::internal::CaptureStdout();
+  vernier::bench::runProfileCheckJson(configFor("cupti"));
+  const std::string JSON = testing::internal::GetCapturedStdout();
+  EXPECT_NE(JSON.find("\"selected\": {\"name\": \"cupti\", \"profileArgs\": \"\", "
+                      "\"status\": \"ok\""),
+            std::string::npos)
+      << JSON;
+
+  reg.resetReadiness(); // the note is printed once per process until this reset
+  StderrCapture capture;
+  const auto FIRST = reg.make("cupti", configFor("cupti"), "T.A", contextWith());
+  const auto SECOND = reg.make("cupti", configFor("cupti"), "T.B", contextWith());
+  const std::string ERR = capture.text();
+  const std::string LINE = "[INFO] " + NOTE + ". Proceeding unprofiled.\n";
+  EXPECT_NE(ERR.find(LINE), std::string::npos) << ERR;
+  EXPECT_EQ(ERR.find(LINE), ERR.rfind(LINE)) << "printed more than once:\n" << ERR;
+  EXPECT_EQ(FIRST->artifactDir(), "") << "cupti builds no profiler";
+  EXPECT_EQ(SECOND->artifactDir(), "");
 }
 
 /** @test The run prints exactly the selected doctor row's report for the same request. */
@@ -585,12 +658,14 @@ TEST(ProfilerReadinessRouting, DoctorSelectedRow) {
                            "a caveat");
   });
   PerfConfig cfg = configFor(backend.name(), "mode-x");
+  cfg.bpfScripts = {"a", "b"};
   cfg.profileAnalyze = true;
   testing::internal::CaptureStdout();
   (void)ProfilerRegistry::instance().printDoctor(cfg);
   const std::string OUT = testing::internal::GetCapturedStdout();
   EXPECT_NE(OUT.find("Selected request: --profile " + backend.name() +
-                     " --profile-args 'mode-x' --profile-analyze\n  [WARN] " + backend.name()),
+                     " --profile-args 'mode-x' --bpf a,b --profile-analyze\n  [WARN] " +
+                     backend.name()),
             std::string::npos)
       << OUT;
   EXPECT_NE(OUT.find("asked about 'mode-x'\n             a caveat"), std::string::npos) << OUT;

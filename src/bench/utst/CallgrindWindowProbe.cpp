@@ -6,7 +6,9 @@
  * Its one test does work before its measured window, inside it and after it,
  * each phase in a function of its own, so the function names in a profile say
  * what callgrind recorded; between two windows a third ends by an exception,
- * and the test's own work after that one is a phase of its own too.
+ * and the test's own work after that one is a phase of its own too. Under
+ * valgrind a last window is driven by hand, with beforeMeasure() and
+ * afterMeasure() alone, as a benchmark that builds the profiler itself may.
  * CallgrindWindowProbe_test.cmake runs it under the wrap the backend's hint
  * prints, which must record the measured windows and none of the work before,
  * between or after them, and under the wrap `bench run --profile callgrind`
@@ -23,7 +25,9 @@
 #include <cstdio>
 
 #include "src/bench/inc/Perf.hpp"
+#include "src/bench/inc/ProfilerCallgrind.hpp"
 #include "src/bench/src/CallgrindRequests.hpp"
+#include "src/bench/third_party/valgrind/valgrind.h"
 
 namespace {
 
@@ -80,7 +84,8 @@ struct WindowAborted {};
 /**
  * @brief Work before a measured window and inside it; then a window that ends
  * by an exception, which the test catches, and the test's own work after it;
- * then a window again, and work after it.
+ * then a window again; under valgrind, work between, and a window driven by
+ * hand; and work after it.
  */
 PERF_TEST(CallgrindWindow, Phases) {
   PERF_GUARD(perf);
@@ -98,6 +103,14 @@ PERF_TEST(CallgrindWindow, Phases) {
   }
   sink = workBetweenWindows(sink);
   perf.throughputLoop([&] { sink = workInsideWindow(sink); }, "again");
+  if (RUNNING_ON_VALGRIND) {
+    // Its afterMeasure() switches the recording off, as the end hook does.
+    sink = workBetweenWindows(sink);
+    vernier::bench::CallgrindProfiler direct(perf.config(), "CallgrindWindow.Direct");
+    direct.beforeMeasure();
+    sink = workInsideWindow(sink);
+    direct.afterMeasure(vernier::bench::Stats{});
+  }
   sink = workAfterWindow(sink);
 }
 

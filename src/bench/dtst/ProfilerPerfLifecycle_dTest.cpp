@@ -334,6 +334,56 @@ TEST_F(PerfLifecycleTest, CleanStopKeepsCounts) {
   EXPECT_NE(readText(W.folder + "/stat.txt").find("Performance counter stats"), std::string::npos);
 }
 
+/**
+ * @test A profiler that measures again launches perf into a folder of its own
+ * for each window: the case's for the first, `<case>.perf.2/` for the
+ * second, each stat.txt naming the process id of its own window's perf, and
+ * artifactDir() names the window begun last, so each row names its own
+ * window's report. A third window whose folder cannot be created (a file
+ * holds its name) is the case's one failure: it launches nothing and names
+ * no folder.
+ */
+TEST_F(PerfLifecycleTest, EachWindowKeepsItsOwnReport) {
+  auto plan = std::make_shared<PerfPlan>();
+  plan->perf = perf_;
+  plan->mode = parsePerfMode("");
+  plan->answersPing = true;
+  PerfConfig cfg;
+  cfg.profileTool = "perf";
+  cfg.artifactRoot = dir_.path();
+  ScopedEnv log("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  const std::string BLOCKED = dir_.writeFile("Perf.Windows.perf.3", "a file\n");
+  std::vector<std::string> folders;
+  {
+    PerfStatProfiler profiler(cfg, "Perf.Windows", plan);
+    for (int window = 1; window <= 3; ++window) {
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+      profiler.afterMeasure(vernier::bench::Stats{});
+      EXPECT_EQ(profiler.artifactDir(), folders.back()) << "the row's folder, window " << window;
+    }
+  }
+  EXPECT_EQ(folders, (std::vector<std::string>{dir_.path() + "/Perf.Windows.perf",
+                                               dir_.path() + "/Perf.Windows.perf.2", ""}));
+  const std::vector<std::string> LAUNCHES = dir_.logLines("perf " + perf_ + " stat -e ");
+  ASSERT_EQ(LAUNCHES.size(), 2U) << dir_.log();
+  for (std::size_t i = 0; i < LAUNCHES.size() && i < folders.size(); ++i) {
+    const std::string PID = LAUNCHES[i].substr(LAUNCHES[i].rfind(" pid=") + 5);
+    EXPECT_NE(readText(folders[i] + "/stat.txt")
+                  .find("Performance counter stats for process id '" + PID + "'"),
+              std::string::npos)
+        << folders[i] << " holds another window's counts";
+  }
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  ASSERT_EQ(FAILED.size(), 1U);
+  EXPECT_EQ(FAILED[0].test, "Perf.Windows");
+  EXPECT_EQ(FAILED[0].result.report.message.rfind(
+                "unusable: cannot create the artifact folder " + BLOCKED + ": ", 0),
+            0U)
+      << FAILED[0].result.report.message;
+}
+
 /** @test The stop returns once perf has written, not after a fixed wait. */
 TEST_F(PerfLifecycleTest, StopWaitsForPerfToWrite) {
   const Window W = window("slow-stop");
@@ -512,8 +562,9 @@ TEST_F(PerfLifecycleTest, ErrorAfterTheCountsFails) {
  * reaches the caller as it was thrown, nothing is published, and by then
  * perf has ended, judged by no one: no failure is recorded, and what it wrote
  * is set aside (stat.aborted.txt, perf.aborted.data), with a line that says
- * where. The case then measures again, and that window's output is perf's
- * own, its row published and nothing failed.
+ * where. The case then measures again, and that window's output, in the
+ * case's second window's folder, is perf's own, its row published and
+ * nothing failed; the aborted window's stays set aside in its own.
  */
 TEST_F(PerfLifecycleTest, AbortStopsPerf) {
   const char* INHERITED = std::getenv("PATH");
@@ -560,8 +611,10 @@ TEST_F(PerfLifecycleTest, AbortStopsPerf) {
 
       pc.measured([] {});
     }
-    EXPECT_FALSE(readText(folder + "/" + M.output).empty())
+    EXPECT_FALSE(readText(folder + ".2/" + M.output).empty())
         << M.test << ": the window measured after the aborted one left no output";
+    EXPECT_FALSE(readText(folder + "/" + M.aside).empty())
+        << M.test << ": the aborted window's output is not set aside in its own folder";
     EXPECT_TRUE(vernier::bench::PerfRegistry::instance().take().has_value())
         << M.test << ": the window measured after the aborted one published no row";
     const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
@@ -761,9 +814,10 @@ TEST_F(PerfLifecycleTest, RecordIntoADirectoryWithoutItsHeaderFails) {
 
 /**
  * @test A measured window that throws while perf records into a directory
- * sets the directory aside whole, and the next such window's replaces it:
- * each time perf.data is gone, perf.aborted.data is a directory holding the
- * header file, and the line names it; nothing fails.
+ * sets the directory aside whole in its own window's folder, replacing a
+ * directory a previous run set aside there: each time perf.data is gone,
+ * perf.aborted.data is a directory holding the header file, and the line
+ * names it; nothing fails.
  */
 TEST_F(PerfLifecycleTest, AbortSetsADirectoryAsideWhole) {
   const char* INHERITED = std::getenv("PATH");
@@ -777,7 +831,11 @@ TEST_F(PerfLifecycleTest, AbortSetsADirectoryAsideWhole) {
   cfg.artifactRoot = dir_.path();
   ProfilerRegistry::instance().resetFailures();
   (void)vernier::bench::PerfRegistry::instance().takeAll();
-  const std::string FOLDER = dir_.path() + "/Perf.AbortedThreads.perf";
+  const std::string FOLDERS[] = {dir_.path() + "/Perf.AbortedThreads.perf",
+                                 dir_.path() + "/Perf.AbortedThreads.perf.2"};
+  // A previous run's set-aside directory in the second window's folder.
+  ASSERT_TRUE(std::filesystem::create_directories(FOLDERS[1] + "/perf.aborted.data"));
+  std::ofstream(FOLDERS[1] + "/perf.aborted.data/stale") << "a previous run's\n";
   StderrCapture err;
   {
     vernier::bench::PerfCase pc =
@@ -789,21 +847,23 @@ TEST_F(PerfLifecycleTest, AbortSetsADirectoryAsideWhole) {
       } catch (const WindowFailed& failed) {
         EXPECT_EQ(failed.mark, mark) << "another exception reached the caller";
       }
+      const std::string& FOLDER = FOLDERS[mark - 1];
       EXPECT_FALSE(std::filesystem::exists(FOLDER + "/perf.data")) << "window " << mark;
       EXPECT_TRUE(std::filesystem::is_regular_file(FOLDER + "/perf.aborted.data/data"))
           << "window " << mark;
     }
   }
-  const std::string LINE =
-      "[perf] the measured window ended by an exception: perf was stopped; its output was set "
-      "aside as " +
-      FOLDER + "/perf.aborted.data\n";
+  EXPECT_FALSE(std::filesystem::exists(FOLDERS[1] + "/perf.aborted.data/stale"))
+      << "the previous run's directory was not replaced";
   const std::string TEXT = err.text();
-  const std::size_t FIRST = TEXT.find(LINE);
-  ASSERT_NE(FIRST, std::string::npos) << TEXT;
-  EXPECT_NE(TEXT.find(LINE, FIRST + LINE.size()), std::string::npos)
-      << "the second window's directory was not set aside:\n"
-      << TEXT;
+  for (const std::string& FOLDER : FOLDERS) {
+    EXPECT_NE(TEXT.find("[perf] the measured window ended by an exception: perf was stopped; its "
+                        "output was set aside as " +
+                        FOLDER + "/perf.aborted.data\n"),
+              std::string::npos)
+        << FOLDER << "'s directory was not set aside:\n"
+        << TEXT;
+  }
   const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
 }
@@ -1083,4 +1143,116 @@ TEST_F(PerfLifecycleTest, CheckLearnsWhetherPerfAnswers) {
   EXPECT_EQ(check("ok", "mem").report.message,
             "unverified: perf stat counts this process; perf mem itself is not probed before the "
             "run, and the measured phase starts after a fixed 200 ms");
+}
+
+/* ----------------------------- The Window's End ----------------------------- */
+
+namespace {
+
+/** @brief A perf profiler of the fake in @p mode, stat mode, writing under @p root. */
+std::unique_ptr<PerfStatProfiler> fakePerfProfiler(const std::string& perf, const std::string& root,
+                                                   const std::string& testName) {
+  auto plan = std::make_shared<PerfPlan>();
+  plan->perf = perf;
+  plan->answersPing = true;
+  PerfConfig cfg;
+  cfg.profileTool = "perf";
+  cfg.artifactRoot = root;
+  return std::make_unique<PerfStatProfiler>(cfg, testName, plan);
+}
+
+} // namespace
+
+/**
+ * @test endMeasure() stops perf, which has written its report when it
+ * returns, and judges nothing: afterMeasure() does. A perf that ends after
+ * SIGINT with exit status 42 is stopped by endMeasure() and failed by
+ * afterMeasure(); a second endMeasure() changes nothing.
+ */
+TEST_F(PerfLifecycleTest, EndMeasureStopsPerfAndAfterMeasureJudges) {
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  for (const std::string MODE : {"ok", "error-exit"}) {
+    const ScopedEnv FAKE_MODE("FAKE_PERF_MODE", MODE);
+    ProfilerRegistry::instance().resetFailures();
+    StderrCapture quiet;
+    const std::unique_ptr<PerfStatProfiler> PROFILER =
+        fakePerfProfiler(perf_, dir_.path(), "Perf.End");
+    PROFILER->beforeMeasure();
+    PROFILER->endMeasure();
+    EXPECT_TRUE(fakesGone()) << MODE << ": perf still runs after endMeasure()\n" << dir_.log();
+    EXPECT_NE(readText(PROFILER->artifactDir() + "/stat.txt").find("Performance counter stats"),
+              std::string::npos)
+        << MODE << ": endMeasure() returned before perf wrote its report";
+    EXPECT_TRUE(ProfilerRegistry::instance().failures().empty()) << MODE << ": endMeasure() judged";
+    PROFILER->endMeasure();
+    PROFILER->afterMeasure(vernier::bench::Stats{});
+    const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+    if (MODE == "ok") {
+      EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
+    } else {
+      ASSERT_EQ(FAILED.size(), 1U);
+      EXPECT_EQ(FAILED[0].result.report.message.rfind(
+                    "completion: unusable: perf ended (exit status 42) after SIGINT", 0),
+                0U)
+          << FAILED[0].result.report.message;
+    }
+  }
+}
+
+/**
+ * @test abortMeasure() after endMeasure() judges nothing and sets perf's
+ * output aside, as it does for a window it ends itself; afterMeasure() then
+ * has nothing to judge.
+ */
+TEST_F(PerfLifecycleTest, AbortAfterTheEndSetsTheOutputAside) {
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ScopedEnv FAKE_MODE("FAKE_PERF_MODE", "error-exit");
+  StderrCapture err;
+  const std::unique_ptr<PerfStatProfiler> PROFILER =
+      fakePerfProfiler(perf_, dir_.path(), "Perf.EndedAborted");
+  const std::string FOLDER = PROFILER->artifactDir();
+  PROFILER->beforeMeasure();
+  PROFILER->endMeasure();
+  PROFILER->abortMeasure();
+  PROFILER->afterMeasure(vernier::bench::Stats{});
+
+  EXPECT_FALSE(std::filesystem::exists(FOLDER + "/stat.txt"));
+  EXPECT_NE(readText(FOLDER + "/stat.aborted.txt").find("Performance counter stats"),
+            std::string::npos);
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
+  EXPECT_NE(err.text().find("[perf] the measured window ended by an exception: perf was stopped; "
+                            "its output was set aside as " +
+                            FOLDER + "/stat.aborted.txt\n"),
+            std::string::npos)
+      << err.text();
+}
+
+/**
+ * @test A window endMeasure() ended that no afterMeasure() judged is no part
+ * of the next: when the next window's perf ends before the measured phase,
+ * its afterMeasure() records that failure alone.
+ */
+TEST_F(PerfLifecycleTest, EndedWindowLeftUnjudgedIsNotTheNextOnes) {
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  const std::unique_ptr<PerfStatProfiler> PROFILER =
+      fakePerfProfiler(perf_, dir_.path(), "Perf.Unjudged");
+  {
+    const ScopedEnv FAKE_MODE("FAKE_PERF_MODE", "ok");
+    PROFILER->beforeMeasure();
+    PROFILER->endMeasure();
+  }
+  const ScopedEnv FAKE_MODE("FAKE_PERF_MODE", "exit-early");
+  PROFILER->beforeMeasure();
+  PROFILER->afterMeasure(vernier::bench::Stats{});
+
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  ASSERT_EQ(FAILED.size(), 1U);
+  EXPECT_EQ(FAILED[0].result.stage, ReadinessStage::COLLECTION);
+  EXPECT_EQ(FAILED[0].result.report.message.rfind("unusable: perf ended (exit status 1) before the "
+                                                  "measured phase",
+                                                  0),
+            0U)
+      << FAILED[0].result.report.message;
 }

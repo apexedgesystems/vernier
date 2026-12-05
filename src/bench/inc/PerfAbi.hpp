@@ -18,9 +18,10 @@
  * on both sides. There is no tolerated difference, a member appended at the
  * end included. Every layout change raises BENCH_ABI_VERSION, because a member
  * that fits into existing padding leaves the size unchanged and only the
- * version can show it. PerfAbi_uTest.cpp pins the member count, order, types
- * and offsets that belong to the current version, so a layout change without a
- * version change fails there.
+ * version can show it. PerfAbi_uTest.cpp, and PerfGpuResultLayout_uTest.cpp
+ * for the GPU results, describe every struct and profiler class the version
+ * governs by its members' count, order, types and offsets and by its size, so
+ * a layout change without a version change fails there.
  *
  * An interface change counts as a layout change. libbench builds the
  * profilers that header code compiled into the benchmark calls through, so a
@@ -65,7 +66,12 @@ namespace bench {
 /// Version of the layout shared with the bench libraries. Raise it for every
 /// change to the members of PerfConfig, Stats, PerfGpuConfig, of a struct the
 /// libraries hand back (GpuStats, PerfGpuResult, MultiGpuResult, PerfRow), of
-/// the PerfRegistry both sides publish rows through, or of a profiler class
+/// the PerfRegistry both sides publish rows through, of the RaplPlan and
+/// RaplSources a benchmark builds and passes in, of the ReadinessResult and
+/// the backends' plans (PerfPlan, GperfPlan, BpftracePlan, OffCpuPlan,
+/// HeaptrackPlan, ValgrindPlan, RocprofPlan, JemallocPlan) a benchmark may
+/// build and pass to a planned constructor or factory, with the structs they
+/// hold, or of a profiler class
 /// these headers declare (a benchmark may construct one itself, in storage of
 /// the size its headers give, through a constructor libbench runs): added
 /// (also at the end), removed, reordered or retyped; and for every change to
@@ -77,7 +83,13 @@ namespace bench {
 /// 7: PerfRow::timed and PerfSummaryEntry::timed; NsightProfiler's members
 /// (the replay metric list is one constant, REPLAY_METRICS).
 /// 8: GperfProfiler's members, the same whatever headers a benchmark sees.
-inline constexpr std::uint32_t BENCH_ABI_VERSION = 8;
+/// 9: Profiler::endMeasure(), and the members it adds to PerfStatProfiler,
+/// GperfProfiler and RAPLProfiler; the window counters of PerfStatProfiler,
+/// GperfProfiler and OffCpuProfiler; the unread members dropped from
+/// HeaptrackProfiler, BpftraceProfiler, MassifProfiler, MemcheckProfiler,
+/// HelgrindProfiler, RocprofProfiler and ComputeSanitizerProfiler, and
+/// BpftracePlan::envEnabled.
+inline constexpr std::uint32_t BENCH_ABI_VERSION = 9;
 
 /// Exit status of a process ended by a failed check.
 inline constexpr int BENCH_ABI_MISMATCH_EXIT_CODE = 3;

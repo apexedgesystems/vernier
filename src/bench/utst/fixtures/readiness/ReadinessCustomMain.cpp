@@ -27,7 +27,6 @@ int main(int argc, char** argv) {
   vernier::bench::ensureBenchAbi();
   auto& cfg = vernier::bench::detail::perfConfigSingleton();
   vernier::bench::parsePerfFlags(cfg, &argc, argv);
-  vernier::bench::setGlobalPerfConfig(&cfg);
   vernier::bench::installPerfEventListener(cfg);
   ::testing::InitGoogleTest(&argc, argv);
   const int rc = RUN_ALL_TESTS();

@@ -108,7 +108,9 @@ std::string reasonNotToRunAKernel() {
   if (const std::string SANITIZED = check::reasonNotToRunTheDemo(); !SANITIZED.empty()) {
     return SANITIZED;
   }
-  if (!vernier::bench::profiler_env::isOnPath("compute-sanitizer")) {
+  const auto SANITIZER = vernier::bench::resolveExecutable(
+      "compute-sanitizer", vernier::bench::ReadinessContext::capture());
+  if (!SANITIZER || !SANITIZER->executable) {
     return "compute-sanitizer is not on PATH; this test runs the demo under it";
   }
   int devices = 0;

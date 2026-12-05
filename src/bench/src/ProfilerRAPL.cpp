@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/PerfUtils.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
@@ -292,14 +293,6 @@ std::shared_ptr<const RaplPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const RaplPlan>(result.plan);
 }
 
-/** @brief The decision for the request @p cfg states, in a snapshot of this process. */
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "rapl";
-  return checkRaplRequest(request, CTX);
-}
-
 } // namespace
 
 /* ----------------------------- Decision ----------------------------- */
@@ -336,45 +329,40 @@ ReadinessResult checkRaplRequest(const ReadinessRequest& request, const Readines
 
 RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName)
     : testName_(std::move(testName)) {
-  // Reported as the registry reports its own decisions. An empty folder is
-  // not capture evidence: a request that cannot collect creates none.
-  const ReadinessResult DECISION = decideNow(cfg);
-  if (!ProfilerRegistry::instance().reportDecision("rapl", DECISION)) {
-    return;
-  }
-  plan_ = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run. An empty
+  // folder is not capture evidence: a request that cannot collect creates none.
+  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("rapl", cfg));
   if (!plan_) {
     return;
   }
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg.profileTool, cfg.artifactRoot, testName_, "rapl");
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then reads nothing.
+  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.artifactRoot, testName_, "rapl")) {
+    artifactDir_ = *DIR;
+  } else {
+    plan_.reset();
+  }
 }
 
 RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName,
                            std::shared_ptr<const RaplPlan> plan)
     : testName_(std::move(testName)), plan_(std::move(plan)) {
-  if (plan_) {
-    artifactDir_ =
-        profiler_env::resolveArtifactDir(cfg.profileTool, cfg.artifactRoot, testName_, "rapl");
+  if (!plan_) {
+    return;
   }
-}
-
-bool RAPLProfiler::isAvailable() noexcept {
-  try {
-    ReadinessRequest request;
-    request.backend = "rapl";
-    request.scope = ReadinessScope::RUNTIME;
-    return checkRaplRequest(request, ReadinessContext::capture()).collectionReady();
-  } catch (...) {
-    return false;
+  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.artifactRoot, testName_, "rapl")) {
+    artifactDir_ = *DIR;
+  } else {
+    plan_.reset();
   }
 }
 
 void RAPLProfiler::beforeMeasure() {
   // Each window's start is its own: a window ended by an exception gets no
-  // after hook, and its reading goes here. Nothing else outlives a window:
+  // after hook, and its readings go here. Nothing else outlives a window:
   // the device is opened for each read.
   start_.reset();
+  end_.reset();
   if (!plan_) {
     return;
   }
@@ -390,28 +378,48 @@ void RAPLProfiler::beforeMeasure() {
   start_ = Reading{static_cast<uint32_t>(*READ.value & 0xFFFFFFFFULL), TIME_US};
 }
 
+void RAPLProfiler::endMeasure() noexcept {
+  if (!plan_ || !start_ || end_) {
+    return;
+  }
+  try {
+    // The end reading comes first: nothing else is counted in the window.
+    const MsrRead READ = readMsr(plan_->device, MSR_PKG_ENERGY_STATUS);
+    const double END_US = nowUs();
+    if (!READ.value) {
+      // The window has no end, so it gets no section.
+      start_.reset();
+      const Refusal REFUSAL = refusalFor(READ);
+      fail(REFUSAL.cause, "window " + std::to_string(windows_ + 1) + "'s end: " + REFUSAL.detail,
+           REFUSAL.remedy, ReadinessStage::COLLECTION);
+      return;
+    }
+    end_ = Reading{static_cast<uint32_t>(*READ.value & 0xFFFFFFFFULL), END_US};
+  } catch (...) {
+    // Out of memory while the read or its failure was worded: the window has
+    // no end, so it gets no section.
+    start_.reset();
+  }
+}
+
 void RAPLProfiler::afterMeasure(const Stats& s) {
   if (!plan_) {
     return;
   }
-  // The end reading comes first: nothing else is counted in the window.
-  const MsrRead READ = readMsr(plan_->device, MSR_PKG_ENERGY_STATUS);
-  const double END_US = nowUs();
+  endMeasure();
 
   // Every window that ends published a row: the sections follow the rows.
   const int WINDOW = ++windows_;
-  if (!start_) {
-    return; // The start's failure was reported when it happened.
-  }
-  const Reading START = *start_;
-  start_.reset();
-  if (!READ.value) {
-    const Refusal REFUSAL = refusalFor(READ);
-    fail(REFUSAL.cause, "window " + std::to_string(WINDOW) + "'s end: " + REFUSAL.detail,
-         REFUSAL.remedy, ReadinessStage::COLLECTION);
+  if (!start_ || !end_) {
+    // A failed read was reported when it happened.
+    start_.reset();
+    end_.reset();
     return;
   }
-  const Reading END{static_cast<uint32_t>(*READ.value & 0xFFFFFFFFULL), END_US};
+  const Reading START = *start_;
+  const Reading END = *end_;
+  start_.reset();
+  end_.reset();
 
   // Unsigned 32-bit subtraction gives the counter's advance modulo 2^32: the
   // advance itself, across a wrap or not, only when it is less than 2^32
@@ -429,7 +437,8 @@ void RAPLProfiler::afterMeasure(const Stats& s) {
   // statistics, not its count of calls. Under Nsight Compute the harness
   // leaves its calls untimed (its untimeUnderNcu()), so there is no median to
   // multiply by: NaN marks the per-call figure and the median as not computed.
-  const double MEDIAN_US = profiler_env::nsightSessionTool() == "ncu" ? std::nan("") : s.median;
+  // The harness's answer for the process (profiledByNcu()) decides both.
+  const double MEDIAN_US = profiledByNcu() ? std::nan("") : s.median;
   measurement.energyPerOpMillijoules = measurement.avgPowerWatts * MEDIAN_US * 1e-3;
 
   if (!writeWindow(WINDOW, START, END, DELTA, measurement, MEDIAN_US)) {
@@ -549,9 +558,7 @@ void RAPLProfiler::printSummary(int window, const RAPLMeasurement& measurement,
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeRAPLProfiler(const PerfConfig& cfg, const std::string& testName) {
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan =
-      ProfilerRegistry::instance().reportDecision("rapl", DECISION) ? readyPlan(DECISION) : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("rapl", cfg));
   if (!plan) {
     return nullptr;
   }
@@ -563,11 +570,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedRaplProfiler(const PerfConfig& cfg,
                                                   const std::string& testName,
                                                   const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<RAPLProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<RAPLProfiler, RaplPlan>("rapl", cfg, testName, result);
 }
 
 } // namespace

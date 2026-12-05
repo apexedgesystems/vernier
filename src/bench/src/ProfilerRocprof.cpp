@@ -2,9 +2,10 @@
  * @file ProfilerRocprof.cpp
  * @brief Backend for AMD's legacy rocprof.
  *
- * rocprof wraps the binary externally; the backend only reports where the
- * artifacts belong. Whether rocprof's injection is present is the readiness
- * check's decision, which is never Ok: the integration is not validated.
+ * rocprof wraps the binary externally and writes its reports where its -o
+ * option points; the backend names no folder. Whether rocprof's injection is
+ * present is the readiness check's decision, which is never Ok: the
+ * integration is not validated.
  */
 
 #include "src/bench/inc/ProfilerRocprof.hpp"
@@ -14,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
 
@@ -58,20 +58,6 @@ std::string wrapRemedy(const std::vector<std::string>& flags, const std::string&
   return "Wrap it: " + command + " -o ./results.csv <this-binary> --profile rocprof" +
          (words.empty() ? std::string{} : " --profile-args " + words) +
          " [...]; bench run does not wrap rocprof.";
-}
-
-std::shared_ptr<const RocprofPlan> readyPlan(const ReadinessResult& result) {
-  if (!result.collectionReady()) {
-    return nullptr;
-  }
-  return std::dynamic_pointer_cast<const RocprofPlan>(result.plan);
-}
-
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "rocprof";
-  return checkRocprofRequest(request, CTX);
 }
 
 } // namespace
@@ -144,37 +130,17 @@ ReadinessResult checkRocprofRequest(const ReadinessRequest& request, const Readi
 
 /* ----------------------------- RocprofProfiler ----------------------------- */
 
-RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
-  // Reported as the registry reports its own decisions. An empty folder is
-  // not capture evidence: a request that cannot collect creates none.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (!ProfilerRegistry::instance().reportDecision("rocprof", DECISION)) {
-    return;
-  }
-  plan_ = readyPlan(DECISION);
-  if (!plan_) {
-    return;
-  }
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "rocprof");
+RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string /*testName*/) {
+  // Decided as the registry decides the request, once for the run: a request
+  // that cannot collect fails the run. Either way no folder is named, as by
+  // the planned constructor.
+  (void)ProfilerRegistry::instance().decideFor("rocprof", cfg);
 }
 
-RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName,
-                                 std::shared_ptr<const RocprofPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "rocprof");
-}
-
-void RocprofProfiler::beforeMeasure() {
-  // rocprof records the whole process when its injection is present.
-}
-
-void RocprofProfiler::afterMeasure(const Stats& /*s*/) {
-  // rocprof writes its reports at process exit when wrapping; nothing to do
-  // per-measure on the in-process side.
-}
+// rocprof's reports are where its -o option points, which this process cannot
+// see, and bench run never wraps rocprof: the profiler names no folder.
+RocprofProfiler::RocprofProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
+                                 std::shared_ptr<const RocprofPlan> /*plan*/) {}
 
 /* --------------------------------- API --------------------------------- */
 
@@ -187,11 +153,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedRocprofProfiler(const PerfConfig& cfg,
                                                      const std::string& testName,
                                                      const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<RocprofProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<RocprofProfiler, RocprofPlan>("rocprof", cfg, testName, result);
 }
 
 } // namespace

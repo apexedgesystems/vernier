@@ -50,7 +50,7 @@ PERF_TEST(MyComponent, Throughput) {
 
   // Validate
   EXPECT_GT(result.callsPerSecond, 10000) << "Throughput too low";
-  EXPECT_STABLE_CV_CPU(result, perf.config());
+  EXPECT_TRUE(result.stable) << "High jitter";
 }
 
 PERF_MAIN()  // Standard main() with CSV export
@@ -67,7 +67,7 @@ PERF_MAIN()  // Standard main() with CSV export
 ```cpp
 PERF_TEST(SuiteName, TestName)           // General performance test
 PERF_THROUGHPUT(SuiteName, TestName)     // Throughput measurement
-PERF_LATENCY(SuiteName, TestName)        // Latency distribution
+PERF_LATENCY(SuiteName, TestName)        // Deprecated: use PERF_TEST
 PERF_CONTENTION(SuiteName, TestName)     // Multi-threaded test
 
 PERF_GUARD(varName)                   // Create scoped PerfCase
@@ -111,6 +111,7 @@ PerfResult contentionRun(const std::function<void()>& worker,
 
 // Hooks (optional)
 void setBeforeMeasureHook(std::function<void(const PerfCase&)> hook);
+void setEndMeasureHook(std::function<void(const PerfCase&)> hook); // after the last measured call, before the summary and the row
 void setAfterMeasureHook(std::function<void(const PerfCase&, const Stats&)> hook);
 void setAbortMeasureHook(std::function<void(const PerfCase&)> hook); // runs instead of the after hook when the callback throws
 
@@ -136,9 +137,17 @@ const std::string& testName() const noexcept;
 - Framework calls `fn()` once (you do the loop inside)
 - Use for: Batch measurements, custom loop logic
 - Your lambda should perform exactly `cycles()` operations
-- If `fn()` throws, the abort hook runs in place of the after hook, nothing
-  is published, and the exception reaches you unchanged; the case can measure
-  again. With `attachProfilerHooks()`, the abort hook calls the profiler's
+- The hooks run in this order: the before hook ahead of the first call; the
+  end hook once the last call has returned, before the summary, the printed
+  line and the row; the after hook once the row is published. With
+  `attachProfilerHooks()` they call the profiler's `beforeMeasure()`,
+  `endMeasure()`, which ends its collection, so that it holds the measured
+  calls and not the harness's work after them, and `afterMeasure()`, which
+  judges what was collected; the row then names the profiler and its folder
+- If `fn()` throws, the abort hook runs in place of the end and after hooks,
+  nothing is published, and the exception reaches you unchanged; the case
+  can measure again. An end hook that throws ends the measurement the same
+  way. With `attachProfilerHooks()`, the abort hook calls the profiler's
   `abortMeasure()`, which ends the collection at once, without analysis, so
   this case and others can collect again: gperf stops its CPU and heap
   captures, perf stops and renames its output (`stat.aborted.txt`,
@@ -352,36 +361,22 @@ PERF_TEST(MyComponent, Throughput) {
 ./MyComponent_PTEST --profile rapl
 ```
 
-### Validation Macros
+### Validation
 
 ```cpp
-// Adaptive CV% validation (threshold based on payload size)
-// Pass entire config object (not just msgBytes)
-EXPECT_STABLE_CV_CPU(result, perf.config());
+// Adaptive CV% validation: the result says whether its CV% is below the
+// threshold recommendedCVThreshold() gives for the case's configuration
+EXPECT_TRUE(result.stable) << "CV% " << result.stats.cv * 100.0 << " over "
+                           << result.cvThreshold * 100.0;
 
 // Manual threshold
 EXPECT_LT(result.stats.cv, 0.10) << "High jitter";
 ```
 
-**Macro details:**
+`EXPECT_STABLE_CV_CPU(result, cfg)` and `EXPECT_STABLE_CV(result, cfg)` are
+deprecated: use `EXPECT_TRUE(result.stable)`.
 
-```cpp
-EXPECT_STABLE_CV_CPU(result, cfg)
-```
-
-- **Parameters:**
-
-  - `result`: `PerfResult` from `measured()` or `throughputLoop()`
-  - `cfg`: `PerfConfig` object (must have `.msgBytes` and `.quickMode` members)
-
-- **Examples:**
-
-  ```cpp
-  EXPECT_STABLE_CV_CPU(result, perf.config());  // Correct
-  EXPECT_STABLE_CV_CPU(result, getCfg());       // Correct (if getCfg() returns PerfConfig)
-  ```
-
-- **Automatic thresholds:**
+- **Automatic thresholds** (`recommendedCVThreshold()`):
   - <64B: 20% (tiny payloads)
   - <256B: 10% (small payloads)
   - <1KB: 5% (medium payloads)
@@ -552,8 +547,9 @@ public:
   virtual std::string toolName() const noexcept = 0;
   virtual std::string artifactDir() const noexcept = 0;
   virtual void beforeMeasure() {}
-  virtual void afterMeasure(const Stats& s) {}
+  virtual void afterMeasure(const Stats& s) {} // the row is published: judge what endMeasure() collected
   virtual void abortMeasure() noexcept {} // the measured window threw; each collecting backend ends it (Nsight pops its range)
+  virtual void endMeasure() noexcept {}   // the last measured call returned: end the collection, before the summary and the row
 
   // Factory: returns a concrete profiler or no-op based on cfg.profileTool
   static std::unique_ptr<Profiler> make(const PerfConfig& cfg, const std::string& testName);
@@ -571,6 +567,9 @@ benchmark process for the measured phase only; `--profile-args` picks the mode:
 | `record [flags]`     | `perf record [flags]`                                                                         | `perf.data`, `record.err.txt`  |
 | `mem`                | `perf mem record`                                                                             | `perf.mem.data`, `mem.err.txt` |
 | `c2c`                | `perf c2c record`                                                                             | `perf.c2c.data`, `c2c.err.txt` |
+
+A case that measures more than once writes its n-th measured window's files
+in `<Test>.perf.<n>/`, and each row names its own window's folder.
 
 **Usage:**
 
@@ -661,10 +660,11 @@ gave about 249 samples a second, and on an x86_64 machine whose kernel ticks
 Only gperf takes a rate: a request that gives one to another profiler fails
 before anything is collected, in the doctor and the run alike, and one with
 no profiler (no `--profile`, or `--profile cupti`) stops the benchmark with
-status 2. A backend's own factory function called directly (for example
-`makePerfProfiler()`), rather than through the profiler guard,
-`attachProfilerHooks()` or `makePerfCaseWithProfiler()`, does not check the
-rate and ignores it.
+status 2. A backend's own factory function or constructor called directly
+(for example `makePerfProfiler()`), rather than through the profiler guard,
+`attachProfilerHooks()` or `makePerfCaseWithProfiler()`, takes the run's
+decision for its request, which the registry makes once for the run
+(`ProfilerRegistry::decideFor()`), and so refuses a rate as a run does.
 
 ### ProfilerBpftrace
 
@@ -956,9 +956,10 @@ Access global configuration parsed from command-line flags. Used for profiler in
 ### Metadata Capture
 
 ```cpp
-// Capture all metadata
+// Capture all metadata: the git hash, host name and platform once per
+// process, the timestamp at each call
 std::tuple<std::string, std::string, std::string, std::string>
-captureMetadata(bool cacheMetadata = true);
+captureMetadata();
 
 // Individual functions
 std::string captureTimestamp();   // ISO 8601 format
@@ -975,6 +976,9 @@ std::printf("Test run: %s on %s (%s) [%s]\n",
             timestamp.c_str(), hostname.c_str(),
             platform.c_str(), gitHash.c_str());
 ```
+
+`captureMetadata(bool)` is deprecated: call `captureMetadata()`, or the four
+functions above for values taken at the call.
 
 ### Timing Utilities
 
@@ -1106,7 +1110,7 @@ PERF_TEST(MyComponent, Throughput) {
   }, "throughput");
 
   EXPECT_GT(result.callsPerSecond, 10000);
-  EXPECT_STABLE_CV_CPU(result, perf.config());
+  EXPECT_TRUE(result.stable);
 }
 ```
 

@@ -64,7 +64,9 @@
  * and route it verified (OffCpuPlan).
  *
  * Output: `<testName>.offcpu/offcpu.txt` (the tracer's acknowledgements and
- * its map dump) and `offcpu.err.txt` (bpftrace's messages). Each capture ends
+ * its map dump) and `offcpu.err.txt` (bpftrace's messages), in
+ * `<testName>.offcpu.<n>/` for the case's n-th measured window, created as
+ * that window starts (profiler_env::windowArtifactDir()). Each capture ends
  * with one outcome, printed with an `[offcpu]` prefix and kept by
  * captureOutcome(): `stacks written to <path>` for a capture the tracer
  * acknowledged from its start to its stop, that was seen to end with status
@@ -86,10 +88,10 @@
  * the tests pass: at the collection stage when nothing was captured (the
  * tracer could not start, ended or acknowledged a stop before its arm, never
  * armed, or armed for other ids), at the completion stage, its message then
- * starting "completion: ", once it armed. A request refused when the
- * profiler is built directly (the constructor without a plan, or
- * makeOffCpuProfiler()) is reported as the registry reports its own
- * decisions (ProfilerRegistry::reportDecision()), and fails the run alike.
+ * starting "completion: ", once it armed. A profiler built directly (the
+ * constructor without a plan, or makeOffCpuProfiler()) takes the run's
+ * decision for its request (ProfilerRegistry::decideFor()), so a request
+ * the registry refuses is refused and fails the run alike.
  *
  * Limitations:
  *  - The PID filter keeps this process; its threads are joined through the
@@ -145,9 +147,9 @@ ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const Readin
 class OffCpuProfiler final : public Profiler {
 public:
   /**
-   * @brief Construct, deciding the request itself and reporting the decision
-   * as the registry does; when it cannot run, the run fails, no folder is
-   * created and the hooks do nothing.
+   * @brief Construct from the run's decision for the request, which the
+   * registry makes and reports (ProfilerRegistry::decideFor()); when it
+   * cannot run, the run fails, no folder is created and the hooks do nothing.
    */
   OffCpuProfiler(const PerfConfig& cfg, std::string testName);
 
@@ -160,9 +162,17 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+
+  /**
+   * @brief The last measured call returned: wait for the tracer's stop
+   * acknowledgement on the thread the capture names, then stop the tracer.
+   */
+  void endMeasure() noexcept override;
+
+  /** @brief Judge and publish the capture; ends the window first if endMeasure() did not. */
   void afterMeasure(const Stats& s) override;
 
-  /** @brief The measured window ended by an exception: stop the tracer, publish nothing. */
+  /** @brief The measurement ended by an exception: stop the tracer, publish nothing. */
   void abortMeasure() noexcept override;
 
   /**
@@ -179,7 +189,12 @@ private:
   struct Capture; ///< One running capture: its tracer and what was read of its output.
 
   void spawnBpftrace();
+  /// End the capture's window, then judge and publish it.
   void stopBpftrace();
+  /// The window's end: the stop's acknowledgement awaited, the tracer stopped.
+  void endCapture();
+  /// How the ended capture's tracer stopped and what it wrote: the outcome.
+  void judgeCapture();
   void finish(ReadinessResult outcome, const std::string& context = {});
   void record(ReadinessResult outcome);
 
@@ -191,13 +206,15 @@ private:
   std::shared_ptr<const OffCpuPlan> plan_;
   std::unique_ptr<Capture> capture_;
   std::optional<ReadinessResult> outcome_;
+  /// The measured windows begun, which number the folders after the first.
+  unsigned windows_ = 0;
 };
 
 /* --------------------------------- API --------------------------------- */
 
 /**
- * @brief Factory: decides the request in a snapshot of this process first,
- * and reports the decision as the registry does.
+ * @brief Factory: takes the run's decision for the request first, which the
+ * registry makes and reports (ProfilerRegistry::decideFor()).
  * @return Profiler instance, or nullptr if the request cannot run here (the
  *         run then fails).
  */

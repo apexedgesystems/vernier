@@ -131,8 +131,13 @@ public:
   /** @brief Value of one environment variable in the snapshot, if set (possibly empty). */
   [[nodiscard]] std::optional<std::string> get(std::string_view name) const;
 
-  /** @brief The whole snapshot environment. */
-  [[nodiscard]] const std::map<std::string, std::string>& environment() const noexcept {
+  /**
+   * @brief The whole snapshot environment.
+   * @deprecated Read one variable with get().
+   */
+  [[deprecated(
+      "read one variable with get()")]] [[nodiscard]] const std::map<std::string, std::string>&
+  environment() const noexcept {
     return environment_;
   }
 
@@ -444,10 +449,13 @@ enum class ProbeStreams : std::uint8_t {
  * nor closed, the list unreadable, a descriptor that would not close) fails
  * the call with the errno it reports (EIO when it reports none), one that
  * ends without a report with ESRCH, and one that says nothing within 5 s
- * with ETIMEDOUT. The program's own start (its group joined, its streams set,
- * its exec) fails the call with the errno of the step that failed, or with
- * ETIMEDOUT when neither its exec nor a failure is reported within 5 s. A
- * program that reported what failed ends by itself and is reaped, not
+ * with ETIMEDOUT. The program, like the keeper, holds nothing open of this
+ * process's but its streams: every other descriptor it inherits is closed
+ * before its exec. The program's own start (its group joined, its streams
+ * set, the rest closed, its exec) fails the call with the errno of the step
+ * that failed, or with ETIMEDOUT when neither its exec nor a failure is
+ * reported within 5 s. A program that reported what failed ends by itself
+ * and is reaped, not
  * signalled; one that did not is killed itself while a look shows it running,
  * whether or not it has joined the group yet, and with its group while the
  * keeper holds the group's id. Nothing reaped elsewhere, or whose state
@@ -467,6 +475,15 @@ enum class ProbeStreams : std::uint8_t {
 [[nodiscard]] ProbeResult runBoundedProbe(const std::vector<std::string>& argv, int timeoutMs,
                                           const ReadinessContext& ctx,
                                           ProbeStreams streams = ProbeStreams::MERGED);
+
+/**
+ * @brief runBoundedProbe() as above, its program's start report (the exec,
+ * or the step that failed) awaited @p startReportMs where the call above
+ * waits 5 s: neither reported within it fails the call with ETIMEDOUT.
+ */
+[[nodiscard]] ProbeResult runBoundedProbe(const std::vector<std::string>& argv, int timeoutMs,
+                                          const ReadinessContext& ctx, ProbeStreams streams,
+                                          int startReportMs);
 
 /**
  * @brief The last @p maxLines non-empty lines of @p text, joined with " | ".
@@ -631,14 +648,16 @@ public:
 
   OwnedHelper(const OwnedHelper&) = delete;
   OwnedHelper& operator=(const OwnedHelper&) = delete;
-  OwnedHelper(OwnedHelper&& other) noexcept;
   OwnedHelper& operator=(OwnedHelper&& other) noexcept;
 
   /**
    * @brief Start @p argv, stdin /dev/null; stdout to @p stdoutPath ("" for
    * /dev/null), stderr to @p stderrPath ("" for /dev/null); wait up to
-   * @p graceMs. A stream it cannot set, or SIGINT and SIGTERM it cannot give
-   * their default action, fails the start with that errno. A start that
+   * @p graceMs. The helper holds nothing open of this process's but those
+   * streams: every other descriptor it inherits is closed before its exec.
+   * A stream it cannot set, a descriptor it cannot close, or SIGINT and
+   * SIGTERM it cannot give their default action, fails the start with that
+   * errno. A start that
    * reports neither its exec nor what failed within 5 s fails with ETIMEDOUT,
    * the child killed while a look shows it running, then reaped; a child
    * that reported what failed is only reaped, and none reaped elsewhere
@@ -649,6 +668,15 @@ public:
   HelperStart start(const std::vector<std::string>& argv, const std::string& stdoutPath,
                     const std::string& stderrPath, int graceMs,
                     const ReadinessContext* probeEnv = nullptr);
+
+  /**
+   * @brief start() as above, the child's start report (its exec, or the
+   * step that failed) awaited @p startReportMs where the call above waits
+   * 5 s: neither reported within it fails the start with ETIMEDOUT.
+   */
+  HelperStart start(const std::vector<std::string>& argv, const std::string& stdoutPath,
+                    const std::string& stderrPath, int graceMs, const ReadinessContext* probeEnv,
+                    int startReportMs);
 
   /**
    * @brief Stop through the policy's route; bounded. Safe to call more than

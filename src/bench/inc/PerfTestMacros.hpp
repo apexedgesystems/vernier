@@ -11,8 +11,8 @@
  * | Macro | Purpose |
  * |-------|---------|
  * | `PERF_TEST(Suite, Name)` | Declare a perf test (use this for most tests) |
- * | `PERF_TEST_F(Fixture, Name)` | Fixture-based perf test (alias of TEST_F) |
- * | `PERF_TEST_P(Fixture, Name)` | Parameterized perf test (alias of TEST_P) |
+ * | `PERF_TEST_F(Fixture, Name)` | Deprecated: use `TEST_F` |
+ * | `PERF_TEST_P(Fixture, Name)` | Deprecated: use `TEST_P` |
  * | `PERF_GUARD(perf)` | Create PerfCase with auto-attached profiler hooks |
  * | `PERF_MAIN()` | Drop-in main() with flag parsing and CSV support |
  *
@@ -23,7 +23,7 @@
  *
  * These are identical to PERF_TEST but signal test intent:
  * - `PERF_THROUGHPUT` - Measures operations per second
- * - `PERF_LATENCY` - Measures single-operation latency
+ * - `PERF_LATENCY` - Deprecated: use `PERF_TEST`
  * - `PERF_CONTENTION` - Measures multi-threaded performance
  * - `PERF_TAIL` - Measures tail latency (p99/p999 across repeat samples;
  *   tails only bite with high --repeats)
@@ -95,6 +95,15 @@ inline void initPerfConfig(int* argc, char** argv) {
 /** @brief Const accessor for read-only use sites. */
 inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
 
+/// Named by the expansion of a deprecated macro, so that a use warns at its
+/// line with the replacement, and nothing warns where none is used.
+[[deprecated(
+    "PERF_LATENCY is deprecated: use PERF_TEST")]] inline constexpr bool PERF_LATENCY_MACRO = true;
+[[deprecated("PERF_TEST_F is deprecated: use TEST_F")]] inline constexpr bool PERF_TEST_F_MACRO =
+    true;
+[[deprecated("PERF_TEST_P is deprecated: use TEST_P")]] inline constexpr bool PERF_TEST_P_MACRO =
+    true;
+
 } // namespace detail
 
 } // namespace bench
@@ -111,8 +120,10 @@ inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
 /** @brief Throughput-focused test (alias of TEST for discoverability). */
 #define PERF_THROUGHPUT(Suite, Name) TEST(Suite, Name)
 
-/** @brief Single-op latency-focused test (alias of TEST). */
-#define PERF_LATENCY(Suite, Name) TEST(Suite, Name)
+/** @brief Deprecated: use PERF_TEST. Single-op latency-focused test (alias of TEST). */
+#define PERF_LATENCY(Suite, Name)                                                                  \
+  static_assert(::vernier::bench::detail::PERF_LATENCY_MACRO, "PERF_LATENCY is deprecated");       \
+  TEST(Suite, Name)
 
 /** @brief Contention/scaling-focused test (alias of TEST). */
 #define PERF_CONTENTION(Suite, Name) TEST(Suite, Name)
@@ -129,11 +140,15 @@ inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
 /** @brief Thread-ramp sweep test (alias of TEST). */
 #define PERF_RAMP(Suite, Name) TEST(Suite, Name)
 
-/** @brief Fixture-based perf test (alias of TEST_F; use PERF_GUARD inside). */
-#define PERF_TEST_F(Fixture, Name) TEST_F(Fixture, Name)
+/** @brief Deprecated: use TEST_F. Fixture-based perf test (alias of TEST_F). */
+#define PERF_TEST_F(Fixture, Name)                                                                 \
+  static_assert(::vernier::bench::detail::PERF_TEST_F_MACRO, "PERF_TEST_F is deprecated");         \
+  TEST_F(Fixture, Name)
 
-/** @brief Parameterized perf test (alias of TEST_P; use PERF_GUARD inside). */
-#define PERF_TEST_P(Fixture, Name) TEST_P(Fixture, Name)
+/** @brief Deprecated: use TEST_P. Parameterized perf test (alias of TEST_P). */
+#define PERF_TEST_P(Fixture, Name)                                                                 \
+  static_assert(::vernier::bench::detail::PERF_TEST_P_MACRO, "PERF_TEST_P is deprecated");         \
+  TEST_P(Fixture, Name)
 
 /* ----------------------------- Scoped Guard ----------------------------- */
 
@@ -189,7 +204,8 @@ inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
  *
  * Expands to:
  *   - Parse perf flags (--cycles, --repeats, --csv, etc.)
- *   - Register global config for CSV listener
+ *   - Keep the parsed configuration where the deprecated globalPerfConfig()
+ *     reads it
  *   - Install CSV listener if --csv provided
  *   - Initialize GoogleTest
  *   - Run all tests
@@ -219,7 +235,7 @@ inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
     vernier::bench::ensureBenchAbi();                                                              \
     auto& cfg = vernier::bench::detail::perfConfigSingleton();                                     \
     vernier::bench::parsePerfFlags(cfg, &argc, argv);                                              \
-    vernier::bench::setGlobalPerfConfig(&cfg);                                                     \
+    vernier::bench::detail::mainPerfConfig.store(&cfg, std::memory_order_release);                 \
     vernier::bench::installPerfEventListener(cfg);                                                 \
     ::testing::InitGoogleTest(&argc, argv);                                                        \
     const int _vernier_rc = RUN_ALL_TESTS();                                                       \

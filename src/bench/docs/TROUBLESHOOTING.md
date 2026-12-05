@@ -912,10 +912,12 @@ sudo ./MyComponent_PTEST --profile perf
 
 **3. Check what perf wrote**: the default mode's `stat.txt` holds perf's
 output, the counts or its error message; a `--profile-args "record ..."` run
-writes `perf.data`. A run whose perf ended early, had to be stopped with
-SIGTERM or SIGKILL, left an error message instead of counts, or left no
-confirmed `perf.data` reports `[FAIL] Profiler 'perf' (<test>)` with perf's
-own last words and exits with status 4:
+writes `perf.data`; a test's second measured window writes into
+`<Test>.perf.2/`, its third into `<Test>.perf.3/`. A run whose perf ended
+early, had to be stopped with SIGTERM or SIGKILL, left an error message
+instead of counts, or left no confirmed `perf.data` reports
+`[FAIL] Profiler 'perf' (<test>)` with perf's own last words and exits with
+status 4:
 
 ```bash
 cat MyComponent.Test.perf/stat.txt
@@ -994,18 +996,17 @@ captures the benchmark's GPU work) and `missing` when it is not on `PATH`.
 **3. Check the artifact directory**. Under `bench run` the whole run's data
 is in one folder named after the binary, and no per-test folder is created. A
 wrap typed by hand writes its report where its `-o` says, and the benchmark
-also creates a folder for each profiled test, named after the test, which the
-report does not go into:
+creates no folder:
 
 ```bash
 # bench run ./test --profile nsight
 ls -la bench-out/test.nsight/
 
 # nsys profile -o ./profile ... ./test --profile nsight
-ls -la profile.nsys-rep Suite.Case.nsight/
+ls -la profile.nsys-rep
 ```
 
-`--profile ncu` writes `.ncu` folders in place of `.nsight` in both cases.
+`--profile ncu` writes a `.ncu` folder in place of `.nsight` under `bench run`.
 
 **4. `nsys` runs but the report has no GPU activity**: nsys completes without
 error and writes a `.nsys-rep`, yet `nsys stats --report cuda_gpu_kern_sum`
@@ -1302,9 +1303,10 @@ about.
 ```
 
 A direct run writes each profiled test's artifacts to a `<Test>.<tool>/`
-subdirectory of that root (`.bpf` for bpftrace). A tool started by hand
+subdirectory of that root (`.bpf` for bpftrace), and those of each measured
+window after a test's first to `<Test>.<tool>.<n>/`. A tool started by hand
 around the whole process writes its file where its own output option says,
-and the `<Test>.<tool>/` folders the run creates stay empty. A `/` in a
+and the run creates no `<Test>.<tool>/` folder for it. A `/` in a
 parameterized test's name is written `+2F` and a `+` as `+2B`, so
 `Parts/Join.V0/n1000` gets
 `Parts+2FJoin.V0+2Fn1000.gperf/`. Under `bench run`, a profiler that

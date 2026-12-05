@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -298,6 +299,42 @@ TEST_F(NsightProfilerTest, RunnersWrapKeepsItPassive) {
   EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
   EXPECT_NE(ERR.find("this process runs under nsys"), std::string::npos) << ERR;
   EXPECT_EQ(ERR.find("nsys profile"), std::string::npos) << ERR;
+}
+
+/**
+ * @test makeNsightProfiler() builds the Nsight backend as its constructor
+ * does: outside a session it names the case's folder and prints the command
+ * that captures the run into it, starting nothing; in a session typed by hand
+ * it stays passive and names no folder.
+ */
+TEST_F(NsightProfilerTest, FactoryBuildsTheBackend) {
+  cfg_.profileTool = "nsight";
+  std::string err;
+  {
+    StderrCapture capture;
+    const std::unique_ptr<vernier::bench::Profiler> PROFILER =
+        vernier::bench::makeNsightProfiler(cfg_, TEST_NAME);
+    ASSERT_NE(dynamic_cast<const NsightProfiler*>(PROFILER.get()), nullptr);
+    EXPECT_EQ(PROFILER->toolName(), "nsight");
+    EXPECT_EQ(PROFILER->artifactDir(), folder("nsight"));
+    PROFILER->beforeMeasure();
+    PROFILER->afterMeasure(Stats{});
+    err = capture.text();
+  }
+  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
+  EXPECT_NE(err.find("nsys profile -o " + folder("nsight") +
+                     "/profile -t cuda,nvtx --force-overwrite true"),
+            std::string::npos)
+      << err;
+  const ScopedEnv SESSION("NSYS_PROFILING_SESSION_ID", "1017521");
+  StderrCapture capture;
+  const std::unique_ptr<vernier::bench::Profiler> PASSIVE =
+      vernier::bench::makeNsightProfiler(cfg_, "NsightSuite.Session");
+  const std::string TEXT = capture.text();
+  EXPECT_EQ(PASSIVE->artifactDir(), "");
+  EXPECT_NE(TEXT.find("this process runs under nsys"), std::string::npos) << TEXT;
+  EXPECT_EQ(TEXT.find("nsys profile"), std::string::npos) << TEXT;
+  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
 }
 
 /** @test A wrap typed by hand is recognised: nothing started, no wrap printed */

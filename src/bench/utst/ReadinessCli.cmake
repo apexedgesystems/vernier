@@ -2,7 +2,8 @@
 # ReadinessCli.cmake - The readiness fixture benchmarks and the tests that run them
 #
 # Included from the bench unit-test CMakeLists.txt. ReadinessFixtureTarget is a
-# benchmark with two guarded cases and one case built without the guard;
+# benchmark with two guarded cases, one case built without the guard and a
+# disabled case that measures twice;
 # ReadinessCustomMainTarget is a benchmark with its own main(); RunStatusTarget
 # is a program linked with libbench that ends as its argument says, for how
 # bench run reads a benchmark's end under heaptrack. The tests run them under a
@@ -84,12 +85,20 @@ add_dependencies(
   TestBenchReadinessRun ReadinessFixtureTarget ReadinessCustomMainTarget RunStatusTarget
 )
 
+# Whether libbench has gperftools' CPU profiler, as the library answers it
+# (UB_HAS_GPERF_CPU, one of bench's interface definitions): the gperf cases
+# skip only where it does not, and the doctor's gperf row must agree.
+get_target_property(_readiness_bench_definitions bench INTERFACE_COMPILE_DEFINITIONS)
+if ("UB_HAS_GPERF_CPU=1" IN_LIST _readiness_bench_definitions)
+  set(_readiness_gperf_cpu ON)
+else ()
+  set(_readiness_gperf_cpu OFF)
+endif ()
+
 set(_readiness_cli_cases
     DoctorLabel
     DoctorJsonKeys
-    SelectedRowMatchesRun
     BpfNoOptInNeverCallsSudo
-    BpfConflictNamesWinner
     BpfInvalidValueLaunchesNothing
     BpfProbeRefusedRunDecides
     BpfRunAllowedProbeRefused
@@ -119,7 +128,8 @@ foreach (_case IN LISTS _readiness_cli_cases)
       "${CMAKE_COMMAND}" -DTARGET=$<TARGET_FILE:ReadinessFixtureTarget>
       -DFIXTURES=${CMAKE_CURRENT_LIST_DIR}/fixtures/readiness -DCASE=${_case}
       -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/readiness_cli/${_case}
-      -DHEAP_BUILT=${VERNIER_LINK_TCMALLOC} -P "${CMAKE_CURRENT_LIST_DIR}/ReadinessCli_test.cmake"
+      -DHEAP_BUILT=${VERNIER_LINK_TCMALLOC} -DGPERF_CPU_BUILT=${_readiness_gperf_cpu} -P
+      "${CMAKE_CURRENT_LIST_DIR}/ReadinessCli_test.cmake"
   )
   set_tests_properties(
     ReadinessCli.${_case} PROPERTIES LABELS "benchmarking;readiness;component"

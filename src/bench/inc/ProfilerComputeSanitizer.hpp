@@ -30,9 +30,13 @@
  *
  * Whether compute-sanitizer started the process is the readiness check's
  * decision (ProfilerComputeSanitizerChecks.hpp): a run it did not start fails
- * with the wrap command, and no backend is built. The backend sets up the
- * artifact directory and stamps the chosen tool into the CSV profile
- * metadata; built directly outside the tool, it prints the invocation hint.
+ * with the wrap command, and no backend is built. The backend stamps the
+ * chosen tool into the CSV profile metadata, with the runner's folder under
+ * `bench run`'s wrap and none under a wrap started by hand, whose --log-file
+ * says where the report goes. Built directly, by its constructor or
+ * makeComputeSanitizerProfiler(), it takes the run's decision for the request
+ * (ProfilerRegistry::decideFor()): outside the tool that request fails as a
+ * run's does, with the same report, and nothing is checked.
  */
 
 #include <memory>
@@ -41,6 +45,7 @@
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/Profiler.hpp"
+#include "src/bench/inc/ProfilerReadiness.hpp"
 
 namespace vernier {
 namespace bench {
@@ -49,26 +54,38 @@ namespace bench {
 
 class ComputeSanitizerProfiler final : public Profiler {
 public:
+  /**
+   * @brief Build from the run's decision for the request, which the registry
+   * makes and reports (ProfilerRegistry::decideFor()): one that cannot run
+   * fails the run, names no folder and leaves the hooks with nothing to do.
+   */
   ComputeSanitizerProfiler(const PerfConfig& cfg, std::string testName);
+
+  /** @brief Build from a decision already made (the registry's path). */
+  ComputeSanitizerProfiler(const PerfConfig& cfg, std::string testName,
+                           const ReadinessResult& decision);
   ~ComputeSanitizerProfiler() override = default;
 
   std::string toolName() const noexcept override { return "compute-sanitizer"; }
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
+  /** @brief Under the tool, say so: it reports when the process exits. */
   void beforeMeasure() override;
-  void afterMeasure(const Stats& s) override;
 
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
-  std::string sanitizerTool_; // memcheck | racecheck | synccheck | initcheck
-  bool runningUnderSanitizer_{false};
+  std::string sanitizerTool_;         // memcheck | racecheck | synccheck | initcheck
+  bool runningUnderSanitizer_{false}; ///< The decision lets the tool's check run.
 };
 
 /* --------------------------------- API --------------------------------- */
 
-/** @brief Factory: returns a backend instance, or nullptr if compute-sanitizer is unavailable. */
+/**
+ * @brief Factory: the backend for the run's decision for the request
+ * (ProfilerRegistry::decideFor()) when the decision lets the tool's check run,
+ * which it does only when compute-sanitizer started this process; nullptr
+ * otherwise, once the decision has been reported and the run failed.
+ */
 std::unique_ptr<Profiler> makeComputeSanitizerProfiler(const PerfConfig& cfg,
                                                        const std::string& testName);
 

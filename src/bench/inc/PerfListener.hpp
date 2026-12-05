@@ -72,16 +72,10 @@ public:
       return;
     }
 
-    for (PerfRow& row : rows) {
-      // Clear profile metadata if not including profile columns
-      if (!includeProfile_) {
-        row.profileTool.reset();
-        row.profileDir.reset();
-      }
-
+    for (const PerfRow& ROW : rows) {
       // The header's own flags, so the row has the header's column count
       // whatever this particular row carries.
-      writeCsvRow(out_, row, includeProfile_, /*includeMetadata=*/true, includeGpu_);
+      writeCsvRow(out_, ROW, includeProfile_, /*includeMetadata=*/true, includeGpu_);
     }
   }
 

@@ -11,12 +11,12 @@
  *    name the capture window reserves or has an iterator probe (which
  *    bpftrace runs only alone), runs `bpftrace --version` as the current
  *    user, and runs a probe copy of each script (with the capture window and
- *    a 5 s self-exit added) through the route for one second, stopping it
- *    with SIGINT; a copy whose stop is refused ends by its self-exit, and the
- *    check waits for it and reaps it. The run's own command reads a copy in
- *    its capture folder, which does not exist yet, so on the sudo route a
- *    grant refusal of the probe copy is unverified rather than denied: the
- *    run's start decides.
+ *    a 5 s self-exit added) through the route for one second, every copy at
+ *    once, stopping each with SIGINT; a copy whose stop is refused ends by its
+ *    self-exit, and the check waits for it and reaps it. The run's own command
+ *    reads a copy in its capture folder, which does not exist yet, so on the
+ *    sudo route a grant refusal of the probe copy is unverified rather than
+ *    denied: the run's start decides.
  *    The profiler launches and stops with exactly the tools and route that
  *    check verified (BpftracePlan).
  *  - In beforeMeasure(), starts the capture window's arm thread, then one
@@ -27,7 +27,10 @@
  *    returns once every tracer has acknowledged its arm, or failed, within
  *    the plan's armWaitMs. A script's copy and output go to the capture
  *    folder under its file's stem: <stem>.tmp.bt, <stem>.out.<format> and
- *    <stem>.err.txt.
+ *    <stem>.err.txt. The capture folder is the case's `<Test>.bpf/` for its
+ *    first measured window and `<Test>.bpf.<n>/` for its n-th, created as
+ *    that window starts (profiler_env::windowArtifactDir()); PERF_BPF_OUT's,
+ *    when it is set and no artifact root is, every case and window shares.
  *  - In afterMeasure(), on the thread that called beforeMeasure(), waits up
  *    to the plan's disarmWaitMs for every armed tracer to acknowledge the
  *    stop, then stops each with SIGINT, then SIGTERM, then SIGKILL through
@@ -357,7 +360,6 @@ public:
 
   /** @brief True when the first stop line came before any arm line. */
   [[nodiscard]] bool disarmedBeforeArmed() const noexcept { return disarmedBeforeArmed_; }
-  [[nodiscard]] const std::string& path() const noexcept { return path_; }
 
 private:
   std::string path_;
@@ -464,7 +466,6 @@ struct BpftracePlan final : ReadinessPlan {
   std::vector<std::string> scriptPaths; ///< Their resolved files, same order.
   std::string format = "text";          ///< Output format (PERF_BPF_FMT).
   std::string outputDir;                ///< PERF_BPF_OUT, or empty.
-  bool envEnabled = false;              ///< PERF_BPF asked for bpftrace.
   std::shared_ptr<const ReadinessContext> context;
   int armWaitMs = bpftrace_tool::ARM_WAIT_MS;       ///< Bound of the wait for every arm.
   int disarmWaitMs = bpftrace_tool::DISARM_WAIT_MS; ///< Bound of the wait for every stop.
@@ -476,8 +477,10 @@ struct BpftracePlan final : ReadinessPlan {
 /**
  * @brief The bpftrace backend's readiness decision for @p request in @p ctx.
  *
- * Reads BENCH_SUDO, PERF_BPF_SUDO, PERF_BPF_SCRIPTS, PERF_BPF_FMT, PERF_BPF and
- * PERF_BPF_OUT from the snapshot. A script name without a '/' is looked up as
+ * Reads BENCH_SUDO, PERF_BPF_SUDO, PERF_BPF_SCRIPTS, PERF_BPF_FMT and
+ * PERF_BPF_OUT from the snapshot. PERF_BPF has no effect: set, to any value,
+ * it is noted as deprecated beside a ready result, which makes it a caveat.
+ * A script name without a '/' is looked up as
  * <name>.bt in PERF_BPF_SCRIPTS, or, when that is unset or empty, in the bpf/
  * directory of the source tree this library was built from, by absolute path;
  * a name with a '/' is a path to the script file, absolute or from the working
@@ -499,12 +502,12 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
 class BpftraceProfiler final : public Profiler {
 public:
   /**
-   * @brief Construct bpftrace profiler, deciding the request itself.
+   * @brief Construct bpftrace profiler from the run's decision for the
+   * request.
    *
-   * Captures the environment and runs checkBpftraceRequest(), reporting the
-   * decision as the registry does (ProfilerRegistry::reportDecision()): a
-   * request that cannot run fails the run, creates no folder and does
-   * nothing in the hooks.
+   * The registry makes and reports it (ProfilerRegistry::decideFor(), which
+   * runs checkBpftraceRequest() once for the run): a request that cannot run
+   * fails the run, creates no folder and does nothing in the hooks.
    * @param cfg Configuration with bpfScripts and artifactRoot
    * @param testName Test identifier (e.g., "Suite.Case")
    */
@@ -519,17 +522,25 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+
+  /**
+   * @brief The last measured call returned: wait for each tracer's stop
+   * acknowledgement, then stop it and judge what it left.
+   */
+  void endMeasure() noexcept override;
+
+  /** @brief Record the capture's outcome; ends the window first if endMeasure() did not. */
   void afterMeasure(const Stats& s) override;
 
   /**
-   * @brief The measured window ended by an exception: stop its tracers, judge
+   * @brief The measurement ended by an exception: stop its tracers, judge
    * nothing and record nothing (see the class's behaviour).
    */
   void abortMeasure() noexcept override;
 
   /**
-   * @brief The capture's outcome: empty until a tracer fails to start or the
-   * measured repeats end. Then READY when every tracer captured them and
+   * @brief The capture's outcome: empty until a tracer fails to start or
+   * afterMeasure() records how the window ended. Then READY when every tracer captured them and
    * printed data of its own; CAVEAT when one captured them but printed only
    * the capture window's lines; or the Error that leaves the capture
    * incomplete: a tracer that could not start, ended before its arm or its
@@ -546,8 +557,6 @@ public:
   [[nodiscard]] const std::optional<ReadinessResult>& captureOutcome() const noexcept;
 
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
 
   // Forward declaration of implementation details (defined in .cpp)
@@ -560,8 +569,8 @@ private:
 /**
  * @brief Factory function for bpftrace profiler.
  *
- * Decides the request in a snapshot of this process first, and reports the
- * decision as the registry does (ProfilerRegistry::reportDecision()).
+ * Takes the run's decision for the request first, which the registry makes
+ * and reports (ProfilerRegistry::decideFor()).
  * @return Profiler instance, or nullptr if the request cannot run here.
  */
 std::unique_ptr<Profiler> makeBpftraceProfiler(const PerfConfig& cfg, const std::string& testName);

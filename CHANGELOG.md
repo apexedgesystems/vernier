@@ -222,8 +222,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
     empty `<Suite.Case>.<tool>/` folder per test next to the real output in
     `bench-out/<binary>.<tool>/`, and the CSV `profileDir` column names that
     real folder instead of the empty one. Running the binary under the tool by
-    hand is unchanged: the per-test folder is created and the printed hint
-    points at it.
+    hand creates no folder either: the tool writes where the wrap's own options
+    say, and the CSV `profileDir` cell is empty (jemalloc's names the folder of
+    its dump prefix).
   - A parameterized or typed test (GoogleTest puts `/` in its name) gets one
     flat folder in which `/` is written as `+2F` and `+` as `+2B`
     (`Sizes+2FCopy.Run+2F3.gperf/`), not a folder nested inside directories
@@ -239,8 +240,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   - `--profile ncu` names its per-test folder `<Suite.Case>.ncu/` (it was
     `.nsight`), matching `bench-out/<binary>.ncu/`. `--profile nsight` keeps
     `.nsight` in every mode.
-  - The rocprof and compute-sanitizer hints print their folder with a leading
-    `./`, as the other backends do; the folder is the same.
+  - The rocprof and compute-sanitizer commands a refused request prints name
+    no per-test folder: rocprof's output goes to `./results.csv`, and
+    compute-sanitizer's log is named whole in the working directory.
     Default roots are unchanged: the working directory for in-process backends,
     `bench-out/` for wrapped ones.
 - **Unknown long options produce a warning** -- a test binary given a `--option`
@@ -358,6 +360,106 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - `make lint-rust` runs clippy over the Rust tools, every warning an error;
   the Rust CI job and `make verify` run it after the Rust tests.
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- **A bpftrace profiler a benchmark builds itself traces, and `PERF_BPF` has
+  no effect** -- such a profiler captures once its check passes, as one the
+  profiler guard builds; a set `PERF_BPF` makes the check's row a caveat that
+  says it is deprecated. **Action needed:** remove `PERF_BPF`.
+- **A profiler a benchmark builds itself takes the run's decision** -- a
+  backend's constructor or factory called directly (`makePerfProfiler()`,
+  `OffCpuProfiler(cfg, name)` and the like) decides through the registry
+  (`ProfilerRegistry::decideFor()`), which makes one decision per request for
+  the run, shared with the profiler guard's: it refuses what a run refuses,
+  a `--profile-frequency` for a backend other than gperf included, where it
+  decided by itself and ignored the rate; the backend's check runs once for
+  the run, where each construction ran it again (an off-CPU one waiting out
+  its 1.5 s start grace each time); and a run whose profilers were all built
+  so no longer ends saying that nothing was profiled. A backend's folder
+  follows the wrap of its own tool, whatever `--profile` names, so a
+  profiler built with no `--profile` under `bench run`'s wrap of its tool
+  (jemalloc, heaptrack, the valgrind tools) takes the wrap's folder. A
+  registered backend whose check hands its factory a decision without the
+  plan its profiler runs records an internal failure, where the run said the
+  backend was unavailable on this platform. **Action needed:** a benchmark
+  that builds a profiler itself with a `--profile-frequency` for a backend
+  other than gperf drops the rate.
+- **A wrap started by hand creates no artifact folder** -- run under
+  callgrind, massif, memcheck, helgrind, heaptrack, jemalloc, rocprof, nsys,
+  ncu or compute-sanitizer that you start yourself, a benchmark no longer
+  creates a `<Suite.Case>.<tool>/` folder per case, which the tool never
+  wrote into: the data is where the wrap's own options say, and the CSV
+  `profileDir` cell is empty, as an unprofiled row's is; jemalloc's names the
+  folder of its dump prefix (`.` for a prefix without a folder). Under
+  `bench run`'s wrap the cell names the run's `<binary>.<tool>/` folder; a
+  Nsight profiler a benchmark builds itself outside any session keeps its
+  per-case folder, which the command it prints writes into. **Action
+  needed:** a script that reads `profileDir` from such a run takes an empty
+  cell.
+- **A Compute Sanitizer profiler a benchmark builds itself checks only under
+  the tool** -- `ComputeSanitizerProfiler(cfg, name)` and
+  `makeComputeSanitizerProfiler()` take the run's decision
+  (`ProfilerRegistry::decideFor()`), as the other backends' constructors and
+  factories do: outside the tool the request fails as a run's does, its
+  report naming the command that wraps the binary (the log named whole,
+  `--error-exitcode 5`); the constructor's profiler checks nothing and the
+  factory returns nullptr. They printed a hint of their own, with a relative
+  log and no exit code, and the factory returned a profiler whenever
+  `compute-sanitizer` was on `PATH`, so such a run went on unchecked and
+  exited 0. **Action needed:** run a benchmark that builds it itself under
+  the tool, or through `bench run --profile compute-sanitizer`.
+- **The bpftrace check runs the probe copies of every selected script at
+  once** -- `--profile bpftrace` with several `--bpf` scripts takes about one
+  copy's time to check in the doctor and at a run's start, where each copy
+  ran after the last had stopped, a second or more each. The row reads the
+  same; a copy that cannot be written is reported before any copy runs.
+
+### Deprecated
+
+- **Harness functions and macros nothing in vernier needs** -- each still
+  works in this release and warns where it is used, naming its replacement:
+  `PERF_LATENCY` (use `PERF_TEST`), `PERF_TEST_F` and `PERF_TEST_P`
+  (`TEST_F`, `TEST_P`); `EXPECT_STABLE_CV_CPU` and `EXPECT_STABLE_CV`
+  (`EXPECT_TRUE(result.stable)`, which the harness sets from
+  `recommendedCVThreshold()`); the zero-argument registration route,
+  `VERNIER_REGISTER_PROFILER_BACKEND` and
+  `ProfilerRegistry::registerBackend()` (`VERNIER_REGISTER_READINESS_BACKEND`,
+  `registerReadinessBackend()`); `globalPerfConfig()`,
+  `setGlobalPerfConfig()` and `gPerfCfg`, which nothing in vernier reads
+  (keep the `PerfConfig` your `main()` parsed, or read
+  `PerfCase::config()`); the two-argument `writeCsvRow()` (pass the header's
+  flags); `runProfileCheck()` and `runProfileCheckJson()` without a request
+  (pass `PerfConfig{}`); `captureMetadata(bool)` (`captureMetadata()`, or
+  `captureTimestamp()` and its three siblings for values taken at the call);
+  the `profiler_env` helpers `isOnPath()` (`resolveExecutable()`),
+  `benchSudoActive()` (`decidePrivilege()`), `sudoBpftraceUsable()` and
+  `bpftraceAttachViable()` (`checkBpftraceRequest()`), `processAlive()` and
+  `sudoKill()` (`OwnedHelper`) and `tracerPid()` (`childProcesses()`);
+  `ReadinessContext::environment()` (`get()`); and
+  `checkCallgrindRequestWithIdentity()` (`checkCallgrindRequest()`). A
+  deprecated macro warns through a deprecated entity its expansion names:
+  clang reports it at the macro's use, GCC at the macro's line with the use
+  in its "in expansion of" note, and GCC reports nothing for a macro from a
+  header it takes as a system header, as a benchmark takes an installed
+  package's headers through CMake's imported targets by default.
+  **Action needed:** move to the replacements; the deprecated names go with
+  the next ABI step.
+
+### Removed
+
+- **Unread members and functions of the profiler headers** -- `RAPLDomain`,
+  `RAPLProfiler::isAvailable()`, `bpftrace_tool::WindowWatch::path()`,
+  `BpftracePlan::envEnabled` and `OwnedHelper`'s move constructor, which
+  nothing called or read, are gone; the heaptrack, bpftrace, massif,
+  memcheck, helgrind, rocprof and compute-sanitizer profilers no longer keep
+  the configuration, test name and plan that nothing read after their
+  construction, and the measurement hooks of massif, memcheck, helgrind and
+  rocprof, and heaptrack's `afterMeasure()`, are the base class's, which do
+  nothing as their own did. `profiler_env::isRunningUnderValgrind()` reads
+  only the process's memory map: a `RUNNING_ON_VALGRIND` variable, which
+  valgrind never sets, no longer makes it true. **Action needed:** rebuild
+  benchmarks against these headers (`BENCH_ABI_VERSION` is 9); in place of
+  `isAvailable()` ask `checkRaplRequest()` for a run's decision
+  (`collectionReady()`), and in place of `path()` keep the path the watch
+  was given; move-assign an `OwnedHelper`, or build it in place.
 
 ### Fixed
 
@@ -451,7 +553,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `bench summary`, `bench compare` and `bench doctor` say so, and `--analyze`
   is refused under ncu. **Action needed:** measure performance in a run
   without ncu, and rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 8).
+  (`BENCH_ABI_VERSION` is 9).
   ([#73](https://github.com/apexedgesystems/vernier/pull/73))
 - The CSV tools keep test names as written: `bench summary` and
   `bench compare` name the line a refused row starts on, as an editor counts
@@ -529,15 +631,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   [the capture window](src/bench/docs/BPF_SCRIPTS.md#the-capture-window));
   `wakeup_latency.bt` histograms do not compare with earlier ones, and copies of
   the bundled scripts should filter `sched_process_exit` on `tid == {{PID}}`.
-- **bpftrace finds its scripts from any directory and reads `PERF_BPF` as a
-  boolean** -- `--bpf-scripts DIR` selects another directory, `--bpf` takes a
-  path with or without `.bt` (see
-  [selecting scripts](src/bench/docs/BPF_SCRIPTS.md#selecting-scripts)), a run's
-  files land in its capture folder, and `yes` and `on` turn `PERF_BPF` on.
-  **Action needed:** a `--bpf` name containing `/` is a path from the working
-  directory, an installed library whose source tree is gone needs
-  [`--bpf-scripts`](src/bench/docs/BPF_SCRIPTS.md#scripts), and an invalid
-  `PERF_BPF` value is a configuration error, not off.
+- **bpftrace finds its scripts from any directory** -- `--bpf-scripts DIR`
+  selects another directory, `--bpf` takes a path with or without `.bt` (see
+  [selecting scripts](src/bench/docs/BPF_SCRIPTS.md#selecting-scripts)), and a
+  run's files land in its capture folder. **Action needed:** a `--bpf` name
+  containing `/` is a path from the working directory, and an installed library
+  whose source tree is gone needs
+  [`--bpf-scripts`](src/bench/docs/BPF_SCRIPTS.md#scripts).
 - **bpftrace and offcpu trust only a tracer seen to exit cleanly** -- a capture
   is complete only when its tracer is seen to exit with status 0 after the stop;
   otherwise the run says how the tracer ended or why that could not be observed,
@@ -1008,7 +1108,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   and a test that measures once keeps its name. **Migration:** re-record a
   baseline taken from a test that measured more than once, since
   `bench compare --fail-on-regression` reports its single old row missing, and
-  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 8).
+  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 9).
 - **The end-of-run table counts rows and tests apart** -- when a test published
   more than one row the footer reads like
   `17 rows from 8 tests | 15 stable | 2 unstable`, the stable and unstable
@@ -1101,7 +1201,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   missing. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - A benchmark compiled without gperftools' headers lays out `GperfProfiler` as
   libbench does. **Action needed:** rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 8).
+  (`BENCH_ABI_VERSION` is 9).
   ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose
   benchmark failed or crashed, with the benchmark's exit status, instead of
@@ -1114,6 +1214,69 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - A CUDA configure linked against NVML's driver stub reports the stub instead
   of "NVML found".
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- The doctor answers `--profile cupti` as a run does: its selected row and its
+  JSON give the note that cupti needs no `--profile`, where they reported an
+  unknown profiler, so `bench doctor --require cupti` passes where the run
+  does; a run prints the note once, not once per case.
+- A backend registered with a zero-argument check cannot vouch for an analysis
+  or a script selection it does not check: `--profile-analyze` fails the run
+  with status 4 at the analysis stage, and `--bpf` is unverified.
+- A profiled run's tools (perf, bpftrace, the off-CPU tracer, and `sudo -n`
+  starting them) hold none of the benchmark's open files or pipes: each
+  closes every descriptor it inherits but its standard streams before its
+  exec.
+- A wrap named in `VERNIER_EXTERNAL_WRAP` by the other name of its backend
+  (`nsys` for `nsight`) is that wrap: the backend writes into the wrap's
+  folder and creates no per-test folder.
+- A profiler's window holds no copy of the environment: whether Nsight
+  Compute profiles the process is asked once, before a profiler starts,
+  where each row the harness published inside the window copied the whole
+  environment to ask it (since #73). Under callgrind, asking it so took
+  171,665 of the 227,280 instructions a steady window of a short case
+  counted in a debug build.
+- A profiler's window ends with the last measured call: `measured()`,
+  `contentionRun()` and the GPU harness's measurements run a new end hook
+  (`PerfCase::setEndMeasureHook()`, `PerfGpuCase::setEndMeasureHook()`)
+  before they summarize the window, print its line and publish its row, and
+  the profiler guard and `attachProfilerHooks()` install
+  `Profiler::endMeasure()` there. perf stops, gperf ends its captures,
+  bpftrace and offcpu stop their tracers, callgrind under a wrap started by
+  hand switches its recording off, rapl reads the window's end and Nsight
+  pops its range at that hook; `afterMeasure()` still judges the capture
+  once the row is published, and ends the window itself for a profiler
+  driven by hand. A GPU kernel measurement's window ends before its untimed
+  CUPTI batch. Under callgrind a steady window of a short case in a debug
+  build counts 7,443 instructions, where the summary, the line and the row
+  added about 45,000. **Action needed:** rebuild benchmarks, and profiler
+  backends of your own, against these headers (`BENCH_ABI_VERSION` is 9); a
+  backend whose collection should cover the measured calls alone overrides
+  `endMeasure()`.
+- A case whose artifact folder cannot be created (a `--profile-output-dir`
+  that is a file, or one this user cannot write into) fails once, naming the
+  folder and why: `unusable: cannot create the artifact folder <dir>:
+<reason>`, with the remedy to choose a `--profile-output-dir` this user can
+  create folders in. Each backend gave its own guess before, or nothing: gperf
+  that the previous run's CPU profile could not be cleared, perf that it could
+  not open `stat.txt`, and Nsight built outside a session nothing, its rows
+  naming the missing folder and the run exiting 0.
+  The case's row names no folder, perf, gperf, bpftrace, offcpu and rapl
+  collect nothing for it, and the run exits with status 4 once its tests
+  pass. A backend of your own takes its folder with
+  `profiler_env::caseArtifactDir()` to report it the same way.
+- A case that measures more than once keeps every measured window's data:
+  perf, gperf, bpftrace and offcpu write the first window's files into the
+  case's `<Suite.Case>.<tool>/` folder and the n-th window's into
+  `<Suite.Case>.<tool>.<n>/`, created as that window starts
+  (`profiler_env::windowArtifactDir()`), and each CSV row's `profileDir`
+  names its own window's folder. Each window wrote into the one folder, so
+  the last window's `stat.txt`, `cpu.prof` or tracer output replaced the
+  others' and every row of the case named it. **Action needed:** a script
+  that reads a case's data from `<Suite.Case>.<tool>/` alone reads each
+  row's `profileDir`.
+- rocprof's profiler names no folder in any launch, as its reports are where
+  rocprof's `-o` points: with `VERNIER_EXTERNAL_WRAP` naming rocprof, which
+  `bench run` never sets, a row's `profileDir` named the folder in
+  `VERNIER_EXTERNAL_WRAP_DIR`, where rocprof writes nothing.
 
 ## v1.0.3 - 2026-06-28
 

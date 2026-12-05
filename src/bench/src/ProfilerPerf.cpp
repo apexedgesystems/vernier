@@ -396,30 +396,25 @@ std::shared_ptr<const PerfPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const PerfPlan>(result.plan);
 }
 
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "perf";
-  return checkPerfRequest(request, CTX);
-}
-
 } // namespace
 
 PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  // Reported as the registry reports its own decisions; a rejected request
-  // leaves no folder behind.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (!ProfilerRegistry::instance().reportDecision("perf", DECISION)) {
-    return;
-  }
-  plan_ = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run; a
+  // rejected request leaves no folder behind.
+  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("perf", cfg_));
   if (!plan_) {
     return;
   }
 #ifdef __linux__
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "perf");
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then launches nothing.
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("perf", cfg_.artifactRoot, testName_, "perf")) {
+    artifactDir_ = *DIR;
+  } else {
+    plan_.reset();
+  }
 #endif
 }
 
@@ -427,9 +422,14 @@ PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const PerfPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
 #ifdef __linux__
-  if (plan_) {
-    artifactDir_ =
-        profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "perf");
+  if (!plan_) {
+    return;
+  }
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("perf", cfg_.artifactRoot, testName_, "perf")) {
+    artifactDir_ = *DIR;
+  } else {
+    plan_.reset();
   }
 #endif
 }
@@ -772,8 +772,23 @@ void PerfStatProfiler::fail(ReadinessCause cause, const std::string& detail, Rea
 
 void PerfStatProfiler::beforeMeasure() {
 #ifdef __linux__
+  // A window endMeasure() ended that neither afterMeasure() nor abortMeasure()
+  // took is no part of this one.
+  stopped_.reset();
   if (!plan_) {
     return;
+  }
+  // Each window after the first writes into a folder of its own, so its
+  // report replaces no other window's. One that cannot be created is the
+  // case's failure, reported once: this window then launches nothing and
+  // names no folder.
+  if (++windows_ > 1) {
+    const std::optional<std::string> DIR =
+        profiler_env::windowArtifactDir("perf", cfg_.artifactRoot, testName_, "perf", windows_);
+    artifactDir_ = DIR.value_or("");
+    if (!DIR) {
+      return;
+    }
   }
 
   // The executable the check ran, by its absolute path, as one shell word
@@ -880,14 +895,37 @@ void PerfStatProfiler::beforeMeasure() {
 #endif
 }
 
-void PerfStatProfiler::afterMeasure(const Stats& /*s*/) {
+void PerfStatProfiler::endMeasure() noexcept {
 #ifdef __linux__
   if (!started_) {
     return;
   }
   started_ = false;
+  try {
+    stopped_ = helper_.stop();
+  } catch (...) {
+    // Out of memory while the stop recorded its deliveries: how perf ended is
+    // not known, so its output does not count. A report that cannot be made
+    // either is dropped, as reportFailure() drops one.
+    try {
+      fail(ReadinessCause::UNUSABLE,
+           "perf's stop could not be completed, so its output does not count",
+           ReadinessStage::COMPLETION);
+    } catch (...) {
+    }
+  }
+#endif
+}
+
+void PerfStatProfiler::afterMeasure(const Stats& /*s*/) {
+#ifdef __linux__
+  endMeasure();
+  if (!stopped_) {
+    return;
+  }
+  const HelperStopResult STOP = std::move(*stopped_);
+  stopped_.reset();
   const std::string OUTPUT = statPath_.empty() ? errPath_ : statPath_;
-  const HelperStopResult STOP = helper_.stop();
   if (!STOP.wasRunning) {
     fail(ReadinessCause::UNUSABLE,
          "perf ended (" + endText(STOP.waitStatus, STOP.statusObtained, STOP.statusLoss) +
@@ -937,22 +975,25 @@ void PerfStatProfiler::afterMeasure(const Stats& /*s*/) {
 
 void PerfStatProfiler::abortMeasure() noexcept {
 #ifdef __linux__
-  if (!started_) {
+  if (!started_ && !stopped_) {
     return;
   }
+  const bool RUNNING = started_;
   started_ = false;
   try {
-    // Stopped as afterMeasure() stops it, and judged by nothing: what perf
-    // wrote covers part of a window that did not complete, so it is set
-    // aside under a name of its own instead of left as the case's output.
-    const HelperStopResult STOP = helper_.stop();
+    // Stopped as endMeasure() stops it, unless endMeasure() already did, and
+    // judged by nothing: what perf wrote belongs to a measurement that did
+    // not complete, so it is set aside under a name of its own instead of
+    // left as the case's output.
+    const HelperStopResult STOP = RUNNING ? helper_.stop() : *stopped_;
+    stopped_.reset();
     const std::filesystem::path OUTPUT{statPath_.empty() ? dataPath_ : statPath_};
     const std::filesystem::path ASIDE =
         OUTPUT.parent_path() / (OUTPUT.stem().string() + ".aborted" + OUTPUT.extension().string());
     std::error_code ec;
-    // What an earlier window set aside under that name is replaced, as a
-    // rename replaces a file; a directory (perf record --threads) cannot be
-    // renamed over another, so the earlier one goes first.
+    // What a previous run set aside under that name in the window's folder is
+    // replaced, as a rename replaces a file; a directory (perf record
+    // --threads) cannot be renamed over another, so that one goes first.
     if (std::filesystem::exists(OUTPUT, ec)) {
       std::filesystem::remove_all(ASIDE, ec);
     }
@@ -1051,9 +1092,7 @@ void PerfStatProfiler::checkOutput() const {
 
 // Factory implementation
 std::unique_ptr<Profiler> makePerfProfiler(const PerfConfig& cfg, const std::string& testName) {
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan =
-      ProfilerRegistry::instance().reportDecision("perf", DECISION) ? readyPlan(DECISION) : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("perf", cfg));
   if (!plan) {
     return nullptr;
   }
@@ -1065,11 +1104,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedPerfProfiler(const PerfConfig& cfg,
                                                   const std::string& testName,
                                                   const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<PerfStatProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<PerfStatProfiler, PerfPlan>("perf", cfg, testName, result);
 }
 
 } // namespace

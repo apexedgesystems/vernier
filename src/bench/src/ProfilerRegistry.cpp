@@ -16,6 +16,7 @@
 
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/Profiler.hpp"
+#include "src/bench/inc/ProfilerEnv.hpp"
 
 namespace vernier {
 namespace bench {
@@ -61,6 +62,12 @@ std::string memoKey(const ReadinessRequest& request, const std::string& fingerpr
   appendField(key, std::to_string(generation));
   return key;
 }
+
+/// The answer to --profile cupti: it names no profiler, and a run with it
+/// proceeds unprofiled. The doctor and the run say the same.
+constexpr const char* CUPTI_NOTE =
+    "'cupti' needs no --profile: per-kernel columns (kernelTimeUs, cuptiKernelLaunches) are "
+    "always collected in GPU builds";
 
 bool hasText(const std::string& text) {
   for (const char CH : text) {
@@ -115,6 +122,16 @@ void printNotice(const std::string& name, const ReadinessResult& result) {
   printReport("'" + name + "'", result.report, consequence);
 }
 
+/** @brief The request's script selection as the command line states it, "--bpf a,b"; empty when
+ *  there is none. */
+std::string bpfFlag(const ReadinessRequest& request) {
+  std::string text;
+  for (std::size_t i = 0; i < request.bpfScripts.size(); ++i) {
+    text += (i == 0 ? "--bpf " : ",") + request.bpfScripts[i];
+  }
+  return text;
+}
+
 /** @brief A request as the command line states it. */
 std::string describeRequest(const ReadinessRequest& request) {
   std::string text = "--profile " + request.backend;
@@ -125,10 +142,7 @@ std::string describeRequest(const ReadinessRequest& request) {
     text += " --profile-frequency " + std::to_string(request.profileFrequency);
   }
   if (!request.bpfScripts.empty()) {
-    text += " --bpf ";
-    for (std::size_t i = 0; i < request.bpfScripts.size(); ++i) {
-      text += (i == 0 ? "" : ",") + request.bpfScripts[i];
-    }
+    text += " " + bpfFlag(request);
   }
   if (request.analyze) {
     text += " --profile-analyze";
@@ -225,13 +239,7 @@ bool ProfilerRegistry::unregisterBackend(const std::string& name) {
 }
 
 std::string ProfilerRegistry::canonicalName(const std::string& name) {
-  // Friendly aliases for the names users actually type. `nsys` is what
-  // the tool is called everywhere outside this registry; the backend
-  // registered itself as `nsight` (it wraps nsys and pairs with ncu).
-  if (name == "nsys") {
-    return "nsight";
-  }
-  return name;
+  return profiler_env::canonicalToolName(name);
 }
 
 ReadinessResult ProfilerRegistry::decide(const std::string& name, const Entry& entry,
@@ -263,13 +271,22 @@ ReadinessResult ProfilerRegistry::decide(const std::string& name, const Entry& e
                                "no environment check is registered for " + name, "");
     } else {
       const EnvReport LEGACY = entry.check();
-      if (request.scope != ReadinessScope::DEFAULT_INVENTORY &&
-          LEGACY.status == EnvReport::Status::Ok && hasText(request.profileArgs)) {
+      const bool ASKED_MORE = request.scope != ReadinessScope::DEFAULT_INVENTORY &&
+                              LEGACY.status != EnvReport::Status::Error;
+      if (ASKED_MORE && request.analyze) {
+        // A zero-argument check has no analysis to promise; collection runs.
+        result = readinessResult(ReadinessCause::UNSUPPORTED,
+                                 "--profile-analyze: " + name +
+                                     " has no automatic analysis; the capture still runs",
+                                 "Drop --profile-analyze.", ReadinessStage::ANALYSIS);
+      } else if (ASKED_MORE && LEGACY.status == EnvReport::Status::Ok &&
+                 (hasText(request.profileArgs) || !request.bpfScripts.empty())) {
         // The check verified the default mode, not the requested one.
-        result = readinessResult(ReadinessCause::UNVERIFIED,
-                                 name + " checks its default mode only; '" + request.profileArgs +
-                                     "' was not checked",
-                                 "");
+        const std::string ASKED =
+            hasText(request.profileArgs) ? request.profileArgs : bpfFlag(request);
+        result = readinessResult(
+            ReadinessCause::UNVERIFIED,
+            name + " checks its default mode only; '" + ASKED + "' was not checked", "");
       } else {
         result.report = LEGACY;
         result.cause =
@@ -299,6 +316,11 @@ ReadinessResult ProfilerRegistry::checkRequest(const ReadinessRequest& requestIn
                                                const ReadinessContext& ctx) const {
   ReadinessRequest request = requestIn;
   request.backend = canonicalName(request.backend);
+  if (request.backend == "cupti") {
+    ReadinessResult note = readinessResult(ReadinessCause::READY, CUPTI_NOTE, "");
+    note.context = std::make_shared<const ReadinessContext>(ctx);
+    return note;
+  }
   const auto IT = backends_.find(request.backend);
   if (IT == backends_.end()) {
     return unknownResult(request.backend, ctx);
@@ -449,10 +471,10 @@ std::unique_ptr<Profiler> ProfilerRegistry::make(const std::string& rawName, con
   const std::string name = canonicalName(rawName);
   if (name == "cupti") {
     // Not a wrap: per-kernel CUPTI columns are always collected in GPU
-    // builds. Say so instead of "unknown profiler".
-    std::fprintf(stderr, "\n[INFO] 'cupti' needs no --profile: per-kernel columns "
-                         "(kernelTimeUs, cuptiKernelLaunches) are always collected in GPU "
-                         "builds. Proceeding unprofiled.\n\n");
+    // builds. Said once per run, as checkRequest() answers the doctor.
+    if (memo_.claimNotice("cupti")) {
+      std::fprintf(stderr, "\n[INFO] %s. Proceeding unprofiled.\n\n", CUPTI_NOTE);
+    }
     return std::make_unique<detail::NoOpProfiler>(name, "");
   }
   const auto it = backends_.find(name);
@@ -461,15 +483,8 @@ std::unique_ptr<Profiler> ProfilerRegistry::make(const std::string& rawName, con
     return std::make_unique<detail::NoOpProfiler>();
   }
   const Entry& entry = it->second;
-
-  // One decision per request and context, shared by every case of the run
-  // and identical to the doctor's selected row. An Error at either stage is
-  // the run's failure.
-  const ReadinessRequest REQUEST = requestFor(name, cfg, ReadinessScope::RUNTIME, ctx);
-  const std::string KEY = memoKey(REQUEST, ctx.fingerprint(entry.contextKeys), generation_);
-  const ReadinessResult RESULT =
-      memo_.getOrCompute(KEY, [&] { return decide(name, entry, REQUEST, ctx); });
-  announce(name, RESULT, KEY);
+  std::string key;
+  const ReadinessResult RESULT = decided(name, entry, cfg, ctx, key);
   if (!RESULT.collectionReady()) {
     return std::make_unique<detail::NoOpProfiler>();
   }
@@ -489,8 +504,45 @@ std::unique_ptr<Profiler> ProfilerRegistry::make(const std::string& rawName, con
   announce(name,
            readinessResult(ReadinessCause::UNUSABLE, name + " is unavailable on this platform",
                            entry.unavailableHint),
-           "unavailable;" + KEY);
+           "unavailable;" + key);
   return std::make_unique<detail::NoOpProfiler>();
+}
+
+ReadinessResult ProfilerRegistry::decided(const std::string& name, const Entry& entry,
+                                          const PerfConfig& cfg, const ReadinessContext& ctx,
+                                          std::string& key) const {
+  // One decision per request and context, shared by every case of the run,
+  // however its profiler is built, and identical to the doctor's selected
+  // row. An Error at either stage is the run's failure.
+  const ReadinessRequest REQUEST = requestFor(name, cfg, ReadinessScope::RUNTIME, ctx);
+  key = memoKey(REQUEST, ctx.fingerprint(entry.contextKeys), generation_);
+  const ReadinessResult RESULT =
+      memo_.getOrCompute(key, [&] { return decide(name, entry, REQUEST, ctx); });
+  announce(name, RESULT, key);
+  return RESULT;
+}
+
+ReadinessResult ProfilerRegistry::decideFor(const std::string& rawName,
+                                            const PerfConfig& cfg) const {
+  return decideFor(rawName, cfg, ReadinessContext::capture());
+}
+
+ReadinessResult ProfilerRegistry::decideFor(const std::string& rawName, const PerfConfig& cfg,
+                                            const ReadinessContext& ctx) const {
+  const std::string NAME = canonicalName(rawName);
+  const auto IT = backends_.find(NAME);
+  if (IT == backends_.end()) {
+    ReadinessResult unknown = unknownResult(NAME, ctx);
+    announce(NAME, unknown, "unknown;" + NAME);
+    return unknown;
+  }
+  std::string key;
+  ReadinessResult result = decided(NAME, IT->second, cfg, ctx, key);
+  if (result.collectionReady()) {
+    // The caller builds its profiler from it: the run is profiled.
+    outcome_->created.store(true);
+  }
+  return result;
 }
 
 bool ProfilerRegistry::hasBackend(const std::string& name) const noexcept {

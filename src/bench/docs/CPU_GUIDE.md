@@ -59,7 +59,7 @@ PERF_TEST(MyComponent, BasicThroughput) {
       << "Sort throughput below threshold";
 
   // Check stability (low jitter)
-  EXPECT_STABLE_CV_CPU(result, perf.config());
+  EXPECT_TRUE(result.stable);
 }
 
 // One-line main() with CSV export
@@ -211,7 +211,7 @@ PERF_TEST(MyComponent, Throughput) {
 
   // Validate performance
   EXPECT_GT(result.callsPerSecond, 10000) << "Throughput too low";
-  EXPECT_STABLE_CV_CPU(result, perf.config());
+  EXPECT_TRUE(result.stable);
 }
 ```
 
@@ -220,7 +220,7 @@ PERF_TEST(MyComponent, Throughput) {
 Focus on latency percentiles for latency-sensitive code:
 
 ```cpp
-PERF_LATENCY(Network, RequestLatency) {
+PERF_TEST(Network, RequestLatency) {
   PERF_GUARD(perf);
 
   NetworkClient client;
@@ -599,7 +599,10 @@ perf script -i MyComponent.Throughput.perf/perf.data > profile.txt
 ```
 
 `stat.txt` holds perf's totals for cpu-cycles, instructions, branches,
-branch-misses and cache-misses. `perf.data` is written only when
+branch-misses and cache-misses. A test that measures more than once writes
+its second measured window's files in `MyComponent.Throughput.perf.2/`, and so
+on, and each CSV row's `profileDir` names its own window's folder.
+`perf.data` is written only when
 `--profile-args` starts with `record`; the rest of the string goes to
 `perf record` (`-g` samples call stacks). The backend starts perf just before
 the measured phase, which begins once perf answers that its counters are on (a

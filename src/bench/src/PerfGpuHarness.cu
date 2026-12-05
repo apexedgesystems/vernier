@@ -570,14 +570,20 @@ public:
 
   void setAbortMeasureHook(PerfGpuCase::AbortHook h) { abortHook_ = std::move(h); }
 
+  void setEndMeasureHook(PerfGpuCase::EndHook h) { endHook_ = std::move(h); }
+
   PerfResult cpuBaseline(std::function<void()> fn, std::string label) {
     PerfCase cpuPerf(testName_, cpuCfg_);
     // The baseline is a measured window of this case like any other: the
-    // inner PerfCase runs the case's hooks around it, and its after hook
-    // follows the row it publishes, so the profiler stamps the baseline row;
-    // a callable that throws in the window runs the case's abort hook there.
+    // inner PerfCase runs the case's hooks around it, its end hook after the
+    // last measured call and its after hook after the row it publishes, so
+    // the profiler stamps the baseline row; a callable that throws in the
+    // window runs the case's abort hook there.
     if (beforeHook_) {
       cpuPerf.setBeforeMeasureHook([this](const PerfCase&) { beforeHook_(*owner_); });
+    }
+    if (endHook_) {
+      cpuPerf.setEndMeasureHook([this](const PerfCase&) { endHook_(*owner_); });
     }
     if (afterHook_) {
       cpuPerf.setAfterMeasureHook([this](const PerfCase&, const Stats& s) {
@@ -637,10 +643,11 @@ public:
     DeviceResources& dev = (deviceId == -1) ? *own_ : resourcesFor(deviceId);
     requireNoErrorWaiting(testName_, "the measurement");
 
-    // The profiler window opens here, before anything is timed, and closes
-    // after the row is published (below), so every hook pair brackets one
-    // measurement; an exception from here on closes it through the abort
-    // hook instead.
+    // The profiler window opens here, before anything is timed, and its end
+    // hook closes it once the timed repeats and their NVML reading are done
+    // (below), ahead of the CUPTI batch, the summaries and the row; the after
+    // hook follows the published row. An exception from here on runs the
+    // abort hook instead of the after hook, whether or not the end hook ran.
     if (beforeHook_) {
       beforeHook_(*owner_);
     }
@@ -734,6 +741,10 @@ public:
     }
 
     dev.nvml->readEnd(nvmlReadings);
+    // The window ends with the timed repeats: nothing below is in it.
+    if (endHook_) {
+      endHook_(*owner_);
+    }
     ClockSpeedProfile clocks{};
     PowerThermalProfile powerThermal{};
     nvml_telemetry::fillProfiles(nvmlReadings, clocks, powerThermal);
@@ -882,7 +893,8 @@ public:
       beforeHook_(*owner_);
     }
     // A failed peer copy, a device's thread that failed or any other
-    // exception from here on ends the profiler window through the abort hook.
+    // exception from here on ends the profiler window through the abort hook;
+    // the end hook ends it once every device's thread is joined.
     AbortOnException abortOnException(*this);
 
     MultiGpuResult result;
@@ -918,7 +930,9 @@ public:
                              stateUnifiedMemoryRequest(gpuCfg_, cupti_, gpuCfg_.deviceId);
 
     std::vector<std::thread> threads;
-    std::vector<PerfGpuResult> deviceResults(deviceCount);
+    // Each device's timed repeats, per launch; summarized once the window
+    // has ended.
+    std::vector<std::vector<double>> deviceTimes(deviceCount);
     // What each worker threw: an exception leaving a thread's function ends
     // the process, so each worker keeps its own, and every worker started is
     // joined, also when a later one could not be started, before the first
@@ -962,29 +976,7 @@ public:
               CUDA_CHECK(cudaEventElapsedTime(&ms, startEvent.get(), stopEvent.get()));
               kernelTimes.push_back(ms * 1000.0 / cpuCfg_.cycles);
             }
-
-            auto vals = kernelTimes;
-            Stats stats = summarize(vals);
-
-            PerfGpuResult devResult;
-            devResult.deviceId = dev;
-            devResult.kernelTimeUs = stats.median;
-            devResult.totalTimeUs = stats.median;
-            devResult.callsPerSecond = (stats.median > 0.0) ? 1e6 / stats.median : 0.0;
-            devResult.stats.cpuStats = stats;
-
-            const double BASELINE_US = baselineUs();
-            if (BASELINE_US > 0.0 && stats.median > 0.0) {
-              devResult.speedupVsCpu = BASELINE_US / stats.median;
-            }
-
-            if (hasLaunchConfig) {
-              cudaDeviceProp prop;
-              cudaGetDeviceProperties(&prop, dev);
-              calculateOccupancy(devResult.stats.occupancy, grid, block, sharedMemBytes, prop);
-            }
-
-            deviceResults[dev] = devResult;
+            deviceTimes[dev] = std::move(kernelTimes);
           } catch (...) {
             workerErrors[dev] = std::current_exception();
           }
@@ -1000,6 +992,10 @@ public:
         std::rethrow_exception(error);
       }
     }
+    // The window ends with the devices' timed repeats: nothing below is in it.
+    if (endHook_) {
+      endHook_(*owner_);
+    }
 
     if (UM_WINDOW) {
       cupti_.stop();
@@ -1009,7 +1005,30 @@ public:
       result.aggregatedStats.unifiedMemory = cupti_.unifiedMemory();
     }
 
-    result.perDevice = std::move(deviceResults);
+    for (int dev = 0; dev < deviceCount; ++dev) {
+      auto vals = deviceTimes[dev];
+      Stats stats = summarize(vals);
+
+      PerfGpuResult devResult;
+      devResult.deviceId = dev;
+      devResult.kernelTimeUs = stats.median;
+      devResult.totalTimeUs = stats.median;
+      devResult.callsPerSecond = (stats.median > 0.0) ? 1e6 / stats.median : 0.0;
+      devResult.stats.cpuStats = stats;
+
+      const double BASELINE_US = baselineUs();
+      if (BASELINE_US > 0.0 && stats.median > 0.0) {
+        devResult.speedupVsCpu = BASELINE_US / stats.median;
+      }
+
+      if (hasLaunchConfig) {
+        cudaDeviceProp prop;
+        cudaGetDeviceProperties(&prop, dev);
+        calculateOccupancy(devResult.stats.occupancy, grid, block, sharedMemBytes, prop);
+      }
+
+      result.perDevice.push_back(devResult);
+    }
 
     double minTime = 1e9, maxTime = 0.0;
     double totalSpeedup = 0.0;
@@ -1412,6 +1431,7 @@ private:
   PerfGpuCase::BeforeHook beforeHook_{};
   PerfGpuCase::AfterHook afterHook_{};
   PerfGpuCase::AbortHook abortHook_{};
+  PerfGpuCase::EndHook endHook_{};
   /// The case this implementation belongs to, for the hook signatures
   /// (non-owning; set by the PerfGpuCase constructor).
   const PerfGpuCase* owner_ = nullptr;
@@ -1482,6 +1502,8 @@ void PerfGpuCase::setBeforeMeasureHook(BeforeHook h) { impl_->setBeforeMeasureHo
 void PerfGpuCase::setAfterMeasureHook(AfterHook h) { impl_->setAfterMeasureHook(std::move(h)); }
 
 void PerfGpuCase::setAbortMeasureHook(AbortHook h) { impl_->setAbortMeasureHook(std::move(h)); }
+
+void PerfGpuCase::setEndMeasureHook(EndHook h) { impl_->setEndMeasureHook(std::move(h)); }
 
 int PerfGpuCase::cycles() const noexcept { return impl_->cycles(); }
 int PerfGpuCase::repeats() const noexcept { return impl_->repeats(); }

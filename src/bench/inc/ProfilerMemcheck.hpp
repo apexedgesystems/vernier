@@ -46,6 +46,11 @@ namespace bench {
 
 /* ----------------------------- MemcheckProfiler ----------------------------- */
 
+/**
+ * @brief Names where memcheck's log goes. Memcheck checks the whole process
+ * while valgrind runs it and writes its log at process exit, so the
+ * measurement hooks have nothing to do.
+ */
 class MemcheckProfiler final : public Profiler {
 public:
   /**
@@ -63,14 +68,8 @@ public:
   std::string toolName() const noexcept override { return "memcheck"; }
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
-  void beforeMeasure() override;
-  void afterMeasure(const Stats& s) override;
-
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
-  std::shared_ptr<const valgrind_tool::ValgrindPlan> plan_;
 };
 
 /* --------------------------------- API --------------------------------- */

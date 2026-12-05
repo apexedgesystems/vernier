@@ -102,6 +102,22 @@ inline bool isStableCV(double cv, const PerfConfig& cfg) {
   return cv < recommendedCVThreshold(cfg);
 }
 
+namespace detail {
+
+/// recommendedCVThreshold(), named by the expansions of the deprecated
+/// EXPECT_STABLE_CV_CPU and EXPECT_STABLE_CV, so that a use warns at its line
+/// with the replacement, and nothing warns where none is used.
+[[deprecated("EXPECT_STABLE_CV_CPU is deprecated: use EXPECT_TRUE(result.stable)")]] inline double
+stableCvCpuThreshold(const PerfConfig& cfg) {
+  return recommendedCVThreshold(cfg);
+}
+[[deprecated("EXPECT_STABLE_CV is deprecated: use EXPECT_TRUE(result.stable)")]] inline double
+stableCvThreshold(const PerfConfig& cfg) {
+  return recommendedCVThreshold(cfg);
+}
+
+} // namespace detail
+
 } // namespace bench
 } // namespace vernier
 
@@ -117,15 +133,18 @@ inline bool isStableCV(double cv, const PerfConfig& cfg) {
  * Features adaptive thresholds based on payload size and quick mode awareness
  * with relaxed thresholds.
  *
- * Use EXPECT_STABLE_CV_CPU for CPU tests, EXPECT_STABLE_CV_GPU for GPU tests.
+ * EXPECT_STABLE_CV_CPU and EXPECT_STABLE_CV are deprecated: a PerfResult
+ * says whether its CV% is below recommendedCVThreshold() of the case's
+ * configuration (PerfResult::stable). EXPECT_STABLE_CV_GPU checks a
+ * PerfGpuResult's CPU-side CV%.
  *
  * @param result PerfResult (CPU) or PerfGpuResult (GPU)
  * @param cfg PerfConfig with msgBytes and quickMode
  *
- * CPU example:
+ * CPU check:
  * @code
  * auto result = perf.throughputLoop([&]{ work(); });
- * EXPECT_STABLE_CV_CPU(result, perf.config());
+ * EXPECT_TRUE(result.stable) << "CV " << result.stats.cv << " over " << result.cvThreshold;
  * @endcode
  *
  * GPU example:
@@ -135,13 +154,17 @@ inline bool isStableCV(double cv, const PerfConfig& cfg) {
  * @endcode
  */
 
-// CPU version: result.stats.cv
-#define EXPECT_STABLE_CV_CPU(result, cfg)                                                          \
-  EXPECT_LT((result).stats.cv, vernier::bench::recommendedCVThreshold(cfg))                        \
+// CPU version: result.stats.cv, against the threshold @p threshold(cfg) gives
+#define VERNIER_EXPECT_CPU_CV_BELOW(result, cfg, threshold)                                        \
+  EXPECT_LT((result).stats.cv, threshold(cfg))                                                     \
       << "High jitter: CV% " << (result).stats.cv * 100.0 << "% exceeds "                          \
       << vernier::bench::recommendedCVThreshold(cfg) * 100.0 << "% threshold for "                 \
       << (cfg).msgBytes << "B payload"                                                             \
       << ((cfg).quickMode ? " (quick mode: relaxed threshold)" : "")
+
+// Deprecated: use EXPECT_TRUE(result.stable)
+#define EXPECT_STABLE_CV_CPU(result, cfg)                                                          \
+  VERNIER_EXPECT_CPU_CV_BELOW(result, cfg, ::vernier::bench::detail::stableCvCpuThreshold)
 
 // GPU version: result.stats.cpuStats.cv
 #define EXPECT_STABLE_CV_GPU(result, cfg)                                                          \
@@ -151,7 +174,8 @@ inline bool isStableCV(double cv, const PerfConfig& cfg) {
       << (cfg).msgBytes << "B payload"                                                             \
       << ((cfg).quickMode ? " (quick mode: relaxed threshold)" : "")
 
-// Generic fallback (tries CPU first)
-#define EXPECT_STABLE_CV(result, cfg) EXPECT_STABLE_CV_CPU(result, cfg)
+// Deprecated: use EXPECT_TRUE(result.stable)
+#define EXPECT_STABLE_CV(result, cfg)                                                              \
+  VERNIER_EXPECT_CPU_CV_BELOW(result, cfg, ::vernier::bench::detail::stableCvThreshold)
 
 #endif // VERNIER_PERFVALIDATION_HPP

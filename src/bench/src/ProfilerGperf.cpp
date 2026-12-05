@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -497,38 +498,34 @@ std::shared_ptr<const GperfPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const GperfPlan>(result.plan);
 }
 
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "gperf";
-  return checkGperfRequest(request, CTX);
-}
-
 } // namespace
 
 GperfProfiler::GperfProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  // Reported as the registry reports its own decisions; a rejected request
-  // leaves no folder behind.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (!ProfilerRegistry::instance().reportDecision("gperf", DECISION)) {
-    return;
-  }
-  plan_ = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run; a
+  // rejected request leaves no folder behind.
+  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("gperf", cfg_));
   if (!plan_) {
     return;
   }
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "gperf");
-  applyPlan();
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then captures nothing.
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("gperf", cfg_.artifactRoot, testName_, "gperf")) {
+    artifactDir_ = *DIR;
+    applyPlan();
+  }
 }
 
 GperfProfiler::GperfProfiler(const PerfConfig& cfg, std::string testName,
                              std::shared_ptr<const GperfPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  if (plan_) {
-    artifactDir_ =
-        profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "gperf");
+  if (!plan_) {
+    return;
+  }
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("gperf", cfg_.artifactRoot, testName_, "gperf")) {
+    artifactDir_ = *DIR;
     applyPlan();
   }
 }
@@ -553,6 +550,21 @@ void GperfProfiler::applyPlan() {
 GperfProfiler::~GperfProfiler() { stopCapture(); }
 
 void GperfProfiler::beforeMeasure() {
+  // Each window after the first captures into a folder of its own, so its
+  // files replace no other window's. One that cannot be created is the case's
+  // failure, reported once: this window then captures nothing and names no
+  // folder.
+  if ((wantCpu_ || wantHeap_) && ++windows_ > 1) {
+    const std::optional<std::string> DIR =
+        profiler_env::windowArtifactDir("gperf", cfg_.artifactRoot, testName_, "gperf", windows_);
+    artifactDir_ = DIR.value_or("");
+    if (!DIR) {
+      stopCapture();
+      cpuEnded_ = false;
+      heapEnded_ = false;
+      return;
+    }
+  }
 #if UB_HAS_GPERF_CPU || UB_HAS_GPERF_HEAP
   // gperftools runs one CPU profile and one heap profile per process. A
   // capture this profiler started for an earlier window is still on when
@@ -563,8 +575,11 @@ void GperfProfiler::beforeMeasure() {
   // alone: a capture is stopped only by the profiler that started it. A
   // previous run's files are removed first, so what is there afterwards is
   // this run's; a capture whose previous files cannot all be removed does
-  // not start, since what it wrote could not be told from them.
+  // not start, since what it wrote could not be told from them. A window
+  // endMeasure() ended that afterMeasure() did not check is dropped.
   stopCapture();
+  cpuEnded_ = false;
+  heapEnded_ = false;
   if (wantHeap_) {
 #if UB_HAS_GPERF_HEAP
     // HeapProfilerStart uses a prefix (it creates <prefix>.<N>.heap files)
@@ -621,13 +636,21 @@ void GperfProfiler::beforeMeasure() {
 #endif
 }
 
-void GperfProfiler::afterMeasure(const Stats& /*s*/) {
+void GperfProfiler::endMeasure() noexcept {
   // Both captures end before anything reads, checks or analyzes them: that
   // work is then in neither, and a failure of it, an exception included,
   // leaves neither on.
-  [[maybe_unused]] const bool CPU_STARTED = cpuActive_;
-  [[maybe_unused]] const bool HEAP_STARTED = heapActive_;
+  cpuEnded_ = cpuEnded_ || cpuActive_;
+  heapEnded_ = heapEnded_ || heapActive_;
   stopCapture(/*finish=*/true);
+}
+
+void GperfProfiler::afterMeasure(const Stats& /*s*/) {
+  endMeasure();
+  [[maybe_unused]] const bool CPU_STARTED = cpuEnded_;
+  [[maybe_unused]] const bool HEAP_STARTED = heapEnded_;
+  cpuEnded_ = false;
+  heapEnded_ = false;
 
   bool analyze = false;
 #if UB_HAS_GPERF_CPU
@@ -665,7 +688,11 @@ void GperfProfiler::afterMeasure(const Stats& /*s*/) {
   }
 }
 
-void GperfProfiler::abortMeasure() noexcept { stopCapture(); }
+void GperfProfiler::abortMeasure() noexcept {
+  stopCapture();
+  cpuEnded_ = false;
+  heapEnded_ = false;
+}
 
 bool GperfProfiler::checkCapture() const {
 // Only ever called from the UB_HAS_GPERF_CPU branch of afterMeasure().
@@ -826,9 +853,7 @@ std::size_t gperfProfilerSize() noexcept { return sizeof(GperfProfiler); }
 } // namespace detail
 
 std::unique_ptr<Profiler> makeGperfProfiler(const PerfConfig& cfg, const std::string& testName) {
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan = ProfilerRegistry::instance().reportDecision("gperf", DECISION) ? readyPlan(DECISION)
-                                                                             : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("gperf", cfg));
   if (!plan) {
     return nullptr; // not compiled in, or an unsupported mode: reported, and the run fails
   }
@@ -840,11 +865,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedGperfProfiler(const PerfConfig& cfg,
                                                    const std::string& testName,
                                                    const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<GperfProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<GperfProfiler, GperfPlan>("gperf", cfg, testName, result);
 }
 
 } // namespace

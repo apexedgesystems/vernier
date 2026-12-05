@@ -66,7 +66,7 @@ TEST(PerfMetadataTest, ConcurrentCaptureIsSafeAndStable) {
     pool.emplace_back([&, t] {
       startLine.arrive_and_wait();
       for (int i = 0; i < ITERS; ++i) {
-        const auto [TS, HASH, HOST, PLATFORM] = vernier::bench::captureMetadata(true);
+        const auto [TS, HASH, HOST, PLATFORM] = vernier::bench::captureMetadata();
         (void)TS;
         (void)PLATFORM;
         if (i == 0) {
@@ -92,6 +92,11 @@ TEST(PerfMetadataTest, ConcurrentCaptureIsSafeAndStable) {
   }
 }
 
+// captureMetadata(false) is deprecated and still ships: this case checks it.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
 TEST(PerfMetadataTest, UncachedPathStaysFresh) {
   // cacheMetadata=false must not touch or depend on the cache.
   const auto [TS1, HASH1, HOST1, PLATFORM1] = vernier::bench::captureMetadata(false);
@@ -102,6 +107,9 @@ TEST(PerfMetadataTest, UncachedPathStaysFresh) {
   (void)TS1;
   (void)TS2;
 }
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 /**
  * @test git describe runs without the variables that put a profiler into a

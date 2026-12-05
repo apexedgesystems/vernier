@@ -118,6 +118,9 @@ const char* const WHAT = "the off-CPU script";
 /// what it wrote is missing, cut short or not shown to be this run's whole.
 constexpr ReadinessStage CAPTURE_STAGE = ReadinessStage::COMPLETION;
 
+/// How a failure that leaves the capture's window unproven begins.
+const char* const VALIDITY_UNPROVEN = "capture validity could not be established: ";
+
 const char* const NAMESPACE_REMEDY =
     "Run the benchmark on the host, or in a container started with --pid=host.";
 
@@ -189,13 +192,6 @@ std::shared_ptr<const OffCpuPlan> readyPlan(const ReadinessResult& result) {
     return nullptr;
   }
   return std::dynamic_pointer_cast<const OffCpuPlan>(result.plan);
-}
-
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "offcpu";
-  return checkOffCpuRequest(request, CTX);
 }
 
 /** @brief How a process ended, as reports word it, from a status read here. */
@@ -586,39 +582,83 @@ struct OffCpuProfiler::Capture {
   OwnedHelper tracer;
   bpftrace_tool::WindowWatch watch;
   long stopTid; ///< The thread that started the capture, which the script's stop names.
+
+  // Set by endCapture(), for judgeCapture().
+  bool ended = false;                   ///< The window ended and the tracer was stopped.
+  std::optional<ReadinessResult> early; ///< The window's stop came out of order or elsewhere.
+  HelperStopResult stopped;             ///< How the tracer's stop went.
 };
 
 OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  const ReadinessResult DECISION = decideNow(cfg_);
-  // Reported as the registry reports its own decisions: a refused request
-  // fails the run, with the same words, and leaves no folder behind.
-  plan_ = ProfilerRegistry::instance().reportDecision("offcpu", DECISION) ? readyPlan(DECISION)
-                                                                          : nullptr;
+  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("offcpu", cfg_);
+  // Decided as the registry decides the request, once for the run: a refused
+  // request fails the run, with the same words, and leaves no folder behind.
+  plan_ = readyPlan(DECISION);
   if (!plan_) {
     outcome_ = DECISION;
     return;
   }
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "offcpu");
-  outputPath_ = artifactDir_ + "/offcpu.txt";
-  errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then starts no tracer.
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("offcpu", cfg_.artifactRoot, testName_, "offcpu")) {
+    artifactDir_ = *DIR;
+    outputPath_ = artifactDir_ + "/offcpu.txt";
+    errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  } else {
+    plan_.reset();
+  }
 }
 
 OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName,
                                std::shared_ptr<const OffCpuPlan> plan)
     : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "offcpu");
-  outputPath_ = artifactDir_ + "/offcpu.txt";
-  errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  if (const auto DIR =
+          profiler_env::caseArtifactDir("offcpu", cfg_.artifactRoot, testName_, "offcpu")) {
+    artifactDir_ = *DIR;
+    outputPath_ = artifactDir_ + "/offcpu.txt";
+    errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  } else {
+    plan_.reset();
+  }
 }
 
 OffCpuProfiler::~OffCpuProfiler() { stopBpftrace(); }
 
 void OffCpuProfiler::beforeMeasure() {
-  if (plan_) {
-    spawnBpftrace();
+  if (!plan_) {
+    return;
+  }
+  // A capture a window left running (its after hook not called) is judged
+  // in that window's folder before this window's is chosen.
+  if (capture_) {
+    stopBpftrace();
+  }
+  // Each window after the first traces into a folder of its own, so its
+  // stacks replace no other window's. One that cannot be created is the
+  // case's failure, reported once: this window then starts no tracer and
+  // names no folder.
+  if (++windows_ > 1) {
+    const std::optional<std::string> DIR =
+        profiler_env::windowArtifactDir("offcpu", cfg_.artifactRoot, testName_, "offcpu", windows_);
+    artifactDir_ = DIR.value_or("");
+    if (!DIR) {
+      outcome_.reset();
+      return;
+    }
+    outputPath_ = artifactDir_ + "/offcpu.txt";
+    errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  }
+  spawnBpftrace();
+}
+
+void OffCpuProfiler::endMeasure() noexcept {
+  try {
+    endCapture();
+  } catch (...) {
+    // Out of memory while the window ended: afterMeasure() judges what the
+    // capture kept, and a tracer still running is stopped with it.
   }
 }
 
@@ -629,11 +669,12 @@ void OffCpuProfiler::abortMeasure() noexcept {
     return;
   }
   try {
-    // Stopped as afterMeasure() stops it, with a stop that went wrong printed,
-    // but nothing read or published: the outcome stays unset, and the case's
-    // destructor finds no capture to publish.
+    // Stopped as endMeasure() stops it, unless endMeasure() already did, with
+    // a stop that went wrong printed, but nothing read or published: the
+    // outcome stays unset, and the case's destructor finds no capture to
+    // publish.
     const std::unique_ptr<Capture> CAPTURE = std::move(capture_);
-    const HelperStopResult STOPPED = CAPTURE->tracer.stop();
+    const HelperStopResult STOPPED = CAPTURE->ended ? CAPTURE->stopped : CAPTURE->tracer.stop();
     (void)bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
     std::fprintf(stderr,
                  "[offcpu] the measured window ended by an exception: the tracer was stopped, "
@@ -736,19 +777,24 @@ void OffCpuProfiler::spawnBpftrace() {
 }
 
 void OffCpuProfiler::stopBpftrace() {
-  if (!capture_) {
+  endCapture();
+  judgeCapture();
+}
+
+void OffCpuProfiler::endCapture() {
+  if (!capture_ || capture_->ended) {
     return;
   }
-  const std::unique_ptr<Capture> CAPTURE = std::move(capture_);
-  const long PID = static_cast<long>(::getpid());
+  Capture& capture = *capture_;
+  capture.ended = true;
   const long STOPPING = bpftrace_tool::currentThreadId();
-  const std::string VALIDITY = "capture validity could not be established: ";
+  const std::string VALIDITY = VALIDITY_UNPROVEN;
   // What the tracer wrote during the measured repeats: a stop line there came
   // before the stop was asked for. The stop is bound to the thread that
   // started the capture, and only that thread can take its name.
-  (void)CAPTURE->watch.poll();
-  std::optional<ReadinessResult> early;
-  if (const std::optional<bpftrace_tool::WindowAck>& EARLY = CAPTURE->watch.disarmed()) {
+  (void)capture.watch.poll();
+  std::optional<ReadinessResult>& early = capture.early;
+  if (const std::optional<bpftrace_tool::WindowAck>& EARLY = capture.watch.disarmed()) {
     early = readinessResult(ReadinessCause::UNUSABLE,
                             VALIDITY +
                                 "the tracer acknowledged a stop before the measured repeats "
@@ -760,11 +806,11 @@ void OffCpuProfiler::stopBpftrace() {
                                 bpftrace_tool::STOP_THREAD +
                                 ", which the capture reserves; give it another.",
                             CAPTURE_STAGE);
-  } else if (STOPPING != CAPTURE->stopTid) {
+  } else if (STOPPING != capture.stopTid) {
     early = readinessResult(ReadinessCause::UNUSABLE,
                             VALIDITY + "the measured repeats ended on thread " +
                                 std::to_string(STOPPING) + ", not on thread " +
-                                std::to_string(CAPTURE->stopTid) +
+                                std::to_string(capture.stopTid) +
                                 ", where they started and which the script's stop names; its "
                                 "output is in " +
                                 artifactDir_,
@@ -772,35 +818,45 @@ void OffCpuProfiler::stopBpftrace() {
                             "thread, as the harness does.",
                             CAPTURE_STAGE);
   }
-  if (early) {
-    finish(*early);
-    const HelperStopResult STOPPED = CAPTURE->tracer.stop();
-    (void)bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
-    return;
-  }
-  {
+  if (!early) {
     const bpftrace_tool::ThreadNameScope STOPPING_NAME(bpftrace_tool::STOP_THREAD);
     (void)bpftrace_tool::waitUntil(
-        [&CAPTURE] {
-          const bool RUNNING = CAPTURE->tracer.running();
-          (void)CAPTURE->watch.poll();
-          return CAPTURE->watch.disarmed().has_value() || !RUNNING;
+        [&capture] {
+          const bool RUNNING = capture.tracer.running();
+          (void)capture.watch.poll();
+          return capture.watch.disarmed().has_value() || !RUNNING;
         },
         plan_->disarmWaitMs);
   }
   // SIGINT makes bpftrace print its maps and exit with status 0. The stop
   // escalates through the plan's route and reports every delivery it could
-  // not make; reportStop() judges how the tracer ended, at the stop or before
-  // it, and prints every end but one seen to be status 0, whose stacks are
-  // not claimed. An end this process could not observe is never status 0.
-  const HelperStopResult STOPPED = CAPTURE->tracer.stop();
-  const std::optional<ReadinessResult> INCOMPLETE =
-      bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
+  // not make; judgeCapture() has reportStop() judge how the tracer ended.
+  capture.stopped = capture.tracer.stop();
   // At the stop bpftrace prints the lines it still had queued, then its
   // maps: a disarm line that did not arrive in time can arrive there.
-  if (!CAPTURE->watch.disarmed()) {
-    (void)CAPTURE->watch.poll();
+  if (!early && !capture.watch.disarmed()) {
+    (void)capture.watch.poll();
   }
+}
+
+void OffCpuProfiler::judgeCapture() {
+  if (!capture_ || !capture_->ended) {
+    return;
+  }
+  const std::unique_ptr<Capture> CAPTURE = std::move(capture_);
+  const long PID = static_cast<long>(::getpid());
+  const std::string VALIDITY = VALIDITY_UNPROVEN;
+  const HelperStopResult& STOPPED = CAPTURE->stopped;
+  if (CAPTURE->early) {
+    finish(*CAPTURE->early);
+    (void)bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
+    return;
+  }
+  // reportStop() judges how the tracer ended, at the stop or before it, and
+  // prints every end but one seen to be status 0, whose stacks are not
+  // claimed. An end this process could not observe is never status 0.
+  const std::optional<ReadinessResult> INCOMPLETE =
+      bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
   const std::optional<bpftrace_tool::WindowAck>& DISARMED = CAPTURE->watch.disarmed();
   const bool SUDO = plan_->route.privilege.route == PrivilegeRoute::SCOPED_SUDO;
   const StopDelivery* const REFUSED = refusedDelivery(STOPPED);
@@ -954,9 +1010,7 @@ void OffCpuProfiler::record(ReadinessResult outcome) {
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeOffCpuProfiler(const PerfConfig& cfg, const std::string& testName) {
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan = ProfilerRegistry::instance().reportDecision("offcpu", DECISION) ? readyPlan(DECISION)
-                                                                              : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("offcpu", cfg));
   if (!plan) {
     return nullptr;
   }
@@ -968,11 +1022,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedOffCpuProfiler(const PerfConfig& cfg,
                                                     const std::string& testName,
                                                     const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<OffCpuProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<OffCpuProfiler, OffCpuPlan>("offcpu", cfg, testName, result);
 }
 
 } // namespace

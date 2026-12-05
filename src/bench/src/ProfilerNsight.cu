@@ -12,6 +12,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -29,29 +30,39 @@ using detail::shellQuote;
 NsightProfiler::NsightProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
 
-  // The folder carries the name of the tool that was asked for: `.ncu` for
-  // --profile ncu, `.nsight` for --profile nsight in any of its modes.
-  const char* suffix = (cfg_.profileTool == "ncu") ? "ncu" : "nsight";
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, suffix);
-
   // The mode, by the readiness check's own parser: --profile ncu is Nsight
   // Compute, and replay stays the same --profile-args opt-in for both names.
   // The registry refuses a request holding a word the parser does not take
   // before it builds a profiler; built directly, the other words decide.
   (void)parseNsightMode(cfg_.profileTool == "ncu" ? "ncu" : "nsight", cfg_.profileArgs, mode_);
 
+  // The folder carries the name of the tool that was asked for: `.ncu` for
+  // --profile ncu, `.nsight` for --profile nsight in any of its modes.
+  const char* suffix = (cfg_.profileTool == "ncu") ? "ncu" : "nsight";
+
   // Once per test: the session that owns the capture, or the command that
-  // would capture this run.
+  // would capture this run. A session's report covers the whole process: the
+  // runner's folder under bench run's wrap, none under a wrap typed by hand,
+  // whose report goes where its -o says.
   const std::string SESSION = profiler_env::nsightSessionTool();
   if (!SESSION.empty()) {
+    artifactDir_ = profiler_env::wholeProcessArtifactDir(suffix);
     std::fprintf(stderr,
                  "[nsight] this process runs under %s, which writes the report when the "
                  "process exits.\n",
                  SESSION.c_str());
-  } else {
-    printWrapCommand();
+    return;
   }
+  // Outside a session the folder is the case's own, which the printed command
+  // writes into. A folder that cannot be created is the case's failure,
+  // reported once, and no command would write into it.
+  const std::optional<std::string> DIR =
+      profiler_env::caseArtifactDir(suffix, cfg_.artifactRoot, testName_, suffix);
+  if (!DIR) {
+    return;
+  }
+  artifactDir_ = *DIR;
+  printWrapCommand();
 }
 
 NsightProfiler::~NsightProfiler() { popRange(); }
@@ -59,8 +70,9 @@ NsightProfiler::~NsightProfiler() { popRange(); }
 void NsightProfiler::beforeMeasure() {
   // Name the measured window after the test: a labeled range in the nsys
   // timeline, and a range ncu's --nvtx filters can select. Popped in
-  // afterMeasure(), or in abortMeasure() when the window ends by an
-  // exception; never pushed twice.
+  // endMeasure() as the last measured call returns (by afterMeasure() when
+  // endMeasure() did not), or in abortMeasure() when the measurement ends by
+  // an exception; never pushed twice.
 #if VERNIER_NVTX_USABLE
   if (!nvtxRangePush_) {
     ::nvtxRangePushA(testName_.c_str());
@@ -68,6 +80,8 @@ void NsightProfiler::beforeMeasure() {
   }
 #endif
 }
+
+void NsightProfiler::endMeasure() noexcept { popRange(); }
 
 void NsightProfiler::afterMeasure(const Stats& /*s*/) { popRange(); }
 
@@ -144,10 +158,8 @@ namespace {
 /** @brief The Nsight backend for a request the readiness check let collect. */
 std::unique_ptr<Profiler> makePlannedNsightProfiler(const PerfConfig& cfg,
                                                     const std::string& testName,
-                                                    const ReadinessResult& result) {
-  if (!result.collectionReady()) {
-    return nullptr;
-  }
+                                                    const ReadinessResult& /*result*/) {
+  // The registry builds it only for a decision that lets collection run.
   return std::make_unique<NsightProfiler>(cfg, testName);
 }
 

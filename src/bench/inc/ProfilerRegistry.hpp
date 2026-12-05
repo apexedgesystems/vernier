@@ -5,11 +5,12 @@
  * @brief Self-registration registry for profiler backends.
  *
  * Each backend (perf, gperf, callgrind, bpftrace, rapl, nsight, ...)
- * registers a factory + an availability hint at static-init time via
- * VERNIER_REGISTER_PROFILER_BACKEND, or a readiness check + a planned
- * factory via VERNIER_REGISTER_READINESS_BACKEND. Profiler::make() dispatches
- * by looking up the registered factory rather than a hard-coded if-chain,
- * so new backends slot in by adding a file + one registration line.
+ * registers a readiness check + a planned factory at static-init time via
+ * VERNIER_REGISTER_READINESS_BACKEND. Profiler::make() dispatches by looking
+ * up the registered factory rather than a hard-coded if-chain, so new
+ * backends slot in by adding a file + one registration line. The zero-argument
+ * route, a factory + an availability hint registered through
+ * VERNIER_REGISTER_PROFILER_BACKEND or registerBackend(), is deprecated.
  *
  * One decision per request: the doctor rows, the doctor's selected row and
  * the construction of a profiler all ask checkRequest() the same question,
@@ -84,9 +85,12 @@ public:
    *                       (e.g. "Install linux-tools-$(uname -r) or run outside Docker.").
    *
    * Registration is idempotent: re-registering the same name replaces the prior entry.
+   * @deprecated Register a readiness check and a planned factory:
+   * registerReadinessBackend().
    */
-  void registerBackend(std::string name, Factory factory, EnvCheck check,
-                       std::string unavailableHint);
+  [[deprecated("register a readiness check and a planned factory: use "
+               "registerReadinessBackend()")]] void
+  registerBackend(std::string name, Factory factory, EnvCheck check, std::string unavailableHint);
 
   /**
    * @brief Register a backend that decides whole requests (mode, scripts, analysis).
@@ -159,6 +163,26 @@ public:
                                  const std::string& testName, const ReadinessContext& ctx) const;
 
   /**
+   * @brief The decision for a profiler of the backend @p name that a
+   * benchmark builds itself, made as make() makes its own for the request
+   * @p cfg states.
+   *
+   * The same memo and key as make(): one decision per request and context
+   * for the whole run, shared with make() and every other construction, so
+   * the backend's check runs once. Reported as make() reports: a Warning or
+   * an Error printed once, an Error recorded as the run's failure, and a
+   * sampling rate refused for a backend that takes none. A decision that
+   * lets collection run counts the run as profiled, as make() does once its
+   * factory builds the profiler. Every backend's own constructor and factory
+   * decide through it. An unregistered name is an Error, as for make().
+   */
+  ReadinessResult decideFor(const std::string& name, const PerfConfig& cfg) const;
+
+  /** @brief decideFor() in @p ctx instead of a snapshot of this process. */
+  ReadinessResult decideFor(const std::string& name, const PerfConfig& cfg,
+                            const ReadinessContext& ctx) const;
+
+  /**
    * @brief The one readiness decision for @p request, in a snapshot of this process.
    *
    * Never memoized: the doctor calls it for every row and asks afresh each time.
@@ -197,9 +221,10 @@ public:
                      const ReadinessResult& failure) const noexcept;
 
   /**
-   * @brief Report a decision a backend's own constructor or factory made, as
-   * make() reports its own: a Warning or an Error is printed once with its
-   * cause and remedy, and an Error is recorded as the run's failure.
+   * @brief Report a decision made outside the registry, as make() reports its
+   * own: a Warning or an Error is printed once with its cause and remedy, and
+   * an Error is recorded as the run's failure. decideFor() decides and
+   * reports in one.
    * @param backend  Canonical backend name.
    * @param decision The backend's decision for the request it was given.
    * @return The decision's collectionReady(): true when the caller may build
@@ -308,14 +333,22 @@ private:
   ReadinessResult decide(const std::string& name, const Entry& entry,
                          const ReadinessRequest& request, const ReadinessContext& ctx) const;
 
+  /**
+   * @brief The run's decision for the request @p cfg states for @p name in
+   * @p ctx: memoized and announced, as make() and decideFor() take it.
+   * @param[out] key Its memo key.
+   */
+  ReadinessResult decided(const std::string& name, const Entry& entry, const PerfConfig& cfg,
+                          const ReadinessContext& ctx, std::string& key) const;
+
   /** @brief Record @p failure; true for its first report (the caller prints it). */
   bool recordFailure(const std::string& backend, const std::string& test,
                      const ReadinessResult& failure) const;
 
   /**
-   * @brief What make(), finishRun() and reportDecision() do with a decision:
-   * print it once per @p noticeKey unless it is Ok, and record it when it is
-   * an Error.
+   * @brief What make(), decideFor(), finishRun() and reportDecision() do with
+   * a decision: print it once per @p noticeKey unless it is Ok, and record it
+   * when it is an Error.
    */
   void announce(const std::string& backend, const ReadinessResult& decision,
                 const std::string& noticeKey) const;
@@ -333,16 +366,29 @@ private:
 
 namespace detail {
 
+// The registrar of the deprecated VERNIER_REGISTER_PROFILER_BACKEND calls the
+// deprecated registerBackend(); a use of the macro warns, naming the
+// replacement, and its definition here does not.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 /**
  * @brief RAII registrar; one instance per backend at file scope triggers registration.
  */
-struct ProfilerRegistrar {
+struct [[deprecated("VERNIER_REGISTER_PROFILER_BACKEND is deprecated: use "
+                    "VERNIER_REGISTER_READINESS_BACKEND")]] ProfilerRegistrar {
   ProfilerRegistrar(std::string name, ProfilerRegistry::Factory factory,
                     ProfilerRegistry::EnvCheck check, std::string hint) {
     ProfilerRegistry::instance().registerBackend(std::move(name), std::move(factory),
                                                  std::move(check), std::move(hint));
   }
 };
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 /** @brief RAII registrar for VERNIER_REGISTER_READINESS_BACKEND. */
 struct ReadinessRegistrar {
@@ -367,16 +413,10 @@ struct ReadinessFallbackRegistrar {
 } // namespace detail
 
 /**
- * @brief Convenience macro for backend self-registration at file scope.
+ * @brief Register a factory and a zero-argument check at file scope.
  *
- * Usage at the bottom of a profiler's translation unit:
- * @code
- * VERNIER_REGISTER_PROFILER_BACKEND(
- *     "perf",
- *     makePerfProfiler,
- *     checkPerfEnvironment,
- *     "Install linux-tools-$(uname -r) or run outside Docker.");
- * @endcode
+ * @deprecated Use VERNIER_REGISTER_READINESS_BACKEND: a readiness check that
+ * decides whole requests, and a factory built from its decision.
  *
  * The check function should be a `EnvReport(*)()` (no arguments, returns EnvReport).
  */

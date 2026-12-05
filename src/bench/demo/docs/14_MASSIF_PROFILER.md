@@ -47,11 +47,10 @@ start valgrind itself. Run the binary under `valgrind --tool=massif`, as the
 steps below do, or let `bench run --profile massif` build that command
 ([below](#letting-bench-run-do-the-wrap)). Either way massif writes one file
 for the whole process, where `--massif-out-file` says. Run by hand under
-valgrind with `--profile massif`, the binary also creates a folder for each
-test it runs in the working directory, `Massif.JoinV0.massif/` in step 2, which
-massif writes into only if `--massif-out-file` points there; with the commands
-on this page the folder stays empty. Run without valgrind, the binary measures
-as usual but creates no folder, prints the command that runs it under massif
+valgrind with `--profile massif`, the binary creates no folder, and its CSV's
+`profileDir` cell is empty: the profile is the file `--massif-out-file` names.
+Run without valgrind, the binary measures as usual but creates no folder,
+prints the command that runs it under massif
 (`valgrind --tool=massif --fair-sched=try --massif-out-file=./massif.out <this-binary> --profile massif [...]`)
 and exits with status 4. `bench run` creates no per-test folder.
 
@@ -184,14 +183,12 @@ massif the test took 2.8 s. `--time-unit=B` is explained
 [below](#why---time-unitb).
 
 The profile is `massif.v0.out` in the working directory, the file
-`--massif-out-file` names. The run also leaves the empty folder
-`Massif.JoinV0.massif/` beside it (see **In Vernier** above). `ms_print`
-printed the graph, a table of snapshots, and a tree for each detailed
-snapshot. Captured output, cut to the graph and the peak. In the peak's tree,
-the input's entry is cut between its first frame and the join example's, every
-entry is cut below the test's own frame (GoogleTest's frames and `main`), the
-vector's template arguments are shortened to `std::vector<...>`, and the
-binary's directory to `...`:
+`--massif-out-file` names. `ms_print` printed the graph, a table of snapshots,
+and a tree for each detailed snapshot. Captured output, cut to the graph and
+the peak. In the peak's tree, the input's entry is cut between its first frame
+and the join example's, every entry is cut below the test's own frame
+(GoogleTest's frames and `main`), the vector's template arguments are
+shortened to `std::vector<...>`, and the binary's directory to `...`:
 
 ```
 --------------------------------------------------------------------------------
@@ -580,8 +577,6 @@ check.
 
 ## If It Does Not Match
 
-- **`Massif.JoinV0.massif/` is empty.** It is meant to be: the profile is the
-  file `--massif-out-file` names (see **In Vernier**).
 - **V1's three calls do not read as three.** The run left out
   `--time-unit=B`, or came from `bench run`, which does not pass it
   ([Why --time-unit=B](#why---time-unitb)).

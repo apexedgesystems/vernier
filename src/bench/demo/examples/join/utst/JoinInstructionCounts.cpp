@@ -5,9 +5,9 @@
  * work counts the same total
  *
  * Not part of demo 07, whose source shows only the two measured versions.
- * This program runs itself under callgrind as a counting worker, six times,
- * and reads each run's program total, so the count per call is exact and
- * nothing depends on callgrind's call graph. ctest runs it as
+ * This program runs itself under callgrind as a counting worker, six times at
+ * once, and reads each run's program total, so the count per call is exact
+ * and nothing depends on callgrind's call graph. ctest runs it as
  * CallgrindDemoInstructionCountsTest (labels callgrind and demo); walkthrough
  * 07's step 4 runs it by hand.
  *
@@ -143,7 +143,9 @@ TEST(JoinInstructionCounts, Worker) {
  * and with 20 calls, and with 10 calls again. A version's instructions per
  * call are the difference between its two program totals divided by the
  * difference in calls, so nothing depends on callgrind's call graph, which
- * on the Arm rig credited joinV0 with calls it never received.
+ * on the Arm rig credited joinV0 with calls it never received. An instruction
+ * count does not depend on load, so the six runs are started together, each
+ * with its own output and log, and read in order once every one has ended.
  *
  * Skipped, saying why, in a build with a sanitizer (sanitizerSkipReason()),
  * where valgrind is not installed, or where valgrind stops reading this
@@ -173,26 +175,40 @@ TEST(JoinInstructionCounts, UnderCallgrind) {
     int calls;
     std::uint64_t total;
   };
-  std::array<Run, 6> runs{{{"V0", COUNT_CALLS_LOW, 0},
-                           {"V0", COUNT_CALLS_HIGH, 0},
-                           {"V0", COUNT_CALLS_LOW, 0},
-                           {"V1", COUNT_CALLS_LOW, 0},
-                           {"V1", COUNT_CALLS_HIGH, 0},
-                           {"V1", COUNT_CALLS_LOW, 0}}};
+  constexpr std::size_t RUN_COUNT = 6;
+  std::array<Run, RUN_COUNT> runs{{{"V0", COUNT_CALLS_LOW, 0},
+                                   {"V0", COUNT_CALLS_HIGH, 0},
+                                   {"V0", COUNT_CALLS_LOW, 0},
+                                   {"V1", COUNT_CALLS_LOW, 0},
+                                   {"V1", COUNT_CALLS_HIGH, 0},
+                                   {"V1", COUNT_CALLS_LOW, 0}}};
+  const auto PROFILE_OF = [&DIR](std::size_t i) {
+    return DIR / ("run" + std::to_string(i) + ".callgrind.out");
+  };
+  const auto LOG_OF = [&DIR](std::size_t i) { return DIR / ("run" + std::to_string(i) + ".log"); };
+  std::array<check::StartedChild, RUN_COUNT> started{};
   for (std::size_t i = 0; i < runs.size(); ++i) {
-    const fs::path PROFILE = DIR / ("run" + std::to_string(i) + ".callgrind.out");
-    const fs::path LOG = DIR / ("run" + std::to_string(i) + ".log");
     // On the Arm reference rig, identical runs count a few instructions apart
     // without fallback-llsc, valgrind's alternative handling of load- and
     // store-exclusive instruction pairs (MIPS and ARM64 only), and the same
     // total with it. On x86 the hint changes nothing.
-    const check::ChildExit END =
-        check::runLogged({"valgrind", "--tool=callgrind", "--sim-hints=fallback-llsc",
-                          "--callgrind-out-file=" + check::escapePercent(PROFILE.string()), SELF,
-                          "--gtest_filter=JoinInstructionCounts.Worker", "--gtest_print_time=0"},
-                         std::string(COUNT_CALLS_VARIABLE) + "=" + runs[i].version + " " +
-                             std::to_string(runs[i].calls),
-                         LOG);
+    started[i] = check::startLogged(
+        {"valgrind", "--tool=callgrind", "--sim-hints=fallback-llsc",
+         "--callgrind-out-file=" + check::escapePercent(PROFILE_OF(i).string()), SELF,
+         "--gtest_filter=JoinInstructionCounts.Worker", "--gtest_print_time=0"},
+        std::string(COUNT_CALLS_VARIABLE) + "=" + runs[i].version + " " +
+            std::to_string(runs[i].calls),
+        LOG_OF(i));
+  }
+  std::array<check::ChildExit, RUN_COUNT> ends{};
+  for (std::size_t i = 0; i < runs.size(); ++i) {
+    ends[i] = check::awaitExit(started[i]);
+  }
+
+  for (std::size_t i = 0; i < runs.size(); ++i) {
+    const fs::path PROFILE = PROFILE_OF(i);
+    const fs::path LOG = LOG_OF(i);
+    const check::ChildExit END = ends[i];
     const std::string LOG_TEXT = check::readText(LOG);
 
     // Only valgrind's own reason skips: its debug-information reader gave up

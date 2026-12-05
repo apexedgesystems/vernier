@@ -37,6 +37,7 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/inc/ProfilerNsight.hpp"
 #include "src/bench/utst/NvtxRangeRecorder.hpp"
 #include "src/bench/utst/ScopedEnv.hpp"
 
@@ -551,6 +552,26 @@ TEST_F(NsightRangeTest, CpuMeasurementIsBracketed) {
   const std::size_t AT_RETURN = nvtxRangeEventCount();
 
   expectOneRangeAround(NAME, seen, WARMUP, CYCLES * REPEATS, AT_RETURN);
+}
+
+/**
+ * @test endMeasure() pops the window's range as the last measured call
+ *       returns; a second endMeasure() and afterMeasure() pop nothing more
+ */
+TEST_F(NsightRangeTest, EndMeasurePopsTheRange) {
+  const std::string NAME = uniqueName("NsightRangeEnded");
+  ub::NsightProfiler profiler(cfg_, NAME);
+  profiler.beforeMeasure();
+  ASSERT_EQ(nvtxRangeEventCount(), 1U);
+  profiler.endMeasure();
+  const std::vector<NvtxRangeEvent> AT_THE_END = nvtxRangeEvents();
+  ASSERT_EQ(AT_THE_END.size(), 2U);
+  EXPECT_TRUE(AT_THE_END[0].push);
+  EXPECT_EQ(AT_THE_END[0].name, NAME);
+  EXPECT_FALSE(AT_THE_END[1].push) << "endMeasure() did not pop the range";
+  profiler.endMeasure();
+  profiler.afterMeasure(ub::Stats{});
+  EXPECT_EQ(nvtxRangeEventCount(), 2U) << "the range was popped again";
 }
 
 /**

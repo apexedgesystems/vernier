@@ -51,18 +51,6 @@
 namespace vernier {
 namespace bench {
 
-/* ----------------------------- Enums ----------------------------- */
-
-/**
- * @brief RAPL energy domain types.
- */
-enum class RAPLDomain {
-  Package, ///< Entire CPU package (most common)
-  Core,    ///< CPU cores only
-  DRAM,    ///< Memory controller
-  GPU      ///< Integrated GPU
-};
-
 /* ----------------------------- RAPLMeasurement ----------------------------- */
 
 /**
@@ -113,10 +101,19 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
-  void afterMeasure(const Stats& s) override;
 
-  /** @brief True when a default rapl request is ready here: the check's decision. */
-  [[nodiscard]] static bool isAvailable() noexcept;
+  /**
+   * @brief The last measured call returned: read the window's end. A read
+   * that fails is reported when it happens, as the start's is.
+   */
+  void endMeasure() noexcept override;
+
+  /**
+   * @brief Compute the window's energy from its two readings and median call
+   * time, write its section and print its summary; reads the end first if
+   * endMeasure() did not.
+   */
+  void afterMeasure(const Stats& s) override;
 
 private:
   /// The package counter's low 32 bits, and when they were read.
@@ -140,6 +137,7 @@ private:
   std::optional<Reading> start_; ///< The open window's start; empty outside one.
   int windows_ = 0;              ///< Windows ended so far: the next section's number - 1.
   bool reportStarted_ = false;   ///< This profiler created the case's energy.txt.
+  std::optional<Reading> end_;   ///< The window's end, from endMeasure() to afterMeasure().
 };
 
 /* --------------------------------- API --------------------------------- */
@@ -178,8 +176,9 @@ ReadinessResult checkRaplRequest(const ReadinessRequest& request, const Readines
 ReadinessResult checkRaplRequestFrom(const ReadinessRequest& request, const RaplSources& sources);
 
 /**
- * @brief Factory: decides the request and reports it as the registry does;
- * nullptr, with no folder created, when it cannot run.
+ * @brief Factory: takes the run's decision for the request, which the
+ * registry makes and reports (ProfilerRegistry::decideFor()); nullptr, with
+ * no folder created, when it cannot run.
  */
 std::unique_ptr<Profiler> makeRAPLProfiler(const PerfConfig& cfg, const std::string& testName);
 

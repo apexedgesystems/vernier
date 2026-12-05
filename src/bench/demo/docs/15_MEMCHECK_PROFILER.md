@@ -51,11 +51,10 @@ wrap and prints it on its first line:
 `valgrind --tool=memcheck --fair-sched=try --leak-check=full --error-exitcode=0 --log-file=<dir>/<binary>.memcheck/memcheck.log <binary> --profile memcheck ...`,
 where `<dir>` is `--profile-output-dir` (`bench-out` when you give none).
 Memcheck writes one log for the whole process, so profile one test per run
-with `--gtest_filter`; no per-test folder is created. Run by hand instead,
-with `--profile memcheck` on the binary's own command line, a test that
-measures (`Memcheck.JoinV1` here) creates the folder
-`Memcheck.JoinV1.memcheck/` in the working directory, which stays empty
-unless `--log-file` points into it. Run without valgrind, the request fails:
+with `--gtest_filter`; no per-test folder is created. Run by hand under
+valgrind instead, with `--profile memcheck` on the binary's own command line,
+it creates no folder either: the log is the file `--log-file` names, and the
+CSV's `profileDir` cell is empty. Run without valgrind, the request fails:
 the test measures, no folder is created, the run prints the command that
 starts it under memcheck
 (`valgrind --tool=memcheck --fair-sched=try --leak-check=full --error-exitcode=0 --log-file=./memcheck.log <this-binary> --profile memcheck [...]`)

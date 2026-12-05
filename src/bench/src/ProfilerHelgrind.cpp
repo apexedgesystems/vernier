@@ -59,43 +59,18 @@ ReadinessResult checkHelgrindRequest(const ReadinessRequest& request, const Read
 
 /* ----------------------------- HelgrindProfiler ----------------------------- */
 
-namespace {
-
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "helgrind";
-  return checkHelgrindRequest(request, CTX);
-}
-
-} // namespace
-
-HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
-  // Decided first and reported as the registry reports its own decisions; a
-  // request that cannot collect creates nothing.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (ProfilerRegistry::instance().reportDecision("helgrind", DECISION)) {
-    plan_ = valgrind_tool::readyPlan(DECISION);
-    artifactDir_ = profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_,
-                                                    "helgrind");
+HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string /*testName*/) {
+  // Decided as the registry decides the request, once for the run; a request
+  // that cannot collect creates nothing.
+  if (ProfilerRegistry::instance().decideFor("helgrind", cfg).collectionReady()) {
+    // The log is where the wrap writes it: no folder is created.
+    artifactDir_ = profiler_env::wholeProcessArtifactDir("helgrind");
   }
 }
 
-HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string testName,
-                                   std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "helgrind");
-}
-
-void HelgrindProfiler::beforeMeasure() {
-  // Helgrind/DRD instrument continuously; nothing to toggle. Logs at exit.
-}
-
-void HelgrindProfiler::afterMeasure(const Stats& /*s*/) {
-  // Valgrind writes its log at process exit when running under the tool.
-}
+HelgrindProfiler::HelgrindProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
+                                   std::shared_ptr<const valgrind_tool::ValgrindPlan> /*plan*/)
+    : artifactDir_(profiler_env::wholeProcessArtifactDir("helgrind")) {}
 
 /* --------------------------------- API --------------------------------- */
 
@@ -108,11 +83,8 @@ namespace {
 std::unique_ptr<Profiler> makePlannedHelgrindProfiler(const PerfConfig& cfg,
                                                       const std::string& testName,
                                                       const ReadinessResult& result) {
-  auto plan = valgrind_tool::readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<HelgrindProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<HelgrindProfiler, valgrind_tool::ValgrindPlan>("helgrind", cfg,
+                                                                                testName, result);
 }
 
 } // namespace
