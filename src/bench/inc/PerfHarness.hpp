@@ -93,11 +93,17 @@ inline void printStats(const char* label, const Stats& s, double callsPerSecond,
               s.median, s.cv * 100.0, cpsBuf, s.p10, s.p90, s.stddev, STABILITY);
 }
 
+/** @brief What a measured test ran: host code alone (CPU), or GPU kernels (GPU). */
+enum class TestKind : std::uint8_t { CPU, GPU };
+
 /**
  * @brief Print actionable hints based on benchmark results.
+ *
+ * A high variance offers the profilers that see the test's work: perf for
+ * a CPU test, and Nsight beside it for a GPU test, whose kernels it analyses.
  * @note NOT RT-safe (console I/O).
  */
-inline void printHints(const Stats& s, const PerfConfig& cfg) {
+inline void printHints(const Stats& s, const PerfConfig& cfg, TestKind kind = TestKind::CPU) {
   if (cfg.quickMode && s.cv > 0.15) {
     std::fprintf(stderr,
                  "  [INFO] High CV%% (%.1f%%) in quick mode is expected.\n"
@@ -109,9 +115,11 @@ inline void printHints(const Stats& s, const PerfConfig& cfg) {
   if (s.cv > 0.20 && cfg.profileTool.empty()) {
     std::fprintf(stderr,
                  "  [!] High variance (CV=%.1f%%). Consider:\n"
-                 "      --profile perf    # CPU counters + flamegraph\n"
-                 "      --profile nsight  # GPU kernel analysis\n",
+                 "      --profile perf    # CPU counters + flamegraph\n",
                  s.cv * 100.0);
+    if (kind == TestKind::GPU) {
+      std::fputs("      --profile nsight  # GPU kernel analysis\n", stderr);
+    }
   } else if (!cfg.quickMode && s.cv > 0.10 && cfg.profileTool.empty()) {
     std::fprintf(stderr, "  [WARN] Moderate variance (CV=%.1f%%). Try --repeats 20 or --profile\n",
                  s.cv * 100.0);
@@ -119,13 +127,14 @@ inline void printHints(const Stats& s, const PerfConfig& cfg) {
 }
 
 /**
- * @brief Print stats with automatic hints (convenience wrapper).
+ * @brief Print stats with automatic hints (convenience wrapper); @p kind is
+ *        the test's, as printHints() takes it.
  * @note NOT RT-safe (console I/O).
  */
 inline void printStatsWithHints(const char* label, const Stats& s, double callsPerSecond,
-                                const PerfConfig& cfg, bool stable) {
+                                const PerfConfig& cfg, bool stable, TestKind kind = TestKind::CPU) {
   printStats(label, s, callsPerSecond, stable);
-  printHints(s, cfg);
+  printHints(s, cfg, kind);
 }
 
 /* ----------------------------- Under Nsight Compute ----------------------------- */

@@ -1176,6 +1176,11 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   crash leaves them whole, where the rows the stream still held were lost and
   the last one written could be cut short. `writeCsvHeader()` and
   `writeCsvRow()` take any `std::ostream`.
+- **A CPU test's high-variance hint no longer offers Nsight** -- a result with
+  a CV above 20%, measured without a profiler, offers `--profile perf`, and
+  only a GPU test's hint adds `--profile nsight`, since a CPU test launches no
+  GPU kernel. `printHints()` and `printStatsWithHints()` take a `TestKind`,
+  `TestKind::CPU` unless given.
 - **Every numeric flag refuses a value that is not a number of its kind in
   range** -- `--cycles`, `--repeats`, `--warmup`, `--threads`, `--msg-bytes`,
   `--target-time`, `--gpu-warmup`, `--gpu-device` and `--min-speedup` exit 2

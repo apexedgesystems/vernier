@@ -4,12 +4,15 @@
  * functions, warmup() runs its function as often as the configuration or the
  * auto-scaling says, repeats() is the configured count that measured() runs,
  * each measurement's result carries its label, each row's warmup cell is the
- * warmup calls made for it, and a count below one is refused.
+ * warmup calls made for it, a count below one is refused, and a high-variance
+ * result's profiler hint fits a CPU or a GPU test.
  */
 
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/PerfRegistry.hpp"
+#include "src/bench/inc/PerfStats.hpp"
+#include "src/bench/utst/StderrCapture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -21,6 +24,10 @@ using vernier::bench::PerfCase;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfRegistry;
 using vernier::bench::PerfRow;
+using vernier::bench::printStatsWithHints;
+using vernier::bench::Stats;
+using vernier::bench::TestKind;
+using vernier::bench::test::StderrCapture;
 
 namespace {
 
@@ -252,4 +259,40 @@ TEST_F(PerfCaseTest, RejectsZeroRepeatsAndCycles) {
   PerfCase perf{"Config.CalibratedCycles", cfg};
   EXPECT_NO_THROW((void)perf.throughputLoop([] {}));
   EXPECT_GE(perf.cycles(), 1);
+}
+
+/* ----------------------------- High-Variance Hint ----------------------------- */
+
+namespace {
+
+/// A result whose CV, 25%, is above the high-variance hint's 20%.
+Stats highVarianceStats() {
+  Stats s{};
+  s.cv = 0.25;
+  return s;
+}
+
+} // namespace
+
+/** @test A CPU test with a high CV is offered perf, not Nsight: it launched no GPU kernel */
+TEST(HighVarianceHintTest, ACpuTestIsOfferedPerf) {
+  StderrCapture capture;
+  printStatsWithHints("[Hint.Cpu]", highVarianceStats(), 1000.0, PerfConfig{}, /*stable=*/false);
+  const std::string TEXT = capture.text();
+
+  EXPECT_NE(TEXT.find("[!] High variance (CV=25.0%)"), std::string::npos) << TEXT;
+  EXPECT_NE(TEXT.find("--profile perf "), std::string::npos) << TEXT;
+  EXPECT_EQ(TEXT.find("nsight"), std::string::npos) << TEXT;
+}
+
+/** @test A GPU test with a high CV keeps Nsight beside perf */
+TEST(HighVarianceHintTest, AGpuTestKeepsNsight) {
+  StderrCapture capture;
+  printStatsWithHints("[Hint.Gpu]", highVarianceStats(), 1000.0, PerfConfig{}, /*stable=*/false,
+                      TestKind::GPU);
+  const std::string TEXT = capture.text();
+
+  EXPECT_NE(TEXT.find("[!] High variance (CV=25.0%)"), std::string::npos) << TEXT;
+  EXPECT_NE(TEXT.find("--profile perf "), std::string::npos) << TEXT;
+  EXPECT_NE(TEXT.find("--profile nsight  # GPU kernel analysis"), std::string::npos) << TEXT;
 }
