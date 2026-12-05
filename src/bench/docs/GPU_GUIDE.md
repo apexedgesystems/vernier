@@ -807,8 +807,13 @@ Scaling efficiency measures how well your code uses multiple GPUs. The harness
 does not measure it: it needs the time one device takes on the whole job, and
 a multi-GPU measurement times each device on its own share only, so
 `MultiGpuMetrics::scalingEfficiency` stays 0 and the CSV's `multiGpuEfficiency`
-cell stays empty. Time the whole job on one device in a case of its own and
-compare its median with the multi-GPU row's `wallMedian`:
+cell stays empty. Nor does the multi-GPU row hold the time the devices take
+together: its `wallMedian` is the first device's median, and each device's
+interval starts on its own, with no start the devices share, so neither that
+median nor the slowest device's is that time. To compute the efficiency, time
+the whole job yourself both ways, with the same boundaries: from one start
+before any device begins to one end after the last device finishes, once with
+the whole job on one device and once split across the N devices:
 
 ```
 scaling efficiency = single_gpu_time / (num_devices * multi_gpu_time) * 100%
@@ -822,9 +827,10 @@ line prints that sum. Both are ratios to the CPU baseline, not speedups over
 one GPU: each device times its own share of the job. `Load imbalance:` is the
 slowest device's kernel time over the fastest's, 1.0 when they match.
 
-An efficiency computed this way is 100% when N devices take 1/N of one
-device's time on the whole job, and lower as the devices lose time to what
-they share or to uneven shares.
+An efficiency computed from the two whole-job times is 100% when the N devices
+finish the whole job in 1/N of one device's time. The N-device time ends when
+the last device finishes, so a share that takes longer than the others lowers
+the efficiency, as does time the devices lose to what they share.
 
 **What affects scaling:**
 
