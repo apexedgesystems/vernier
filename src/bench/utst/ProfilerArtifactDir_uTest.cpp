@@ -6,7 +6,8 @@
  *  - Backends are given a decision that lets them run, or registered as a
  *    fixture whose request always runs, so the tests do not depend on which
  *    profiling tools are installed; built directly, a backend decides its own
- *    request, and one it refuses creates nothing (the rejection tests).
+ *    request, and one it refuses creates nothing (the parity table,
+ *    DirectConstructionIsTheRegistrys).
  *  - A backend whose tool records the whole process creates no folder: it
  *    names the runner's under bench run's wrap and, under a wrap started by
  *    hand, none (jemalloc the folder of its dump prefix).
@@ -313,37 +314,6 @@ TEST_F(ProfilerArtifactDirTest, WrapNamedByItsAliasIsTheWrap) {
   EXPECT_EQ(entries(), (std::vector<std::string>{"Suite.Case.bpf", "Suite.Case.perf"}));
 }
 
-/**
- * @test A backend built for a request that cannot run creates no folder
- *
- * The four backends that decide their own request when constructed directly
- * leave nothing behind when the decision rejects it, like every backend the
- * registry does not build. The tools are made absent with an empty PATH.
- */
-TEST_F(ProfilerArtifactDirTest, RejectedRequestCreatesNoFolder) {
-  const vernier::bench::test::FakeToolDir empty;
-  ASSERT_TRUE(empty.ok());
-  const vernier::bench::test::ScopedEnv path("PATH", empty.path());
-  const vernier::bench::test::StderrCapture QUIET;
-  ProfilerRegistry::instance().resetFailures();
-  const vernier::bench::PerfStatProfiler PERF(configFor("perf"), "Suite.Perf");
-  const vernier::bench::BpftraceProfiler BPF(configFor("bpftrace"), "Suite.Bpf");
-  const vernier::bench::OffCpuProfiler OFFCPU(configFor("offcpu"), "Suite.OffCpu");
-  EXPECT_EQ(PERF.artifactDir(), "");
-  EXPECT_EQ(BPF.artifactDir(), "");
-  EXPECT_EQ(OFFCPU.artifactDir(), "");
-  if (UB_HAS_GPERF_HEAP == 0) {
-    // Heap mode is not compiled in (or gperftools is absent): rejected either way.
-    PerfConfig heap = configFor("gperf");
-    heap.profileArgs = "heap";
-    const vernier::bench::GperfProfiler GPERF(heap, "Suite.Gperf");
-    EXPECT_EQ(GPERF.artifactDir(), "");
-  }
-  EXPECT_TRUE(entries().empty()) << "a rejected request left '" << entries().front() << "'";
-  ProfilerRegistry::instance().resetFailures();
-  ProfilerRegistry::instance().resetReadiness();
-}
-
 namespace {
 
 /// A backend's own constructor or factory, built directly instead of by the registry.
@@ -431,27 +401,51 @@ Built build(const PerfConfig& cfg,
  * @test A request the registry refuses is refused as the registry refuses it
  * by every backend's own factory and constructor: the same recorded failure
  * (cause, message, remedy), no folder, and a run that exits 4. The requests:
- * a mode word no backend takes, and a sampling rate, which the registry
- * refuses for every backend but gperf before its check (gperf's check
- * refuses this one, its variable unset). The tools are made absent with an
- * empty PATH; neither refusal needs them.
+ * a mode word no backend takes; a sampling rate, which the registry refuses
+ * for every backend but gperf before its check (gperf's check refuses this
+ * one, its variable unset); and a request nothing here can serve, which each
+ * backend's check refuses: perf's, bpftrace's and offcpu's with their tools
+ * absent, rocprof's in a process rocprof does not run, and gperf's heap
+ * profile where the build has none. The tools are made absent with an empty
+ * PATH, and rocprof's injection with its variables unset.
  */
 TEST_F(ProfilerArtifactDirTest, DirectConstructionIsTheRegistrys) {
   const vernier::bench::test::FakeToolDir empty;
   ASSERT_TRUE(empty.ok());
   const vernier::bench::test::ScopedEnv path("PATH", empty.path());
   const vernier::bench::test::ScopedEnv rate("CPUPROFILE_FREQUENCY", nullptr);
+  const vernier::bench::test::ScopedEnv rocprofTool("ROCP_TOOL_LIB", nullptr);
+  const vernier::bench::test::ScopedEnv rocprofLibrary("ROCPROFILER_LIBRARY", nullptr);
   const vernier::bench::test::StderrCapture QUIET;
-  for (const bool BY_RATE : {false, true}) {
+  // Each kind makes the request for one backend, and says whether it is a
+  // request the registry refuses for that backend.
+  using Refused = std::function<bool(const std::string& name, PerfConfig& cfg)>;
+  const std::vector<std::pair<std::string, Refused>> KINDS{
+      {"a mode word",
+       [](const std::string&, PerfConfig& c) {
+         c.profileArgs = "not-a-mode";
+         return true;
+       }},
+      {"a rate",
+       [](const std::string&, PerfConfig& c) {
+         c.profileFrequency = 250;
+         return true;
+       }},
+      {"what nothing here can serve", [](const std::string& name, PerfConfig& c) {
+         if (name == "gperf") {
+           c.profileArgs = "heap";
+           return UB_HAS_GPERF_HEAP == 0;
+         }
+         return name == "perf" || name == "bpftrace" || name == "offcpu" || name == "rocprof";
+       }}};
+  for (const auto& [KIND, REFUSED] : KINDS) {
     for (const DirectBackend& BACKEND : directBackends()) {
       const std::string NAME = BACKEND.name.substr(0, BACKEND.name.find(' '));
       PerfConfig cfg = configFor(NAME);
-      if (BY_RATE) {
-        cfg.profileFrequency = 250;
-      } else {
-        cfg.profileArgs = "not-a-mode";
+      if (!REFUSED(NAME, cfg)) {
+        continue;
       }
-      const std::string ROW = BACKEND.name + (BY_RATE ? ", a rate" : ", a mode word");
+      const std::string ROW = BACKEND.name + ", " + KIND;
       const Built REGISTRY = build(cfg, [&](const PerfConfig& c) {
         return ProfilerRegistry::instance().make(NAME, c, "Pair.Registry");
       });
