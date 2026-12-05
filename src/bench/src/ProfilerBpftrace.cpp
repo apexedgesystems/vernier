@@ -32,7 +32,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <initializer_list>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -1559,9 +1561,11 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
   // stop it with the run's first stop signal. The copy also prints its attach
   // line and exits by itself, and it lives in a private directory: the run's
   // own copy goes in a capture folder that does not exist before the run.
+  // The copies run at once, each in a directory of its own, so the check
+  // takes one copy's time whatever the number of scripts.
   const bool SUDO = plan->route.privilege.route == PrivilegeRoute::SCOPED_SUDO;
-  const ProbeScratch SCRATCH(ctx);
-  std::optional<ReadinessResult> caveat;
+  std::vector<std::unique_ptr<const ProbeScratch>> scratches;
+  std::vector<bpftrace_tool::AttachProbe> probes;
   std::string runCommands;
   for (std::size_t i = 0; i < plan->scripts.size(); ++i) {
     const std::string RUN_COMMAND =
@@ -1576,6 +1580,8 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
             bpftrace_tool::captureWindowProgram(WINDOW_LABEL, static_cast<long>(ctx.self()), 0, 0);
     copy += "\n" + bpftrace_tool::attachLineProgram();
     copy += "\ninterval:s:" + std::to_string(PROBE_SELF_EXIT_S) + " { exit(); }\n";
+    scratches.push_back(std::make_unique<const ProbeScratch>(ctx));
+    const ProbeScratch& SCRATCH = *scratches.back();
     const std::string COPY_PATH = SCRATCH.write("probe" + std::to_string(i) + ".bt", copy);
     if (COPY_PATH.empty()) {
       const std::string BASE = ctx.get("TMPDIR").value_or("");
@@ -1597,7 +1603,21 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
                           "scripts do; the backend stops it when the measured repeats end.";
     probe.graceMs = PROBE_RUN_MS;
     probe.selfExitMs = PROBE_SELF_EXIT_S * 1000;
-    auto verdict = bpftrace_tool::probeAttach(plan->route, probe, ctx, SCRATCH.path());
+    probes.push_back(std::move(probe));
+  }
+  // The first copy runs on this thread and every other on a thread of its
+  // own; their verdicts are read in the scripts' order, so the first refusal
+  // decides and the first other verdict is the caveat.
+  const auto RUN = [&](std::size_t i) {
+    return bpftrace_tool::probeAttach(plan->route, probes[i], ctx, scratches[i]->path());
+  };
+  std::vector<std::future<std::optional<ReadinessResult>>> others;
+  for (std::size_t i = 1; i < probes.size(); ++i) {
+    others.push_back(std::async(std::launch::async, RUN, i));
+  }
+  std::optional<ReadinessResult> caveat;
+  for (std::size_t i = 0; i < probes.size(); ++i) {
+    std::optional<ReadinessResult> verdict = i == 0 ? RUN(0) : others[i - 1].get();
     if (verdict && verdict->report.status == EnvReport::Status::Error) {
       // The window adds a dependency of its own: say so when it is the one
       // refused.

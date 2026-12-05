@@ -2443,6 +2443,61 @@ TEST_F(BpfCheckTest, BpftraceEachScriptNeedsItsOwnAcknowledgement) {
   }
 }
 
+/**
+ * @test The check starts the probe copy of every selected script before it
+ * stops any: with a stand-in whose probe attaches only once the copies of all
+ * three scripts have started, each attaches and the request is ready, and no
+ * copy outlives the check.
+ */
+TEST_F(BpfCheckTest, BpftraceProbesOfEveryScriptRunAtOnce) {
+  dir_.writeFile("scripts/second.bt",
+                 "tracepoint:sched:sched_switch /pid == {{PID}}/ { @s = count(); }\n");
+  dir_.writeFile("scripts/third.bt",
+                 "tracepoint:sched:sched_switch /pid == {{PID}}/ { @t = count(); }\n");
+  const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+      requestFor("bpftrace", {"probe_script", "second", "third"}),
+      ctx({{"FAKE_ATTACH_WITH", "3"}}));
+  EXPECT_EQ(R.cause, ReadinessCause::READY) << R.report.message;
+  EXPECT_EQ(R.report.message,
+            "probe_script, second, third: a probe copy of each with a 5 s self-exit stayed "
+            "running for 1000 ms as the current user and stopped on SIGINT (probe with " +
+                bpftrace_ + "); not checked: the run's capture");
+  const std::vector<pid_t> PIDS = tracerPids(dir_);
+  EXPECT_EQ(PIDS.size(), 3U) << dir_.log();
+  for (const pid_t PID : PIDS) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the check";
+    endIfLeft(PID);
+  }
+}
+
+/**
+ * @test Each copy is judged by its own output, and the scripts' order picks
+ * the row: with the copies of the second and third scripts still attaching at
+ * the bound while the first's attaches, the second's is the row, unverified,
+ * and no copy outlives the check.
+ */
+TEST_F(BpfCheckTest, BpftraceEachCopyIsJudgedOnItsOwn) {
+  dir_.writeFile("scripts/second.bt",
+                 "tracepoint:sched:sched_switch /pid == {{PID}}/ { @slow_s = count(); }\n");
+  dir_.writeFile("scripts/third.bt",
+                 "tracepoint:sched:sched_switch /pid == {{PID}}/ { @slow_t = count(); }\n");
+  const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+      requestFor("bpftrace", {"probe_script", "second", "third"}),
+      ctx({{"FAKE_BPFTRACE_MODE", "slow-attach"},
+           {"FAKE_ATTACH_S", "30"},
+           {"FAKE_MODE_IN", "@slow_"}}));
+  EXPECT_EQ(R.cause, ReadinessCause::UNVERIFIED) << R.report.message;
+  EXPECT_EQ(R.report.message,
+            "unverified: script 'second': the probe tracer had not attached 5000 ms after its "
+            "start, and the check stopped it; only the run can show whether it attaches");
+  const std::vector<pid_t> PIDS = tracerPids(dir_);
+  EXPECT_EQ(PIDS.size(), 3U) << dir_.log();
+  for (const pid_t PID : PIDS) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the check";
+    endIfLeft(PID);
+  }
+}
+
 /** @test A tracer that takes a while to print its maps at the stop is waited for */
 TEST_F(BpfCheckTest, BpftraceSlowDrainIsWaitedFor) {
   const ReadinessResult R = check("bpftrace", ctx());

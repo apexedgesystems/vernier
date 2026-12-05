@@ -406,6 +406,11 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `compute-sanitizer` was on `PATH`, so such a run went on unchecked and
   exited 0. **Action needed:** run a benchmark that builds it itself under
   the tool, or through `bench run --profile compute-sanitizer`.
+- **The bpftrace check runs the probe copies of every selected script at
+  once** -- `--profile bpftrace` with several `--bpf` scripts takes about one
+  copy's time to check in the doctor and at a run's start, where each copy
+  ran after the last had stopped, a second or more each. The row and its
+  verdicts are the same.
 
 ### Deprecated
 

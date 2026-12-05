@@ -11,12 +11,12 @@
  *    name the capture window reserves or has an iterator probe (which
  *    bpftrace runs only alone), runs `bpftrace --version` as the current
  *    user, and runs a probe copy of each script (with the capture window and
- *    a 5 s self-exit added) through the route for one second, stopping it
- *    with SIGINT; a copy whose stop is refused ends by its self-exit, and the
- *    check waits for it and reaps it. The run's own command reads a copy in
- *    its capture folder, which does not exist yet, so on the sudo route a
- *    grant refusal of the probe copy is unverified rather than denied: the
- *    run's start decides.
+ *    a 5 s self-exit added) through the route for one second, every copy at
+ *    once, stopping each with SIGINT; a copy whose stop is refused ends by its
+ *    self-exit, and the check waits for it and reaps it. The run's own command
+ *    reads a copy in its capture folder, which does not exist yet, so on the
+ *    sudo route a grant refusal of the probe copy is unverified rather than
+ *    denied: the run's start decides.
  *    The profiler launches and stops with exactly the tools and route that
  *    check verified (BpftracePlan).
  *  - In beforeMeasure(), starts the capture window's arm thread, then one
