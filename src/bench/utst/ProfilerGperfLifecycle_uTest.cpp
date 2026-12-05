@@ -702,12 +702,13 @@ TEST_F(GperfLifecycleTest, PreviousCaptureThatCannotBeRemovedFailsTheStart) {
 }
 
 /**
- * @test In a build with heap profiling, three heap captures of one case:
- * its first heap capture writes a dump (the fresh control); its second, in
- * the same folder, removes that dump and writes its own (the writable-reuse
- * control); with the folder then made read-only, its third fails at
- * collection before the heap profile starts, naming the dump it could not
- * remove, which is left as it was and never taken for this attempt's.
+ * @test In a build with heap profiling, three runs of one case, each a
+ * profiler of its own that measures once, into the case's folder: the first
+ * writes a dump (the fresh control); the second removes that dump and writes
+ * its own (the writable-reuse control); with the folder then made read-only,
+ * the third fails at collection before the heap profile starts, naming the
+ * dump it could not remove, which is left as it was and never taken for this
+ * attempt's.
  */
 TEST_F(GperfLifecycleTest, PreviousHeapDumpThatCannotBeRemovedFailsTheStart) {
   if (UB_HAS_GPERF_HEAP == 0) {
@@ -718,15 +719,20 @@ TEST_F(GperfLifecycleTest, PreviousHeapDumpThatCannotBeRemovedFailsTheStart) {
   }
   StderrCapture quiet;
   const std::string CASE_DIR = dir_.path() + "/Gperf.HeapStale.gperf";
-  GperfProfiler profiler(config(false), "Gperf.HeapStale", plan(false, true));
-  profiler.beforeMeasure();
-  profiler.afterMeasure(Stats{});
+  // One run of the case; true when its heap profile ran during the window.
+  const auto RUN = [this] {
+    GperfProfiler profiler(config(false), "Gperf.HeapStale", plan(false, true));
+    profiler.beforeMeasure();
+    const bool RAN = heapProfileRuns();
+    profiler.afterMeasure(Stats{});
+    return RAN;
+  };
+  (void)RUN();
   const std::vector<std::string> FIRST = heapDumpsIn(CASE_DIR);
-  ASSERT_EQ(FIRST.size(), 1U) << "the first capture wrote no dump";
-  profiler.beforeMeasure();
-  profiler.afterMeasure(Stats{});
+  ASSERT_EQ(FIRST.size(), 1U) << "the first run wrote no dump";
+  (void)RUN();
   const std::vector<std::string> SECOND = heapDumpsIn(CASE_DIR);
-  ASSERT_EQ(SECOND.size(), 1U) << "the second capture did not replace the first's dump";
+  ASSERT_EQ(SECOND.size(), 1U) << "the second run did not replace the first's dump";
   ASSERT_GT(fileSize(SECOND[0]), 0);
   {
     const std::vector<std::string> FAILED = failures();
@@ -735,9 +741,7 @@ TEST_F(GperfLifecycleTest, PreviousHeapDumpThatCannotBeRemovedFailsTheStart) {
   {
     const ReadOnlyFolder LOCKED(CASE_DIR);
     ASSERT_TRUE(LOCKED.ok());
-    profiler.beforeMeasure();
-    EXPECT_FALSE(heapProfileRuns()) << "a heap capture started over the previous run's dump";
-    profiler.afterMeasure(Stats{});
+    EXPECT_FALSE(RUN()) << "a heap capture started over the previous run's dump";
   }
   EXPECT_EQ(heapDumpsIn(CASE_DIR), SECOND) << "the previous run's dump was not left as it was";
   EXPECT_EQ(failures(), std::vector<std::string>{
