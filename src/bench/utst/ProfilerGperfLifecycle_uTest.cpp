@@ -18,6 +18,7 @@
 #include "src/bench/inc/Profiler.hpp"
 #include "src/bench/inc/ProfilerGperf.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/utst/GperfProfileRecords.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
@@ -36,13 +37,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <new>
 #include <optional>
-#include <regex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -60,6 +62,8 @@ using vernier::bench::ProfileFailure;
 using vernier::bench::ProfilerRegistry;
 using vernier::bench::Stats;
 using vernier::bench::test::FakeToolDir;
+using vernier::bench::test::recordedPeriodUs;
+using vernier::bench::test::recordedSamples;
 using vernier::bench::test::ScopedEnv;
 using vernier::bench::test::StderrCapture;
 
@@ -266,44 +270,6 @@ protected:
 } // namespace
 
 /**
- * @test A case whose measured callback throws: the profiler its hooks own
- * has stopped the capture by the time the case ends, analyzes nothing and
- * records no failure; the next case of the process starts, writes and
- * analyzes its own profile.
- */
-TEST_F(GperfLifecycleTest, ThrowingCaseStopsItsCapture) {
-  // The registry's decision finds the fake analyzer first; git, for the run's
-  // metadata, stays reachable behind it.
-  const char* INHERITED = std::getenv("PATH");
-  ScopedEnv path("PATH", dir_.path() + ":" + (INHERITED != nullptr ? INHERITED : "/usr/bin:/bin"));
-  ScopedEnv log("FAKE_LOG", dir_.logPath());
-  StderrCapture quiet;
-  {
-    PerfCase pc{"Gperf.Throws", config()};
-    vernier::bench::attachProfilerHooks(pc, config());
-    EXPECT_THROW(pc.measured([] {
-      work();
-      throw std::runtime_error("the workload failed");
-    }),
-                 std::runtime_error);
-  }
-  EXPECT_GT(fileSize(cpuProf("Gperf.Throws")), 0)
-      << "the capture was not stopped when its case ended (an unstopped one writes nothing)";
-  EXPECT_FALSE(analyzed("Gperf.Throws")) << "an unfinished measurement was analyzed\n"
-                                         << dir_.log();
-
-  {
-    PerfCase next{"Gperf.Next", config()};
-    vernier::bench::attachProfilerHooks(next, config());
-    next.measured(work);
-  }
-  EXPECT_GT(fileSize(cpuProf("Gperf.Next")), 0) << "the next case's capture did not start";
-  EXPECT_TRUE(analyzed("Gperf.Next")) << dir_.log();
-  const auto FAILED = ProfilerRegistry::instance().failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
-}
-
-/**
  * @test A case whose measured callback throws, kept by the caller that
  * caught the exception: its capture is stopped at the throw, while the case
  * lives, unanalyzed, and nothing is recorded as failed.
@@ -365,6 +331,24 @@ TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
   EXPECT_GT(fileSize(cpuProf("Gperf.Retried")), 0);
   const std::vector<std::string> FAILED = failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+}
+
+/**
+ * @test A profiler destroyed while its capture runs, a window that ended
+ * through neither afterMeasure() nor abortMeasure(), stops that capture: its
+ * profile is written and no capture is left on for the cases after it.
+ */
+TEST_F(GperfLifecycleTest, DestroyedWhileCapturingStopsTheCapture) {
+  StderrCapture quiet;
+  {
+    GperfProfiler profiler(config(false), "Gperf.Destroyed", plan(false));
+    profiler.beforeMeasure();
+    work();
+    EXPECT_EQ(runningCpuProfile(), cpuProf("Gperf.Destroyed"));
+  }
+  EXPECT_EQ(runningCpuProfile(), "") << "a capture outlived the profiler that started it";
+  EXPECT_GT(fileSize(cpuProf("Gperf.Destroyed")), 0)
+      << "the capture was not stopped (an unstopped gperftools profile has written nothing)";
 }
 
 /**
@@ -484,6 +468,72 @@ TEST_F(GperfLifecycleTest, CaptureWritesItsFileAndIsAnalyzed) {
   EXPECT_GT(fileSize(cpuProf("Gperf.Kept")), 0);
   EXPECT_TRUE(analyzed("Gperf.Kept")) << dir_.log();
   EXPECT_TRUE(failures().empty()) << failures().front();
+}
+
+/**
+ * @test The analysis prints the rows below the frames every sample holds:
+ * from google-pprof's report of demo 03, the cumulative view leaves out the
+ * 21 rows at the profile's total of 108 samples and shows the first 15 below
+ * it, joinV0's first; the self view shows its first 10 rows. Each heading says
+ * how many rows it shows, and the first how many it left out, when it left
+ * out any
+ */
+TEST_F(GperfLifecycleTest, AnalysisLeavesOutTheRowsOnEverySample) {
+  ScopedEnv log("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  const auto ANALYSIS = [this](const std::string& mode) {
+    ScopedEnv fake("FAKE_PPROF_MODE", mode);
+    testing::internal::CaptureStdout();
+    {
+      GperfProfiler profiler(config(), "Gperf.Rows", plan(true));
+      profiler.beforeMeasure();
+      work();
+      profiler.afterMeasure(Stats{});
+    }
+    return testing::internal::GetCapturedStdout();
+  };
+  // A report without a total: its first rows, all of them shown.
+  const std::string NO_TOTAL = ANALYSIS("ok");
+  EXPECT_NE(NO_TOTAL.find("=== gperftools Auto-Analysis (top 15 by cumulative) ===\n"),
+            std::string::npos)
+      << NO_TOTAL;
+  EXPECT_NE(
+      NO_TOTAL.find("fake pprof line 15\n\n--- Self time (top 10) ---\n\nfake pprof line 1\n"),
+      std::string::npos)
+      << NO_TOTAL;
+  const std::string NONE = ANALYSIS("empty");
+  EXPECT_NE(NONE.find("=== gperftools Auto-Analysis (top 0 by cumulative) ===\n"),
+            std::string::npos)
+      << NONE;
+  EXPECT_NE(NONE.find("--- Self time (top 0) ---"), std::string::npos) << NONE;
+
+  const std::string OUT = ANALYSIS("every-sample");
+  const std::size_t CUMULATIVE = OUT.find("=== gperftools Auto-Analysis (top 15 by cumulative; 21 "
+                                          "rows on every sample left out) ===\n");
+  const std::size_t SELF = OUT.find("\n--- Self time (top 10) ---\n\n");
+  ASSERT_NE(CUMULATIVE, std::string::npos) << OUT;
+  ASSERT_NE(SELF, std::string::npos) << OUT;
+  const std::string BY_CUMULATIVE = OUT.substr(CUMULATIVE, SELF - CUMULATIVE);
+  const std::string BY_SELF = OUT.substr(SELF);
+  const auto ROWS = [](const std::string& text) {
+    std::size_t rows = 0;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+      rows += line.find("% ") != std::string::npos ? 1 : 0;
+    }
+    return rows;
+  };
+  EXPECT_EQ(ROWS(BY_CUMULATIVE), 15U) << BY_CUMULATIVE;
+  EXPECT_NE(BY_CUMULATIVE.find("Total: 108 samples\n       0   0.0%   0.0%      106  98.1% "
+                               "vernier::bench::demo::joinV0 "),
+            std::string::npos)
+      << BY_CUMULATIVE;
+  EXPECT_EQ(BY_CUMULATIVE.find(" 100.0% "), std::string::npos) << "a row at the total";
+  EXPECT_EQ(ROWS(BY_SELF), 10U) << BY_SELF;
+  EXPECT_NE(BY_SELF.find("Total: 108 samples\n      17  15.7%  15.7%       17  15.7% "
+                         "__memcpy_avx_unaligned_erms "),
+            std::string::npos)
+      << BY_SELF;
 }
 
 /**
@@ -923,21 +973,6 @@ namespace {
 using vernier::bench::GperfRateSource;
 
 /**
- * @brief The sampling period the header of the CPU profile at @p path records,
- * in microseconds (its fourth pointer-sized slot); -1 when it has no header.
- * Read here, apart from the backend's own reader.
- */
-long long recordedPeriodUs(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  std::uintptr_t slots[5] = {};
-  if (!in.read(reinterpret_cast<char*>(slots), sizeof slots) || slots[0] != 0 || slots[1] < 3 ||
-      slots[2] != 0) {
-    return -1;
-  }
-  return static_cast<long long>(slots[3]);
-}
-
-/**
  * @brief The period gperftools samples this process with: 1000000 / its
  * CPUPROFILE_FREQUENCY, rounded down, or 10000 without it; none when the
  * value is one a gperf request refuses (the tests then skip).
@@ -1060,7 +1095,12 @@ TEST_F(GperfLifecycleTest, RateLineOnlyForARequestedOrInheritedRate) {
           config(false), "Gperf.Line",
           expecting(plan(false), *PERIOD, SOURCE, SOURCE == GperfRateSource::DEFAULT ? 0 : HZ));
       profiler.beforeMeasure();
-      work();
+      // About five periods of CPU time at gperftools' default rate, so the
+      // count the line gives is not 0.
+      const std::clock_t UNTIL = std::clock() + CLOCKS_PER_SEC / 20;
+      while (std::clock() < UNTIL) {
+        work();
+      }
       profiler.afterMeasure(Stats{});
     }
     const std::string ERR = capture.text();
@@ -1068,10 +1108,12 @@ TEST_F(GperfLifecycleTest, RateLineOnlyForARequestedOrInheritedRate) {
       EXPECT_EQ(ERR.find("[gperf] Gperf.Line"), std::string::npos) << "a line at the default\n"
                                                                    << ERR;
     } else {
-      const std::regex LINE(
-          std::regex_replace(AT + TEXT + "), ", std::regex(R"([.^$|()\[\]{}*+?\\])"), R"(\$&)") +
-          "[0-9]+ samples?\n");
-      EXPECT_TRUE(std::regex_search(ERR, LINE)) << ERR;
+      // The count the line gives is the profile's own, read apart from the backend.
+      const long long SAMPLES = recordedSamples(cpuProf("Gperf.Line"));
+      ASSERT_GE(SAMPLES, 0) << "the profile's records do not reach its trailer";
+      const std::string LINE =
+          AT + TEXT + "), " + std::to_string(SAMPLES) + (SAMPLES == 1 ? " sample\n" : " samples\n");
+      EXPECT_NE(ERR.find(LINE), std::string::npos) << "expected: " << LINE << ERR;
     }
     const std::vector<std::string> FAILED = failures();
     EXPECT_TRUE(FAILED.empty()) << FAILED.front();

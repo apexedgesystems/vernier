@@ -669,85 +669,6 @@ elseif (CASE STREQUAL "OffcpuNoStacksClaimWhenKilled")
   expect_not("${run_ERR}" "stacks written" "run report")
   expect_owned_and_gone("run")
 
-elseif (CASE STREQUAL "PerfLaunchesTheResolvedPath")
-  # The run launches the perf the check ran, by its absolute path.
-  fake(fake_perf.sh perf)
-  run(run --profile perf ${_quick})
-  expect_eq("${run_RC}" "0" "run exit status")
-  read_log(_text)
-  count_of(
-    _launches
-    "${_text}"
-    "perf ${WORK_DIR}/bin/perf stat -e cpu-cycles,instructions,branches,branch-misses,cache-misses -p "
-  )
-  expect_eq("${_launches}" "2" "launches of the resolved perf (one per guarded case)")
-  expect_not("${_text}" "perf perf " "fake log (perf run by bare name)")
-  expect_owned_and_gone("run")
-
-elseif (CASE STREQUAL "PerfBrokenNeverLaunched")
-  fake(fake_perf.sh perf)
-  list(APPEND _env FAKE_PERF_MODE=broken)
-  run(doctor --profile perf --profile-check-json)
-  string(
-    JSON
-    _message
-    ERROR_VARIABLE
-    _e1
-    GET
-    "${doctor_OUT}"
-    selected
-    message
-  )
-  string(
-    JSON
-    _hint
-    ERROR_VARIABLE
-    _e2
-    GET
-    "${doctor_OUT}"
-    selected
-    hint
-  )
-  expect_has(
-    "${_message}"
-    "unusable: ${WORK_DIR}/bin/perf --version: exit status 2: WARNING: perf not found for kernel"
-    "selected message"
-  )
-  run(run --profile perf ${_quick})
-  expect_has("${run_ERR}" "[FAIL] Profiler 'perf': ${_message}\n   ${_hint}" "run notice")
-  read_log(_text)
-  expect_not("${_text}" " stat " "fake log (a broken perf must not run)")
-
-elseif (CASE STREQUAL "PerfDeniedMatchesDoctor")
-  fake(fake_perf.sh perf)
-  list(APPEND _env FAKE_PERF_MODE=denied)
-  run(doctor --profile perf --profile-check-json)
-  string(
-    JSON
-    _message
-    ERROR_VARIABLE
-    _e1
-    GET
-    "${doctor_OUT}"
-    selected
-    message
-  )
-  string(
-    JSON
-    _hint
-    ERROR_VARIABLE
-    _e2
-    GET
-    "${doctor_OUT}"
-    selected
-    hint
-  )
-  expect_has(
-    "${_message}" "denied: perf stat cannot open the counters as this user" "selected message"
-  )
-  run(run --profile perf ${_quick})
-  expect_has("${run_ERR}" "[FAIL] Profiler 'perf': ${_message}\n   ${_hint}" "run notice")
-
 elseif (CASE MATCHES "^Gperf")
   # gperf cases need gperftools compiled into libbench.
   run(inventory --profile-check-json)
@@ -771,8 +692,8 @@ elseif (CASE MATCHES "^Gperf")
     expect_has("${_text}" "pprof ${WORK_DIR}/bin/pprof --text --cum --lines " "fake log")
     expect_not("${_text}" "google-pprof" "fake log")
     expect_has("${run_OUT}" "Analyzer: ${WORK_DIR}/bin/pprof" "analysis header")
-    expect_has("${run_OUT}" "fake pprof line 20\n" "cumulative view")
-    expect_not("${run_OUT}" "fake pprof line 21\n\n--- Self time" "cumulative view is cut at 20")
+    expect_has("${run_OUT}" "fake pprof line 15\n" "cumulative view")
+    expect_not("${run_OUT}" "fake pprof line 16\n" "cumulative view is cut at 15 rows")
     expect_not("${run_OUT}" "using local file" "analysis text (the analyzer's stderr)")
     expect_not("${run_ERR}" "Profiler 'gperf'" "run notice")
 
@@ -844,76 +765,19 @@ elseif (CASE MATCHES "^Gperf")
       string(APPEND _problems "\n  cpu.prof was not written")
     endif ()
 
-  elseif (CASE STREQUAL "GperfAnalyzerFailsOnTheProfile")
-    # An analyzer that runs but fails on this profile is reported when it
-    # fails, and the raw capture is kept.
-    fake(fake_pprof.sh google-pprof)
-    list(APPEND _env FAKE_PPROF_MODE=fail-on-profile)
-    selected_row(on --profile gperf --profile-analyze)
-    expect_eq("${on_STATUS}" "ok" "selected status (the analyzer answers --help)")
-    run(run --profile gperf --profile-analyze ${_quick})
-    expect_eq("${run_RC}" "4" "run exit status")
-    expect_has(
-      "${run_ERR}"
-      "[FAIL] Profiler 'gperf' (ReadinessFixture.First): analysis: unusable: ${WORK_DIR}/bin/google-pprof failed on the profile: exit status 1: fake pprof: cannot read profile; raw profile kept at "
-      "analysis failure"
-    )
-    if (NOT EXISTS "${_prof}")
-      string(APPEND _problems "\n  cpu.prof was not kept")
-    endif ()
-
-  elseif (CASE STREQUAL "GperfWithoutAnalyzeNeedsNone")
-    # The same environment as the missing-analyzer case, without the promise.
-    run(doctor --profile gperf --profile-check-json)
-    string(
-      JSON
-      _status
-      ERROR_VARIABLE
-      _e1
-      GET
-      "${doctor_OUT}"
-      selected
-      status
-    )
-    expect_eq("${_status}" "ok" "selected status")
-    run(run --profile gperf ${_quick})
-    expect_not("${run_ERR}" "Profiler 'gperf'" "run notice")
-    if (NOT EXISTS "${_prof}")
-      string(APPEND _problems "\n  cpu.prof was not written")
-    endif ()
-
   elseif (CASE STREQUAL "GperfHeapWithoutSupport")
-    run(doctor --profile gperf --profile-args heap --profile-check-json)
-    string(
-      JSON
-      _status
-      ERROR_VARIABLE
-      _e1
-      GET
-      "${doctor_OUT}"
-      selected
-      status
-    )
-    string(
-      JSON
-      _message
-      ERROR_VARIABLE
-      _e2
-      GET
-      "${doctor_OUT}"
-      selected
-      message
-    )
-    if (HEAP_BUILT)
-      expect_eq("${_status}" "ok" "selected status (heap compiled in)")
-    else ()
-      expect_eq("${_status}" "fail" "selected status")
-      expect_has("${_message}" "unsupported: heap profiling is not compiled in" "selected message")
-      run(run --profile gperf --profile-args heap ${_quick})
-      expect_has("${run_ERR}" "[FAIL] Profiler 'gperf': ${_message}" "run notice")
-      count_of(_times "${run_ERR}" "-DVERNIER_LINK_TCMALLOC=ON")
-      expect_eq("${_times}" "1" "the remedy, once for two guarded cases")
+    # With heap profiling compiled in, as the heap lane builds it, a heap
+    # request is ready. Without it the refusal, the run's notice and its
+    # remedy are ReadinessFixtureRun.GperfHeapWithoutSupportFailsTheRun's.
+    if (NOT HEAP_BUILT)
+      message(STATUS "READINESS_CLI_SKIPPED: heap profiling is not compiled in; "
+                     "ReadinessFixtureRun.GperfHeapWithoutSupportFailsTheRun runs in this build"
+      )
+      file(REMOVE_RECURSE "${WORK_DIR}")
+      return()
     endif ()
+    selected_row(heap --profile gperf --profile-args heap)
+    expect_eq("${heap_STATUS}" "ok" "selected status (heap compiled in)")
   endif ()
 
 elseif (CASE STREQUAL "BpfBundledScriptFromAnyDirectory")

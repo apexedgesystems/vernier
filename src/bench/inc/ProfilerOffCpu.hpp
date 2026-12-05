@@ -40,7 +40,10 @@
  * says so in one line, records nothing, and keeps the files. The
  * backend's own waits run under the name vernier-wait. The script records no
  * thread that carries one of the three names, which are reserved: a test's
- * own thread given one of them disturbs the capture.
+ * own thread given one of them disturbs the capture. Nor does it record the
+ * thread of measured()'s watchdog, which runs under the name vernier-watch
+ * (perf_watchdog::WATCH_THREAD) from its start; a test's own thread given
+ * that name is not recorded either.
  *
  * Privileges: bpftrace runs as the current user unless BENCH_SUDO opts in to
  * `sudo -n` (PERF_BPF_SUDO does not apply to this backend); root never uses
@@ -64,11 +67,18 @@
  * and route it verified (OffCpuPlan).
  *
  * Output: `<testName>.offcpu/offcpu.txt` (the tracer's acknowledgements and
- * its map dump) and `offcpu.err.txt` (bpftrace's messages). Each capture ends
- * with one outcome, printed with an `[offcpu]` prefix and kept by
+ * its map dump) and `offcpu.err.txt` (bpftrace's messages). A stack whose
+ * every frame the tracer printed as an address, as bpftrace 0.20 prints the
+ * stack of a thread that has exited by the stop, has its frames named in the
+ * dump from the objects this process has loaded, "<symbol>+<offset>" as
+ * bpftrace names a frame; a frame none of their symbols holds stays an
+ * address, and every other line stays as the tracer printed it. Each capture
+ * ends with one outcome, printed with an `[offcpu]` prefix and kept by
  * captureOutcome(): `stacks written to <path>` for a capture the tracer
  * acknowledged from its start to its stop, that was seen to end with status
- * 0 on the stop and whose dump is whole; a line of its own when the stop's
+ * 0 on the stop and whose dump is whole, followed, when the named dump could
+ * not be written, by why, the dump then left as the tracer wrote it; a line
+ * of its own when the stop's
  * count is 0 and the dump, whole, holds no stack: no thread of this process
  * slept in that window; an error otherwise, the output kept: no arm
  * acknowledgement, or one for other ids, or a stop line before it; a tracer
@@ -98,6 +108,11 @@
  *    CPU creates the same key at the same moment, so threads that first sleep
  *    at one stack at the same moment can leave that stack's count short. The
  *    per-thread times, whose keys are the threads, are not affected.
+ *  - The frames the backend names come from the objects loaded at the stop,
+ *    each from its file when that carries the build id it was loaded with,
+ *    and from its debug file under /usr/lib/debug/.build-id: a frame in code
+ *    unloaded before the stop, or in an object with no symbol for it, stays
+ *    an address.
  *  - Host PID view only. bpftrace in a PID namespace of its own does not
  *    number this process's threads as the process does (0.20 reports the
  *    host's ids there, 0.23.0 to 0.24.1 read pid and tid swapped), so the
@@ -109,6 +124,7 @@
  *    tracepoint as unsupported.
  */
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -131,6 +147,9 @@ struct OffCpuPlan final : ReadinessPlan {
   int armWaitMs = bpftrace_tool::ARM_WAIT_MS;
   /// How long its stop waits for the tracer to disarm.
   int disarmWaitMs = bpftrace_tool::DISARM_WAIT_MS;
+  /// Where the check and the run read this process's PID namespace when no
+  /// tracer arms for it, to name a foreign one (a test substitutes it).
+  std::function<bpftrace_tool::PidNamespaceId()> pidNamespace = bpftrace_tool::readPidNamespace;
 };
 
 /**
@@ -139,6 +158,15 @@ struct OffCpuPlan final : ReadinessPlan {
  * On success the result's plan is an OffCpuPlan.
  */
 ReadinessResult checkOffCpuRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
+
+/**
+ * @brief checkOffCpuRequest() reading this process's PID namespace through
+ * @p pidNamespace when it is callable (for tests; the check reads
+ * /proc/self/ns/pid), as the plan then does for the run.
+ */
+ReadinessResult
+checkOffCpuRequestWithPidNamespace(const ReadinessRequest& request, const ReadinessContext& ctx,
+                                   std::function<bpftrace_tool::PidNamespaceId()> pidNamespace);
 
 /* ----------------------------- OffCpuProfiler ----------------------------- */
 

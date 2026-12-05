@@ -688,7 +688,10 @@ Three things check what this page shows, and all fail loudly:
   valgrind's allocator in the block's stack in `joinOffByOne` at the line
   that allocates it, `char* buf = new char[total];` (the function's lines and
   that line found in the wrong join's source, so an edit that moves them moves
-  what the check looks for), with valgrind exiting with the code it was given;
+  what the check looks for), memcheck reports an invalid read of size 1 once
+  per call, `0 bytes after` the same block (`strlen` reading the terminator),
+  its error summary counts two errors a call, and valgrind exits with the code
+  it was given;
   and unless `joinV1`'s log counts no error and valgrind exits 0. It skips only
   in a build with the address or the thread sanitizer (which valgrind cannot
   check), where valgrind is not installed, where valgrind gives up reading the
@@ -706,8 +709,10 @@ Three things check what this page shows, and all fail loudly:
   join has stopped being wrong. Beside it, `MemcheckLogTest` holds the log
   reading those skips rest on to its cases (a warning about a library, another
   of valgrind's reasons, the reader's assertion before the program started and
-  after it had, another assertion and the program's own, each frame beside an
-  unnamed one, a write at code inlined into the function, a run that crashed).
+  after it had, each frame beside an unnamed one, a write at code inlined into
+  the function, a run that crashed), and the shared reader's own
+  `ValgrindReaderAssertionTest` holds which line it takes for the assertion:
+  not another of valgrind's, nor the program's own.
   All of them are registered with `ctest` under the `demo` and `memcheck`
   labels; `ctest --test-dir build -L memcheck` runs them alone.
 - The helper's own tests,

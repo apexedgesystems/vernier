@@ -986,7 +986,9 @@ what bpftrace counted is checked by `Bpftrace.CountsEveryWrite`, below.
   `[bpftrace]` line, the capture folder holds its three files, the report
   holds one arm line and one stop line, for the demo's process and the very
   threads its copy names, and the histogram counts at least the 40,000 writes
-  the measured calls made and fewer than one more call's worth. The measured
+  the measured calls made and fewer than one more call's worth, at least 90%
+  of them in the buckets under 8 us (a write to `/dev/null` costs well under
+  one; a histogram in nanoseconds puts none there). The measured
   repeats start only once the tracer has armed, so a busy machine makes it
   wait longer, not fail. It skips, saying why, in a PID namespace other than
   the host's, without bpftrace, without root or sudo, and when the run says

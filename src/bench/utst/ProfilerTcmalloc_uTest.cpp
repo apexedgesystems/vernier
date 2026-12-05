@@ -58,6 +58,10 @@ constexpr bool TCMALLOC_REQUESTED = true;
 constexpr bool TCMALLOC_REQUESTED = false;
 #endif
 
+// Heap support is never compiled in without the allocator it needs.
+static_assert(UB_HAS_GPERF_HEAP == 0 || TCMALLOC_REQUESTED,
+              "gperftools' heap profiler is built in only where tcmalloc is linked");
+
 /** @brief True when the gperf backend is compiled in. */
 constexpr bool GPERF_COMPILED_IN = UB_HAS_GPERF_CPU != 0 || UB_HAS_GPERF_HEAP != 0;
 
@@ -123,15 +127,20 @@ TEST_F(TcmallocOptInTest, HeaptrackWarnsOnlyWhenTcmallocMapped) {
   EXPECT_EQ(warned, tcmallocMapped()) << err;
 }
 
-/** @test Doctor reports heaptrack as a warning naming tcmalloc exactly when tcmalloc is mapped */
+/**
+ * @test Doctor reports heaptrack as a warning naming tcmalloc exactly when tcmalloc is mapped; a
+ * heaptrack that is installed and does not record fails the test
+ */
 TEST_F(TcmallocOptInTest, HeaptrackDoctorWarnsOnlyWhenTcmallocMapped) {
   // The check bench doctor prints: it runs in this process, as it does in a
   // benchmark started with --profile-check.
   const EnvReport report = ProfilerRegistry::instance().runCheck("heaptrack");
-  if (report.status == EnvReport::Status::Error) {
-    GTEST_SKIP() << "heaptrack cannot run here, so the allocator is not checked: "
+  if (report.message.rfind("missing: ", 0) == 0) {
+    GTEST_SKIP() << "heaptrack is not installed here, so the allocator is not checked: "
                  << report.message;
   }
+  ASSERT_TRUE(report.status == EnvReport::Status::Ok || report.status == EnvReport::Status::Warning)
+      << "heaptrack is installed and its probe failed: " << report.message;
 
   const bool warned = report.status == EnvReport::Status::Warning;
   EXPECT_EQ(warned, tcmallocMapped()) << report.message;
@@ -161,7 +170,4 @@ TEST_F(TcmallocOptInDeathTest, GperfHeapModeExplainsOncePerProcess) {
   const std::string expected =
       std::string("heap-explanation first=") + (UB_HAS_GPERF_HEAP == 0 ? "1" : "0") + " second=0";
   EXPECT_EXIT(reportHeapExplanations(cfg_, root_), ::testing::ExitedWithCode(0), expected);
-
-  // Heap support is never compiled in without the allocator it needs.
-  EXPECT_TRUE(UB_HAS_GPERF_HEAP == 0 || TCMALLOC_REQUESTED);
 }

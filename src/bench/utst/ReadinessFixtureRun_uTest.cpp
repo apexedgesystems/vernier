@@ -14,9 +14,14 @@
  * print for the same request, the run's exit status, what the run leaves in
  * its working directory and what the fakes were asked to do. Every run's
  * command line, exit status and output are printed, so a failure shows them.
+ * heaptrack's collection path is run with HeaptrackPreloadStandIn preloaded,
+ * a library of heaptrack's preload library's name that records nothing, and
+ * under the real heaptrack where one is installed.
  */
 
 #include "src/bench/inc/ProfilerReadiness.hpp"
+#include "src/bench/utst/GperfProfileRecords.hpp"
+#include "src/bench/utst/JemallocProfilingCheck.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 
 #include <gmock/gmock.h>
@@ -26,12 +31,10 @@
 #include <sys/wait.h>
 
 #include <algorithm>
-#include <cerrno>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -58,12 +61,19 @@
 #ifndef VERNIER_READINESS_HEAP_BUILT
 #error "VERNIER_READINESS_HEAP_BUILT must be 1 when heap profiling is compiled in, else 0"
 #endif
+#ifndef VERNIER_HEAPTRACK_PRELOAD_STAND_IN
+#error "VERNIER_HEAPTRACK_PRELOAD_STAND_IN must name the HeaptrackPreloadStandIn library"
+#endif
 
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
+using ::testing::StartsWith;
 using vernier::bench::detail::shellQuote;
 using vernier::bench::test::FakeToolDir;
+using vernier::bench::test::noProfilingJemalloc;
+using vernier::bench::test::recordedPeriodUs;
+using vernier::bench::test::recordedSamples;
 
 namespace {
 
@@ -81,6 +91,9 @@ constexpr const char* BENCH_CLI = VERNIER_BENCH_CLI;
 
 /// Heap profiling is compiled into libbench (VERNIER_LINK_TCMALLOC=ON).
 constexpr bool HEAP_BUILT = VERNIER_READINESS_HEAP_BUILT != 0;
+
+/// A library of the file name heaptrack's preload library has, which records nothing.
+constexpr const char* HEAPTRACK_STAND_IN = VERNIER_HEAPTRACK_PRELOAD_STAND_IN;
 
 /// The fixtures are built with a sanitizer jemalloc does not profile under,
 /// as this test is: the address or thread sanitizer, whose allocator serves
@@ -100,6 +113,22 @@ constexpr bool SANITIZED = false;
 constexpr bool SANITIZED = false;
 #endif
 
+/// The fixtures are built with the address or the thread sanitizer, whose
+/// runtime, linked into the program, defines the malloc family there: the
+/// program's allocations reach it, never heaptrack's preload, through which
+/// heaptrack records them.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr bool MALLOC_SANITIZED = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+constexpr bool MALLOC_SANITIZED = true;
+#else
+constexpr bool MALLOC_SANITIZED = false;
+#endif
+#else
+constexpr bool MALLOC_SANITIZED = false;
+#endif
+
 /// The options bench run sets for jemalloc, before the dumps' prefix.
 constexpr const char* JEMALLOC_OPTIONS = "prof:true,prof_final:true,prof_accum:true";
 
@@ -111,11 +140,21 @@ constexpr const char* PERF_STAT =
 const std::vector<std::string> QUICK = {"--cycles", "50", "--repeats", "2", "--warmup", "0"};
 
 /// Settings removed from a run's environment, so the test alone decides.
-const std::vector<std::string> UNSET = {
-    "BENCH_SUDO",     "PERF_BPF",           "PERF_BPF_SUDO",         "PERF_BPF_SCRIPTS",
-    "PERF_BPF_FMT",   "PERF_BPF_OUT",       "VERNIER_EXTERNAL_WRAP", "VERNIER_EXTERNAL_WRAP_DIR",
-    "FAKE_SUDO_DENY", "LD_PRELOAD",         "MALLOC_CONF",           "CPUPROFILE_FREQUENCY",
-    "CPUPROFILE",     "CPUPROFILE_REALTIME"};
+const std::vector<std::string> UNSET = {"BENCH_SUDO",
+                                        "PERF_BPF",
+                                        "PERF_BPF_SUDO",
+                                        "PERF_BPF_SCRIPTS",
+                                        "PERF_BPF_FMT",
+                                        "PERF_BPF_OUT",
+                                        "VERNIER_EXTERNAL_WRAP",
+                                        "VERNIER_EXTERNAL_WRAP_DIR",
+                                        "FAKE_SUDO_DENY",
+                                        "LD_PRELOAD",
+                                        "MALLOC_CONF",
+                                        "CPUPROFILE_FREQUENCY",
+                                        "CPUPROFILE",
+                                        "CPUPROFILE_REALTIME",
+                                        "HEAPPROFILE"};
 
 /// @p args followed by QUICK.
 std::vector<std::string> quick(std::vector<std::string> args) {
@@ -213,47 +252,6 @@ std::vector<std::map<std::string, std::string>> csvRows(const std::string& path)
     rows.push_back(std::move(row));
   }
   return rows;
-}
-
-/**
- * @brief Why no jemalloc with profiling can be preloaded here, or why that
- * could not be checked; empty when one can. The test's own check, apart from
- * the backend's: preloaded into /bin/true with profiling and a dump at exit,
- * jemalloc leaves that dump in @p dir. The dump decides. Without it,
- * std::system's result says whether the check ran: -1 when it could not
- * start the shell or read its end; a shell that never ran leaves no stderr
- * file (glibc reports one it could not start as exit status 127).
- */
-std::string noProfilingJemalloc(const std::string& dir) {
-  const std::string ERR = dir + "/check.err";
-  const std::string COMMAND =
-      "/usr/bin/env LD_PRELOAD=libjemalloc.so.2 " +
-      shellQuote("MALLOC_CONF=prof:true,prof_final:true,prof_prefix:" + dir + "/check") +
-      " /bin/true 2>" + shellQuote(ERR);
-  const int STATUS = std::system(COMMAND.c_str());
-  const int SYSTEM_ERRNO = errno;
-  if (!namesEndingWith(dir, ".f.heap").empty()) {
-    return "";
-  }
-  std::string why = readText(ERR);
-  while (!why.empty() && why.back() == '\n') {
-    why.pop_back();
-  }
-  const std::string SAID = why.empty() ? std::string{} : ": " + why;
-  if (STATUS == -1) {
-    return "the check for a jemalloc with profiling did not complete: std::system could not "
-           "start its shell or read its end (" +
-           std::string(std::strerror(SYSTEM_ERRNO)) + ")" + SAID;
-  }
-  std::error_code ec;
-  if (!std::filesystem::exists(ERR, ec)) {
-    const std::string ENDED = WIFEXITED(STATUS)
-                                  ? "exit status " + std::to_string(WEXITSTATUS(STATUS))
-                                  : "wait status " + std::to_string(STATUS);
-    return "the check for a jemalloc with profiling did not run: its shell wrote no stderr file (" +
-           ENDED + ")";
-  }
-  return "no jemalloc with profiling can be preloaded here" + SAID;
 }
 
 /// How one run of a fixture ended.
@@ -700,38 +698,171 @@ TEST_F(ReadinessFixtureRun, HeaptrackRunEndsAsTheBenchmarkDid) {
   }
 }
 
+/* ----------------------------- heaptrack Runs the Fixture ----------------------------- */
+
+namespace {
+
+/// What a run heaptrack runs prints when heaptrack was started by hand.
+constexpr const char* HEAPTRACK_BY_HAND =
+    "[heaptrack] wrapping detected; heaptrack writes its trace at process\n"
+    "[heaptrack] exit, where its -o option points.\n";
+
+/**
+ * @brief The test (the case's name) and profileTool of each row of the CSV at
+ * @p path, in the file's order.
+ */
+std::vector<std::pair<std::string, std::string>> profileTools(const std::string& path) {
+  std::vector<std::pair<std::string, std::string>> tools;
+  for (const auto& row : csvRows(path)) {
+    tools.emplace_back(row.at("test"), row.at("profileTool"));
+  }
+  return tools;
+}
+
+/// Each case's row as profileTools() reads it when heaptrack profiles the guarded cases.
+const std::vector<std::pair<std::string, std::string>> HEAPTRACK_ROWS = {
+    {"ReadinessFixture.First", "heaptrack"},
+    {"ReadinessFixture.Second", "heaptrack"},
+    {"ReadinessFixture.Bare", ""}};
+
+} // namespace
+
+/**
+ * @test A run with heaptrack's preload library mapped, as heaptrack maps it
+ * into a program it starts, and no word from bench run: the request is ready
+ * as a wrap started by hand, so the guarded cases say where heaptrack writes
+ * its trace, their CSV rows name heaptrack, and the run exits 0.
+ */
+TEST_F(ReadinessFixtureRun, HeaptrackPreloadedByHandCollects) {
+  env_ = {std::string{"LD_PRELOAD="} + HEAPTRACK_STAND_IN};
+  const RunResult RUN = run(quick({"--profile", "heaptrack", "--csv", "run.csv"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_EQ(countOf(RUN.err, HEAPTRACK_BY_HAND), 2U) << "what each guarded case says";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("Artifact directory"))) << "the runner's folder named";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]"))) << "run-end report or notice";
+  EXPECT_EQ(profileTools(work_ + "/run.csv"), HEAPTRACK_ROWS) << "each case's profileTool";
+}
+
+/**
+ * @test The same under bench run's wrap: with its variables naming heaptrack
+ * and the wrap's folder, the guarded cases name that folder as where the
+ * heap profile is written, their CSV rows name heaptrack and the folder, no
+ * case makes a folder of its own, and the run exits 0.
+ */
+TEST_F(ReadinessFixtureRun, HeaptrackPreloadedByBenchRunCollects) {
+  const std::string WRAP_DIR = work_ + "/bench-out/ReadinessFixtureTarget.heaptrack";
+  env_ = {std::string{"LD_PRELOAD="} + HEAPTRACK_STAND_IN, "VERNIER_EXTERNAL_WRAP=heaptrack",
+          "VERNIER_EXTERNAL_WRAP_DIR=" + WRAP_DIR};
+  const RunResult RUN = run(quick({"--profile", "heaptrack", "--csv", "run.csv"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_EQ(countOf(RUN.err, "[heaptrack] wrapping detected; heap profile will be written at "
+                             "process\n[heaptrack] exit. Artifact directory: " +
+                                 WRAP_DIR + "\n"),
+            2U)
+      << "what each guarded case says";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("where its -o option points"))) << "a wrap by hand named";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]"))) << "run-end report or notice";
+  EXPECT_EQ(profileTools(work_ + "/run.csv"), HEAPTRACK_ROWS) << "each case's profileTool";
+  for (const auto& row : csvRows(work_ + "/run.csv")) {
+    if (!row.at("profileTool").empty()) {
+      EXPECT_EQ(row.at("profileDir"), WRAP_DIR) << "profileDir of " << row.at("test");
+    }
+  }
+  EXPECT_THAT(namesEndingWith(work_, ".heaptrack"), IsEmpty()) << "folders the cases made";
+}
+
+/**
+ * @test Where heaptrack is installed: the fixture run under heaptrack, as a
+ * user starts it by hand, exits 0, its guarded cases say where heaptrack
+ * writes its trace and name heaptrack in their CSV rows, and heaptrack leaves
+ * its trace where its -o option points. Skipped where a sanitizer serves the
+ * fixture's malloc.
+ */
+TEST_F(ReadinessFixtureRun, HeaptrackRecordsTheFixture) {
+  if (MALLOC_SANITIZED) {
+    GTEST_SKIP() << "the fixture is built with the address or the thread sanitizer, whose runtime "
+                    "serves its malloc in place of heaptrack's preload";
+  }
+  const char* PATH = std::getenv("PATH");
+  const vernier::bench::ReadinessContext CTX(::geteuid(), ::getpid(),
+                                             {{"PATH", PATH != nullptr ? PATH : ""}});
+  const auto HEAPTRACK = vernier::bench::resolveExecutable("heaptrack", CTX);
+  if (!HEAPTRACK || !HEAPTRACK->executable) {
+    GTEST_SKIP() << "heaptrack is not installed (not on PATH)";
+  }
+  // heaptrack's script runs the system's utilities by name.
+  env_ = {std::string{"PATH="} + PATH};
+  const RunResult RUN =
+      run({"-o", work_ + "/trace/run", FIXTURE, "--profile", "heaptrack", "--csv",
+           work_ + "/run.csv", "--cycles", "50", "--repeats", "2", "--warmup", "0"},
+          HEAPTRACK->path);
+  EXPECT_EQ(RUN.status, 0) << "heaptrack's exit status (it passes the fixture's through)";
+  EXPECT_EQ(countOf(RUN.err, HEAPTRACK_BY_HAND), 2U) << "what each guarded case says";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]"))) << "run-end report or notice";
+  EXPECT_EQ(profileTools(work_ + "/run.csv"), HEAPTRACK_ROWS) << "each case's profileTool";
+  std::error_code ec;
+  std::uintmax_t size = 0;
+  for (const char* SUFFIX : {".zst", ".gz"}) {
+    const std::uintmax_t FOUND = std::filesystem::file_size(work_ + "/trace/run" + SUFFIX, ec);
+    size = ec ? size : FOUND;
+  }
+  EXPECT_GT(size, 0U) << "heaptrack's trace (run.zst or run.gz) under " << work_ << "/trace";
+}
+
 /* --------------------------------- perf --------------------------------- */
 
-/** @test A run whose perf starts and stops reports no failure and exits 0. */
+/**
+ * @test A run whose perf starts and stops reports no failure, launches the
+ * perf the check resolved once for each guarded case, and exits 0.
+ */
 TEST_F(ReadinessFixtureRun, ReadyPerfReportsNoFailure) {
   dir_.install("fake_perf.sh", "perf");
   const RunResult RUN = run(quick({"--profile", "perf"}));
   EXPECT_EQ(RUN.status, 0) << "run exit status";
   EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]")))
       << "run-end report or notice (a profiler was created)";
+  EXPECT_EQ(countOf(dir_.log(), "perf " + dir_.path() + PERF_STAT), 2U)
+      << "launches of the resolved perf (one per guarded case)\n"
+      << dir_.log();
   expectOwnedAndGone("run");
 }
 
-/** @test A perf that does not run fails the run before anything is launched: exit 4. */
+/**
+ * @test A perf that does not run fails the run before anything is launched,
+ * with the doctor's message and remedy as its notice: exit 4.
+ */
 TEST_F(ReadinessFixtureRun, BrokenPerfFailsTheRun) {
   dir_.install("fake_perf.sh", "perf");
   env_.emplace_back("FAKE_PERF_MODE=broken");
+  const std::string DOCTOR = doctorJson({"--profile", "perf"});
+  const std::string MESSAGE = selectedField(DOCTOR, "message");
+  EXPECT_THAT(MESSAGE, StartsWith("unusable: " + dir_.path() +
+                                  "/perf --version: exit status 2: WARNING: perf not found for "
+                                  "kernel"))
+      << "doctor message";
   const RunResult RUN = run(quick({"--profile", "perf"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
-  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': unusable: " + dir_.path() +
-                                 "/perf --version: exit status 2: WARNING: perf not found for "
-                                 "kernel"))
+  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': " + MESSAGE + "\n   " +
+                                 selectedField(DOCTOR, "hint")))
       << "run notice";
+  EXPECT_THAT(dir_.log(), Not(HasSubstr(" stat "))) << "a broken perf was asked to count";
 }
 
-/** @test A perf that may not open the counters fails the run: exit 4. */
+/**
+ * @test A perf that may not open the counters fails the run, with the
+ * doctor's message and remedy as its notice: exit 4.
+ */
 TEST_F(ReadinessFixtureRun, DeniedPerfFailsTheRun) {
   dir_.install("fake_perf.sh", "perf");
   env_.emplace_back("FAKE_PERF_MODE=denied");
+  const std::string DOCTOR = doctorJson({"--profile", "perf"});
+  const std::string MESSAGE = selectedField(DOCTOR, "message");
+  EXPECT_THAT(MESSAGE, StartsWith("denied: perf stat cannot open the counters as this user"))
+      << "doctor message";
   const RunResult RUN = run(quick({"--profile", "perf"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
-  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': denied: perf stat cannot open the "
-                                 "counters as this user"))
+  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': " + MESSAGE + "\n   " +
+                                 selectedField(DOCTOR, "hint")))
       << "run notice";
 }
 
@@ -753,6 +884,21 @@ TEST_F(ReadinessFixtureRun, PerfStartFailureFails) {
                           "phase: perf: Error: failed to open counters: No such process"))
         << "run report (" << testCase << ")";
   }
+}
+
+/**
+ * @test One doctor run asked about --profile perf alone asks perf for its
+ * version once, in the JSON and the text alike: the selected row is the perf
+ * row's own decision
+ */
+TEST_F(ReadinessFixtureRun, PerfDoctorAsksPerfOnce) {
+  dir_.install("fake_perf.sh", "perf");
+  const std::string VERSION = "perf " + dir_.path() + "/perf --version";
+  EXPECT_EQ(selectedField(doctorJson({"--profile", "perf"}), "status"), "ok");
+  EXPECT_EQ(dir_.logLines(VERSION).size(), 1U) << dir_.log();
+  const RunResult TEXT = run({"--profile-check", "--profile", "perf"});
+  EXPECT_THAT(TEXT.out, HasSubstr("Selected request: --profile perf\n  [OK]"));
+  EXPECT_EQ(dir_.logLines(VERSION).size(), 2U) << dir_.log();
 }
 
 /**
@@ -786,21 +932,38 @@ TEST_F(ReadinessFixtureRun, MetadataBeforeTheProfiledWindow) {
 /* --------------------------------- gperf --------------------------------- */
 
 /**
- * @test Without --profile-analyze a gperf run needs no analyzer, and none is on
- * PATH: no notice, and the run exits 0.
+ * @test Without --profile-analyze a gperf request needs no analyzer, and none
+ * is on PATH: the doctor's row is ok, and the run prints no notice, writes the
+ * CPU profile and exits 0.
  */
 TEST_F(ReadinessFixtureRun, GperfWithoutAnalyzeExitsZero) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
   }
+  EXPECT_EQ(selectedField(doctorJson({"--profile", "gperf"}), "status"), "ok") << "selected status";
   const RunResult RUN = run(quick({"--profile", "gperf"}));
   EXPECT_EQ(RUN.status, 0) << "run exit status without --profile-analyze";
   EXPECT_THAT(RUN.err, Not(HasSubstr("Profiler 'gperf'"))) << "run notice";
+  std::error_code ec;
+  EXPECT_TRUE(std::filesystem::exists(work_ + "/ReadinessFixture.First.gperf/cpu.prof", ec))
+      << "cpu.prof was not written";
+}
+
+/** @test A run's CPU capture prints no warning about DWARF debug information. */
+TEST_F(ReadinessFixtureRun, GperfCapturePrintsNoDwarfWarning) {
+  if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
+    GTEST_SKIP() << WHY;
+  }
+  const RunResult RUN = run(quick({"--profile", "gperf"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("DWARF"))) << "a DWARF warning";
 }
 
 /**
- * @test An analyzer that runs but fails on this profile fails the run: its
- * report says how to run it by hand, and the run-end report names the case.
+ * @test An analyzer that answers --help, so the doctor's row is ok, but fails
+ * on this profile fails the run when it fails: its report keeps the raw
+ * profile and says how to run it by hand, and the run-end report names the
+ * case.
  */
 TEST_F(ReadinessFixtureRun, GperfAnalyzerFailureFailsTheRun) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
@@ -808,8 +971,19 @@ TEST_F(ReadinessFixtureRun, GperfAnalyzerFailureFailsTheRun) {
   }
   dir_.install("fake_pprof.sh", "google-pprof");
   env_.emplace_back("FAKE_PPROF_MODE=fail-on-profile");
+  EXPECT_EQ(selectedField(doctorJson({"--profile", "gperf", "--profile-analyze"}), "status"), "ok")
+      << "selected status (the analyzer answers --help)";
   const RunResult RUN = run(quick({"--profile", "gperf", "--profile-analyze"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
+  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'gperf' (ReadinessFixture.First): analysis: "
+                                 "unusable: " +
+                                 dir_.path() +
+                                 "/google-pprof failed on the profile: exit status 1: fake pprof: "
+                                 "cannot read profile; raw profile kept at "))
+      << "analysis failure";
+  std::error_code ec;
+  EXPECT_TRUE(std::filesystem::exists(work_ + "/ReadinessFixture.First.gperf/cpu.prof", ec))
+      << "cpu.prof was not kept";
   EXPECT_THAT(RUN.err, HasSubstr("\n   Run it by hand to see why: " + dir_.path() +
                                  "/google-pprof --text --cum --lines "))
       << "analysis failure remedy";
@@ -819,7 +993,12 @@ TEST_F(ReadinessFixtureRun, GperfAnalyzerFailureFailsTheRun) {
       << "run-end report";
 }
 
-/** @test A heap request in a build without heap profiling fails the run: exit 4. */
+/**
+ * @test A heap request in a build without heap profiling: the doctor refuses
+ * it, and the run fails with the same message, gives the remedy once for its
+ * two guarded cases and exits 4. With heap profiling compiled in, the heap
+ * lane's ReadinessCli.GperfHeapWithoutSupport holds that the request is ready.
+ */
 TEST_F(ReadinessFixtureRun, GperfHeapWithoutSupportFailsTheRun) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
@@ -828,13 +1007,16 @@ TEST_F(ReadinessFixtureRun, GperfHeapWithoutSupportFailsTheRun) {
     GTEST_SKIP() << "heap profiling is compiled in (VERNIER_LINK_TCMALLOC=ON), so a heap request "
                     "is ready";
   }
-  const std::string MESSAGE =
-      selectedField(doctorJson({"--profile", "gperf", "--profile-args", "heap"}), "message");
+  const std::string DOCTOR = doctorJson({"--profile", "gperf", "--profile-args", "heap"});
+  EXPECT_EQ(selectedField(DOCTOR, "status"), "fail") << "selected status";
+  const std::string MESSAGE = selectedField(DOCTOR, "message");
   EXPECT_THAT(MESSAGE, HasSubstr("unsupported: heap profiling is not compiled in"))
       << "selected message";
   const RunResult RUN = run(quick({"--profile", "gperf", "--profile-args", "heap"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
   EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'gperf': " + MESSAGE)) << "run notice";
+  EXPECT_EQ(countOf(RUN.err, "-DVERNIER_LINK_TCMALLOC=ON"), 1U)
+      << "the remedy, once for two guarded cases";
 }
 
 /**
@@ -1055,21 +1237,6 @@ namespace {
 /// The cases of a fixture run that the profiler guard profiles.
 const std::vector<std::string> GUARDED = {"ReadinessFixture.First", "ReadinessFixture.Second"};
 
-/**
- * @brief The sampling period the header of the CPU profile at @p path records,
- * in microseconds (its fourth pointer-sized slot); -1 when it has no header.
- * Read here, apart from the backend's own reader.
- */
-long long recordedPeriodUs(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  std::uintptr_t slots[5] = {};
-  if (!in.read(reinterpret_cast<char*>(slots), sizeof slots) || slots[0] != 0 || slots[1] < 3 ||
-      slots[2] != 0) {
-    return -1;
-  }
-  return static_cast<long long>(slots[3]);
-}
-
 /// The doctor's message for a gperf CPU request with no analyzer on PATH, then @p clause.
 std::string gperfReady(const std::string& clause = "") {
   return std::string{"gperftools profiles cpu (built: "} + (HEAP_BUILT ? "cpu, heap" : "cpu") +
@@ -1090,16 +1257,18 @@ std::string startRemedy(const std::string& hz) {
 
 /**
  * @test A rate asked for and carried by the environment the fixture starts
- * with, at 250 and at 1000 Hz: the doctor says so, the run exits 0, each
- * guarded case writes its own folder and profile, both record the rate's
- * period, and each case prints its rate line.
+ * with, at 250, 1000 and 1500 Hz (a period of 666.67 us, which gperftools
+ * rounds down): the doctor says so, the run exits 0, each guarded case writes
+ * its own folder and profile, both record the rate's period, and each case's
+ * rate line gives the samples its profile holds.
  */
 TEST_F(ReadinessFixtureRun, GperfRequestedRateIsEveryCasesPeriod) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
   }
   for (const auto& [HZ, PERIOD] : {std::pair<std::string, long long>{"250", 4000},
-                                   std::pair<std::string, long long>{"1000", 1000}}) {
+                                   std::pair<std::string, long long>{"1000", 1000},
+                                   std::pair<std::string, long long>{"1500", 666}}) {
     env_ = {"CPUPROFILE_FREQUENCY=" + HZ};
     const std::vector<std::string> REQUEST = {"--profile", "gperf", "--profile-frequency", HZ};
     EXPECT_EQ(selectedField(doctorJson(REQUEST), "message"),
@@ -1109,7 +1278,10 @@ TEST_F(ReadinessFixtureRun, GperfRequestedRateIsEveryCasesPeriod) {
                          HZ + "); expected period " + std::to_string(PERIOD) +
                          " us, checked in each finished profile"))
         << HZ << " Hz: doctor message";
-    const RunResult RUN = run(quick(REQUEST));
+    // Two repeats of about 20 ms a case, so each profile holds samples to count.
+    std::vector<std::string> args = REQUEST;
+    args.insert(args.end(), {"--target-time", "20ms", "--repeats", "2", "--warmup", "0"});
+    const RunResult RUN = run(args);
     EXPECT_EQ(RUN.status, 0) << HZ << " Hz: run exit status";
     std::vector<std::string> folders = namesEndingWith(work_, ".gperf");
     std::sort(folders.begin(), folders.end());
@@ -1117,11 +1289,15 @@ TEST_F(ReadinessFixtureRun, GperfRequestedRateIsEveryCasesPeriod) {
                                                  "ReadinessFixture.Second.gperf"}))
         << HZ << " Hz: one folder per case";
     for (const std::string& TEST : GUARDED) {
-      EXPECT_EQ(recordedPeriodUs(work_ + "/" + TEST + ".gperf/cpu.prof"), PERIOD)
-          << HZ << " Hz: " << TEST << "'s profile";
-      EXPECT_THAT(RUN.err, HasSubstr("[gperf] " + TEST + ": cpu.prof records a period of " +
-                                     std::to_string(PERIOD) + " us (" + HZ + " Hz requested), "))
-          << HZ << " Hz: " << TEST << "'s rate line";
+      const std::string PROF = work_ + "/" + TEST + ".gperf/cpu.prof";
+      EXPECT_EQ(recordedPeriodUs(PROF), PERIOD) << HZ << " Hz: " << TEST << "'s profile";
+      const long long SAMPLES = recordedSamples(PROF);
+      EXPECT_GE(SAMPLES, 0) << HZ << " Hz: " << TEST << "'s records do not reach the trailer";
+      EXPECT_THAT(RUN.err,
+                  HasSubstr("[gperf] " + TEST + ": cpu.prof records a period of " +
+                            std::to_string(PERIOD) + " us (" + HZ + " Hz requested), " +
+                            std::to_string(SAMPLES) + (SAMPLES == 1 ? " sample\n" : " samples\n")))
+          << HZ << " Hz: " << TEST << "'s rate line, with the samples its profile holds";
     }
     EXPECT_EQ(countOf(RUN.err, ": cpu.prof records a period of "), 2U) << HZ << " Hz: rate lines";
   }
@@ -1277,6 +1453,27 @@ TEST_F(ReadinessFixtureRun, GperfDefaultRunPrintsNoRate) {
   for (const std::string& TEST : GUARDED) {
     EXPECT_EQ(recordedPeriodUs(work_ + "/" + TEST + ".gperf/cpu.prof"), 10000) << TEST;
   }
+}
+
+/**
+ * @test CPUPROFILE in the environment, which makes gperftools profile the
+ * whole process from its start: the doctor and the run refuse it, and the run
+ * exits 4 without a folder.
+ */
+TEST_F(ReadinessFixtureRun, GperfStartupProfileIsRefused) {
+  if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
+    GTEST_SKIP() << WHY;
+  }
+  env_ = {"CPUPROFILE=" + work_ + "/whole.prof"};
+  const std::string MESSAGE = "configuration: CPUPROFILE is set in the environment: gperftools "
+                              "then profiles the whole process from its start, and no case's own "
+                              "CPU profile can start beside that one";
+  EXPECT_EQ(selectedField(doctorJson({"--profile", "gperf"}), "message"), MESSAGE)
+      << "doctor message";
+  const RunResult RUN = run(quick({"--profile", "gperf"}));
+  EXPECT_EQ(RUN.status, 4) << "run exit status";
+  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'gperf': " + MESSAGE)) << "run notice";
+  EXPECT_THAT(namesEndingWith(work_, ".gperf"), IsEmpty()) << "a folder for a refused request";
 }
 
 /**

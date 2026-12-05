@@ -38,6 +38,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -283,9 +284,28 @@ public:
    * @brief printDoctor(), plus the selected row for the request @p cfg states
    * (`--profile` with its `--profile-args`, `--bpf` and `--profile-analyze`),
    * when it names a backend. The selected row does not count toward the
-   * returned number.
+   * returned number. The rows are doctorReports()'s.
    */
   int printDoctor(const PerfConfig& cfg) const;
+
+  /** @brief What one doctor run reports, every report decided in one snapshot. */
+  struct DoctorReports {
+    std::vector<std::pair<std::string, EnvReport>> rows; ///< Each backend's default mode.
+    /// The request the configuration states, and its report; none when it names no backend.
+    std::optional<std::pair<ReadinessRequest, EnvReport>> selected;
+  };
+
+  /**
+   * @brief The doctor's rows (each backend's default mode, as runAllChecks()
+   * gives them) and, when @p cfg names a backend, the report for the request
+   * it states, decided in one snapshot of the environment. A selected request
+   * that differs from its backend's row in nothing but its scope takes the
+   * row's report: a check reads the scope only to tell a run from the doctor,
+   * and the registry only for a request with `--profile-args` text, so the two
+   * decide alike, and the backend's check runs once. printDoctor() and
+   * runProfileCheckJson() print these.
+   */
+  DoctorReports doctorReports(const PerfConfig& cfg) const;
 
   ~ProfilerRegistry();
   ProfilerRegistry(const ProfilerRegistry&) = delete;

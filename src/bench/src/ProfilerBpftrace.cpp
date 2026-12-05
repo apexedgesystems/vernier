@@ -13,6 +13,7 @@
 
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/inc/ValgrindTool.hpp"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -477,7 +478,8 @@ std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const Att
 std::optional<ReadinessResult> reportStop(const char* tag, const std::string& what,
                                           const HelperStopResult& stop, const BpftraceRoute& route,
                                           const std::string& errorPath,
-                                          const std::string& outputPath) {
+                                          const std::string& outputPath,
+                                          std::optional<std::uintmax_t> outputSizeAtStop) {
   for (const StopDelivery& delivery : stop.deliveries) {
     if (!delivery.statusObtained) {
       std::fprintf(stderr, "[%s] %s: whether %s reached tracer %d is not known: %s: %s\n", tag,
@@ -499,8 +501,17 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
         "the tracer is still running and its output may be incomplete; stop it with: " + MANUAL;
     remedy = "Stop it by hand, then run the script by hand to see why it did not stop.";
   } else if (stop.stoppedBy == SIGKILL) {
-    detail = "the tracer ignored SIGINT and SIGTERM and was killed; its output is incomplete";
-    remedy = "bpftrace prints its maps on SIGINT; check that this build handles it.";
+    if (stillPrintingWhenKilled(stop, outputPath, outputSizeAtStop)) {
+      detail = "the tracer was still printing after SIGINT when it was killed; its output is "
+               "incomplete";
+      remedy = "bpftrace prints its maps on SIGINT, and the stop gives it " +
+               std::to_string((STOP_INTERRUPT_WAIT_MS + STOP_TERMINATE_WAIT_MS) / 1000) +
+               " s, SIGTERM included: keep the script's maps smaller, or clear() in its END "
+               "block the ones it need not print.";
+    } else {
+      detail = "the tracer ignored SIGINT and SIGTERM and was killed; its output is incomplete";
+      remedy = "bpftrace prints its maps on SIGINT; check that this build handles it.";
+    }
   } else if (!stop.statusObtained) {
     // Gone without its status: nothing shows how it ended, so nothing shows
     // that it printed its maps. No status is ever read as a clean exit.
@@ -546,6 +557,18 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
   }
   std::fprintf(stderr, "[%s] %s: %s\n", tag, what.c_str(), detail.c_str());
   return readinessResult(ReadinessCause::UNUSABLE, what + ": " + detail, remedy);
+}
+
+bool stillPrintingWhenKilled(const HelperStopResult& stop, const std::string& outputPath,
+                             std::optional<std::uintmax_t> outputSizeAtStop) {
+  if (stop.stillAlive || stop.stoppedBy != SIGKILL || !outputSizeAtStop || outputPath.empty()) {
+    return false;
+  }
+  // Output that grew during the stop came after SIGINT: the tracer took the
+  // signal and was printing its maps when the bounds ran out.
+  std::error_code ec;
+  const std::uintmax_t SIZE = std::filesystem::file_size(outputPath, ec);
+  return !ec && SIZE > *outputSizeAtStop;
 }
 
 /* ----------------------------- The capture window ----------------------------- */
@@ -913,9 +936,6 @@ namespace { // Internal implementation details
 constexpr int PROBE_RUN_MS = 1000;   // how long a readiness probe copy runs before its stop
 constexpr int PROBE_SELF_EXIT_S = 5; // a readiness probe copy exits by itself after this
 constexpr const char* WINDOW_LABEL = "bpftrace"; // the capture window's acknowledgement label
-constexpr int INTERRUPT_WAIT_MS = 2000;
-constexpr int TERMINATE_WAIT_MS = 1000;
-constexpr int KILL_WAIT_MS = 1000;
 
 #ifndef VERNIER_BPF_SCRIPTS_DIR
 #error "VERNIER_BPF_SCRIPTS_DIR must name the bundled scripts (src/bench/CMakeLists.txt sets it)"
@@ -1119,7 +1139,8 @@ public:
     // process this runner tracks, and the executed tools are the ones the
     // check verified. No start grace: the capture window's arm is awaited.
     helper_ = std::make_unique<OwnedHelper>(plan_->route.stopPolicy(
-        INTERRUPT_WAIT_MS, TERMINATE_WAIT_MS, KILL_WAIT_MS, plan_->context));
+        bpftrace_tool::STOP_INTERRUPT_WAIT_MS, bpftrace_tool::STOP_TERMINATE_WAIT_MS,
+        bpftrace_tool::STOP_KILL_WAIT_MS, plan_->context));
     const HelperStart STARTED = helper_->start(argv, stdoutPath_, stderrPath_, 0, nullptr);
     if (!STARTED.started) {
       std::fprintf(stderr, "[bpftrace] script '%s' could not start: %s\n", name_.c_str(),
@@ -1252,12 +1273,10 @@ public:
     }
     // The stop acknowledged, or the tracer ended before it: stop it, judge
     // how it ended, then the output it left.
-    const HelperStopResult STOPPED = helper_->stop();
-    const std::optional<ReadinessResult> INCOMPLETE = bpftrace_tool::reportStop(
-        "bpftrace", what_, STOPPED, plan_->route, stderrPath_, stdoutPath_);
+    const Stopped STOPPED = stopAndJudge();
     helper_.reset();
     phase_ = Phase::DONE;
-    ReadinessResult result = stopOutcome(what_, STOPPED, INCOMPLETE);
+    ReadinessResult result = stopOutcome(what_, STOPPED.stop, STOPPED.incomplete);
     if (result.report.status == EnvReport::Status::Ok) {
       result = judgeOutput(pid);
     }
@@ -1270,16 +1289,36 @@ public:
 private:
   enum class Phase { IDLE, LAUNCHED, ARMED, FAILED, DONE };
 
+  /** @brief A stop of the tracer, and how reportStop() judged it. */
+  struct Stopped {
+    HelperStopResult stop;
+    std::optional<ReadinessResult> incomplete; ///< reportStop()'s Error; empty for status 0.
+  };
+
+  /**
+   * @brief Stop the tracer and judge how it ended (reportStop()), with the
+   * size its output had when the stop began: one killed while that output
+   * still grew was still printing.
+   */
+  Stopped stopAndJudge() {
+    std::error_code ec;
+    const std::uintmax_t SIZE = std::filesystem::file_size(stdoutPath_, ec);
+    Stopped stopped;
+    stopped.stop = helper_->stop();
+    stopped.incomplete = bpftrace_tool::reportStop(
+        "bpftrace", what_, stopped.stop, plan_->route, stderrPath_, stdoutPath_,
+        ec ? std::nullopt : std::optional<std::uintmax_t>{SIZE});
+    return stopped;
+  }
+
   /** @brief Stop a tracer still running; the outcome of a stop nothing judged yet. */
   void stopTracer() noexcept {
     if (!helper_) {
       return;
     }
-    const HelperStopResult STOPPED = helper_->stop();
-    const std::optional<ReadinessResult> INCOMPLETE = bpftrace_tool::reportStop(
-        "bpftrace", what_, STOPPED, plan_->route, stderrPath_, stdoutPath_);
+    const Stopped STOPPED = stopAndJudge();
     if (!outcome_) {
-      outcome_ = stopOutcome(what_, STOPPED, INCOMPLETE);
+      outcome_ = stopOutcome(what_, STOPPED.stop, STOPPED.incomplete);
     }
     helper_.reset();
     phase_ = Phase::DONE;
@@ -1294,9 +1333,7 @@ private:
     outcome_ = std::move(why);
     phase_ = Phase::FAILED;
     if (helper_) {
-      const HelperStopResult STOPPED = helper_->stop();
-      (void)bpftrace_tool::reportStop("bpftrace", what_, STOPPED, plan_->route, stderrPath_,
-                                      stdoutPath_);
+      (void)stopAndJudge();
       helper_.reset();
     }
   }
@@ -1469,6 +1506,11 @@ private:
 // ============================================================================
 
 ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const ReadinessContext& ctx) {
+  // bpftrace takes no mode (--bpf names its scripts): a word in --profile-args
+  // is refused before anything runs.
+  for (const std::string& WORD : valgrind_tool::modeWords(request.profileArgs)) {
+    return valgrind_tool::refusedWord("bpftrace", WORD, {});
+  }
   auto plan = std::make_shared<BpftracePlan>();
   plan->context = std::make_shared<const ReadinessContext>(ctx);
   // PERF_BPF turns tracing on without --profile bpftrace, for a profiler made
@@ -1482,9 +1524,36 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
                            "bpftrace; 0, false, no, off or an empty value to trace only with it.");
   }
   plan->envEnabled = ENABLE == EnvBool::TRUE_VALUE;
+  // Every case's capture goes to a folder of its own: one folder for all of
+  // them, which PERF_BPF_OUT would name, has each case overwrite the last's
+  // files. --profile-output-dir names the root of the folders.
+  if (const std::optional<std::string> OUT = ctx.get("PERF_BPF_OUT"); OUT && !OUT->empty()) {
+    return readinessResult(ReadinessCause::CONFIGURATION,
+                           "PERF_BPF_OUT='" + *OUT +
+                               "' would put every case's capture in one folder, each case "
+                               "overwriting the last's files",
+                           "Unset PERF_BPF_OUT, and pass --profile-output-dir <dir> to put each "
+                           "case's capture folder, <Suite.Case>.bpf, under <dir>.");
+  }
+  // PERF_BPF_FMT picks what bpftrace prints: text (also for an empty value)
+  // or json, in any case, which names each script's report <name>.out.text
+  // or <name>.out.json.
+  const std::optional<std::string> FORMAT_RAW = ctx.get("PERF_BPF_FMT");
+  std::string format = FORMAT_RAW.value_or("");
+  for (char& ch : format) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  if (format.empty()) {
+    format = "text";
+  }
+  if (format != "text" && format != "json") {
+    return readinessResult(ReadinessCause::CONFIGURATION,
+                           "PERF_BPF_FMT='" + *FORMAT_RAW + "' is not an output format",
+                           "Set PERF_BPF_FMT to text or json, in any case, or leave it unset or "
+                           "empty for text.");
+  }
+  plan->format = format;
   const std::string SCRIPTS_DIR = scriptsDirectory(ctx);
-  plan->outputDir = ctx.get("PERF_BPF_OUT").value_or("");
-  plan->format = ctx.get("PERF_BPF_FMT").value_or("text");
   plan->scripts = request.bpfScripts.empty()
                       ? std::vector<std::string>{"write_latency", "fsync_latency"}
                       : request.bpfScripts;
@@ -1658,16 +1727,11 @@ public:
   Impl(const PerfConfig& cfg, const std::string& testName, std::shared_ptr<const BpftracePlan> plan)
       : plan_(std::move(plan)), testName_(testName) {
     enabled_ = cfg.profileTool == "bpftrace" || plan_->envEnabled;
-    std::string outputDir = plan_->outputDir;
-    if (!cfg.artifactRoot.empty()) {
-      outputDir = cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
-    }
-    // PERF_BPF_OUT or the artifact root already fixed the folder; otherwise
-    // the shared rule names it.
-    if (outputDir.empty()) {
+    // The artifact root fixes the folder; without one the shared rule names it.
+    if (cfg.artifactRoot.empty()) {
       artifactDir_ = profiler_env::resolveArtifactDir(cfg.profileTool, "", testName, "bpf");
     } else {
-      artifactDir_ = outputDir;
+      artifactDir_ = cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
       std::error_code ec;
       std::filesystem::create_directories(artifactDir_, ec);
     }

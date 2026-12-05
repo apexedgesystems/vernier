@@ -443,7 +443,10 @@ runs of the check on each kind of core.
   row quoted in Needs. `google-pprof is not on PATH; it reads the profiles`
   means the reader is missing (`google-perftools` on Debian). The test also
   skips under `--profile` (`runs its own profiles; run it without --profile`),
-  because it takes profiles of its own.
+  because it takes profiles of its own, and in a build without optimization:
+  `built without optimization; the shares this checks are an optimized build's (run it from a Release build)`.
+  In a Debug build on an x86-64 laptop, `joinV1`'s own code held 2.5% of V1's
+  samples, against 59.0% in a Release build of the same source.
 - **Too few samples.** The profiler's default is 100 samples per second of CPU
   time. Ask for more with `--profile-frequency`:
   `bench run ... --profile gperf --profile-frequency 1000 -- ...` starts the

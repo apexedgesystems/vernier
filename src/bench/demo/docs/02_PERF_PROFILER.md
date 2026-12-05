@@ -61,7 +61,9 @@ timings cover the measured calls alone, and a profiled test takes perf's
 start and stop longer than its calls. perf's report is
 written to `<Suite.Case>.perf/stat.txt` under the working directory
 (`--profile-output-dir DIR` moves the root), and that is the only file stat
-mode writes. The totals are for the whole measured window, so a per-call
+mode writes. Its counts decide whether the capture worked and go no further:
+no CSV column, summary line or `bench compare` carries them, so the steps
+below read `stat.txt` itself. The totals are for the whole measured window, so a per-call
 figure is a total divided by the number of measured calls, `--cycles` times
 `--repeats`; the steps below pass both explicitly so the division is in plain
 sight. Two flags change what runs: `--profile-args "record -g"` runs `perf
@@ -508,10 +510,24 @@ and exited with status 0, so its own status does not tell you either.
 
 ## Adding an Event
 
-In stat mode, `--profile-args` text that does not start with `record` is
-appended to the `perf stat` command, so `-e <event>` adds an event to the
-five. `bench run` takes the value attached with `=`, as below, or after a
-space:
+In stat mode, `--profile-args` text whose first word is not `record`, `mem` or
+`c2c` is appended to the `perf stat` command, so `-e <event>` adds an event to
+the five. The backend reads perf's report from its standard error in the
+default layout, so an option that prints another layout or writes the report
+elsewhere is refused before anything runs: `-x`, `-I`, `--interval-count`,
+`--interval-clear`, `--per-thread`, `-j`, `--metric-only`, `-A`, `--no-merge`,
+`--per-core`, `--per-socket`, `--per-die`, `--per-node`, `--per-cache`,
+`--quiet`, `-r`, `-o`, `--append` and `--log-fd`. So is text that would make
+perf do more than count the benchmark in the measured window: a command (a
+word that is neither an option nor an option's value, or anything after
+`--`), `--pre`, `--post`, `-p`, `-t`, `-a`, `-C`, `-G`, `--for-each-cgroup`,
+`--iostat`, `--smi-cost`, `-S`, `--control` and `--timeout`; the `--no-` form
+of any option refused here (`--no-pid` leaves perf counting the whole
+system); and an option perf stat has no letter or whole name for, since perf
+takes a shortened name such as `--per-thr` for the option it begins. The text
+that remains is given to one more short `perf stat` of the checking process,
+so an event perf does not know fails `bench doctor` as it would fail the run.
+`bench run` takes the value attached with `=`, as below, or after a space:
 
 ```bash
 bench run ./build/bin/ptests/BenchDemo_02_PerfProfiler --taskset 3 --profile perf \

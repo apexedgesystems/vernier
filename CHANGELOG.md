@@ -9,6 +9,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`PERF_BPF_OUT` is refused** -- a bpftrace run with `PERF_BPF_OUT` set and
+  not empty fails `--profile-check` and the run at the check, before anything
+  runs, naming `--profile-output-dir`: the variable put every case's capture in
+  one folder, each case overwriting the last's files, and every CSV row's
+  `profileDir` named that folder. `BpftracePlan` loses `outputDir`, and
+  `OffCpuPlan` gains the reader of the PID namespace its check and its run
+  use. **Action needed:** unset `PERF_BPF_OUT` and pass
+  `--profile-output-dir <dir>`, which puts each case's capture folder under
+  `<dir>`, and rebuild benchmarks against these headers (`BENCH_ABI_VERSION`
+  is 9).
+- **`PERF_BPF_FMT` is `text` or `json`** -- the bpftrace backend reads the
+  variable in any case, and an empty value as `text`; any other value fails
+  `--profile-check` and the run at the check, naming it, before anything runs,
+  where `JSON` wrote text output to `<name>.out.JSON`, an empty value to
+  `<name>.out.`, and `yaml` passed as text. **Action needed:** set
+  `PERF_BPF_FMT` to `text` or `json`, or unset it.
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -344,6 +360,43 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   (a summary with no data is a warning; `--timeout` bounds each tool command).
   Scripts put `bench` in front and drop the word `parse`; one that relied on
   exit 0 after a failed read now sees 1.
+- **`--profile gperf` refuses `CPUPROFILE` and `HEAPPROFILE`** -- with either
+  set for the kind of profile a request takes, the doctor and the run refuse
+  the request at the check, before any folder is made, where every case
+  failed at collection. **Action needed:** unset the variable;
+  `--profile gperf` profiles each case on its own.
+- **`--profile offcpu` and `--profile bpftrace` refuse `--profile-args`** --
+  neither reads it, and a word in it is refused at the check.
+  **Action needed:** drop `--profile-args` for these backends; bpftrace's
+  scripts are chosen with `--bpf`.
+- **`--profile perf` refuses the stat options whose report it does not
+  read** -- `-x`, `-I`, `--interval-count`, `--interval-clear`,
+  `--per-thread`, `-j`, `--metric-only`, `-A`, `--no-merge`, `--per-core`,
+  `--per-socket`, `--per-die`, `--per-node`, `--per-cache`, `--quiet`, `-r`,
+  `-o`, `--append` and `--log-fd` are refused at the check, where a run with
+  one failed at completion with every count in the report, or, with
+  `--metric-only` or `-r`, passed with none. **Action needed:** drop the
+  option; run `perf stat` by hand for another layout.
+- **`--profile perf` probes the stat text it is given, and refuses text that
+  does more than count** -- text that would make `perf stat` run a command (a
+  word that is neither an option nor an option's value, anything after `--`,
+  `--pre`, `--post`), count another target (`-p`, `-t`, `-a`, `-C`, `-G`,
+  `--for-each-cgroup`), measure or change the whole system (`--iostat`,
+  `--smi-cost`, `-S`) or set its own timing (`--control`, `--timeout`) is
+  refused at the check, as are the `--no-` form of a refused option and an
+  option `perf stat` has no letter or whole name for, since perf takes a
+  shortened name for the option it begins. The text that remains is given to
+  one more short `perf stat` of the checking process, so the doctor fails text
+  perf refuses, such as an unknown event, where it said ready and every case
+  then failed. **Action needed:** drop the refused text, and write long
+  options by their whole names.
+- **`--profile-analyze` with a gperf heap capture alone fails its analysis
+  stage** -- the analysis reads a CPU profile, which `--profile-args heap`
+  makes none of; the doctor and the run report an analysis-stage error naming
+  the command that reads the heap dumps, where the request was ready and
+  printed no analysis, and the heap is still captured. **Action needed:**
+  drop `--profile-analyze` for a heap capture, or ask for
+  `--profile-args both`.
 - `make cuda-check` builds every CUDA target and runs the GPU unit tests that
   need no device, and `make verify` runs it beside every other pull-request
   lane, the AddressSanitizer selection included.
@@ -361,6 +414,51 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **`--profile offcpu` says when it killed a tracer still printing** -- a
+  capture whose tracer was killed at the end of the stop while its stacks
+  still printed after SIGINT was reported as one that ignored SIGINT and
+  SIGTERM and was killed before it printed its maps. It is now reported as
+  still printing, as `--profile bpftrace` reports such a tracer, with the 6 s
+  the stop gives it.
+- **A bpftrace script that takes seconds to print its maps is waited for** --
+  `--profile bpftrace` gave a capture's tracer 2 s after SIGINT to print its
+  maps and 1 s after SIGTERM, then killed it and reported a tracer that
+  ignored SIGINT and SIGTERM, though it had been printing all along. The stop
+  now gives it what `--profile offcpu` gives its tracer, 4 s after SIGINT and
+  2 s after SIGTERM, and a tracer killed while its report still grew after
+  SIGINT is reported as still printing, with how to keep its maps smaller.
+- **The perf and RAPL profiler samples check their captures** --
+  `Profilers.PerfIntegration` (`BenchmarkCPU_PTEST`) passed a run whose perf
+  capture failed, and `Profilers.RAPLIntegration` measured on under a refused
+  RAPL request. Once their measured repeats are over, both fail when the
+  registry recorded a failure of the case's capture or its report (perf's
+  `stat.txt`, or the record modes' data file; RAPL's `energy.txt`) is missing
+  from the case's folder, and the RAPL sample skips, as the others do, where
+  its request is refused. `Profilers.HookAttachment`, which could not fail, is
+  removed.
+- **The examples' counter tests skip with the refusal's real cause** -- the
+  join and filter tests that read a hardware counter skip, where the counter
+  cannot open, with its reason, which blamed `kernel.perf_event_paranoid` for
+  any refusal, at 2 or lower too, where the setting lets a user count its own
+  process and a container's seccomp profile was what refused it. The reason
+  names the setting only above 2; at 2 or lower it says that something else
+  refused the count.
+- **Off-CPU captures leave out the watchdog's thread** -- under
+  `--profile offcpu` the capture's own thread makes the process threaded, so
+  a measured loop starts the watchdog's thread, and every capture counted
+  that thread's waits among the benchmark's sleeps. The thread now runs under
+  the name `vernier-watch` from its start, and the off-CPU script records no
+  thread of that name; a benchmark's own thread given it is not recorded
+  either.
+- **Off-CPU stacks of threads that exited are named** -- bpftrace 0.20 (the
+  Jetson AGX Thor's, and Ubuntu 24.04's) names a user stack only while the
+  thread that recorded it exists, so every frame of a thread that had exited
+  by the stop came back as an address: the workers `contentionRun()` joins
+  before the tracer prints named nothing, and walkthrough 16's check found no
+  wait in the lock on the Thor. The offcpu backend now names each frame of such a stack
+  in `offcpu.txt` from the objects the benchmark has loaded,
+  `<symbol>+<offset>` as bpftrace names a frame; a stack in which bpftrace
+  named a frame stays as it printed it.
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler. Drop
   RAPL mode words and --profile-analyze.
@@ -1107,6 +1205,34 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   benchmark failed or crashed, with the benchmark's exit status, instead of
   reporting the run as a capture.
   ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- **heaptrack's check reads a mapped file's own name** -- a benchmark run from
+  a folder whose path holds `libheaptrack_` is not taken for a heaptrack wrap,
+  and one under a folder holding `libtcmalloc` gets no tcmalloc caveat in the
+  doctor.
+- **perf's mode is the first word of `--profile-args`** -- text with blanks
+  before `record` reaches `perf record` whole, only the whole word `record`,
+  `mem` or `c2c` selects a mode, and other text, `recordx` included, is
+  appended to `perf stat`.
+- **The doctor's perf row quotes the launcher's kernel line** -- for Ubuntu's
+  `perf` launcher without the running kernel's build, the row names the kernel
+  instead of the launcher's package advice.
+- **`--profile-args` text after `mem` or `c2c` reaches perf** -- the text
+  after the mode word is given to `perf mem record` or `perf c2c record`, as
+  the text after `record` is given to `perf record`.
+- **The doctor decides a selected request once when it is the backend's
+  default** -- `--profile-check` and `--profile-check-json` with `--profile`
+  and nothing more give the selected row its backend's own row, decided in
+  the same snapshot, so a backend's check, perf's probes among them, runs
+  once per doctor run instead of twice.
+- **gperf's analysis names the measured code** -- the cumulative view that
+  `--profile-analyze` prints leaves out the rows every sample holds (the
+  harness's frames, at the profile's total) before it takes its 15 rows, and
+  each heading says how many rows it shows, where the view held only the
+  harness's frames under a heading that named fewer rows than it printed.
+- **gperf prints no DWARF warning** -- the line
+  `[WARN] gperftools: Clang DWARF v5 detected` is gone: it printed for every
+  clang build of libbench, even one built with `-gdwarf-4`, and for no GCC
+  build, whatever the benchmark's own debug information.
 - `make asan`, `make tsan` and `make ubsan` run named CPU-only checks in
   their own build trees, fail on any sanitizer report, and leave the debug
   build's configuration as it was.

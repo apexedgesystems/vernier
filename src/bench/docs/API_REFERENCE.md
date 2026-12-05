@@ -565,12 +565,15 @@ public:
 Linux `perf` integration for CPU profiling. The backend attaches perf to the
 benchmark process for the measured phase only; `--profile-args` picks the mode:
 
-| `--profile-args`     | Runs                                                                                          | Writes, in `<Test>.perf/`      |
-| -------------------- | --------------------------------------------------------------------------------------------- | ------------------------------ |
-| none, or other flags | `perf stat` on cpu-cycles, instructions, branches, branch-misses and cache-misses, plus flags | `stat.txt`                     |
-| `record [flags]`     | `perf record [flags]`                                                                         | `perf.data`, `record.err.txt`  |
-| `mem`                | `perf mem record`                                                                             | `perf.mem.data`, `mem.err.txt` |
-| `c2c`                | `perf c2c record`                                                                             | `perf.c2c.data`, `c2c.err.txt` |
+| `--profile-args`     | Runs                                                                                                       | Writes, in `<Test>.perf/`      |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| none, or other flags | `perf stat` on cpu-cycles, instructions, branches, branch-misses and cache-misses, plus the flags it takes | `stat.txt`                     |
+| `record [flags]`     | `perf record [flags]`                                                                                      | `perf.data`, `record.err.txt`  |
+| `mem [flags]`        | `perf mem record [flags]`                                                                                  | `perf.mem.data`, `mem.err.txt` |
+| `c2c [flags]`        | `perf c2c record [flags]`                                                                                  | `perf.c2c.data`, `c2c.err.txt` |
+
+The stat flags the check takes, and those it refuses before anything runs,
+are in [walkthrough 02](../demo/docs/02_PERF_PROFILER.md#adding-an-event).
 
 **Usage:**
 
@@ -629,6 +632,15 @@ Google Performance Tools integration.
 google-pprof --text ./MyComponent_PTEST MyComponent.Throughput.gperf/cpu.prof
 google-pprof --pdf ./MyComponent_PTEST MyComponent.Throughput.gperf/cpu.prof > profile.pdf
 ```
+
+With `--profile-analyze` the backend runs that analyzer on each case's
+capture and prints two views: the 15 rows with the most cumulative samples,
+leaving out the rows every sample holds (the frames of the harness that runs
+the case), then the 10 rows with the most self samples; each heading says how
+many rows it shows. The analysis reads the CPU profile, so with
+`--profile-args heap` alone `--profile-analyze` fails the analysis stage,
+naming the command that reads the heap dumps, while the heap is still
+captured.
 
 **Sampling rate:** gperftools samples 100 times a second by default and reads
 its rate once, from the `CPUPROFILE_FREQUENCY` environment variable, when the

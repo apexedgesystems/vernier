@@ -7,10 +7,10 @@
  * Behavior:
  *  - Default: `perf stat -e cpu-cycles,instructions,branches,branch-misses,cache-misses -p <PID>`
  *             Output is written to `<artifactDir>/stat.txt` (perf writes to stderr; we redirect).
- *  - If `cfg.profileArgs` begins with "record", we run `perf record <args> -p <PID>` instead and
- *    write `<artifactDir>/perf.data` (+ `record.err.txt`); "mem" and "c2c" select
- *    `perf mem record` and `perf c2c record`. With `--threads` among the arguments perf
- *    writes `perf.data` as a directory (a header file `data` and one stream per CPU),
+ *  - If the first word of `cfg.profileArgs` is "record", we run `perf record <the rest> -p <PID>`
+ *    instead and write `<artifactDir>/perf.data` (+ `record.err.txt`); "mem" and "c2c" select
+ *    `perf mem record <the rest>` and `perf c2c record <the rest>`. With `--threads` among the
+ * arguments perf writes `perf.data` as a directory (a header file `data` and one stream per CPU),
  *    which perf reads back with `-i` as it reads the file.
  *  - Only the measured window is profiled: perf starts in beforeMeasure() and is
  *    stopped in afterMeasure(), which returns once perf has finished writing.
@@ -34,8 +34,14 @@
  * must run, and a bounded `perf stat` on this process must open the counters
  * as this user; that access, not the perf_event_paranoid value, decides. The
  * same probe sends a `ping` on a `--control` fifo, and a perf that does not
- * answer it is a caveat. The profiler launches the absolute path that check
- * verified (PerfPlan).
+ * answer it is a caveat. In stat mode, `--profile-args` text that would make
+ * perf do more than count this process in the measured window (a command,
+ * another target, the whole system, its own timing), or report in a layout
+ * or place the backend does not read, is refused before anything runs, as is
+ * an option perf stat does not have by that letter or whole name; the rest
+ * is given to one more bounded `perf stat` on this process, as argv, and
+ * text perf refuses there is a configuration error. The profiler launches
+ * the absolute path that check verified (PerfPlan).
  *
  * Notes:
  *  - Linux-only: on other platforms a request is unsupported and fails the
@@ -60,7 +66,11 @@ namespace bench {
 /** @brief What `--profile-args` selects for perf. */
 enum class PerfMode : std::uint8_t { STAT, RECORD, MEM, C2C };
 
-/** @brief The perf mode @p profileArgs selects (one parser for check and launch). */
+/**
+ * @brief The perf mode @p profileArgs selects: its first word, after any
+ * spaces and tabs, when that word is record, mem or c2c, and stat for any
+ * other text. The check and the launch read the text this one way.
+ */
 PerfMode parsePerfMode(const std::string& profileArgs);
 
 /** @brief The events the stat mode and the access probe count. */
@@ -77,8 +87,9 @@ struct PerfPlan final : ReadinessPlan {
 /**
  * @brief The perf backend's readiness decision for @p request in @p ctx.
  *
- * On success the result's plan is a PerfPlan. Modes other than stat get the
- * same access probe and are reported unverified beyond it.
+ * On success the result's plan is a PerfPlan. Stat's own text is refused or
+ * probed as the file comment says; modes other than stat get the same access
+ * probe and are reported unverified beyond it.
  */
 ReadinessResult checkPerfRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
 

@@ -136,7 +136,7 @@ TEST(PerfMetadataTest, GitDescribeRunsWithoutTheWrap) {
       {"LD_PRELOAD", "libc.so.6"},
       {"MALLOC_CONF",
        "prof:true,prof_final:true,prof_accum:true,prof_prefix:" + DIR.path() + "/jeprof"},
-      {"HEAPTRACK_OUTPUT", DIR.path() + "/run"},
+      {"DUMP_HEAPTRACK_OUTPUT", DIR.path() + "/run"},
       {"CUDA_INJECTION64_PATH", DIR.path() + "/injection.so"},
       {"ROCP_TOOL_LIB", DIR.path() + "/tool.so"},
       {"ROCPROFILER_LIBRARY", DIR.path() + "/rocprofiler.so"},

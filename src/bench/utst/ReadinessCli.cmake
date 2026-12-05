@@ -5,7 +5,9 @@
 # benchmark with two guarded cases and one case built without the guard;
 # ReadinessCustomMainTarget is a benchmark with its own main(); RunStatusTarget
 # is a program linked with libbench that ends as its argument says, for how
-# bench run reads a benchmark's end under heaptrack. The tests run them under a
+# bench run reads a benchmark's end under heaptrack; HeaptrackPreloadStandIn is
+# a library named as heaptrack's preload library, which a run preloads to be
+# what heaptrack's check reads in the memory map. The tests run them under a
 # PATH that holds only fake tools (fixtures/readiness/) and check what the
 # doctor and a run report for the same request, how the run ends, and what the
 # fakes were asked to do. TestBenchReadinessRun's GoogleTest cases start the
@@ -15,6 +17,7 @@
 #
 # Targets: ReadinessFixtureTarget, ReadinessCustomMainTarget, RunStatusTarget
 #          (process fixtures with their own main, run only by these tests),
+#          HeaptrackPreloadStandIn (a shared library, never installed),
 #          TestBenchReadinessRun
 # Tests:  ReadinessFixtureRun.<Case> (ReadinessFixtureRun_uTest.cpp);
 #         ReadinessCli.<Case>, each a run of ReadinessCli_test.cmake
@@ -55,6 +58,18 @@ if (NOT TARGET ReadinessFixtureTarget
   return()
 endif ()
 
+# heaptrack's preload library by its file name, libheaptrack_preload.so, in a
+# folder of its own, apart from the libraries the build's programs load.
+add_library(
+  HeaptrackPreloadStandIn SHARED
+  "${CMAKE_CURRENT_LIST_DIR}/fixtures/readiness/HeaptrackPreloadStandIn.cpp"
+)
+set_target_properties(
+  HeaptrackPreloadStandIn
+  PROPERTIES OUTPUT_NAME heaptrack_preload LIBRARY_OUTPUT_DIRECTORY
+                                           "${CMAKE_CURRENT_BINARY_DIR}/heaptrack_stand_in"
+)
+
 # The GoogleTest cases find the fixtures and the fakes by these paths.
 vernier_add_gtest(
   TARGET
@@ -75,6 +90,7 @@ target_compile_definitions(
           VERNIER_READINESS_FIXTURE_TARGET="$<TARGET_FILE:ReadinessFixtureTarget>"
           VERNIER_READINESS_CUSTOM_MAIN_TARGET="$<TARGET_FILE:ReadinessCustomMainTarget>"
           VERNIER_RUN_STATUS_TARGET="$<TARGET_FILE:RunStatusTarget>"
+          VERNIER_HEAPTRACK_PRELOAD_STAND_IN="$<TARGET_FILE:HeaptrackPreloadStandIn>"
           # Where the tools build puts the bench CLI; the case that runs a benchmark through
           # bench run skips where it is not built.
           VERNIER_BENCH_CLI="${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/tools/rust/bench"
@@ -82,6 +98,7 @@ target_compile_definitions(
 )
 add_dependencies(
   TestBenchReadinessRun ReadinessFixtureTarget ReadinessCustomMainTarget RunStatusTarget
+  HeaptrackPreloadStandIn
 )
 
 set(_readiness_cli_cases
@@ -101,14 +118,9 @@ set(_readiness_cli_cases
     OffcpuRunAllowedProbeRefused
     OffcpuRefusedStopLeavesNoTracer
     OffcpuNoStacksClaimWhenKilled
-    PerfLaunchesTheResolvedPath
-    PerfBrokenNeverLaunched
-    PerfDeniedMatchesDoctor
     GperfAnalyzerFoundIsRun
     GperfAnalyzerMissingIsAnalysisError
     GperfAnalyzerBrokenIsAnalysisError
-    GperfAnalyzerFailsOnTheProfile
-    GperfWithoutAnalyzeNeedsNone
     GperfHeapWithoutSupport
 )
 

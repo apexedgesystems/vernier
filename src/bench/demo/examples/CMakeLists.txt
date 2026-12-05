@@ -20,7 +20,8 @@
 # Test support:
 #   utst/HardwareCounter.hpp - one hardware event counted around a call, for
 #                              the join and filter tests that read the
-#                              counters; no demo includes it
+#                              counters; no demo includes it. utst/ holds its
+#                              own unit tests (TestDemoHardwareCounter).
 # ==============================================================================
 
 include(vernier/All)
@@ -32,3 +33,4 @@ include(vernier/All)
 add_subdirectory(join)
 add_subdirectory(filter)
 add_subdirectory(saxpy)
+add_subdirectory(utst)

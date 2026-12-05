@@ -110,10 +110,9 @@ file(MAKE_DIRECTORY "${WORK_DIR}")
 set(_clean_env -u VERNIER_EXTERNAL_WRAP -u VERNIER_EXTERNAL_WRAP_DIR)
 
 if (CASE MATCHES "^hint")
-  # The plain run prints the command, continued over lines ending in '\':
-  #   [callgrind]   valgrind --tool=callgrind ... \
-  #   [callgrind]     --callgrind-out-file=<file> \
-  #   [callgrind]     <this-binary> --profile callgrind [...]
+  # The plain run prints the command on one line of its readiness report,
+  # taken here from "valgrind" up to "<this-binary>":
+  #   Wrap it: valgrind --tool=callgrind ... --callgrind-out-file=<file> <this-binary> [...]
   execute_process(
     COMMAND env ${_clean_env} "${PROBE}" ${_probe_args}
     WORKING_DIRECTORY "${WORK_DIR}"
@@ -127,9 +126,6 @@ if (CASE MATCHES "^hint")
   endif ()
   math(EXPR _length "${_to} - ${_from}")
   string(SUBSTRING "${_plain}" ${_from} ${_length} _hint)
-  string(REPLACE "[callgrind]" " " _hint "${_hint}")
-  string(REPLACE "\\" " " _hint "${_hint}")
-  string(REPLACE "\n" " " _hint "${_hint}")
   separate_arguments(_wrap UNIX_COMMAND "${_hint}")
   set(_env ${_clean_env})
   if (CASE STREQUAL "hintvgdboff")

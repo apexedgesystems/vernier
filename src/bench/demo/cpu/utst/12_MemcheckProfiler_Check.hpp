@@ -15,8 +15,9 @@
  * binary valgrind could not read the symbols of, or wrong. These are the
  * helpers it does that with; demo 14's helgrind check reads its frames with
  * the same ones. Whether an assertion of valgrind's reader stopped it before
- * the program started, and valgrind's line helpers, are the shared test
- * helper's (src/bench/utst/ValgrindReaderAssertion.hpp).
+ * the program started, whether its reader gave up before it ran, and
+ * valgrind's line helpers, are the shared test helper's
+ * (src/bench/utst/ValgrindReaderAssertion.hpp).
  * 12_MemcheckProfiler_uTest.cpp keeps what the check asserts and when it
  * skips.
  *
@@ -31,17 +32,20 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern char** environ;
@@ -54,8 +58,9 @@ namespace memcheck_check {
 namespace fs = std::filesystem;
 
 // valgrind's text is read by the shared test helper (ValgrindReaderAssertion.hpp),
-// so every check reads its lines and its reader's assertion by one rule; these
-// are its names here.
+// so every check reads its lines, its reader's assertion and its reader's
+// give-up by one rule; these are its names here.
+using vernier::bench::test::debugInfoGiveUp;
 using vernier::bench::test::endsWith;
 using vernier::bench::test::payload;
 
@@ -63,12 +68,20 @@ using vernier::bench::test::payload;
 
 /// How a child process ended.
 struct ChildExit {
-  enum class How { NotStarted, Exited, Signaled };
+  enum class How { NotStarted, Exited, Signaled, TimedOut, NotWaited };
   How how = How::NotStarted;
-  /// The exit status, the signal number, or the error that kept it from
-  /// being run or waited for.
+  /// The exit status, the signal number, the error that kept it from being
+  /// run or waited for, or the deadline it was killed at, in milliseconds.
   int code = 0;
 };
+
+/// How long runLogged() gives a child by default before it kills it: far
+/// longer than a run of any of its callers takes, so only a child that hangs
+/// meets it, and shorter than the CTest bound of the checks that run valgrind.
+inline constexpr std::chrono::milliseconds CHILD_DEADLINE{std::chrono::seconds{120}};
+
+/// How often runLogged() looks whether its child has ended.
+inline constexpr std::chrono::milliseconds CHILD_POLL{10};
 
 /// What a run under memcheck left.
 struct MemcheckRun {
@@ -78,8 +91,10 @@ struct MemcheckRun {
 };
 
 /// Runs @p args with this process's environment, and with stdout and stderr
-/// in @p outputFile. Returns how the program ended.
-inline ChildExit runLogged(const std::vector<std::string>& args, const fs::path& outputFile) {
+/// in @p outputFile. Returns how the program ended; one still running at
+/// @p deadline is killed with SIGKILL and reaped, and reads TimedOut.
+inline ChildExit runLogged(const std::vector<std::string>& args, const fs::path& outputFile,
+                           std::chrono::milliseconds deadline = CHILD_DEADLINE) {
   std::vector<char*> argv;
   for (const std::string& arg : args) {
     argv.push_back(const_cast<char*>(arg.c_str()));
@@ -98,13 +113,23 @@ inline ChildExit runLogged(const std::vector<std::string>& args, const fs::path&
   if (SPAWNED != 0) {
     return {ChildExit::How::NotStarted, SPAWNED};
   }
+  const auto GIVE_UP = std::chrono::steady_clock::now() + deadline;
   int status = 0;
-  pid_t waited = 0;
-  do {
-    waited = ::waitpid(pid, &status, 0);
-  } while (waited == -1 && errno == EINTR);
-  if (waited != pid) {
-    return {ChildExit::How::NotStarted, errno};
+  for (;;) {
+    const pid_t WAITED = ::waitpid(pid, &status, WNOHANG);
+    if (WAITED == pid) {
+      break;
+    }
+    if (WAITED == -1 && errno != EINTR) {
+      return {ChildExit::How::NotWaited, errno};
+    }
+    if (std::chrono::steady_clock::now() >= GIVE_UP) {
+      ::kill(pid, SIGKILL);
+      while (::waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+      }
+      return {ChildExit::How::TimedOut, static_cast<int>(deadline.count())};
+    }
+    std::this_thread::sleep_for(CHILD_POLL);
   }
   if (WIFSIGNALED(status)) {
     return {ChildExit::How::Signaled, WTERMSIG(status)};
@@ -122,6 +147,13 @@ inline std::string describe(const ChildExit& end) {
   switch (end.how) {
   case ChildExit::How::NotStarted:
     return std::string("could not be run: ") + std::strerror(end.code);
+  case ChildExit::How::NotWaited:
+    return std::string("could not be waited for: ") + std::strerror(end.code);
+  case ChildExit::How::TimedOut:
+    return "was still running after " +
+           (end.code % 1000 == 0 ? std::to_string(end.code / 1000) + " s"
+                                 : std::to_string(end.code) + " ms") +
+           " and was killed";
   case ChildExit::How::Signaled:
     return "was killed by signal " + std::to_string(end.code) + " (" + ::strsignal(end.code) + ")";
   case ChildExit::How::Exited:
@@ -248,31 +280,6 @@ inline bool testPassed(const std::string& output, const std::string& name) {
     }
   }
   return false;
-}
-
-/// valgrind's own two lines, as it printed them, when its debug-information
-/// reader gave up before the program ran, as a valgrind older than the
-/// compiler that wrote a file does: the reader's line ("Valgrind: debuginfo
-/// reader: Possibly corrupted debuginfo file.") and the next one, "Valgrind:
-/// I can't recover.  Giving up.  Sorry.". Empty for any other outcome. A skip
-/// quotes these lines, so what it rests on is valgrind's text, not the check's.
-inline std::string debugInfoGiveUp(const std::string& text) {
-  const std::size_t GAVE_UP = text.find("Valgrind: I can't recover.  Giving up.");
-  if (GAVE_UP == std::string::npos) {
-    return "";
-  }
-  const std::size_t LINE_START = text.rfind('\n', GAVE_UP);
-  if (LINE_START == std::string::npos || LINE_START == 0) {
-    return "";
-  }
-  const std::size_t READER_BREAK = text.rfind('\n', LINE_START - 1);
-  const std::size_t FROM = READER_BREAK == std::string::npos ? 0 : READER_BREAK + 1;
-  if (text.substr(FROM, LINE_START - FROM).find("Valgrind: debuginfo reader: ") ==
-      std::string::npos) {
-    return "";
-  }
-  const std::size_t TO = text.find('\n', GAVE_UP);
-  return text.substr(FROM, (TO == std::string::npos ? text.size() : TO) - FROM);
 }
 
 /// The shared reader (ValgrindReaderAssertion.hpp) on a run of this check,
