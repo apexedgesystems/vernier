@@ -560,6 +560,34 @@ TEST_F(ProfilerArtifactDirTest, WrapIsReadByTheBackendsName) {
 }
 
 /**
+ * @test rocprof names no folder under any wrap: its reports are where its -o
+ * option points, which this process cannot see, and bench run never wraps
+ * it. With VERNIER_EXTERNAL_WRAP naming rocprof and a folder, the planned
+ * profiler and one built directly under rocprof's injection name none,
+ * create none, record no failure, and the run exits 0.
+ */
+TEST_F(ProfilerArtifactDirTest, RocprofNamesNoFolderUnderAnyWrap) {
+  const vernier::bench::test::ScopedEnv injected("ROCPROFILER_LIBRARY", "librocprofiler64.so");
+  const vernier::bench::test::StderrCapture QUIET;
+  setWrap("rocprof", (root_ / "Binary_PTEST.rocprof").string());
+  const Built PLANNED = build(configFor("rocprof"), [](const PerfConfig& c) {
+    return std::unique_ptr<Profiler>(new vernier::bench::RocprofProfiler(
+        c, "Suite.Planned", std::make_shared<const vernier::bench::RocprofPlan>()));
+  });
+  const Built DIRECT = build(configFor("rocprof"), [](const PerfConfig& c) {
+    return std::unique_ptr<Profiler>(new vernier::bench::RocprofProfiler(c, "Suite.Direct"));
+  });
+  for (const auto& [WHICH, BUILT] :
+       std::vector<std::pair<std::string, Built>>{{"planned", PLANNED}, {"direct", DIRECT}}) {
+    EXPECT_EQ(BUILT.tool, "rocprof") << WHICH;
+    EXPECT_EQ(BUILT.dir, "") << WHICH;
+    EXPECT_TRUE(BUILT.failures.empty()) << WHICH << ": " << BUILT.failures.front();
+    EXPECT_EQ(BUILT.status, 0) << WHICH;
+  }
+  EXPECT_TRUE(entries().empty()) << "a folder: " << entries().front();
+}
+
+/**
  * @test A request whose analysis only cannot run still collects when built
  * directly, as through the registry: the backend's profiler, and the same
  * recorded analysis failure; the control, the same request without the

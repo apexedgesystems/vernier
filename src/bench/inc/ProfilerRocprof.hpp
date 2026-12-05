@@ -49,11 +49,16 @@ struct RocprofPlan final : ReadinessPlan {
 
 /* ----------------------------- RocprofProfiler ----------------------------- */
 
+/**
+ * @brief rocprof's profiler. rocprof records the whole process and writes its
+ * reports where its -o option points, which this process cannot see: the
+ * profiler names no folder (artifactDir() is empty) and creates none.
+ */
 class RocprofProfiler final : public Profiler {
 public:
   /**
    * @brief Decide the request now and report it as the registry does: one
-   * that cannot run fails the run and creates no folder.
+   * that cannot run fails the run.
    */
   RocprofProfiler(const PerfConfig& cfg, std::string testName);
 

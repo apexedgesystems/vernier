@@ -2,9 +2,10 @@
  * @file ProfilerRocprof.cpp
  * @brief Backend for AMD's legacy rocprof.
  *
- * rocprof wraps the binary externally; the backend only reports where the
- * artifacts belong. Whether rocprof's injection is present is the readiness
- * check's decision, which is never Ok: the integration is not validated.
+ * rocprof wraps the binary externally and writes its reports where its -o
+ * option points; the backend names no folder. Whether rocprof's injection is
+ * present is the readiness check's decision, which is never Ok: the
+ * integration is not validated.
  */
 
 #include "src/bench/inc/ProfilerRocprof.hpp"
@@ -14,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
 
@@ -58,13 +58,6 @@ std::string wrapRemedy(const std::vector<std::string>& flags, const std::string&
   return "Wrap it: " + command + " -o ./results.csv <this-binary> --profile rocprof" +
          (words.empty() ? std::string{} : " --profile-args " + words) +
          " [...]; bench run does not wrap rocprof.";
-}
-
-std::shared_ptr<const RocprofPlan> readyPlan(const ReadinessResult& result) {
-  if (!result.collectionReady()) {
-    return nullptr;
-  }
-  return std::dynamic_pointer_cast<const RocprofPlan>(result.plan);
 }
 
 } // namespace
@@ -138,18 +131,16 @@ ReadinessResult checkRocprofRequest(const ReadinessRequest& request, const Readi
 /* ----------------------------- RocprofProfiler ----------------------------- */
 
 RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string /*testName*/) {
-  // Decided as the registry decides the request, once for the run; a request
-  // that cannot collect names no folder.
-  if (!readyPlan(ProfilerRegistry::instance().decideFor("rocprof", cfg))) {
-    return;
-  }
-  // The reports are where rocprof's -o says: no folder is created.
-  artifactDir_ = profiler_env::wholeProcessArtifactDir("rocprof");
+  // Decided as the registry decides the request, once for the run: a request
+  // that cannot collect fails the run. Either way no folder is named, as by
+  // the planned constructor.
+  (void)ProfilerRegistry::instance().decideFor("rocprof", cfg);
 }
 
+// rocprof's reports are where its -o option points, which this process cannot
+// see, and bench run never wraps rocprof: the profiler names no folder.
 RocprofProfiler::RocprofProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
-                                 std::shared_ptr<const RocprofPlan> /*plan*/)
-    : artifactDir_(profiler_env::wholeProcessArtifactDir("rocprof")) {}
+                                 std::shared_ptr<const RocprofPlan> /*plan*/) {}
 
 void RocprofProfiler::beforeMeasure() {
   // rocprof records the whole process when its injection is present.

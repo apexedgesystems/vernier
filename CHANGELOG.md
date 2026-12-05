@@ -1272,6 +1272,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   others' and every row of the case named it. **Action needed:** a script
   that reads a case's data from `<Suite.Case>.<tool>/` alone reads each
   row's `profileDir`.
+- rocprof's profiler names no folder in any launch, as its reports are where
+  rocprof's `-o` points: with `VERNIER_EXTERNAL_WRAP` naming rocprof, which
+  `bench run` never sets, a row's `profileDir` named the folder in
+  `VERNIER_EXTERNAL_WRAP_DIR`, where rocprof writes nothing.
 
 ## v1.0.3 - 2026-06-28
 
