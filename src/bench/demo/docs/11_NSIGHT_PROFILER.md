@@ -245,11 +245,14 @@ the variable `bench run` sets for it, but cannot see from inside the process
 whether `nsys` captured the GPU work, so it reports the request unverified;
 the report is the evidence. After the process exits, `bench run` checks that
 the report was written and names its size, then writes the four summaries
-beside it, in `bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/`. The capture
-cost little: `G0` read 3,355 us a call under `nsys`, against 3,432 us in
-Step 1's run. The run made 61 calls, one warmup and 60 measured. Each summary
-opens with `nsys`'s lines on the export it reads, which the tables below leave
-out. `cuda_api_sum.txt`, the CUDA calls:
+beside it, in `bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/`. Under
+`nsys`, `G0` read 3,355 us a call, against 3,432 us in Step 1's run. The two
+runs differ in more than the capture: Step 1's is pinned to core 13 and runs
+all five tests with ten repeats, this one runs `G0` alone, unpinned, with
+three, so the difference does not measure what the capture costs. The `nsys`
+run made 61 calls, one warmup and 60 measured. Each summary opens with
+`nsys`'s lines on the export it reads, which the tables below leave out.
+`cuda_api_sum.txt`, the CUDA calls:
 
 ```
  Time (%)  Total Time (ns)  Num Calls   Avg (ns)    Med (ns)  Min (ns)   Max (ns)   StdDev (ns)           Name
