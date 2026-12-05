@@ -3,23 +3,7 @@
 **Reference rig:** [NVIDIA Jetson AGX Thor](../../docs/rigs/RIG_THOR_AGX.md)
 **Build:** Release
 **Example:** `saxpy` (see [Shared Examples](../README.md#shared-examples))
-**Captured:** 2026-09-24 (UTC). Written for the Vernier 1.0.4 release;
-captured from the development tree at project version 1.0.3, whose CLI
-reported `bench 1.0.3`. Steps 2 and 3 come from one later session,
-2026-09-29 (UTC), of a later development tree at the same version, with the
-clocks locked as in Step 1. The two `bench compare` outputs were produced from
-the saved CSVs of the runs they show, by the CLI of a later development tree,
-which also reports `bench 1.0.3`. The console output of Step 2, and the
-two runs quoted first under If It Does Not Match, come from a session of
-2026-10-03 (UTC) on a later development tree at the same version, with Step 1's
-command run just before them and the clocks locked the same way; the reports
-and summaries those steps show are the 2026-09-29 session's. Step 1's output,
-the reference CSV, the first `bench compare` output that closes If It Does
-Not Match and the six runs with the clocks locked that What Should Reproduce
-counts come from a session of 2026-11-16 (UTC), and the four runs with the
-clocks as found there, with the second output, from a later session that day,
-both on a later development tree at the same version, whose collector records
-CUPTI's kernels in an untimed batch after the measured repeats.
+**Tools:** Nsight Systems 2025.3.2, Nsight Compute 2025.3.1
 
 ## Overview
 
@@ -67,13 +51,16 @@ pass), printing the command that would capture it (see
 report: run `nsys stats` on it yourself.
 
 The GPU harness also has its own CUPTI collector, which fills the CSV's
-`cupti*` columns. With it registered, Nsight Systems 2025.3.2 recorded no
-kernels on this rig, and under Nsight Compute 2025.3.1 the collector recorded
-nothing, so the collector stands down when the process runs inside an Nsight
-session: `bench run`'s wrap, or a wrap typed by hand, which it recognizes by
-the `NSYS_PROFILING_SESSION_ID` or `NV_NSIGHT_INJECTION_PORT_BASE` variable
-those versions put in the program's environment. It says so on stderr, and the
-`cupti*` cells of that run are empty:
+`cupti*` columns. The collector and an Nsight tool get in each other's way; the
+harness's source ([`ProfilerEnv.hpp`](../../inc/ProfilerEnv.hpp)) gives the
+reason: with the collector registered, an Nsight Systems 2025.3.2 report holds
+no kernels, and under Nsight Compute 2025.3.1 the collector records nothing.
+So the collector stands down when the process runs inside an Nsight session:
+`bench run`'s wrap, which it recognizes by the variable `bench run` sets, or a
+wrap typed by hand, which it recognizes by the `NSYS_PROFILING_SESSION_ID` or
+`NV_NSIGHT_INJECTION_PORT_BASE` variable those versions put in the program's
+environment. It says so on stderr each time it measures a kernel, and the
+`cupti*` cells of that run are empty (the line as Step 4's run prints it):
 
 ```
 [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
@@ -152,8 +139,8 @@ the harness's occupancy estimate stops matching its shape: at most 0.5 for one
 thread per block, at least 0.75 for 256. `LaunchShapeSpeedup` times both
 shapes itself with CUDA events, writes no CSV row, and fails unless one thread
 per block is more than 30 times slower. It compares timings, so it stays out of
-a run under Nsight Compute. `G0` against `G1` end to end is not asserted: on a
-discrete GPU, where the copies dominate, the two take about as long.
+a run under Nsight Compute. `G0` against `G1` end to end is not asserted: their
+ratio depends on what the copies cost, which differs from one GPU to another.
 
 ## Step 1: Measure
 
@@ -168,36 +155,37 @@ taskset -c 13 ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --cycles 20 --r
 
 `G0` and the one-thread kernel take milliseconds per call, so give the run a
 cycle count; the default of 10,000 cycles per repeat would keep each of them
-busy for minutes. Captured output (the reference run):
+busy for minutes. Captured output of the reference run, with GoogleTest's
+tear-down lines cut and the summary table after them left out:
 
 ```
 [==========] Running 5 tests from 1 test suite.
 [----------] Global test environment set-up.
 [----------] 5 tests from NsightProfiler
 [ RUN      ] NsightProfiler.G0
-[NsightProfiler.G0]  3605.825 us/call  CV=3.2%  ~277 calls/s  (p10=3399.210 p90=3652.325 sd=113.943)
-[       OK ] NsightProfiler.G0 (868 ms)
+[NsightProfiler.G0]  3431.682 us/call  CV=0.8%  ~291 calls/s  (p10=3411.068 p90=3469.468 sd=26.215)
+[       OK ] NsightProfiler.G0 (844 ms)
 [ RUN      ] NsightProfiler.G1
-[NsightProfiler.G1]  633.850 us/call  CV=2.3%  ~1.6K calls/s  (p10=631.855 p90=646.970 sd=14.521)
-[       OK ] NsightProfiler.G1 (137 ms)
+[NsightProfiler.G1]  629.688 us/call  CV=1.9%  ~1.6K calls/s  (p10=627.038 p90=642.581 sd=12.048)
+[       OK ] NsightProfiler.G1 (135 ms)
 [ RUN      ] NsightProfiler.KernelOneThreadPerBlock
 [gpu] NVML reported no SM clock, maximum SM clock, power draw, power limit or GPU temperature (Not Supported): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
-[NsightProfiler.KernelOneThreadPerBlock]  2989.757 us/call  CV=0.0%  ~334 calls/s  (p10=2989.286 p90=2990.749 sd=0.809)
-[       OK ] NsightProfiler.KernelOneThreadPerBlock (716 ms)
+[NsightProfiler.KernelOneThreadPerBlock]  2992.498 us/call  CV=0.1%  ~334 calls/s  (p10=2992.327 p90=2994.319 sd=1.501)
+[       OK ] NsightProfiler.KernelOneThreadPerBlock (718 ms)
 [ RUN      ] NsightProfiler.Kernel256ThreadsPerBlock
-[NsightProfiler.Kernel256ThreadsPerBlock]  20.654 us/call  CV=2.8%  ~48.4K calls/s  (p10=20.566 p90=22.050 sd=0.594)
-[       OK ] NsightProfiler.Kernel256ThreadsPerBlock (24 ms)
+[NsightProfiler.Kernel256ThreadsPerBlock]  20.580 us/call  CV=0.4%  ~48.6K calls/s  (p10=20.559 p90=20.665 sd=0.091)
+[       OK ] NsightProfiler.Kernel256ThreadsPerBlock (25 ms)
 [ RUN      ] NsightProfiler.LaunchShapeSpeedup
-[NsightProfiler.LaunchShapeSpeedup]  1 thread/block 2990.048 us/launch  256 threads/block 20.870 us/launch  143.3x
-[       OK ] NsightProfiler.LaunchShapeSpeedup (80 ms)
-[----------] 5 tests from NsightProfiler (1828 ms total)
+[NsightProfiler.LaunchShapeSpeedup]  1 thread/block 2993.779 us/launch  256 threads/block 21.088 us/launch  142.0x
+[       OK ] NsightProfiler.LaunchShapeSpeedup (81 ms)
+[----------] 5 tests from NsightProfiler (1805 ms total)
 ...
 [  PASSED  ] 5 tests.
 ```
 
-What to read: `G0` takes 3.61 ms a call and `G1` 0.63 ms, 5.7 times less. The
-kernel alone takes 2,990 us in `G0`'s launch shape and 20.7 us in `G1`'s, and
-`LaunchShapeSpeedup`, timing both shapes the same way, reads 143.3x. So most of
+What to read: `G0` takes 3.43 ms a call and `G1` 0.63 ms, 5.4 times less. The
+kernel alone takes 2,992 us in `G0`'s launch shape and 20.6 us in `G1`'s, and
+`LaunchShapeSpeedup`, timing both shapes the same way, reads 142.0x. So most of
 `G0`'s call is its kernel. The CSV has the harness's view of the two kernel
 rows:
 
@@ -209,10 +197,10 @@ awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; print "test wallMedian
 
 ```
 test                                     wallMedian  kernelTimeUs  occupancy  cuptiKernelLaunches
-NsightProfiler.G0                        3605.82
-NsightProfiler.G1                        633.85
-NsightProfiler.KernelOneThreadPerBlock   2989.76     2989.756870   0.500000   20
-NsightProfiler.Kernel256ThreadsPerBlock  20.6544     20.654400     1.000000   20
+NsightProfiler.G0                        3431.68
+NsightProfiler.G1                        629.688
+NsightProfiler.KernelOneThreadPerBlock   2992.5      2992.497635   0.500000   20
+NsightProfiler.Kernel256ThreadsPerBlock  20.58       20.580000     1.000000   20
 ```
 
 `occupancy` is the harness's estimate from the launch shape and the device's
@@ -231,6 +219,9 @@ bench run ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --profile nsight --
   --gtest_filter=NsightProfiler.G0 --cycles 20 --repeats 3
 ```
 
+Captured output, with GoogleTest's framing and `nsys`'s progress lines cut,
+and the run's absolute folder written `...`:
+
 ```
 Running: nsys profile -o bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile -t cuda,nvtx --force-overwrite true ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --profile nsight --gtest_filter=NsightProfiler.G0 --cycles 20 --repeats 3
 ...
@@ -239,38 +230,41 @@ Running: nsys profile -o bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profil
 [WARN] Profiler 'nsight': unverified: nsys started this process and writes its report when the process exits; whether it captured the benchmark's GPU work is not checked from inside the process
 
 [nsight] this process runs under nsys, which writes the report when the process exits.
-[NsightProfiler.G0]  3366.900 us/call  CV=0.0%  ~297 calls/s  (p10=3366.860 p90=3369.580 sd=1.591)
-[       OK ] NsightProfiler.G0 (354 ms)
+[NsightProfiler.G0]  3354.710 us/call  CV=0.4%  ~298 calls/s  (p10=3347.659 p90=3374.846 sd=14.400)
+[       OK ] NsightProfiler.G0 (356 ms)
 ...
 Generated:
-    .../bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep
-[bench] nsight wrote bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep (143478 bytes)
+        .../bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep
+[bench] nsight wrote bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep (133133 bytes)
 [nsight] wrote the nsys stats summaries into bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight
 ```
 
 The `[WARN]` line is the harness's readiness report for the profiler request,
-printed once per run. The harness sees that `nsys` started the process, from
-what `nsys` puts in its environment, but cannot see from inside the process
+printed once per run. The harness knows that `nsys` started the process, from
+the variable `bench run` sets for it, but cannot see from inside the process
 whether `nsys` captured the GPU work, so it reports the request unverified;
 the report is the evidence. After the process exits, `bench run` checks that
 the report was written and names its size, then writes the four summaries
-beside it, in `bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/`. The capture
-cost little: `G0` read 3,367 us a call under `nsys`, against 3,439 us from
-Step 1's command run just before it, in the same session. The run made 61
-calls, one warmup and 60 measured.
+beside it, in `bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/`. Under
+`nsys`, `G0` read 3,355 us a call, against 3,432 us in Step 1's run. The two
+runs differ in more than the capture: Step 1's is pinned to core 13 and runs
+all five tests with ten repeats, this one runs `G0` alone, unpinned, with
+three, so the difference does not measure what the capture costs. The `nsys`
+run made 61 calls, one warmup and 60 measured. Each summary opens with
+`nsys`'s lines on the export it reads, which the tables below leave out.
 `cuda_api_sum.txt`, the CUDA calls:
 
 ```
- Time (%)  Total Time (ns)  Num Calls   Avg (ns)    Med (ns)   Min (ns)   Max (ns)   StdDev (ns)           Name
- --------  ---------------  ---------  -----------  ---------  --------  ----------  -----------  ----------------------
-     64.8      198,379,293        183  1,084,039.9  262,788.0    48,556   3,397,166  1,317,480.8  cudaMemcpy
-     32.0       97,942,066        122    802,803.8   86,745.5    61,916  86,843,778  7,854,498.5  cudaMalloc
-      3.1        9,354,739        122     76,678.2   93,912.0    42,250     480,277     47,273.3  cudaFree
-      0.1          414,536         61      6,795.7    5,204.0     4,509      87,324     10,527.2  cudaLaunchKernel
-      0.0           41,926          1     41,926.0   41,926.0    41,926      41,926          0.0  cuLibraryLoadData
-      0.0           10,486         61        171.9      158.0       111         676         92.2  cuKernelGetName
-      0.0              704          1        704.0      704.0       704         704          0.0  cuModuleGetLoadingMode
-      0.0              435          1        435.0      435.0       435         435          0.0  cuLibraryGetKernel
+ Time (%)  Total Time (ns)  Num Calls   Avg (ns)    Med (ns)  Min (ns)   Max (ns)   StdDev (ns)           Name
+ --------  ---------------  ---------  -----------  --------  --------  ----------  -----------  ----------------------
+     63.7      184,862,290        183  1,010,176.4  57,769.0    40,481   3,298,047  1,358,301.1  cudaMemcpy
+     32.4       94,096,110        122    771,279.6  79,351.5    64,278  84,975,554  7,686,506.8  cudaMalloc
+      3.8       10,888,050        122     89,246.3  77,051.0    50,463     863,241     92,918.0  cudaFree
+      0.1          379,952         61      6,228.7   4,963.0     4,445      71,898      8,592.4  cudaLaunchKernel
+      0.0           33,240          1     33,240.0  33,240.0    33,240      33,240          0.0  cuLibraryLoadData
+      0.0            8,598         61        141.0     120.0        74         454         57.0  cuKernelGetName
+      0.0              454          1        454.0     454.0       454         454          0.0  cuModuleGetLoadingMode
+      0.0              241          1        241.0     241.0       241         241          0.0  cuLibraryGetKernel
 ```
 
 `cuda_gpu_kern_sum.txt`, the kernels as the GPU ran them:
@@ -278,7 +272,7 @@ calls, one warmup and 60 measured.
 ```
  Time (%)  Total Time (ns)  Instances   Avg (ns)     Med (ns)    Min (ns)   Max (ns)   StdDev (ns)                                             Name
  --------  ---------------  ---------  -----------  -----------  ---------  ---------  -----------  ------------------------------------------------------------------------------------------
-    100.0      176,606,848         61  2,895,194.2  2,888,384.0  2,858,464  3,323,488     57,126.0  vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)
+    100.0      176,359,328         61  2,891,136.5  2,886,400.0  2,846,048  3,234,176     45,724.1  vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)
 ```
 
 `cuda_gpu_mem_time_sum.txt`, the copies as the GPU ran them:
@@ -286,8 +280,8 @@ calls, one warmup and 60 measured.
 ```
  Time (%)  Total Time (ns)  Count  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)           Operation
  --------  ---------------  -----  --------  --------  --------  --------  -----------  ----------------------------
-     74.0        2,415,488    122  19,799.1  19,392.0    18,912    40,992      2,501.0  [CUDA memcpy Host-to-Device]
-     26.0          847,232     61  13,889.0  13,952.0    11,968    15,264        526.8  [CUDA memcpy Device-to-Host]
+     74.4        2,427,104    122  19,894.3  19,552.0    19,040    41,376      2,679.5  [CUDA memcpy Host-to-Device]
+     25.6          834,912     61  13,687.1  13,888.0    12,032    15,104        572.9  [CUDA memcpy Device-to-Host]
 ```
 
 The test's NVTX range is in the report too. `nsys stats` reads any report;
@@ -298,31 +292,33 @@ give it `--force-export=true` for one that `bench run` has summarized (see
 nsys stats --force-export=true --report nvtx_sum bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep
 ```
 
+Its range table, after the same lines on the export:
+
 ```
  Time (%)  Total Time (ns)  Instances    Avg (ns)       Med (ns)      Min (ns)     Max (ns)    StdDev (ns)   Style         Range
  --------  ---------------  ---------  -------------  -------------  -----------  -----------  -----------  -------  ------------------
-    100.0      223,769,960          1  223,769,960.0  223,769,960.0  223,769,960  223,769,960          0.0  PushPop  :NsightProfiler.G0
+    100.0      201,748,601          1  201,748,601.0  201,748,601.0  201,748,601  201,748,601          0.0  PushPop  :NsightProfiler.G0
 ```
 
 ## Step 3: Read the Report
 
 - **The calls per `G0` call.** 122 `cudaMalloc` and 122 `cudaFree` over 61
-  calls: two allocations and two frees on every call, 87 us and 94 us each by
-  their medians. The longest `cudaMalloc`, 87 ms, is the process's first CUDA
+  calls: two allocations and two frees on every call, 79 us and 77 us each by
+  their medians. The longest `cudaMalloc`, 85 ms, is the process's first CUDA
   runtime call, which pays for setting CUDA up; the medians are the per-call
   cost. 183 `cudaMemcpy`, three per call, each 4.19 MB
   (`cuda_gpu_mem_size_sum.txt`).
-- **Where a call's time goes.** The kernel averages 2.90 ms on the GPU, 81% of
-  the 3.57 ms call. The two allocations and two frees take about 0.36 ms by
+- **Where a call's time goes.** The kernel averages 2.89 ms on the GPU, 86% of
+  the 3.35 ms call. The two allocations and two frees take about 0.31 ms by
   their medians. The copies take about 53 us on the GPU, but on the timeline
-  the host spends about 0.17 ms in each of the two copies to the device, by
+  the host spends about 56 us in each of the two copies to the device, by
   their median. The synchronous `cudaMemcpy` back to the host waits for the
-  kernel: on the timeline it takes about 2.93 ms by its median, so read the
+  kernel: on the timeline it takes about 2.92 ms by its median, so read the
   kernel's time from the kernel summary, not from the call that waited for it.
   The `cudaMemcpy` row of `cuda_api_sum.txt` mixes these 61 long calls with the
-  122 shorter copies to the device, which is why its average (1.08 ms) is far
-  above its median (263 us).
-- **The range.** The 223.77 ms range `NsightProfiler.G0` is the measured
+  122 shorter copies to the device, which is why its average (1.01 ms) is far
+  above its median (58 us).
+- **The range.** The 201.75 ms range `NsightProfiler.G0` is the measured
   window: on the timeline it holds 60 of the 61 kernels, 120 `cudaMalloc` and
   120 `cudaFree`; the warmup call comes before it.
 
@@ -345,11 +341,16 @@ sudo env PATH="$PATH" bench run ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfil
 sudo chown -R "$(id -u):$(id -g)" bench-out
 ```
 
+Captured output, cut to the first test's lines and the end of the run
+(GoogleTest's framing, the profiling line of each launch after the first, the
+NVML line and the second test's lines up to its result left out), with the
+checkout's and the run's absolute folders written `...`:
+
 ```
 Running: ncu -o bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile -f --target-processes all ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --cycles 3 --repeats 1 --profile ncu --gtest_filter=NsightProfiler.Kernel*
 ...
 [ RUN      ] NsightProfiler.KernelOneThreadPerBlock
-==PROF== Connected to process 101515 (.../build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler)
+==PROF== Connected to process 634735 (.../build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler)
 
 [WARN] Profiler 'ncu': unverified: ncu started this process and writes its report when the process exits; whether it captured the benchmark's GPU work is not checked from inside the process
 
@@ -362,9 +363,9 @@ Running: ncu -o bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile -f 
 ...
 [bench] Nsight Compute (ncu) profiles this process, and its instrumentation adds to what host timers and CUDA events measure, so no measurement is timed: every row's wallMedian, wallP10, wallP90, wallP99, wallP999, wallMin, wallMax, wallMean, wallStddev, wallCV, callsPerSecond and stable cells stay empty, and so do a GPU row's kernelTimeUs, transferTimeUs, speedupVsCpu, memBandwidthGBs, multiGpuEfficiency and p2pBandwidthGBs. ncu's own measurements are in its report.
 [NsightProfiler.KernelOneThreadPerBlock]  not timed: Nsight Compute (ncu) profiles this process
-[       OK ] NsightProfiler.KernelOneThreadPerBlock (17705 ms)
+[       OK ] NsightProfiler.KernelOneThreadPerBlock (17726 ms)
 ...
-[       OK ] NsightProfiler.Kernel256ThreadsPerBlock (12292 ms)
+[       OK ] NsightProfiler.Kernel256ThreadsPerBlock (12311 ms)
 ...
 =========================================================================================
 Test                                      Median (us)     CV%     Calls/s  Status
@@ -373,9 +374,9 @@ NsightProfiler.KernelOneThreadPerBlock              -       -           -  NOT T
 NsightProfiler.Kernel256ThreadsPerBlock             -       -           -  NOT TIMED
 -----------------------------------------------------------------------------------------
 2 tests | 0 stable | 0 unstable | 2 not timed
-==PROF== Disconnected from process 101515
+==PROF== Disconnected from process 634735
 ==PROF== Report: .../bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep
-[bench] ncu wrote bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep (1508721 bytes)
+[bench] ncu wrote bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep (1509353 bytes)
 ```
 
 The `[WARN]` line is Step 2's readiness report, here for `ncu`, which started
@@ -395,7 +396,7 @@ ncu --import bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-re
 ```
 
 The launch statistics and occupancy of each shape, minimum, maximum and
-average over its 14 launches:
+average over its 14 launches, with the other sections and rows cut:
 
 ```
   unnamed>::saxpyKernel(float, const float *, float *, unsigned long) (4096, 1, 1)x(256, 1, 1), Device 0, CC 11.0, Invocations 14
@@ -423,8 +424,8 @@ average over its 14 launches:
     Block Limit Warps                     block    6.00    6.00    6.00
     Theoretical Active Warps per SM        warp   48.00   48.00   48.00
     Theoretical Occupancy                     %  100.00  100.00  100.00
-    Achieved Occupancy                        %   75.07   79.52   77.13
-    Achieved Active Warps Per SM           warp   36.04   38.17   37.02
+    Achieved Occupancy                        %   76.53   78.56   77.16
+    Achieved Active Warps Per SM           warp   36.74   37.71   37.04
     ------------------------------- ----------- ------- ------- -------
 
   unnamed>::saxpyKernel(float, const float *, float *, unsigned long) (1048576, 1, 1)x(1, 1, 1), Device 0, CC 11.0, Invocations 14
@@ -452,13 +453,17 @@ average over its 14 launches:
     Block Limit Warps                     block   48.00   48.00   48.00
     Theoretical Active Warps per SM        warp   24.00   24.00   24.00
     Theoretical Occupancy                     %   50.00   50.00   50.00
-    Achieved Occupancy                        %   29.45   30.98   30.03
-    Achieved Active Warps Per SM           warp   14.14   14.87   14.42
+    Achieved Occupancy                        %   28.54   29.93   29.16
+    Achieved Active Warps Per SM           warp   13.70   14.37   14.00
     ------------------------------- ----------- ------- ------- -------
 ```
 
-`--page details` prints every launch with the rules `ncu` applies to it. For
-the first launch in `G0`'s shape:
+`--page details` prints every launch with the rules `ncu` applies to it. Each
+launch's details open with `ncu`'s warning that it collected without fixing the
+GPU's frequencies itself; the clock lock had fixed them, and the summary's SM
+Frequency reads 1.38 to 1.39 GHz for every launch. For the first launch in
+`G0`'s shape, its rules on the launch shape and on what limits occupancy, with
+the Occupancy section and the rule between them cut:
 
 ```bash
 ncu --import bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep --page details
@@ -492,13 +497,13 @@ What it says:
   is 31/32).
 - **Occupancy.** An SM here holds at most 24 blocks (`Block Limit SM`) and 48
   warps. One-warp blocks fill 24 of the 48 warp slots: theoretical occupancy
-  50%, and 29.45% to 30.98% achieved. Blocks of 256 threads are eight warps,
-  six blocks fill all 48 slots: 100% theoretical, 75.07% to 79.52% achieved.
+  50%, and 28.54% to 29.93% achieved. Blocks of 256 threads are eight warps,
+  six blocks fill all 48 slots: 100% theoretical, 76.53% to 78.56% achieved.
   The harness's `occupancy` column in Step 1 is the theoretical figure (0.5
   and 1.0); the achieved figure is `ncu`'s measurement.
 
-The fix is `G1`'s launch shape: in Step 1 the same kernel took 20.2 us at 256
-threads per block against 2,994 us at one.
+The fix is `G1`'s launch shape: in Step 1 the same kernel took 20.6 us at 256
+threads per block against 2,992 us at one.
 
 ## Step 5: Confirm the Fix (Nsight Systems on G1)
 
@@ -509,8 +514,12 @@ bench run ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --profile nsight --
   --gtest_filter=NsightProfiler.G1 --cycles 20 --repeats 3
 ```
 
+Its console is Step 2's for `G1`, but for six lines at its start, in which
+`bench run` removes Step 2's report, its export and its four summaries from the
+folder before the run. Its result line:
+
 ```
-[NsightProfiler.G1]  656.850 us/call  CV=0.2%  ~1.5K calls/s  (p10=655.570 p90=658.130 sd=1.306)
+[NsightProfiler.G1]  893.541 us/call  CV=0.3%  ~1.1K calls/s  (p10=893.269 p90=898.333 sd=2.907)
 ```
 
 `cuda_api_sum.txt`:
@@ -518,19 +527,19 @@ bench run ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --profile nsight --
 ```
  Time (%)  Total Time (ns)  Num Calls    Avg (ns)      Med (ns)    Min (ns)    Max (ns)   StdDev (ns)            Name
  --------  ---------------  ---------  ------------  ------------  ---------  ----------  ------------  ----------------------
-     87.0       87,289,536          2  43,644,768.0  43,644,768.0     79,334  87,210,202  61,610,827.6  cudaMalloc
-      4.1        4,164,057         61      68,263.2      68,296.0     54,991      94,833       6,041.0  cudaStreamSynchronize
-      3.4        3,366,675          2   1,683,337.5   1,683,337.5  1,617,564   1,749,111      93,017.8  cudaHostAlloc
-      2.7        2,663,082          2   1,331,541.0   1,331,541.0  1,222,805   1,440,277     153,775.9  cudaFreeHost
-      1.5        1,511,605        183       8,260.1       5,463.0      3,732      28,935       4,690.7  cudaMemcpyAsync
-      0.9          858,741         61      14,077.7       9,843.0      6,574     267,222      32,973.8  cudaLaunchKernel
-      0.3          277,388          2     138,694.0     138,694.0     65,796     211,592     103,093.3  cudaFree
-      0.1          106,722          1     106,722.0     106,722.0    106,722     106,722           0.0  cudaStreamCreate
-      0.0           44,139          1      44,139.0      44,139.0     44,139      44,139           0.0  cuLibraryLoadData
-      0.0           39,501         61         647.6         667.0        167       1,250         248.5  cuKernelGetName
-      0.0           24,851          1      24,851.0      24,851.0     24,851      24,851           0.0  cudaStreamDestroy
-      0.0            1,139          1       1,139.0       1,139.0      1,139       1,139           0.0  cuModuleGetLoadingMode
-      0.0              426          1         426.0         426.0        426         426           0.0  cuLibraryGetKernel
+     77.5       85,281,991          2  42,640,995.5  42,640,995.5     89,879  85,192,112  60,176,366.0  cudaMalloc
+     15.4       16,914,373         61     277,284.8     279,342.0     97,408     311,861      24,080.6  cudaStreamSynchronize
+      2.8        3,095,909          2   1,547,954.5   1,547,954.5  1,518,288   1,577,621      41,954.8  cudaHostAlloc
+      2.0        2,215,019          2   1,107,509.5   1,107,509.5  1,032,528   1,182,491     106,039.9  cudaFreeHost
+      1.3        1,400,200        183       7,651.4       4,259.0      3,592      31,074       5,087.3  cudaMemcpyAsync
+      0.5          575,874         61       9,440.6       5,000.0      4,361     265,046      33,282.6  cudaLaunchKernel
+      0.3          361,407          2     180,703.5     180,703.5    151,231     210,176      41,680.4  cudaFree
+      0.1          107,167          1     107,167.0     107,167.0    107,167     107,167           0.0  cudaStreamCreate
+      0.0           39,602          1      39,602.0      39,602.0     39,602      39,602           0.0  cuLibraryLoadData
+      0.0           21,186          1      21,186.0      21,186.0     21,186      21,186           0.0  cudaStreamDestroy
+      0.0           12,398         61         203.2         195.0        112         417          54.7  cuKernelGetName
+      0.0              556          1         556.0         556.0        556         556           0.0  cuModuleGetLoadingMode
+      0.0              463          1         463.0         463.0        463         463           0.0  cuLibraryGetKernel
 ```
 
 `cuda_gpu_kern_sum.txt`:
@@ -538,7 +547,7 @@ bench run ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --profile nsight --
 ```
  Time (%)  Total Time (ns)  Instances  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)                                             Name
  --------  ---------------  ---------  --------  --------  --------  --------  -----------  ------------------------------------------------------------------------------------------
-    100.0        1,392,096         61  22,821.2  22,464.0    22,368    40,224      2,305.2  vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)
+    100.0        1,398,336         61  22,923.5  22,560.0    22,496    41,024      2,368.2  vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)
 ```
 
 `cuda_gpu_mem_time_sum.txt`:
@@ -546,63 +555,72 @@ bench run ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --profile nsight --
 ```
  Time (%)  Total Time (ns)  Count  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)           Operation
  --------  ---------------  -----  --------  --------  --------  --------  -----------  ----------------------------
-     68.1        2,008,544    122  16,463.5  15,712.0    15,392    30,048      1,952.8  [CUDA memcpy Host-to-Device]
-     31.9          939,616     61  15,403.5  15,360.0    15,232    17,344        279.8  [CUDA memcpy Device-to-Host]
+     67.9        1,986,016    122  16,278.8  15,520.0    15,232    24,384      1,632.9  [CUDA memcpy Host-to-Device]
+     32.1          938,816     61  15,390.4  15,264.0    15,136    17,952        477.4  [CUDA memcpy Device-to-Host]
 ```
 
 - **Allocations moved out of the call.** Two `cudaMalloc`, two
   `cudaHostAlloc` and one stream for the whole run, made by the constructor
-  before the measurement; the range `NsightProfiler.G1` (47.71 ms) holds the
+  before the measurement; the range `NsightProfiler.G1` (53.89 ms) holds the
   60 measured calls and none of them. Per call: three `cudaMemcpyAsync`, one
   launch, one `cudaStreamSynchronize`.
-- **The kernel.** 22.8 us on average, against 2.90 ms in `G0`.
-- **What is left.** The GPU works about 71 us of each 657 us call: the kernel
-  and three copies of about 16 us each. The CUDA calls add about 110 us on the
-  host, most of it the 68 us wait. The remaining time is outside any CUDA call:
-  `G1`'s three `memcpy` into and out of its pinned buffers. `-t cuda,nvtx`
-  does not trace those; on the timeline they are the gaps between one call's
-  wait and the next call's first copy.
+- **The kernel.** 22.9 us on average, against 2.89 ms in `G0`.
+- **What is left.** The GPU works about 71 us of each 894 us call: the kernel
+  and three copies of about 16 us each. The CUDA calls add about 310 us on the
+  host, most of it the wait, 277 us on average. The remaining time, about
+  580 us, is outside any CUDA call: `G1`'s three `memcpy` into and out of its
+  pinned buffers. `-t cuda,nvtx` does not trace those; on the timeline they
+  are the gaps between one call's wait and the next call's first copy.
 
-**One reading moves between runs on this rig.** In some runs a `G1` call waits
-about 280 us in `cudaStreamSynchronize` instead of about 68 us: on the
-timeline, the GPU starts each call's first copy about 217 us after the host
-queued it, instead of about 16 us, while the copies and the kernel take as long
-as ever. `G1` then reads about 0.9 ms a call instead of about 0.65 ms (see
-[What Should Reproduce](#what-should-reproduce)).
+**One reading moves between runs on this rig.** In Step 5's run a `G1` call
+waits 277 us in `cudaStreamSynchronize` on average, and on the timeline the
+GPU starts each call's first copy about 216 us after the host queued it. In one
+of the ten runs of Step 5's command that
+[What Should Reproduce](#what-should-reproduce) counts, the wait was 68 us and
+the GPU started the first copy about 15 us after the host queued it, while the
+copies and the kernel took as long as in Step 5's run; `G1` then read 655 us a
+call, against Step 5's 894 us. Step 1's `G1`, 630 us, is in that faster band.
 
 ## The Reports as CSV
 
 `bench nsight-parse` turns these reports into one CSV. It exports an
-Nsight Systems report once, to a private temporary file, and reads the four
-summaries from that export with `nsys stats --format csv`; it imports an
-Nsight Compute report with `ncu --import ... --csv --print-summary
-per-kernel`. It is part of the `bench` CLI, so the rig's build has it, and it
-needs only `nsys` and `ncu`. Here it reads the reports of Steps 2 and 4, laid
-out as `bench run` leaves them: in its folders, with the summaries and the
-SQLite export it writes beside the Nsight Systems report. These commands ran on
-this rig on 2026-10-04 (UTC), with the CLI of a later development tree, which
-also reports `bench 1.0.3`:
+Nsight Systems report once, into a private temporary folder it removes
+afterwards, and reads the four summaries from that export with
+`nsys stats --format csv`; it imports an Nsight Compute report with
+`ncu --import ... --csv --print-summary per-kernel`. It is part of the `bench`
+CLI, so the rig's build has it, and it needs only `nsys` and `ncu`. Run after
+Step 5, it reads the reports of Steps 5 and 4, laid out as `bench run` leaves
+them: in its folders, with the summaries and the SQLite export it writes beside
+the Nsight Systems report. Step 5's run replaced Step 2's report in the Nsight
+Systems folder, so the rows below are `G1`'s; to read Step 2's report, run the
+first command before Step 5.
 
 ```bash
 bench nsight-parse bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/ --csv nsys_summaries.csv
-bench nsight-parse bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/ --csv ncu_metrics.csv
 ```
 
 ```
-[nsight-parse] wrote 13 rows to nsys_summaries.csv
-[nsight-parse] wrote 88 rows to ncu_metrics.csv
+[nsight-parse] wrote 18 rows to nsys_summaries.csv
 ```
 
 `nsys_summaries.csv` has one row per row of the four summaries (per kernel
 name, per CUDA call, per kind of copy), not one per launch; after its first
-seven columns come the summaries' own:
+seven columns come the summaries' own. Its first rows:
 
 ```
 source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
-nsys,cuda_gpu_kern_sum,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,176606848,2895194.2,100.0,,,,3323488,,2888384.0,,2858464,,,57126.0,
-nsys,cuda_api_sum,cudaMemcpy,183,198379293,1084039.9,64.8,,,,3397166,,262788.0,,48556,,,1317480.8,
-nsys,cuda_api_sum,cudaMalloc,122,97942066,802803.8,32.0,,,,86843778,,86745.5,,61916,,,7854498.5,
+nsys,cuda_gpu_kern_sum,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,1398336,22923.5,100.0,,,,41024,,22560.0,,22496,,,2368.2,
+nsys,cuda_api_sum,cudaMalloc,2,85281991,42640995.5,77.5,,,,85192112,,42640995.5,,89879,,,60176366.0,
+nsys,cuda_api_sum,cudaStreamSynchronize,61,16914373,277284.8,15.4,,,,311861,,279342.0,,97408,,,24080.6,
 ...
+```
+
+```bash
+bench nsight-parse bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/ --csv ncu_metrics.csv
+```
+
+```
+[nsight-parse] wrote 88 rows to ncu_metrics.csv
 ```
 
 `ncu_metrics.csv` has one row per launch shape, section and metric, 88 here;
@@ -611,11 +629,11 @@ the occupancy rows of the two shapes:
 ```
 source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,average,block_size,cc,device,grid_size,host_name,invocations,maximum,metric_name,metric_unit,minimum,process_id,process_name,section_name
 ...
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,100.00,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,100.00,Theoretical Occupancy,%,100.00,18471,BenchDemo_Gpu_02_NsightProfiler,Occupancy
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,77.13,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,79.52,Achieved Occupancy,%,75.07,18471,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,100.00,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,100.00,Theoretical Occupancy,%,100.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,77.16,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,78.56,Achieved Occupancy,%,76.53,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
 ...
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,50.00,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,50.00,Theoretical Occupancy,%,50.00,18471,BenchDemo_Gpu_02_NsightProfiler,Occupancy
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,30.03,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,30.98,Achieved Occupancy,%,29.45,18471,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,50.00,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,50.00,Theoretical Occupancy,%,50.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,29.16,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,29.93,Achieved Occupancy,%,28.54,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
 ...
 ```
 
@@ -624,54 +642,46 @@ still writes the rows it did read, and exits 1 (see the
 [tools README](../../../../tools/README.md#nsight-parse---nsight-reports-as-csv)).
 Its CSV is not a benchmark CSV: the benchmark tools need `test`, `wallMedian`,
 `wallCV` and `callsPerSecond` columns. `bench summary` and `bench compare`
-refuse it (`missing required column 'test'`), and `bench-plot` stops with
-`Missing required columns`.
+refuse it (`missing required column 'test'`), and `bench-plot` refuses it on
+the same missing column.
 
 ## What Should Reproduce
 
-| Reading                                       | On this rig                                                                                                  | Elsewhere                                                                                                        |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `G0`'s CUDA calls (Nsight Systems)            | two `cudaMalloc`, two `cudaFree`, three `cudaMemcpy` and one launch per call                                 | the same: they are the code's, and `TestDemoSaxpyDriving` checks them without a GPU                              |
-| `G1`'s CUDA calls                             | two `cudaMalloc`, two `cudaHostAlloc`, one stream once; three `cudaMemcpyAsync`, one launch, one wait a call | the same                                                                                                         |
-| launch shapes (Nsight Compute)                | `(1048576, 1, 1)x(1, 1, 1)` and `(4096, 1, 1)x(256, 1, 1)`                                                   | the same                                                                                                         |
-| theoretical occupancy (ncu; the CSV's column) | 50% and 100% (0.5 and 1.0)                                                                                   | depends on the GPU's limits; both occupancy checks also pass on an RTX 5000 Ada laptop GPU                       |
-| achieved occupancy (ncu)                      | 29.45% to 30.98% and 75.07% to 79.52% over 14 launches each                                                  | depends on the GPU                                                                                               |
-| kernel alone, one thread vs 256 per block     | 143.3x; 141.6x to 143.4x over six runs, clocks locked; 135.2x to 139.2x over four as found                   | one thread per block stays far slower: 98.8x to 99.3x on the RTX 5000 Ada (three runs)                           |
-| `G0` vs `G1` end to end                       | 5.7x; 5.0x to 5.9x over six runs, clocks locked (below)                                                      | depends on what the copies cost: 1.1x on the RTX 5000 Ada, where copies over PCIe dominate both (walkthrough 10) |
-| absolute times                                | 3,606 / 634 / 2,990 / 20.7 us                                                                                | will differ                                                                                                      |
+| Reading                                       | On this rig                                                                                                    | Elsewhere                                                                                    |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `G0`'s CUDA calls (Nsight Systems)            | two `cudaMalloc`, two `cudaFree`, three `cudaMemcpy` and one launch per call                                   | the same: they are the code's, and `TestDemoSaxpyDriving` checks them without a GPU          |
+| `G1`'s CUDA calls                             | two `cudaMalloc`, two `cudaHostAlloc`, one stream once; three `cudaMemcpyAsync`, one launch, one wait a call   | the same                                                                                     |
+| launch shapes (Nsight Compute)                | `(1048576, 1, 1)x(1, 1, 1)` and `(4096, 1, 1)x(256, 1, 1)`                                                     | the same                                                                                     |
+| theoretical occupancy (ncu; the CSV's column) | 50% and 100% (0.5 and 1.0)                                                                                     | depends on the GPU's limits                                                                  |
+| achieved occupancy (ncu)                      | 28.54% to 29.93% and 76.53% to 78.56% over 14 launches each                                                    | depends on the GPU                                                                           |
+| kernel alone, one thread vs 256 per block     | 142.0x; 137.9x to 143.2x over six runs, clocks locked; 138.0x to 138.8x over four, clocks left to the governor | one thread per block stays far slower: the demo fails unless it is more than 30 times slower |
+| `G0` vs `G1` end to end                       | 5.4x; 5.3x to 5.4x over six runs, clocks locked (below)                                                        | depends on what the copies cost there                                                        |
+| absolute times                                | 3,432 / 630 / 2,992 / 20.6 us                                                                                  | will differ                                                                                  |
 
 The demo fails if one thread per block stops being 30 times slower than 256,
 or if the occupancy estimate stops being at most 0.5 for one thread per block
 and at least 0.75 for 256.
 
-**The end-to-end times sit in two bands on this rig.** Over the six runs of
-Step 1's command with the clocks locked, `G0` read about 3.44 ms twice
-(3,433 and 3,440 us) and 3.61 to 3.83 ms four times; `G1` read 634 to 680 us
-in all six; the kernel rows did not move. In 40 more runs of `G0` and `G1` in
-the earlier sessions, 3 s apart with the clocks read between runs, `G1`'s
-median was 629 to 654 us in 33, 875 to 929 us in 6 and 695 us in one; in six of
-the 40 it changed band part-way through, which shows as a CV above 10%. Core
-13's clock, the GPU clocks and the memory clock read the same before every one
-of those runs. Run on its own, `G1` landed in the slower band more often than
-not: in 23 of 30 runs of it alone, 3 s apart, and in 8 of 10 captures of it
-alone under Nsight Systems, where the timeline showed the late start described
-in Step 5. The two bands are this rig's; a discrete GPU was not checked for
-them.
-
-The RTX 5000 Ada figures come from three runs of the demo with Step 1's
-settings (`--cycles 20 --repeats 10`) in the project's `dev-cuda` container on
-2026-11-17 (UTC), with the clocks as found and the laptop running other work
-(a load average of 4 to 8). They are what those runs measured: the kernel took
-681 us per launch in one-thread blocks and 6.5 us in 256-thread ones, timed with
-CUDA events on the device, which run conditions still affect; `G0` took 2.74
-to 2.93 ms a call and `G1` 2.41 to 2.83 ms end to end.
+**`G1`'s end-to-end time sits in two bands on this rig.** Over the six runs of
+Step 1's command with the clocks locked, `G0` read 3,432 to 3,456 us and `G1`
+630 to 654 us; the kernel rows did not move. Run on its own, `G1` landed in a
+slower band more often than not. In 30 runs of Step 1's command for `G1` alone
+(`--gtest_filter=NsightProfiler.G1`, without the CSV), 3 s apart, its median
+was 875 to 885 us in 26 and 636 to 649 us in 4; in five of the 30 it changed
+band part-way through, which shows as a CV above 10% and `[UNSTABLE]` on its
+line. Under Nsight Systems, 9 of the 10 runs of Step 5's command read 886 to
+900 us a call, with the late start Step 5 describes on their timelines, and one
+read 655 us. Core 13's clock and the GPU's clocks read the same before every
+one of the 36 runs of Step 1's command and of `G1` alone. The two bands are
+this rig's; a discrete GPU was not checked for them.
 
 ## If It Does Not Match
 
 - **The run was not captured, and it failed.** `--profile nsight` without
   `nsys` around the process captures nothing: the test still runs and passes,
   and the run then exits with status 4, after the request's line gives the
-  command that would capture it:
+  command that would capture it. The binary run on its own with Step 2's
+  arguments, with the test's lines cut:
 
   ```
   [FAIL] Profiler 'nsight': missing: nsight collects only when nsys starts the process, and nsys did not start this one
@@ -685,9 +695,33 @@ to 2.93 ms a call and `G1` 2.41 to 2.83 ms end to end.
   Start it under `bench run` as Steps 2 and 5 do, or under the printed
   command. `--profile ncu` without `ncu` fails the same way, naming `ncu`.
 
+- **`nsys` cannot create its folder.** `nsys` keeps its working files under
+  `/tmp/nvidia` (under `TMPDIR` when it is set). When root owns that folder, as
+  it does when an Nsight tool run as root created it first (Step 4 runs `ncu`
+  under `sudo`), `nsys` started by your user cannot write there, and
+  `bench run --profile nsight` stops before the benchmark starts. A run of
+  `bench run --profile nsight` on this demo's `KernelOneThreadPerBlock`, its
+  `Running:` line cut:
+
+  ```
+  Failed to create directory "/tmp/nvidia/nsight_systems": Permission denied
+
+  NOTE: If you are using a system that does not allow writing to "/tmp" or
+  where the "/tmp" directory has limited storage you can use the TMPDIR environment
+  variable to set a different location.
+  Error: the benchmark exited with status 1
+  ```
+
+  Give `nsys` a folder of your own through `TMPDIR`, as its note says
+  (`export TMPDIR=$(mktemp -d)`). Root's folder holds the working files of any
+  Nsight tool running as root, so remove it (`sudo rm -rf -- /tmp/nvidia`) only
+  when none is running.
+
 - **`ncu` has no permission for the counters.** Run without `sudo`, the tests
   pass but no kernel is profiled, and `bench run` exits non-zero. The
-  readiness line names the driver's setting:
+  readiness line names the driver's setting (Step 4's `bench run` without
+  `sudo env PATH="$PATH"`, with the tests' lines and the end-of-run table
+  cut):
 
   ```
   [WARN] Profiler 'ncu': unverified: ncu started this process and writes its report when the process exits; whether it captured the benchmark's GPU work is not checked from inside the process; the driver gives GPU performance counters to root only (RmProfilingAdminOnly: 1 in /proc/driver/nvidia/params), and this process is not root
@@ -695,8 +729,9 @@ to 2.93 ms a call and `G1` 2.41 to 2.83 ms end to end.
   [nsight] this process runs under ncu, which writes the report when the process exits.
   ==ERROR== ERR_NVGPUCTRPERM - The user does not have permission to access NVIDIA GPU Performance Counters on the target device 0. For instructions on enabling permissions and to get more information see https://developer.nvidia.com/ERR_NVGPUCTRPERM
   ...
-  [  PASSED  ] 1 test.
-  ==PROF== Disconnected from process 93083
+  [  PASSED  ] 2 tests.
+  ...
+  ==PROF== Disconnected from process 635330
   Error: the benchmark exited with status 1
   ```
 
@@ -709,56 +744,70 @@ to 2.93 ms a call and `G1` 2.41 to 2.83 ms end to end.
 
 - **`nsys stats` refuses the report.** After `bench run` has summarized a
   report, `nsys stats` without `--force-export=true` can stop at the SQLite
-  export left beside it. After six runs of Step 2's command it stopped four
-  times:
+  export left beside it, and exit 1. After ten runs of Step 5's command it
+  stopped five times, although the export was written after the report each
+  time (by about 0.4 s); the other five times it read the export, with a notice
+  that it assumed the export came from that report. Step 2's range command
+  without the flag, on Step 5's report:
 
   ```
   WARNING: Existing SQLite export found: bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.sqlite
            File is older than input file: bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep
            Use --force-export=true to update export file.
-  ...
+
+  usage: nsys stats [<args>] <input-file>
+  Try 'nsys stats --help' for more information.
   ```
 
-- **The report has no kernels.** `nsys stats` says a report "does not contain
-  CUDA kernel data" when the harness's CUPTI collector stayed registered inside
-  the capture of a kernel test (`G0` and `G1` do not use the collector). The harness recognizes a session only by the variables named in
+  Give it `--force-export=true`, as Step 2 does.
+
+- **The report has no kernels.** A kernel test's report holds no kernels when
+  the harness's CUPTI collector stayed registered inside the capture (`G0` and
+  `G1` do not use the collector). The collector stands down inside
+  `bench run`'s wrap, and inside a wrap typed by hand that the harness
+  recognizes by the variables named in
   [What are Nsight Systems and Nsight Compute?](#what-are-nsight-systems-and-nsight-compute);
-  with a tool version that does not set them, run again with
+  with a tool version that sets neither, run again with
   `VERNIER_DISABLE_CUPTI=1`.
 
-- **`G0` or `G1` moved by 5% or more with the clocks locked.** They sit in two
-  bands on this rig (above), and a run in the other band from the reference's,
-  or at the far end of `G0`'s slower band, can be flagged; the kernel rows are
-  not. With the clocks locked, a later run against the reference:
+- **`G1` moved by 5% or more with the clocks locked.** `G1` sits in two bands
+  on this rig (above), and a run in the other band from the reference's would
+  be flagged: the reference's `G1`, 630 us, is in the faster band, and `G1`
+  alone read 875 to 885 us, about 40% more, in 26 of 30 runs. The kernel rows
+  hold still. The five other runs of Step 1's command stayed in the faster band
+  and within the threshold (`G1` +0.6% to +3.9%, `G0` +0.0% to +0.7%); the
+  [check](#check-against-the-reference) on the last of them:
 
   ```
   Test                                         Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
   ---------------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-  NsightProfiler.G0                          3605.82000    3831.47000  +225.65000     +6.3%      3.2%      1.8%  REGRESSION
-  NsightProfiler.G1                           633.85000     648.40000   +14.55000     +2.3%      2.3%     13.7%  neutral
-  NsightProfiler.Kernel256ThreadsPerBlock      20.65440      20.82000    +0.16560     +0.8%      2.8%      3.8%  neutral
-  NsightProfiler.KernelOneThreadPerBlock     2989.76000    2989.62000    -0.14000     -0.0%      0.0%      0.0%  neutral
+  NsightProfiler.G0                          3431.68000    3455.88000   +24.20000     +0.7%      0.8%      0.9%  neutral
+  NsightProfiler.G1                           629.68800     654.18600   +24.49800     +3.9%      1.9%      1.0%  neutral
+  NsightProfiler.Kernel256ThreadsPerBlock      20.58000      20.59920    +0.01920     +0.1%      0.4%      0.7%  neutral
+  NsightProfiler.KernelOneThreadPerBlock     2992.50000    2991.76000    -0.74000     -0.0%      0.1%      0.0%  neutral
 
-    1 regression(s)  3 neutral
+    4 neutral
 
     Labels compare the median change against the 5.0% threshold.
     They describe the difference between two runs, not a significance test;
     the CV of each run is its own spread, not the spread between the runs.
   ```
 
-- **The clocks were not locked.** Over four runs with the clocks as found,
-  `G1` read 767 to 1,101 us a call with a CV of 8.5% to 12.9%, and the
-  one-thread kernel 2,926 to 2,929 us. One of them against the reference:
+- **The clocks were not locked.** Over four runs of Step 1's command with the
+  clocks left to the governor, `G1` read 777 to 930 us a call with a CV of 9.3%
+  to 10.7%, `G0` 3,713 to 3,834 us, and the one-thread kernel 2,906 to
+  2,923 us. Against the reference all four are flagged for `G0` and `G1`; the
+  first of them:
 
   ```
   Test                                         Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
   ---------------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-  NsightProfiler.G0                          3605.82000    3745.47000  +139.65000     +3.9%      3.2%      3.5%  neutral
-  NsightProfiler.G1                           633.85000     770.40000  +136.55000    +21.5%      2.3%      8.5%  REGRESSION
-  NsightProfiler.Kernel256ThreadsPerBlock      20.65440      20.68560    +0.03120     +0.2%      2.8%      0.2%  neutral
-  NsightProfiler.KernelOneThreadPerBlock     2989.76000    2929.43000   -60.33000     -2.0%      0.0%      0.0%  neutral
+  NsightProfiler.G0                          3431.68000    3833.81000  +402.13000    +11.7%      0.8%      2.6%  REGRESSION
+  NsightProfiler.G1                           629.68800     930.12500  +300.43700    +47.7%      1.9%     10.4%  REGRESSION
+  NsightProfiler.Kernel256ThreadsPerBlock      20.58000      20.67680    +0.09680     +0.5%      0.4%      0.1%  neutral
+  NsightProfiler.KernelOneThreadPerBlock     2992.50000    2906.40000   -86.10000     -2.9%      0.1%      0.0%  neutral
 
-    1 regression(s)  3 neutral
+    2 regression(s)  2 neutral
 
     Labels compare the median change against the 5.0% threshold.
     They describe the difference between two runs, not a significance test;
@@ -778,13 +827,14 @@ threshold (5% unless `--threshold` says otherwise) above the reference's,
 `IMPROVEMENT` when it is more than that below it, and `neutral` otherwise. The
 labels describe the difference between two runs and are not a significance
 test; the two CV columns are each run's own spread, not the spread between the
-runs. On this rig the kernel rows are the ones to hold to the reference; `G0`
-and `G1` can land in the other band (above).
+runs. On this rig the kernel rows are the ones to hold to the reference; `G1`
+can land in the other band (above).
 
-The reference CSV is one of five runs of Step 1's command captured with the
-clocks locked: the one whose four medians sit closest to the median of each
-test across the five. It was captured from a copy of the development tree
-without its git metadata, so its `gitHash` column reads `unknown`.
+The reference CSV is Step 1's run, the first of the six runs of Step 1's
+command with the clocks locked. Its `gitHash` column reads `unknown`, which the
+harness records when `git describe` fails in the folder the run starts in, as
+it does outside a git checkout; its `hostname` column holds `kalex`, this
+board's host name.
 
 ## See Also
 

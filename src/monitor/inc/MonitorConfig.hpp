@@ -21,7 +21,7 @@ namespace monitor {
 enum class AlertLevel : std::uint8_t {
   INFO = 0, ///< All samples
   WARNING,  ///< Only threshold breaches and above
-  CRITICAL, ///< Reserved for future use
+  CRITICAL, ///< As WARNING: only threshold breaches
 };
 
 /* ----------------------------- Sink ----------------------------- */
@@ -37,7 +37,7 @@ enum Sink : std::uint8_t {
 
 /** @brief Monitor configuration. All fields have sensible defaults. */
 struct MonitorConfig {
-  std::size_t queueCapacity{4096};  ///< Ring buffer capacity (must be power of 2, minimum 64).
+  std::size_t queueCapacity{4096};  ///< Ring buffer capacity, rounded up to a power of 2 (>= 64).
   std::uint8_t sinks{SINK_CONSOLE}; ///< Which sinks to enable (bitwise OR of Sink values).
   std::string filePath{}; ///< File path for the file sink (only used if SINK_FILE is set).
   AlertLevel consoleLevel{AlertLevel::INFO}; ///< Minimum alert level that reaches the console sink.

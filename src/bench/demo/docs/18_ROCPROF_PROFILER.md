@@ -5,11 +5,8 @@ has one ([Reference Rigs](../../docs/rigs/README.md)).
 **Build:** Release
 **Example:** none. The demo tree has no HIP workload; see
 [The Example](#the-example).
-**Captured:** 2026-10-03 (UTC), in the project's development container on an
-x86-64 laptop with no AMD GPU, no ROCm and no rocprof installed.
-**Versions:** written for the Vernier 1.0.4 release. The captures come from
-the development tree ahead of it, whose CMake project version is 1.0.3 and
-whose CLI reported `bench 1.0.3` at capture time.
+**Run on:** the project's CPU container image on an x86-64 machine with no
+AMD GPU, no ROCm and no rocprof installed.
 
 **This walkthrough is not validated on AMD hardware.** The backend ships and
 is selectable, and nobody on this project has run it against an AMD GPU. The
@@ -128,7 +125,7 @@ run (exit status 4):
    Nothing is collected for this request; the run will fail (exit status 4 if the tests pass).
 
 ...
-[  PASSED  ] 3 tests.
+[  PASSED  ] 2 tests.
 
 [profile] --profile rocprof failed; the run exits with status 4:
 [profile]   rocprof: missing: rocprof not found on PATH
@@ -180,7 +177,7 @@ backends and the readiness section above them are cut):
 ...
 === Profiler Backend Doctor (default mode of each backend) ===
 
-  ...
+...
   [FAIL] rocprof    missing: rocprof not found on PATH
              Install ROCm's rocprofiler (apt install rocprofiler on Debian and Ubuntu).
 

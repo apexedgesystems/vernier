@@ -3,14 +3,7 @@
 **Reference rig:** [Raspberry Pi 4](../../docs/rigs/RIG_PI4.md)
 **Build:** Release
 **Example:** the [`join`](../examples/join/inc/Join.hpp) example's words (see [Shared Workloads](../README.md#5-shared-workloads)), written out as lines and joined by threads, in a workload private to the demo
-**Captured:** 2026-10-03 (UTC); the doctor's rows for a probe the kernel lacks
-and for a script that ends itself, and step 6's script with its opening
-comment as it now reads, 2026-10-04 (UTC); the three runs in
-[If It Does Not Match](#if-it-does-not-match) without the opt-in, with a script
-that ends itself and in a PID namespace of its own, 2026-10-12 (UTC), from a
-later development tree at the same version; written for the Vernier 1.0.4
-release; captured from the development tree at project version 1.0.3, whose
-CLI reported `bench 1.0.3`; bpftrace 0.23.2 on Linux 6.18
+**Tools:** bpftrace 0.23.2
 
 ## Overview
 
@@ -23,8 +16,8 @@ tests, then a script of your own. Writing the `join` example's 1,000 words as
 lines, one `write()` per line, takes about 1,000 times as long per call on
 this rig as writing them all with one `write()`, and `write_latency.bt` shows
 why: 1,000 system calls per call against one, each as quick as the other.
-Three threads that hold one lock for a whole join wake each other about twice
-in every three calls, which `wakeup_latency.bt` records, and threads that
+Three threads that hold one lock for a whole join wake each other about five
+times in every six calls, which `wakeup_latency.bt` records, and threads that
 share nothing almost never do. A script of your own, a few lines long, then
 tells the two write versions apart by the size of each write.
 
@@ -46,8 +39,8 @@ changed nor restarted.
   system calls, wakeups, switches between threads, moves between CPUs.
 - **Overhead:** paid per event, by the thread that fires the probe, and it
   depends on the script. On this rig a `write()` traced by
-  `write_latency.bt` cost about 1.5 us more than an untraced one, and one
-  traced by step 6's one-probe script about 0.2 us more
+  `write_latency.bt` cost about 1.6 us more than an untraced one, and one
+  traced by step 6's one-probe script about 0.3 us more
   ([Step 3](#step-3-read-the-report)); a probe that seldom fires costs
   nothing a timer can see.
 - **Not for:** where a function spends its CPU time (perf, gperftools and
@@ -193,13 +186,13 @@ Note: Google Test filter = BpftraceProfiler.Write*
 [----------] Global test environment set-up.
 [----------] 2 tests from BpftraceProfiler
 [ RUN      ] BpftraceProfiler.WritePerLine
-[target-time] 50.000 ms -> cycles=88 (calibrated 564.5000 us/call, batch of 2)
-[BpftraceProfiler.WritePerLine]  566.989 us/call  CV=0.2%  ~1.8K calls/s  (p10=566.912 p90=567.807 sd=1.349)
-[       OK ] BpftraceProfiler.WritePerLine (505 ms)
+[target-time] 50.000 ms -> cycles=93 (calibrated 532.2320 us/call, batch of 2)
+[BpftraceProfiler.WritePerLine]  533.475 us/call  CV=0.2%  ~1.9K calls/s  (p10=533.350 p90=534.221 sd=1.009)
+[       OK ] BpftraceProfiler.WritePerLine (511 ms)
 [ RUN      ] BpftraceProfiler.WriteBatched
-[target-time] 50.000 ms -> cycles=88048 (calibrated 0.5679 us/call, batch of 2048)
-[BpftraceProfiler.WriteBatched]  0.569 us/call  CV=0.2%  ~1.8M calls/s  (p10=0.567 p90=0.570 sd=0.001)
-[       OK ] BpftraceProfiler.WriteBatched (503 ms)
+[target-time] 50.000 ms -> cycles=93061 (calibrated 0.5373 us/call, batch of 2048)
+[BpftraceProfiler.WriteBatched]  0.533 us/call  CV=0.3%  ~1.9M calls/s  (p10=0.531 p90=0.533 sd=0.001)
+[       OK ] BpftraceProfiler.WriteBatched (497 ms)
 [----------] 2 tests from BpftraceProfiler (1009 ms total)
 
 [----------] Global test environment tear-down
@@ -209,25 +202,24 @@ Note: Google Test filter = BpftraceProfiler.Write*
 ===============================================================================
 Test                            Median (us)     CV%     Calls/s  Status
 -------------------------------------------------------------------------------
-BpftraceProfiler.WritePerLine       566.989    0.2%        1.8K  OK
-BpftraceProfiler.WriteBatched         0.569    0.2%        1.8M  OK
+BpftraceProfiler.WritePerLine       533.475    0.2%        1.9K  OK
+BpftraceProfiler.WriteBatched         0.533    0.3%        1.9M  OK
 -------------------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-The per-line version took 567.0 us per call and the batched one 0.569 us: 996
+The per-line version took 533.5 us per call and the batched one 0.533 us: 1,001
 times as long, for the same 7,490 bytes. One `write()` of the whole text costs
 about what one `write()` of a line does: the cost is the system call, entering
 the kernel and leaving it, not the bytes, which `/dev/null` takes without
 copying. `--target-time 50ms` sized the repeats from a calibration, as the
-`[target-time]` lines show: 88 calls per repeat of the per-line version and
-88,048 of the batched one, with CVs of 0.2%.
+`[target-time]` lines show: 93 calls per repeat of the per-line version and
+93,061 of the batched one, with CVs of 0.2% and 0.3%.
 
-Over the session's twelve runs of this command, the per-line median ranged
-from 531.9 to 567.0 us, the batched one from 0.528 to 0.569 us, and their ratio
-from 991 to 1,009. This run was the slowest of the twelve in both tests, by
-about the same 6.5%, so the ratio held. Those ranges describe those runs; they
-are not a bound a run has to meet, and another run can land outside them.
+Over twelve runs of this command, the per-line median ranged from 520.7 to
+540.7 us, the batched one from 0.523 to 0.536 us, and their ratio from 972 to
+1,017. Those ranges describe those runs; they are not a bound a run has to
+meet, and another run can land outside them.
 
 The threads need cores of their own: three threads, and one more for the
 test's own thread ([walkthrough 06](06_THREAD_SCALING.md#which-cores) says
@@ -247,33 +239,33 @@ Note: Google Test filter = BpftraceProfiler.CoarseLock:BpftraceProfiler.NoSharin
 [----------] Global test environment set-up.
 [----------] 2 tests from BpftraceProfiler
 [ RUN      ] BpftraceProfiler.CoarseLock
-[target-time] 50.000 ms -> cycles=2509 (calibrated 19.9219 us/call, batch of 64)
-[BpftraceProfiler.CoarseLock]  20.688 us/call  CV=2.1%  ~48.3K calls/s  (p10=20.146 p90=21.400 sd=0.438)
-[       OK ] BpftraceProfiler.CoarseLock (1569 ms)
+[target-time] 50.000 ms -> cycles=1658 (calibrated 30.1459 us/call, batch of 64)
+[BpftraceProfiler.CoarseLock]  20.242 us/call  CV=2.0%  ~49.4K calls/s  (p10=20.079 p90=20.571 sd=0.398)
+[       OK ] BpftraceProfiler.CoarseLock (1028 ms)
 [ RUN      ] BpftraceProfiler.NoSharing
-[target-time] 50.000 ms -> cycles=2496 (calibrated 20.0312 us/call, batch of 64)
-[BpftraceProfiler.NoSharing]  7.180 us/call  CV=2.3%  ~139.3K calls/s  (p10=6.888 p90=7.306 sd=0.165)
-[       OK ] BpftraceProfiler.NoSharing (536 ms)
-[----------] 2 tests from BpftraceProfiler (2105 ms total)
+[target-time] 50.000 ms -> cycles=2529 (calibrated 19.7667 us/call, batch of 64)
+[BpftraceProfiler.NoSharing]  6.573 us/call  CV=2.3%  ~152.1K calls/s  (p10=6.470 p90=6.838 sd=0.154)
+[       OK ] BpftraceProfiler.NoSharing (504 ms)
+[----------] 2 tests from BpftraceProfiler (1533 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (2105 ms total)
+[==========] 2 tests from 1 test suite ran. (1533 ms total)
 [  PASSED  ] 2 tests.
 
 =============================================================================
 Test                          Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------------------
-BpftraceProfiler.CoarseLock        20.688    2.1%       48.3K  OK
-BpftraceProfiler.NoSharing          7.180    2.3%      139.3K  OK
+BpftraceProfiler.CoarseLock        20.242    2.0%       49.4K  OK
+BpftraceProfiler.NoSharing          6.573    2.3%      152.1K  OK
 -----------------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-On three threads, the version with the lock took 20.7 us per call and the one
-that shares nothing 7.2 us: 2.9 times as long, and 2.80 to 3.07 times over the
-session's twelve runs. Walkthrough 06 reads these numbers. Here they are what
-step 5 traces: under the lock the threads take turns, and a thread that finds
-the lock held sleeps until the holder wakes it.
+On three threads, the version with the lock took 20.2 us per call and the one
+that shares nothing 6.6 us: 3.1 times as long, and 2.89 to 3.15 times over
+twelve runs of this command. Walkthrough 06 reads these numbers. Here they are
+what step 5 traces: under the lock the threads take turns, and a thread that
+finds the lock held sleeps until the holder wakes it.
 
 ## Step 2: Trace the Writes
 
@@ -294,19 +286,19 @@ Note: Google Test filter = BpftraceProfiler.WritePerLine
 [----------] Global test environment set-up.
 [----------] 1 test from BpftraceProfiler
 [ RUN      ] BpftraceProfiler.WritePerLine
-[BpftraceProfiler.WritePerLine]  2075.825 us/call  CV=0.5%  ~482 calls/s  (p10=2067.725 p90=2083.925 sd=10.125)
-[       OK ] BpftraceProfiler.WritePerLine (2561 ms)
-[----------] 1 test from BpftraceProfiler (2561 ms total)
+[BpftraceProfiler.WritePerLine]  2141.304 us/call  CV=0.1%  ~467 calls/s  (p10=2139.518 p90=2143.090 sd=2.233)
+[       OK ] BpftraceProfiler.WritePerLine (2491 ms)
+[----------] 1 test from BpftraceProfiler (2491 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (2561 ms total)
+[==========] 1 test from 1 test suite ran. (2491 ms total)
 [  PASSED  ] 1 test.
 ```
 
 `bench run` printed the command it ran: `--taskset 3` became `taskset -c 3` in
 front, and its other options and those after `--` went to the binary. The test
 passed, and the backend printed nothing else: the capture was clean. The
-traced calls took 2,075.8 us each, against step 1's 567.0 us untraced; step 3
+traced calls took 2,141.3 us each, against step 1's 533.5 us untraced; step 3
 says what the difference is. The test's files are in a capture folder named
 after it, under `bpf-writes/`:
 
@@ -331,7 +323,7 @@ Captured output, with the script's opening comment cut to `...`:
 
 ```
 ...
-tracepoint:syscalls:sys_enter_write /pid == 128551/ {
+tracepoint:syscalls:sys_enter_write /pid == 192861/ {
   @start[tid] = nsecs;
 }
 
@@ -340,20 +332,20 @@ tracepoint:syscalls:sys_exit_write /@start[tid]/ {
   delete(@start[tid]);
 }
 
-tracepoint:sched:sched_process_exit /tid == 128551/ {
+tracepoint:sched:sched_process_exit /tid == 192861/ {
   exit();
 }
 
 // Added by Vernier: the capture window (BPF_SCRIPTS.md). The measured
 // repeats run between its arm line and its stop line.
 tracepoint:sched:sched_switch {
-  if (pid == 128551 && (args->prev_state == 1 || args->prev_state == 2)) {
-    if (tid == 128572 && comm == "vernier-arm") {
+  if (pid == 192861 && (args->prev_state == 1 || args->prev_state == 2)) {
+    if (tid == 192875 && comm == "vernier-arm") {
       if (@vernier_window == 0) {
         @vernier_window = 1;
         printf("bpftrace armed %d %d\n", pid, tid);
       }
-    } else if (tid == 128551 && comm == "vernier-stop") {
+    } else if (tid == 192861 && comm == "vernier-stop") {
       if (@vernier_window == 1) {
         @vernier_window = 2;
         printf("bpftrace disarmed %d %d\n", pid, tid);
@@ -364,12 +356,12 @@ tracepoint:sched:sched_switch {
 }
 ```
 
-The first probe fires when a thread of process 128551 enters `write()` and
+The first probe fires when a thread of process 192861 enters `write()` and
 keeps the time under the thread's id, `tid`; the second fires when that thread
 returns from it, adds the time the call took to a histogram of microseconds,
 `@write_latency_us`, and drops the kept time. The third ends the trace if the
 process's main thread exits first, whose thread id is the process id. The
-window's program arms when thread 128572, which the backend started under the
+window's program arms when thread 192875, which the backend started under the
 name `vernier-arm`, goes to sleep, and closes when the main thread, which takes
 the name `vernier-stop` after the measured repeats, does.
 
@@ -380,24 +372,26 @@ cat bpf-writes/BpftraceProfiler.WritePerLine.bpf/write_latency.out.text
 ```
 
 ```
-bpftrace armed 128551 128572
-bpftrace disarmed 128551 128551
+bpftrace armed 192861 192875
+bpftrace disarmed 192861 192861
 
 
 
 
 @write_latency_us:
-[0]                39977 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
-[1]                   12 |                                                    |
-[2, 4)                 2 |                                                    |
+[0]                39970 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
+[1]                   20 |                                                    |
+[2, 4)                 1 |                                                    |
 [4, 8)                 6 |                                                    |
-[8, 16)                3 |                                                    |
+[8, 16)                2 |                                                    |
+[16, 32)               0 |                                                    |
+[32, 64)               1 |                                                    |
 ```
 
-The first two lines are the capture window's. `bpftrace armed 128551 128572`:
-the tracer saw thread 128572 of process 128551, the one the backend started
+The first two lines are the capture window's. `bpftrace armed 192861 192875`:
+the tracer saw thread 192875 of process 192861, the one the backend started
 to arm it, go to sleep, and the measured repeats started only then.
-`bpftrace disarmed 128551 128551`: after them, it saw the thread that ran the
+`bpftrace disarmed 192861 192861`: after them, it saw the thread that ran the
 test, the main thread, whose id is the process's. Both name the threads the
 copy binds, so this report is this run's. Then come a few empty lines of
 bpftrace's own and the maps it printed when it stopped.
@@ -406,13 +400,13 @@ bpftrace's own and the maps it printed when it stopped.
 buckets of microseconds: `[0]` for under one, `[1]` for one to two, `[2, 4)`
 for two up to four, and so on, each bucket twice as wide as the one before.
 The counts add up to 40,000: the 40 measured calls' 1,000 lines each, every
-one of them traced, and no other `write()` in that time. 39,977 took under a
-microsecond in the kernel, 12 one to two, and 11 from 2 to 16.
+one of them traced, and no other `write()` in that time. 39,970 took under a
+microsecond in the kernel, 20 one to two, and 10 from 2 to 64.
 
 What not to conclude:
 
-- **That tracing is free.** The traced calls took 2,075.8 us, against 567.0
-  us untraced in step 1: about 1.5 us more per `write()`, the price of two
+- **That tracing is free.** The traced calls took 2,141.3 us, against 533.5
+  us untraced in step 1: about 1.6 us more per `write()`, the price of two
   probes, a map entry kept and deleted and a histogram update around each one.
   Time with the profiler off, as step 1 does, and use the trace to count and
   to see where the time goes.
@@ -423,8 +417,8 @@ What not to conclude:
   every `write()` the process makes between its start and its stop. This run
   wrote its output to a file, where the harness's result line waits in a
   buffer until the test ends. Run in a terminal, the same command counts one
-  more: the harness prints the result line before it stops the tracer (40,001
-  on an x86-64 laptop with bpftrace 0.14.0, against 40,000 to a file).
+  more: the harness prints the result line before it stops the tracer. On
+  this rig, the command run on a terminal counted 40,001.
 
 ## Step 4: Confirm the Fix
 
@@ -444,20 +438,20 @@ Note: Google Test filter = BpftraceProfiler.WriteBatched
 [----------] Global test environment set-up.
 [----------] 1 test from BpftraceProfiler
 [ RUN      ] BpftraceProfiler.WriteBatched
-[BpftraceProfiler.WriteBatched]  2.375 us/call  CV=15.8%  ~421.1K calls/s  (p10=2.075 p90=2.675 sd=0.375) [UNSTABLE]
-[       OK ] BpftraceProfiler.WriteBatched (2421 ms)
-[----------] 1 test from BpftraceProfiler (2421 ms total)
+[BpftraceProfiler.WriteBatched]  2.411 us/call  CV=15.2%  ~414.8K calls/s  (p10=2.118 p90=2.704 sd=0.366) [UNSTABLE]
+[       OK ] BpftraceProfiler.WriteBatched (2472 ms)
+[----------] 1 test from BpftraceProfiler (2472 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (2421 ms total)
+[==========] 1 test from 1 test suite ran. (2472 ms total)
 [  PASSED  ] 1 test.
 ```
 
 and of the report:
 
 ```
-bpftrace armed 128586 128596
-bpftrace disarmed 128586 128586
+bpftrace armed 192902 192917
+bpftrace disarmed 192902 192902
 
 
 
@@ -473,7 +467,7 @@ The batched version made 40 `write()` calls in its 40 calls, one each, where
 the per-line version made 40,000 for the same bytes. Each took about as long
 in the kernel as a per-line write: 39 under a microsecond, one 4 to 8 us. That
 is the whole of what step 1 measured: one version pays for 1,000 system calls
-per call, the other for one. The traced time per call, 2.375 us, is marked
+per call, the other for one. The traced time per call, 2.411 us, is marked
 `[UNSTABLE]`: 20 calls of about 2 us make repeats of about 50 us, too short for
 a steady median, and the per-call time of this version is step 1's to give.
 
@@ -497,73 +491,85 @@ Note: Google Test filter = BpftraceProfiler.CoarseLock:BpftraceProfiler.NoSharin
 [----------] Global test environment set-up.
 [----------] 2 tests from BpftraceProfiler
 [ RUN      ] BpftraceProfiler.CoarseLock
-[BpftraceProfiler.CoarseLock]  21.633 us/call  CV=1.5%  ~46.2K calls/s  (p10=21.503 p90=22.105 sd=0.324)
-[       OK ] BpftraceProfiler.CoarseLock (2391 ms)
+[BpftraceProfiler.CoarseLock]  22.108 us/call  CV=3.7%  ~45.2K calls/s  (p10=21.353 p90=22.955 sd=0.818)
+[       OK ] BpftraceProfiler.CoarseLock (2465 ms)
 [ RUN      ] BpftraceProfiler.NoSharing
-[BpftraceProfiler.NoSharing]  7.105 us/call  CV=2.3%  ~140.7K calls/s  (p10=7.097 p90=7.381 sd=0.165)
-[       OK ] BpftraceProfiler.NoSharing (827 ms)
-[----------] 2 tests from BpftraceProfiler (3219 ms total)
+[BpftraceProfiler.NoSharing]  6.902 us/call  CV=74.9%  ~144.9K calls/s  (p10=6.742 p90=25.185 sd=10.821) [UNSTABLE]
+[       OK ] BpftraceProfiler.NoSharing (829 ms)
+[----------] 2 tests from BpftraceProfiler (3295 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (3219 ms total)
+[==========] 2 tests from 1 test suite ran. (3295 ms total)
 [  PASSED  ] 2 tests.
 
 =============================================================================
 Test                          Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------------------
-BpftraceProfiler.CoarseLock        21.633    1.5%       46.2K  OK
-BpftraceProfiler.NoSharing          7.105    2.3%      140.7K  OK
+BpftraceProfiler.CoarseLock        22.108    3.7%       45.2K  OK
+BpftraceProfiler.NoSharing          6.902   74.9%      144.9K  UNSTABLE
 -----------------------------------------------------------------------------
-2 tests | 2 stable | 0 unstable
+2 tests | 1 stable | 1 unstable
 ```
 
 and of the two reports, the lock's first:
 
 ```
-bpftrace armed 128610 128620
-bpftrace disarmed 128610 128610
+bpftrace armed 192937 192952
+bpftrace disarmed 192937 192937
 
 
 
 @wakeup_latency_us:
-[4, 8)              1204 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
-[8, 16)                7 |                                                    |
-[16, 32)               3 |                                                    |
-```
-
-```
-bpftrace armed 128610 128640
-bpftrace disarmed 128610 128610
-
-
-
-@wakeup_latency_us:
-[4, 8)                 7 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
-[8, 16)                3 |@@@@@@@@@@@@@@@@@@@@@@                              |
-[16, 32)               2 |@@@@@@@@@@@@@@                                      |
+[2, 4)                 1 |                                                    |
+[4, 8)              1501 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
+[8, 16)               13 |                                                    |
+[16, 32)               4 |                                                    |
 [32, 64)               0 |                                                    |
-[64, 128)              1 |@@@@@@@                                             |
+[64, 128)              1 |                                                    |
+[128, 256)             0 |                                                    |
+[256, 512)             0 |                                                    |
+[512, 1K)              0 |                                                    |
+[1K, 2K)               0 |                                                    |
+[2K, 4K)               3 |                                                    |
+```
+
+```
+bpftrace armed 192937 192971
+bpftrace disarmed 192937 192937
+
+
+
+@wakeup_latency_us:
+[4, 8)                10 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|
+[8, 16)                8 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@           |
+[16, 32)               3 |@@@@@@@@@@@@@@@                                     |
+[32, 64)               1 |@@@@@                                               |
 ```
 
 `wakeup_latency.bt` records each wakeup a thread of the process asks for, and
 each wakeup of its main thread, at the `sched:sched_waking` tracepoint, which
 runs in the thread that asks, and times it until the woken thread starts to
 run (`sched:sched_switch`). Each test made 1,800 calls: 3 threads, 200 calls
-each, 3 repeats. Under the lock the capture holds 1,214 wakeups, about two for
-every three calls: a thread that finds the lock held goes to sleep, and the
+each, 3 repeats. Under the lock the capture holds 1,523 wakeups, about five for
+every six calls: a thread that finds the lock held goes to sleep, and the
 thread that holds it wakes it when it lets go. Sharing nothing, the capture of
-the same 1,800 calls holds 13: the threads never wait for each other while
+the same 1,800 calls holds 22: the threads never wait for each other while
 they run. These totals include Vernier's setup and shutdown wakeups; the small
 count in the no-sharing capture is not evidence of lock contention. The two
 tests ran on the same four cores, each under a tracer of its own running the
 same script.
 
-What the latency is: 1,204 of the 1,214 wakeups in the lock's capture took 4 to
-8 us from the request to the woken thread running. That spans the wakeup's trip
-to the CPU the woken thread runs on and the switch to it there. It is not how
-long the thread waited for the lock, which started when the thread went to
-sleep, well before another thread asked for it to be woken. Tracing cost little
-here: the lock's calls took 21.6 us traced against 20.7 untraced in step 1.
+What the latency is: 1,501 of the 1,523 wakeups in the lock's capture took 4 to
+8 us from the request to the woken thread running, and three took 2 to 4 ms.
+That spans the wakeup's trip to the CPU the woken thread runs on and the switch
+to it there. It is not how long the thread waited for the lock, which started
+when the thread went to sleep, well before another thread asked for it to be
+woken. The lock's calls took 22.1 us traced, against 20.2 untraced in step 1.
+The two runs made different numbers of calls, 200 a thread in each of three
+repeats here and 1,658 in each of ten in step 1, so the difference does not
+measure what tracing costs. The no-sharing test's traced median, 6.9 us, came
+with a CV of 74.9%: one of its three repeats ran several times slower (its
+`p90` is 25.2 us), and the harness marks it `[UNSTABLE]`.
 
 ## Step 6: A Script of Your Own
 
@@ -608,17 +614,17 @@ Captured output of the run, with GoogleTest's lines cut to `...`:
 ```
 Running: taskset -c 3 ./build/bin/ptests/BenchDemo_09_BpftraceProfiler --cycles 20 --repeats 2 --profile bpftrace --profile-output-dir bpf-sizes --bpf ./write_sizes.bt --gtest_filter=BpftraceProfiler.Write*
 ...
-[BpftraceProfiler.WritePerLine]  751.425 us/call  CV=0.3%  ~1.3K calls/s  (p10=749.485 p90=753.365 sd=2.425)
+[BpftraceProfiler.WritePerLine]  802.738 us/call  CV=0.6%  ~1.2K calls/s  (p10=798.682 p90=806.795 sd=5.071)
 ...
-[BpftraceProfiler.WriteBatched]  0.950 us/call  CV=21.1%  ~1.1M calls/s  (p10=0.790 p90=1.110 sd=0.200) [UNSTABLE]
+[BpftraceProfiler.WriteBatched]  1.020 us/call  CV=19.9%  ~980.1K calls/s  (p10=0.858 p90=1.183 sd=0.203) [UNSTABLE]
 ...
 ```
 
 and of the two reports:
 
 ```
-bpftrace armed 128661 128671
-bpftrace disarmed 128661 128661
+bpftrace armed 193005 193019
+bpftrace disarmed 193005 193005
 
 
 
@@ -628,8 +634,8 @@ bpftrace disarmed 128661 128661
 ```
 
 ```
-bpftrace armed 128661 128682
-bpftrace disarmed 128661 128661
+bpftrace armed 193005 193030
+bpftrace disarmed 193005 193005
 
 
 
@@ -641,8 +647,8 @@ The per-line version's 40 calls asked for 40,000 writes of 4 to 15 bytes:
 19,680 of 4 to 7 and 20,320 of 8 to 15, one per word and its newline. The
 batched version's 40 calls asked for 40 writes of 4K to 8K, each the
 7,490-byte text. The sizes alone tell the two versions apart. One probe and a
-histogram cost the per-line version about 0.2 us per `write()`: 751.4 us per
-call, against 567.0 untraced, where step 2's script cost 1.5 us.
+histogram cost the per-line version about 0.3 us per `write()`: 802.7 us per
+call, against 533.5 untraced, where step 2's script cost 1.6 us.
 
 To keep your scripts in a directory of their own and name them as the bundled
 ones are named, give `--bpf-scripts` the directory; `--bpf write_sizes` then
@@ -656,8 +662,8 @@ cat bpf-sizes-dir/BpftraceProfiler.WritePerLine.bpf/write_sizes.out.text
 ```
 
 ```
-bpftrace armed 128694 128715
-bpftrace disarmed 128694 128694
+bpftrace armed 193054 193068
+bpftrace disarmed 193054 193054
 
 
 
@@ -688,12 +694,12 @@ Note: Google Test filter = BpftraceProfiler.WritePerLine
 [----------] Global test environment set-up.
 [----------] 1 test from BpftraceProfiler
 [ RUN      ] BpftraceProfiler.WritePerLine
-[BpftraceProfiler.WritePerLine]  767.475 us/call  CV=1.3%  ~1.3K calls/s  (p10=759.495 p90=775.455 sd=9.975)
-[       OK ] BpftraceProfiler.WritePerLine (35 ms)
-[----------] 1 test from BpftraceProfiler (35 ms total)
+[BpftraceProfiler.WritePerLine]  762.139 us/call  CV=0.6%  ~1.3K calls/s  (p10=758.545 p90=765.733 sd=4.493)
+[       OK ] BpftraceProfiler.WritePerLine (44 ms)
+[----------] 1 test from BpftraceProfiler (44 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (35 ms total)
+[==========] 1 test from 1 test suite ran. (45 ms total)
 [  PASSED  ] 1 test.
 
 
@@ -722,22 +728,21 @@ to a benchmark that is already running.
 
 ## What Should Reproduce
 
-| Reading                                     | On this rig                                                                   | Elsewhere                                                                                                                            |
-| ------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| per line over batched, time per call        | 996x here; 991x to 1,009x over twelve runs                                    | about 1,000x where a `write()` to `/dev/null` costs the same at any size; 979x to 997x over three runs on an x86-64 laptop           |
-| `write()` calls traced in step 2's 40 calls | 40,000 per line, 40 batched                                                   | the same, wherever the `syscalls` tracepoints exist: they are the code's count (40,000 on the x86-64 laptop, one more on a terminal) |
-| `write()` latency                           | 39,977 of 40,000 under 1 us                                                   | depends on the kernel and the CPU                                                                                                    |
-| what `write_latency.bt` costs per `write()` | about 1.5 us                                                                  | depends on the machine                                                                                                               |
-| wakeups in 1,800 calls on three threads     | 1,214 under the lock, 13 sharing nothing                                      | many under the lock and few without; how many depends on the cores and the scheduler                                                 |
-| wakeup latency under the lock               | 1,204 of 1,214 in 4 to 8 us                                                   | depends on the machine                                                                                                               |
-| write sizes                                 | per line 19,680 of 4 to 7 bytes and 20,320 of 8 to 15; batched 40 of 4K to 8K | should match: they are the example's                                                                                                 |
-| absolute times                              | 567.0 and 0.569 us per call; 20.7 and 7.2 us on three threads                 | will differ                                                                                                                          |
+| Reading                                     | On this rig                                                                   | Elsewhere                                                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| per line over batched, time per call        | 1,001x here; 972x to 1,017x over twelve runs                                  | about 1,000x where a `write()` to `/dev/null` costs the same at any size             |
+| `write()` calls traced in step 2's 40 calls | 40,000 per line, 40 batched                                                   | the same, wherever the `syscalls` tracepoints exist: they are the code's count       |
+| `write()` latency                           | 39,970 of 40,000 under 1 us                                                   | depends on the kernel and the CPU                                                    |
+| what `write_latency.bt` costs per `write()` | about 1.6 us                                                                  | depends on the machine                                                               |
+| wakeups in 1,800 calls on three threads     | 1,523 under the lock, 22 sharing nothing                                      | many under the lock and few without; how many depends on the cores and the scheduler |
+| wakeup latency under the lock               | 1,501 of 1,523 in 4 to 8 us                                                   | depends on the machine                                                               |
+| write sizes                                 | per line 19,680 of 4 to 7 bytes and 20,320 of 8 to 15; batched 40 of 4K to 8K | should match: they are the example's                                                 |
+| absolute times                              | 533.5 and 0.533 us per call; 20.2 and 6.6 us on three threads                 | will differ                                                                          |
 
-The twelve runs are step 1's commands run twelve times each in one session on
-this rig, with the governor pinned, the reference capture first and this
-page's runs last. The ranges describe those runs; they are not a bound a run
-has to meet, and another run can land outside them. The laptop's figures come
-from three runs on one of its cores, with other work running.
+The twelve runs are step 1's commands run twelve times each on this rig, with
+the governor pinned, the reference's run and this page's among them. The
+ranges describe those runs; they are not a bound a run
+has to meet, and another run can land outside them.
 
 ## If It Does Not Match
 
@@ -775,12 +780,12 @@ decision the run makes before its first test, and runs no test.
      Set BENCH_SUDO=1 with a scoped sudoers grant for /usr/bin/bpftrace and /usr/bin/kill, or run as root.
      Nothing is collected for this request; the run will fail (exit status 4 if the tests pass).
 
-  [BpftraceProfiler.WritePerLine]  532.525 us/call  CV=0.3%  ~1.9K calls/s  (p10=531.105 p90=533.945 sd=1.775)
-  [       OK ] BpftraceProfiler.WritePerLine (180 ms)
-  [----------] 1 test from BpftraceProfiler (180 ms total)
+  [BpftraceProfiler.WritePerLine]  536.033 us/call  CV=0.0%  ~1.9K calls/s  (p10=535.979 p90=536.087 sd=0.068)
+  [       OK ] BpftraceProfiler.WritePerLine (186 ms)
+  [----------] 1 test from BpftraceProfiler (186 ms total)
 
   [----------] Global test environment tear-down
-  [==========] 1 test from 1 test suite ran. (180 ms total)
+  [==========] 1 test from 1 test suite ran. (186 ms total)
   [  PASSED  ] 1 test.
 
   [profile] --profile bpftrace --bpf write_latency failed; the run exits with status 4:
@@ -811,11 +816,10 @@ decision the run makes before its first test, and runs no test.
   the `syscalls` tracepoints that `write_latency.bt` and `fsync_latency.bt`
   use. bpftrace refuses a script that names a tracepoint the kernel does not
   have, and the check quotes it; here for a script naming a system call that
-  does not exist, `--bpf ./no_such_probe.bt`, with the temporary directory cut
-  to `...`:
+  does not exist, `--bpf ./no_such_probe.bt`:
 
   ```
-    [FAIL] bpftrace   unsupported: script './no_such_probe.bt': .../probe0.bt:1-3: ERROR: tracepoint not found: syscalls:sys_enter_no_such_call
+    [FAIL] bpftrace   unsupported: script './no_such_probe.bt': /tmp/vernier_probe_3aP3kf/probe0.bt:1:1-43: ERROR: tracepoint not found: syscalls:sys_enter_no_such_call
                The kernel lacks a probe the script uses (bpftrace's message names it), or tracefs is not mounted: mount -t tracefs tracefs /sys/kernel/tracing.
   ```
 
@@ -839,12 +843,12 @@ decision the run makes before its first test, and runs no test.
      End the script only on the traced process's exit (sched_process_exit filtered on tid == {{PID}}); the backend stops it when the measured repeats finish.
      The run will fail (exit status 4 if the tests pass).
 
-  [BpftraceProfiler.WritePerLine]  614.431 us/call  CV=12.5%  ~1.6K calls/s  (p10=552.780 p90=676.082 sd=77.063) [UNSTABLE]
-  [       OK ] BpftraceProfiler.WritePerLine (5394 ms)
-  [----------] 1 test from BpftraceProfiler (5394 ms total)
+  [BpftraceProfiler.WritePerLine]  664.093 us/call  CV=10.7%  ~1.5K calls/s  (p10=607.117 p90=721.070 sd=71.220) [UNSTABLE]
+  [       OK ] BpftraceProfiler.WritePerLine (5688 ms)
+  [----------] 1 test from BpftraceProfiler (5688 ms total)
 
   [----------] Global test environment tear-down
-  [==========] 1 test from 1 test suite ran. (5394 ms total)
+  [==========] 1 test from 1 test suite ran. (5688 ms total)
   [  PASSED  ] 1 test.
 
   [profile] --profile bpftrace --bpf ./ends_itself.bt failed; the run exits with status 4:
@@ -861,20 +865,20 @@ decision the run makes before its first test, and runs no test.
   probe ends it a quarter of a second after it starts, `--bpf ./ends_soon.bt`:
 
   ```
-    [FAIL] bpftrace   unusable: script './ends_soon.bt': the probe tracer ended by itself with status 0 after 905 ms, before the check stopped it: the check stops a probe once it has attached, 1000 ms after its start at the earliest, and a script that ends itself sooner cannot be checked
+    [FAIL] bpftrace   unusable: script './ends_soon.bt': the probe tracer ended by itself with status 0 after 884 ms, before the check stopped it: the check stops a probe once it has attached, 1000 ms after its start at the earliest, and a script that ends itself sooner cannot be checked
                Make the script run longer: end it only on the traced process's exit (sched_process_exit filtered on tid == {{PID}}), as the bundled scripts do; the backend stops it when the measured repeats end.
   ```
 
-  The tracer took most of that time to start: with a busy loop on the doctor's
-  core it started later, outlived the check's stop and read `[OK]`, and only
-  the run can then show that it ends by itself.
+  The tracer took most of that time to start. One that starts more slowly can
+  outlive the check's stop and read `[OK]`, and only the run can then show
+  that it ends by itself.
 
 - **A `[bpftrace]` line says the script printed no data of its own.** The run
   without `--bpf` traces with `write_latency` and `fsync_latency`, and the
   writes make no `fsync()`:
 
   ```
-  [bpftrace] script 'fsync_latency' captured the measured repeats (its tracer acknowledged their start and their end for pid 128729 and flushed its output), but printed no data of its own: its output holds only the capture window's lines
+  [bpftrace] script 'fsync_latency' captured the measured repeats (its tracer acknowledged their start and their end for pid 193587 and flushed its output), but printed no data of its own: its output holds only the capture window's lines
   ```
 
   The capture is complete, both of the tracer's lines are in the report, and
@@ -894,28 +898,31 @@ decision the run makes before its first test, and runs no test.
   [----------] Global test environment set-up.
   [----------] 1 test from BpftraceProfiler
   [ RUN      ] BpftraceProfiler.WritePerLine
-  [bpftrace] unsupported: script 'write_latency' did not acknowledge its arm probe within 5000 ms: this process runs in PID namespace pid:[4026532586], not the host's, where bpftrace does not see its threads under the ids it knows
+  [bpftrace] unsupported: script 'write_latency' did not acknowledge its arm probe within 5000 ms: this process runs in PID namespace pid:[4026532587], not the host's, where bpftrace does not see its threads under the ids it knows
   [bpftrace] Run the benchmark on the host, or in a container started with --pid=host.
 
-  [FAIL] Profiler 'bpftrace' (BpftraceProfiler.WritePerLine): unsupported: script 'write_latency' did not acknowledge its arm probe within 5000 ms: this process runs in PID namespace pid:[4026532586], not the host's, where bpftrace does not see its threads under the ids it knows
+  [FAIL] Profiler 'bpftrace' (BpftraceProfiler.WritePerLine): unsupported: script 'write_latency' did not acknowledge its arm probe within 5000 ms: this process runs in PID namespace pid:[4026532587], not the host's, where bpftrace does not see its threads under the ids it knows
      Run the benchmark on the host, or in a container started with --pid=host.
      The run will fail (exit status 4 if the tests pass).
 
-  [BpftraceProfiler.WritePerLine]  539.925 us/call  CV=0.0%  ~1.9K calls/s  (p10=539.865 p90=539.985 sd=0.075)
-  [       OK ] BpftraceProfiler.WritePerLine (7126 ms)
-  [----------] 1 test from BpftraceProfiler (7126 ms total)
+  [BpftraceProfiler.WritePerLine]  598.173 us/call  CV=0.0%  ~1.7K calls/s  (p10=597.972 p90=598.373 sd=0.251)
+  [       OK ] BpftraceProfiler.WritePerLine (7064 ms)
+  [----------] 1 test from BpftraceProfiler (7064 ms total)
 
   [----------] Global test environment tear-down
-  [==========] 1 test from 1 test suite ran. (7126 ms total)
+  [==========] 1 test from 1 test suite ran. (7064 ms total)
   [  PASSED  ] 1 test.
 
   [profile] --profile bpftrace --bpf write_latency failed; the run exits with status 4:
-  [profile]   bpftrace (BpftraceProfiler.WritePerLine): unsupported: script 'write_latency' did not acknowledge its arm probe within 5000 ms: this process runs in PID namespace pid:[4026532586], not the host's, where bpftrace does not see its threads under the ids it knows
+  [profile]   bpftrace (BpftraceProfiler.WritePerLine): unsupported: script 'write_latency' did not acknowledge its arm probe within 5000 ms: this process runs in PID namespace pid:[4026532587], not the host's, where bpftrace does not see its threads under the ids it knows
+
   ```
 
   Run the benchmark on the host, or in a container started with
   `--pid=host`; [BPF_SCRIPTS.md](../../docs/BPF_SCRIPTS.md#pid-namespaces) has
-  what each bpftrace version sees there.
+  what each bpftrace version sees there. Run as root like this, the benchmark
+  leaves its capture folder, `BpftraceProfiler.WritePerLine.bpf/` in the
+  working directory, owned by root.
 
 - **The histogram counts more writes than the test made.** The tracer counts
   every `write()` the process makes between its start and its stop: the
@@ -925,46 +932,42 @@ decision the run makes before its first test, and runs no test.
 
 ## Check Against the Reference
 
-A capture of step 1's write pair from this rig is committed with the demo:
+A reference CSV of step 1's write pair from this rig ships with the demo:
 
 ```bash
 bench compare src/bench/demo/reference/pi4/09_bpftrace_profiler.csv writes.csv
 ```
 
-Output for step 1's `writes.csv`, printed by the `bench` CLI built from the
-tree this page ships in (`bench 1.0.3`); the CLI prints the header in bold and
-the labels in colour, which is not reproduced here:
+Output for step 1's `writes.csv`; the CLI prints the header in bold and the
+labels in colour, which is not reproduced here:
 
 ```
 
 Test                               Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 -----------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-BpftraceProfiler.WriteBatched       0.53389       0.56864    +0.03475     +6.5%      0.3%      0.2%  REGRESSION
-BpftraceProfiler.WritePerLine     532.28000     566.98900   +34.70900     +6.5%      0.1%      0.2%  REGRESSION
+BpftraceProfiler.WriteBatched       0.53276       0.53274    -0.00002     -0.0%      0.3%      0.3%  neutral
+BpftraceProfiler.WritePerLine     522.37700     533.47500   +11.09800     +2.1%      0.3%      0.2%  neutral
 
-  2 regression(s)  0 neutral
+  2 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
   the CV of each run is its own spread, not the spread between the runs.
 ```
 
-The reference is step 1's command run first in the same session on this
-board, by the same binary: its rows' timestamps are eleven seconds before
-`writes.csv`'s. Nothing changed between the two runs, yet both of this page's
-medians came out 6.5% slower, past the 5% threshold, so both rows read
-`REGRESSION`. That is this pair of runs, not a property of the code: of the
-session's twelve runs, this page's was the slowest in both tests, while nine
-of the other eleven read within 0.5% of the reference's per-line median. As the note under the table says, a label compares two runs'
-medians; it is not a significance test, and `Base CV` and `Cand CV` are each
-run's own spread, which says nothing about the spread between runs. Over the
-twelve runs, the per-line median ranged from 531.9 to 567.0 us, 6.6%, with
-nothing changed. Read the ratio between the two tests, which held at 996x
-here and 991x to 1,009x over the twelve, not the label. The CSVs' `hostname`
-column records the name visible to the process that captured each: both were
-captured in the rig's ordinary session, not in a UTS namespace named `pi4`, so
-both record the board's host name, `raspberrypi`. The CSV holds times only;
-what bpftrace counted is checked by `Bpftrace.CountsEveryWrite`, below.
+The reference is one of the twelve runs of step 1's command on this board, with
+the same build and the same settings as this page's run, and both rows read
+`neutral`: the per-line median came out 2.1% slower and the batched one
+unchanged. Against the reference, the other ten runs read within 3.5% of it on
+both rows, all of them `neutral`. As the note under the table says, a label
+compares two runs' medians; it is not a significance test, and `Base CV` and
+`Cand CV` are each run's own spread, which says nothing about the spread
+between runs. Over the twelve runs, the per-line median ranged from 520.7 to
+540.7 us, 3.8%, with the same build and settings. Read the ratio between the
+two tests, which held at 1,001x here and 972x to 1,017x over the twelve, not
+the label. Both CSVs' `hostname` column records the board's host name,
+`raspberrypi`. The CSV holds times only; what bpftrace counted is checked by
+`Bpftrace.CountsEveryWrite`, below.
 
 ## What Keeps This Page True
 
@@ -1001,20 +1004,21 @@ what bpftrace counted is checked by `Bpftrace.CountsEveryWrite`, below.
   their rules, against a stand-in for bpftrace.
 
 All of them are registered with `ctest`. The demo's check runs under the
-`demo` label, and its traced test also under the `bpftrace` label, alone:
+`demo` label, and its traced test also under the `bpftrace` label, with the
+off-CPU walkthrough's traced check:
 
 ```bash
 ctest --test-dir build -L bpftrace
 ctest --test-dir build -L demo
 ```
 
-On this rig, at this page's revision, both commands passed every test they
-ran, and the traced test counted 40,000 of 40,000 writes. The demo's timing
-tests are not registered: what they measure
-belongs to the machine they run on. This repository has no
-continuous-integration lane on the reference board, so before a release the
-page's commands are run on the rig by hand, and the page and its reference CSV
-are re-captured when what they show changes.
+On this rig `-L bpftrace` selects those two tests and both pass; the traced
+test counted 40,000 writes, the 40,000 its measured calls made. `-L demo`
+selects 161 tests: 157 pass and four skip, each saying why: the two jemalloc
+checks, because the jemalloc loaded is built without profiling; the RAPL
+check, which needs an Intel CPU; and the Compute Sanitizer helper's run under
+the tool, which is not on `PATH`. The demo's timing tests are not registered:
+what they measure belongs to the machine they run on.
 
 ## See Also
 

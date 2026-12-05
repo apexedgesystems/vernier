@@ -1,7 +1,6 @@
 # Reference Rig: NVIDIA Jetson AGX Thor Developer Kit
 
 **Used by:** GPU walkthroughs
-**Captured:** 2026-09-19
 **See also:** [Reference Rigs](README.md)
 
 ---
@@ -92,11 +91,19 @@ Check that the GPU code was compiled for this board:
 
 ```bash
 grep -rho "generate-code=[^ ]*" build/src/bench/CMakeFiles/*/flags.make | sort -u
-# --generate-code=arch=compute_110,code=[compute_110,sm_110]
 ```
 
-On this rig the build takes about 35 seconds and the unit tests pass
-(`ctest --test-dir build`).
+It prints the architecture the build compiled for, `compute_110`, with the
+closing quote of the flag it was cut from:
+
+```
+generate-code=arch=compute_110,code=[compute_110,sm_110]"
+```
+
+On this rig a first build at `-j4`, the Rust CLI included, takes about five
+and a half minutes. `ctest --test-dir build` runs 1,227 tests here: each one
+passes or skips saying why, except walkthrough 16's off-CPU check (see
+[Rig-Specific Behavior](#5-rig-specific-behavior)).
 
 ## 4. Running a Measurement
 
@@ -106,14 +113,16 @@ same script. The clocks are locked only after their state has been saved.
 on, so the script records the mode first and turns it back off afterwards only
 if it was off. Each restoration is attempted even when the other fails, each
 failure is reported, and the saved state file stays for a restore by hand. The
-script exits with the measurement's own status when the measurement failed,
-and otherwise fails if any restoration did:
+state is saved in a folder of the run's own, removed once both are restored,
+so a run never removes or reuses another run's saved state. The script exits
+with the measurement's own status when the measurement failed, and otherwise
+fails if any restoration did:
 
 ```bash
 set -euo pipefail
-STATE=/tmp/jetson_clocks.state
+STATE_DIR=$(mktemp -d)                    # this run's own folder
+STATE=$STATE_DIR/jetson_clocks.state
 PERSISTENCE=$(nvidia-smi --query-gpu=persistence_mode --format=csv,noheader | head -1)
-sudo rm -f "$STATE"                       # --store prompts if the file exists
 sudo jetson_clocks --store "$STATE"       # no snapshot, no lock: set -e stops here
 restore() {
   local status=$? failed=0                # status: how the script was ending
@@ -125,6 +134,7 @@ restore() {
     echo "persistence mode restore FAILED: run 'sudo nvidia-smi -pm 0'" >&2
     failed=1
   fi
+  [ "$failed" -ne 0 ] || rm -rf -- "$STATE_DIR"   # restored: the snapshot goes
   if [ "$status" -ne 0 ]; then
     exit "$status"                        # the measurement's failure comes first
   fi
@@ -169,6 +179,16 @@ taskset -c 13 ./build/bin/ptests/<Test> --repeats 10 --csv out.csv
   runs on the [Raspberry Pi 4](RIG_PI4.md) with a jemalloc built with
   profiling.
 - **Energy.** RAPL is Intel-only and is not available here.
+- **Off-CPU stacks of threads that have exited.** This rig's bpftrace
+  (0.20.2) names a user stack only while the thread it was taken on still
+  exists: a thread that has exited when bpftrace prints its maps leaves its
+  stacks as raw addresses, the same frames that read as names on a thread
+  still running. `contentionRun()` joins its worker threads at the end of
+  each repeat, before the off-CPU tracer prints, so in an off-CPU capture
+  here only the test's own thread is named. Walkthrough 16's check,
+  `OffCpu.CapturesTheLockWait`, then finds no wait in the lock and fails.
+  The off-CPU walkthrough runs on the [Raspberry Pi 4](RIG_PI4.md), whose
+  bpftrace (0.23.2) names them.
 
 ## 6. Verify Your Rig
 
@@ -176,13 +196,12 @@ taskset -c 13 ./build/bin/ptests/<Test> --repeats 10 --csv out.csv
 BENCH_SUDO=1 bench doctor build/bin/ptests/BenchmarkGPU_PTEST
 ```
 
-Expected on this rig, the binary's readiness section above
-it left out:
+Expected on this rig, the binary's readiness section above it left out:
 
 ```
 === Profiler Backend Doctor (default mode of each backend) ===
 
-  [FAIL] bpftrace   unsupported: script 'write_latency': /tmp/vernier_probe_L4p6fq/probe0.bt:1-18: ERROR: tracepoint not found: syscalls:sys_enter_write
+  [FAIL] bpftrace   unsupported: script 'write_latency': /tmp/vernier_probe_fjqgvy/probe0.bt:1-18: ERROR: tracepoint not found: syscalls:sys_enter_write
              The kernel lacks a probe the script uses (bpftrace's message names it), or tracefs is not mounted: mount -t tracefs tracefs /sys/kernel/tracing.
   [OK]   callgrind  valgrind starts callgrind (probe: /usr/bin/valgrind --tool=callgrind --callgrind-out-file=/dev/null /bin/true)
   [WARN] compute-sanitizer unverified: /usr/local/cuda/bin/compute-sanitizer runs here (Version 2025.3.1.0 (build 36400806) (public-release)); whether its memcheck checks the benchmark's kernels is not checked before the run
@@ -195,7 +214,7 @@ it left out:
   [OK]   memcheck   valgrind starts memcheck (probe: /usr/bin/valgrind --tool=memcheck --leak-check=full --error-exitcode=0 --log-file=/dev/null /bin/true)
   [WARN] ncu        unverified: /usr/local/cuda/bin/ncu runs here (Version 2025.3.1.0 (build 36398880) (public-release)); no row of the run is timed: its timing cells stay empty, as ncu's instrumentation adds to what the benchmark measures; whether it captures the benchmark's GPU work is not checked before the run; the driver gives GPU performance counters to root only (RmProfilingAdminOnly: 1 in /proc/driver/nvidia/params), and this process is not root
   [WARN] nsight     unverified: /usr/local/cuda/bin/nsys runs here (NVIDIA Nsight Systems version 2025.3.2.474-253236389321v0); whether it captures the benchmark's GPU work is not checked before the run
-  [OK]   offcpu     the off-CPU script, with a 5 s self-exit added, stayed running for the 1500 ms start grace through sudo -n (BENCH_SUDO=1) and stopped on SIGINT through sudo -n kill (probe with /usr/bin/bpftrace); not checked: the grant for the run's own command (/usr/bin/bpftrace -e <the off-CPU script> <benchmark pid>), SIGTERM and SIGKILL through sudo, and the run's capture
+  [OK]   offcpu     the off-CPU script, with a 5 s self-exit added, stayed running for the 1500 ms start grace through sudo -n (BENCH_SUDO=1) and stopped on SIGINT through sudo -n kill (probe with /usr/bin/bpftrace), and a copy with unbuffered output armed on this process's arm thread (pid 611091, thread 611206); not checked: the grant for the run's own command (/usr/bin/bpftrace -B none -e <the off-CPU script> <benchmark pid>), SIGTERM and SIGKILL through sudo, and the run's capture
   [OK]   perf       perf stat counted cpu-cycles,instructions,branches,branch-misses,cache-misses on this process (probe with /usr/local/bin/perf); kernel.perf_event_paranoid=2 limits this user to user-space events
   [FAIL] rapl       unsupported: rapl reads Intel's RAPL energy registers, and /proc/cpuinfo names no CPU vendor here
   [FAIL] rocprof    missing: rocprof not found on PATH
@@ -209,10 +228,6 @@ it left out:
   [--profile-args <args>] to --profile-check to check one request.
   --require accepts only [OK]; a run may proceed with a [WARN] caveat.
 ```
-
-The `rapl` row in this block was not captured on this rig: it is the row
-the backend prints where `/proc/cpuinfo` names no CPU vendor, as on an
-ARM CPU, and the block is still to be recaptured here.
 
 Four backends fail here. The `bpftrace` row runs the backend's default
 script, `write_latency`, whose `syscalls` tracepoints this rig's kernel does

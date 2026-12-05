@@ -3,11 +3,7 @@
 **Reference rig:** [Raspberry Pi 4](../../docs/rigs/RIG_PI4.md)
 **Build:** Release
 **Example:** [`join`](../examples/join/inc/Join.hpp) (see [Shared Workloads](../README.md#5-shared-workloads)), its result shared between threads, plus a deliberately racy addition private to the demo
-**Captured:** 2026-09-28 (UTC); written for the Vernier 1.0.4 release;
-captured from the development tree at project version 1.0.3, whose CLI
-reported `bench 1.0.3`; valgrind 3.24.0. The doctor's row and the
-`--profile-args drd` run come from 2026-10-03 (UTC), a later tree at the same
-version.
+**Tools:** valgrind 3.24.0
 
 ## Overview
 
@@ -43,11 +39,11 @@ has no order to get wrong: the race is what it shows.
 - **Best for:** data races, locks taken in inconsistent orders, misuse of the
   POSIX threads API.
 - **Overhead:** large. Under helgrind, `Helgrind.LockedTotal`'s result line
-  read from 13.7 to 14.6 ms per call over eight runs on this rig, step 4's
-  among them, against 22.1 us in step 1: hundreds of times as long. Valgrind
+  read from 13.6 to 13.9 ms per call over eight runs on this rig, step 4's
+  among them, against 21.0 us in step 1: hundreds of times as long. Valgrind
   runs one thread at a time, and `bench run` asks it for its fair scheduler,
-  which takes the threads in turn. Without it, eight runs read from 77.3 to
-  541.6 ms per call, seven times apart: under valgrind's default scheduler a
+  which takes the threads in turn. Without it, eight runs read from 89.4 to
+  383.4 ms per call, four times apart: under valgrind's default scheduler a
   thread that computes can keep the others waiting. Run one test at a time
   under it, with few cycles, and never read its timings as measurements.
 - **Not for:** time (perf, gperftools and callgrind, walkthroughs
@@ -69,13 +65,15 @@ wrap and prints it on its first line:
 where `<dir>` is `--profile-output-dir` (`bench-out` when you give none).
 Helgrind writes one log for the whole process, so profile one test per run
 with `--gtest_filter`; no per-test folder is created. Run by hand instead, with
-`--profile helgrind` on the binary's own command line and no valgrind, a test
-that measures (`Helgrind.LockedTotal` here) runs as usual, creates the folder
-`Helgrind.LockedTotal.helgrind/` in the working directory, which stays empty,
-and prints a `valgrind --tool=helgrind` command that writes the log there. The
-wrap passes valgrind no `--error-exitcode`, so valgrind exits with the
-program's own status, and a `bench run` whose log reports races still exits 0:
-the log carries the finding. To fail a job on one, run valgrind yourself
+`--profile helgrind` on the binary's own command line and no valgrind around
+it, the request is refused:
+`[FAIL] Profiler 'helgrind': missing: helgrind collects only when valgrind's helgrind runs the process, and valgrind does not run this one`,
+followed by a `valgrind --tool=helgrind` command to run the binary under. No
+folder is created, the tests run without helgrind, and when they pass the
+binary exits with status 4. `bench run`'s wrap passes valgrind no
+`--error-exitcode`, so valgrind exits with the program's own status, and a
+`bench run` whose log reports races still exits 0: the log carries the finding.
+To fail a job on one, run valgrind yourself
 ([below](#failing-a-job-on-a-race)).
 
 **Needs:** valgrind, from the rig document's
@@ -165,8 +163,8 @@ valgrind, `Helgrind.RacyTotal` skips itself and says how to run it; it asks
 `isRunningUnderValgrind()`, from [`ProfilerEnv.hpp`](../../inc/ProfilerEnv.hpp),
 whether valgrind is running it. It measures nothing: under valgrind a time
 means nothing, and a fixed number of additions is what its total is checked
-against. That check passed in all eight runs of the case under helgrind for
-this page, and the check program below requires it. Valgrind runs one thread
+against. That check passed in all eight runs of the case under helgrind, and
+the check program below requires it. Valgrind runs one thread
 at a time, and in these runs no addition was lost: the total came out right,
 the race was there all the same, and that is why a test of the answer cannot
 be relied on to find it.
@@ -191,38 +189,38 @@ source build/.env     # puts the bench CLI on PATH
 Run it as the rig document's
 [measurement section](../../docs/rigs/RIG_PI4.md#4-running-a-measurement) says,
 governor and all, but without its `taskset`: the four threads need the board's
-four cores. Captured output, with the checkout's path in the skip line
-shortened to `...`:
+four cores. Captured output, with the checkout's absolute path in the skip
+line written `...`:
 
 ```
 [==========] Running 2 tests from 1 test suite.
 [----------] Global test environment set-up.
 [----------] 2 tests from Helgrind
 [ RUN      ] Helgrind.LockedTotal
-[target-time] 50.000 ms -> cycles=2503 (calibrated 19.9688 us/call, batch of 64)
-[Helgrind.LockedTotal]  22.110 us/call  CV=1.4%  ~45.2K calls/s  (p10=21.672 p90=22.336 sd=0.308)
-[       OK ] Helgrind.LockedTotal (2213 ms)
+[target-time] 50.000 ms -> cycles=2467 (calibrated 20.2603 us/call, batch of 64)
+[Helgrind.LockedTotal]  20.950 us/call  CV=2.2%  ~47.7K calls/s  (p10=20.728 p90=21.918 sd=0.469)
+[       OK ] Helgrind.LockedTotal (2099 ms)
 [ RUN      ] Helgrind.RacyTotal
 .../src/bench/demo/cpu/14_HelgrindProfiler_Demo.cpp:96: Skipped
 this case makes a data race for helgrind to find, so it runs only under valgrind: run this binary under `valgrind --tool=helgrind`, or through `bench run --profile helgrind`
 
 [  SKIPPED ] Helgrind.RacyTotal (0 ms)
-[----------] 2 tests from Helgrind (2213 ms total)
+[----------] 2 tests from Helgrind (2099 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (2214 ms total)
+[==========] 2 tests from 1 test suite ran. (2100 ms total)
 [  PASSED  ] 1 test.
 [  SKIPPED ] 1 test, listed below:
 [  SKIPPED ] Helgrind.RacyTotal
 ```
 
-`Helgrind.LockedTotal` completed a call every 22.1 us on four threads, with a
-CV of 1.4%. `contentionRun` times a repeat from starting the threads to
+`Helgrind.LockedTotal` completed a call every 21.0 us on four threads, with a
+CV of 2.2%. `contentionRun` times a repeat from starting the threads to
 joining them and divides by the calls all four made, so this is how often a
 call finished, whichever thread made it. The `[target-time]` line is the
 harness sizing the repeats from calls made alone before the threads start:
-20.0 us each, so 2,503 calls per thread for 50 ms. Four threads make four
-times as many calls a repeat, so the test took 2.2 s, where the one-thread run
+20.3 us each, so 2,467 calls per thread for 50 ms. Four threads make four
+times as many calls a repeat, so the test took 2.1 s, where the one-thread run
 below took 0.5 s. The same command on one thread:
 
 ```bash
@@ -236,20 +234,20 @@ Note: Google Test filter = Helgrind.LockedTotal
 [----------] Global test environment set-up.
 [----------] 1 test from Helgrind
 [ RUN      ] Helgrind.LockedTotal
-[target-time] 50.000 ms -> cycles=2406 (calibrated 20.7812 us/call, batch of 64)
-[Helgrind.LockedTotal]  18.914 us/call  CV=2.1%  ~52.9K calls/s  (p10=18.616 p90=19.183 sd=0.396)
-[       OK ] Helgrind.LockedTotal (463 ms)
-[----------] 1 test from Helgrind (463 ms total)
+[target-time] 50.000 ms -> cycles=2314 (calibrated 21.6009 us/call, batch of 64)
+[Helgrind.LockedTotal]  19.051 us/call  CV=1.2%  ~52.5K calls/s  (p10=18.904 p90=19.348 sd=0.226)
+[       OK ] Helgrind.LockedTotal (457 ms)
+[----------] 1 test from Helgrind (457 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (463 ms total)
+[==========] 1 test from 1 test suite ran. (458 ms total)
 [  PASSED  ] 1 test.
 ```
 
-One thread alone completed a call every 18.9 us, CV 2.1%: 52.9K calls a
-second against the four threads' 45.2K. The mutex is held across the whole
+One thread alone completed a call every 19.1 us, CV 1.2%: 52.5K calls a
+second against the four threads' 47.7K. The mutex is held across the whole
 call, the join included, so only one join runs at any moment however many
-threads there are, and running the calls on four threads cost 3.2 us more per
+threads there are, and running the calls on four threads cost 1.9 us more per
 call than running them on one. That is what this fix costs here: it makes the
 answer right, and it gives up everything the threads were meant to gain. A
 lock held for less of the call lets more of the work overlap; a timing is how
@@ -258,9 +256,9 @@ to see what that wins, and helgrind is how to see that it is still right.
 not under valgrind, and it is not timed anywhere: under valgrind a time says
 nothing about the code. The CSV holds the one timing row.
 
-Over the session's twelve runs of step 1's command on this rig, the median
-ranged from 21.7 to 22.5 us, and over six runs of the one-thread command from
-18.9 to 19.2 us: every four-thread run was slower than every one-thread run.
+Over twelve runs of step 1's command on this rig, the median
+ranged from 20.9 to 21.7 us, and over six runs of the one-thread command from
+18.9 to 19.1 us: every four-thread run was slower than every one-thread run.
 Those ranges describe those runs; they are not a bound a run has to meet, and
 another run can land outside them.
 
@@ -280,16 +278,16 @@ Note: Google Test filter = Helgrind.RacyTotal
 [----------] Global test environment set-up.
 [----------] 1 test from Helgrind
 [ RUN      ] Helgrind.RacyTotal
-[       OK ] Helgrind.RacyTotal (118 ms)
-[----------] 1 test from Helgrind (132 ms total)
+[       OK ] Helgrind.RacyTotal (117 ms)
+[----------] 1 test from Helgrind (131 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (184 ms total)
+[==========] 1 test from 1 test suite ran. (183 ms total)
 [  PASSED  ] 1 test.
 
 [profile] --profile helgrind: no case that ran was built with the profiler guard; the helgrind wrap still recorded the whole process.
 
-[bench] helgrind wrote helgrind-racy/BenchDemo_14_HelgrindProfiler.helgrind/helgrind.log (7166 bytes)
+[bench] helgrind wrote helgrind-racy/BenchDemo_14_HelgrindProfiler.helgrind/helgrind.log (7152 bytes)
 ```
 
 The `Running:` line is the wrap `bench run` built. The case ran, because
@@ -316,83 +314,82 @@ cat helgrind-racy/BenchDemo_14_HelgrindProfiler.helgrind/helgrind.log
 ```
 
 Captured output. GoogleTest's frames are cut from the stacks that created the
-threads and marked `...`, the vector's template arguments are shortened to
-`std::vector<...>`, and the binary's directory to `...`:
+threads and marked `...`, and the checkout's absolute path is written `...`:
 
 ```
-==130978== Helgrind, a thread error detector
-==130978== Copyright (C) 2007-2024, and GNU GPL'd, by OpenWorks LLP et al.
-==130978== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==130978== Command: ./build/bin/ptests/BenchDemo_14_HelgrindProfiler --profile helgrind --profile-output-dir helgrind-racy --gtest_filter=Helgrind.RacyTotal
-==130978== Parent PID: 130977
-==130978==
-==130978== ---Thread-Announcement------------------------------------------
-==130978==
-==130978== Thread #3 was created
-==130978==    at 0x4ECDC03: clone (clone.S:65)
-==130978==    by 0x4E65A87: create_thread (pthread_create.c:298)
-==130978==    by 0x4E66587: pthread_create@@GLIBC_2.34 (pthread_create.c:841)
-==130978==    by 0x4893743: pthread_create_WRK (hg_intercepts.c:445)
-==130978==    by 0x4B5B667: std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
-==130978==    by 0x10FE9B: Helgrind_RacyTotal_Test::TestBody() (in .../BenchDemo_14_HelgrindProfiler)
+==190967== Helgrind, a thread error detector
+==190967== Copyright (C) 2007-2024, and GNU GPL'd, by OpenWorks LLP et al.
+==190967== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
+==190967== Command: ./build/bin/ptests/BenchDemo_14_HelgrindProfiler --profile helgrind --profile-output-dir helgrind-racy --gtest_filter=Helgrind.RacyTotal
+==190967== Parent PID: 190966
+==190967==
+==190967== ---Thread-Announcement------------------------------------------
+==190967==
+==190967== Thread #3 was created
+==190967==    at 0x4ECDC03: clone (clone.S:65)
+==190967==    by 0x4E65A87: create_thread (pthread_create.c:298)
+==190967==    by 0x4E66587: pthread_create@@GLIBC_2.34 (pthread_create.c:841)
+==190967==    by 0x4893743: pthread_create_WRK (hg_intercepts.c:445)
+==190967==    by 0x4B5B667: std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
+==190967==    by 0x10FE9B: Helgrind_RacyTotal_Test::TestBody() (in .../build/bin/ptests/BenchDemo_14_HelgrindProfiler)
 ...
-==130978==
-==130978== ---Thread-Announcement------------------------------------------
-==130978==
-==130978== Thread #2 was created
-==130978==    at 0x4ECDC03: clone (clone.S:65)
-==130978==    by 0x4E65A87: create_thread (pthread_create.c:298)
-==130978==    by 0x4E66587: pthread_create@@GLIBC_2.34 (pthread_create.c:841)
-==130978==    by 0x4893743: pthread_create_WRK (hg_intercepts.c:445)
-==130978==    by 0x4B5B667: std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
-==130978==    by 0x10FE9B: Helgrind_RacyTotal_Test::TestBody() (in .../BenchDemo_14_HelgrindProfiler)
+==190967==
+==190967== ---Thread-Announcement------------------------------------------
+==190967==
+==190967== Thread #2 was created
+==190967==    at 0x4ECDC03: clone (clone.S:65)
+==190967==    by 0x4E65A87: create_thread (pthread_create.c:298)
+==190967==    by 0x4E66587: pthread_create@@GLIBC_2.34 (pthread_create.c:841)
+==190967==    by 0x4893743: pthread_create_WRK (hg_intercepts.c:445)
+==190967==    by 0x4B5B667: std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
+==190967==    by 0x10FE9B: Helgrind_RacyTotal_Test::TestBody() (in .../build/bin/ptests/BenchDemo_14_HelgrindProfiler)
 ...
-==130978==
-==130978== ----------------------------------------------------------------
-==130978==
-==130978== Possible data race during read of size 8 at 0x1FFF000208 by thread #3
-==130978== Locks held: none
-==130978==    at 0x120B68: vernier::bench::demo::helgrind_demo::addJoinedLength(unsigned long&, std::vector<...> const&, char) (14_HelgrindProfiler_Racy.cpp:21)
-==130978==    by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
-==130978==    by 0x489391F: mythread_wrapper (hg_intercepts.c:406)
-==130978==    by 0x4E65F37: start_thread (pthread_create.c:448)
-==130978==    by 0x4ECDC2B: thread_start (clone.S:82)
-==130978==
-==130978== This conflicts with a previous write of size 8 by thread #2
-==130978== Locks held: none
-==130978==    at 0x120B70: vernier::bench::demo::helgrind_demo::addJoinedLength(unsigned long&, std::vector<...> const&, char) (14_HelgrindProfiler_Racy.cpp:21)
-==130978==    by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
-==130978==    by 0x489391F: mythread_wrapper (hg_intercepts.c:406)
-==130978==    by 0x4E65F37: start_thread (pthread_create.c:448)
-==130978==    by 0x4ECDC2B: thread_start (clone.S:82)
-==130978==  Address 0x1fff000208 is on thread #1's stack
-==130978==  in frame #5, created by Helgrind_RacyTotal_Test::TestBody() (???:)
-==130978==
-==130978== ----------------------------------------------------------------
-==130978==
-==130978== Possible data race during write of size 8 at 0x1FFF000208 by thread #3
-==130978== Locks held: none
-==130978==    at 0x120B70: vernier::bench::demo::helgrind_demo::addJoinedLength(unsigned long&, std::vector<...> const&, char) (14_HelgrindProfiler_Racy.cpp:21)
-==130978==    by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
-==130978==    by 0x489391F: mythread_wrapper (hg_intercepts.c:406)
-==130978==    by 0x4E65F37: start_thread (pthread_create.c:448)
-==130978==    by 0x4ECDC2B: thread_start (clone.S:82)
-==130978==
-==130978== This conflicts with a previous write of size 8 by thread #2
-==130978== Locks held: none
-==130978==    at 0x120B70: vernier::bench::demo::helgrind_demo::addJoinedLength(unsigned long&, std::vector<...> const&, char) (14_HelgrindProfiler_Racy.cpp:21)
-==130978==    by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
-==130978==    by 0x489391F: mythread_wrapper (hg_intercepts.c:406)
-==130978==    by 0x4E65F37: start_thread (pthread_create.c:448)
-==130978==    by 0x4ECDC2B: thread_start (clone.S:82)
-==130978==  Address 0x1fff000208 is on thread #1's stack
-==130978==  in frame #5, created by Helgrind_RacyTotal_Test::TestBody() (???:)
-==130978==
-==130978==
-==130978== Use --history-level=approx or =none to gain increased speed, at
-==130978== the cost of reduced accuracy of conflicting-access information
-==130978== For lists of detected and suppressed errors, rerun with: -s
-==130978== ERROR SUMMARY: 6 errors from 2 contexts (suppressed: 6 from 2)
+==190967==
+==190967== ----------------------------------------------------------------
+==190967==
+==190967== Possible data race during read of size 8 at 0x1FFF0001F8 by thread #3
+==190967== Locks held: none
+==190967==    at 0x120B68: vernier::bench::demo::helgrind_demo::addJoinedLength(unsigned long&, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (14_HelgrindProfiler_Racy.cpp:21)
+==190967==    by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
+==190967==    by 0x489391F: mythread_wrapper (hg_intercepts.c:406)
+==190967==    by 0x4E65F37: start_thread (pthread_create.c:448)
+==190967==    by 0x4ECDC2B: thread_start (clone.S:82)
+==190967==
+==190967== This conflicts with a previous write of size 8 by thread #2
+==190967== Locks held: none
+==190967==    at 0x120B70: vernier::bench::demo::helgrind_demo::addJoinedLength(unsigned long&, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (14_HelgrindProfiler_Racy.cpp:21)
+==190967==    by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
+==190967==    by 0x489391F: mythread_wrapper (hg_intercepts.c:406)
+==190967==    by 0x4E65F37: start_thread (pthread_create.c:448)
+==190967==    by 0x4ECDC2B: thread_start (clone.S:82)
+==190967==  Address 0x1fff0001f8 is on thread #1's stack
+==190967==  in frame #5, created by Helgrind_RacyTotal_Test::TestBody() (???:)
+==190967==
+==190967== ----------------------------------------------------------------
+==190967==
+==190967== Possible data race during write of size 8 at 0x1FFF0001F8 by thread #3
+==190967== Locks held: none
+==190967==    at 0x120B70: vernier::bench::demo::helgrind_demo::addJoinedLength(unsigned long&, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (14_HelgrindProfiler_Racy.cpp:21)
+==190967==    by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
+==190967==    by 0x489391F: mythread_wrapper (hg_intercepts.c:406)
+==190967==    by 0x4E65F37: start_thread (pthread_create.c:448)
+==190967==    by 0x4ECDC2B: thread_start (clone.S:82)
+==190967==
+==190967== This conflicts with a previous write of size 8 by thread #2
+==190967== Locks held: none
+==190967==    at 0x120B70: vernier::bench::demo::helgrind_demo::addJoinedLength(unsigned long&, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (14_HelgrindProfiler_Racy.cpp:21)
+==190967==    by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)
+==190967==    by 0x489391F: mythread_wrapper (hg_intercepts.c:406)
+==190967==    by 0x4E65F37: start_thread (pthread_create.c:448)
+==190967==    by 0x4ECDC2B: thread_start (clone.S:82)
+==190967==  Address 0x1fff0001f8 is on thread #1's stack
+==190967==  in frame #5, created by Helgrind_RacyTotal_Test::TestBody() (???:)
+==190967==
+==190967==
+==190967== Use --history-level=approx or =none to gain increased speed, at
+==190967== the cost of reduced accuracy of conflicting-access information
+==190967== For lists of detected and suppressed errors, rerun with: -s
+==190967== ERROR SUMMARY: 6 errors from 2 contexts (suppressed: 6 from 2)
 ```
 
 Every line begins with the process id. Helgrind first introduces the threads
@@ -402,12 +399,12 @@ the earlier access it conflicts with:
 | Line                                                                                            | What it says                                                                                                                                                                                     |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Thread #3 was created`, under `---Thread-Announcement---`                                      | helgrind introduces each thread the first time a report names it, with the stack that created it: a `std::thread` started in `Helgrind_RacyTotal_Test::TestBody()`. Thread #1 is the main thread |
-| `Possible data race during read of size 8 at 0x1FFF000208 by thread #3`                         | an eight-byte read, of the `std::size_t` total, that helgrind found nothing ordering against another thread's access                                                                             |
+| `Possible data race during read of size 8 at 0x1FFF0001F8 by thread #3`                         | an eight-byte read, of the `std::size_t` total, that helgrind found nothing ordering against another thread's access                                                                             |
 | `Locks held: none`                                                                              | the locks thread #3 held when it read: none                                                                                                                                                      |
 | `at ... addJoinedLength(...) (14_HelgrindProfiler_Racy.cpp:21)`                                 | the read, and its source line: `total += joinV1(parts, sep).size();`                                                                                                                             |
 | `by 0x4B5B4DF: ??? (in /usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33)` and the frames below it | the thread's start: a function of the C++ library that valgrind has no name for, helgrind's wrapper, and the C library's thread start                                                            |
 | `This conflicts with a previous write of size 8 by thread #2`                                   | the other access: thread #2's write of the same eight bytes, at the same line, with no lock held either                                                                                          |
-| `Address 0x1fff000208 is on thread #1's stack`                                                  | where the total is: a local variable of the test body, on the main thread's stack                                                                                                                |
+| `Address 0x1fff0001f8 is on thread #1's stack`                                                  | where the total is: a local variable of the test body, on the main thread's stack                                                                                                                |
 | `Possible data race during write of size 8`                                                     | the second race: thread #3 writing its sum back, against thread #2's write                                                                                                                       |
 | `ERROR SUMMARY: 6 errors from 2 contexts (suppressed: 6 from 2)`                                | two places in the code, the read and the write of line 21, and three races at each; the six suppressed are valgrind's own, not this program's                                                    |
 
@@ -419,20 +416,23 @@ accesses in every thread, which is what `Helgrind.LockedTotal` does. Run with
 `-s` (`--show-error-list=yes`), as the log's last lines suggest, and valgrind
 lists each place with its count, `3 errors in context 1 of 2` and
 `3 errors in context 2 of 2`, and names the suppressions it used: in every run
-for this page that printed the list, of either case, one of valgrind's own
+with `-s` on this rig, of either case, one of valgrind's own
 suppressions for the C library, `helgrind-glibc2X-005`, and no other.
 
 What not to conclude:
 
-- **That the total came out wrong.** It came out right in every run for this
-  page: under valgrind one thread runs at a time, and no addition was lost.
+- **That the total came out wrong.** It came out right in all eight runs of
+  the case under helgrind: under valgrind one thread runs at a time, and no
+  addition was lost.
   Helgrind reports accesses that nothing orders, whether or not a run lost an
   addition to them.
-- **That the addresses mean anything.** `0x120B68`, `0x1FFF000208` and the
-  rest belong to this build and this run: runs of the same binary with other
-  arguments put the total at `0x1FFF0002F8`.
-- **That the line numbers travel.** They are this revision's
-  `14_HelgrindProfiler_Racy.cpp`; a build of an edited file names other lines.
+- **That the addresses mean anything.** `0x120B68`, `0x1FFF0001F8` and the
+  rest belong to this build and this run: the same binary run by hand with
+  other arguments ([below](#failing-a-job-on-a-race)) put the total at
+  `0x1FFF0002F8`.
+- **That the line numbers travel.** They are the lines of
+  `14_HelgrindProfiler_Racy.cpp` as it ships; a build of an edited file names
+  other lines.
   The names travel: `addJoinedLength`, `Locks held: none`, `read of size 8`,
   `write of size 8`.
 - **That `???` means something is broken.** In `(???:)` after `TestBody()`,
@@ -457,36 +457,36 @@ Note: Google Test filter = Helgrind.LockedTotal
 [----------] Global test environment set-up.
 [----------] 1 test from Helgrind
 [ RUN      ] Helgrind.LockedTotal
-[Helgrind.LockedTotal]  13651.492 us/call  CV=0.0%  ~73 calls/s  (p10=13651.492 p90=13651.492 sd=0.000)
-[       OK ] Helgrind.LockedTotal (510 ms)
-[----------] 1 test from Helgrind (533 ms total)
+[Helgrind.LockedTotal]  13938.060 us/call  CV=0.0%  ~72 calls/s  (p10=13938.060 p90=13938.060 sd=0.000)
+[       OK ] Helgrind.LockedTotal (519 ms)
+[----------] 1 test from Helgrind (542 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (587 ms total)
+[==========] 1 test from 1 test suite ran. (595 ms total)
 [  PASSED  ] 1 test.
-[bench] helgrind wrote helgrind-locked/BenchDemo_14_HelgrindProfiler.helgrind/helgrind.log (731 bytes)
+[bench] helgrind wrote helgrind-locked/BenchDemo_14_HelgrindProfiler.helgrind/helgrind.log (743 bytes)
 ```
 
 and of the log:
 
 ```
-==71079== Helgrind, a thread error detector
-==71079== Copyright (C) 2007-2024, and GNU GPL'd, by OpenWorks LLP et al.
-==71079== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==71079== Command: ./build/bin/ptests/BenchDemo_14_HelgrindProfiler --cycles 2 --repeats 1 --profile helgrind --profile-output-dir helgrind-locked --gtest_filter=Helgrind.LockedTotal --threads 4
-==71079== Parent PID: 71078
-==71079==
-==71079==
-==71079== Use --history-level=approx or =none to gain increased speed, at
-==71079== the cost of reduced accuracy of conflicting-access information
-==71079== For lists of detected and suppressed errors, rerun with: -s
-==71079== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 33 from 7)
+==190984== Helgrind, a thread error detector
+==190984== Copyright (C) 2007-2024, and GNU GPL'd, by OpenWorks LLP et al.
+==190984== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
+==190984== Command: ./build/bin/ptests/BenchDemo_14_HelgrindProfiler --cycles 2 --repeats 1 --profile helgrind --profile-output-dir helgrind-locked --gtest_filter=Helgrind.LockedTotal --threads 4
+==190984== Parent PID: 190983
+==190984==
+==190984==
+==190984== Use --history-level=approx or =none to gain increased speed, at
+==190984== the cost of reduced accuracy of conflicting-access information
+==190984== For lists of detected and suppressed errors, rerun with: -s
+==190984== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 34 from 8)
 ```
 
 `ERROR SUMMARY: 0 errors from 0 contexts`: four threads made two calls each
 through the mutex, and helgrind found every access to the total ordered by the
 lock. `--cycles 2 --repeats 1` keeps the run short, and two calls per thread
-are enough for the threads to share the total. The result line, 13.7 ms per
+are enough for the threads to share the total. The result line, 13.9 ms per
 call, is what helgrind costs, not how fast the locked version is.
 
 Helgrind did not report Vernier's own start gate either, which
@@ -495,11 +495,12 @@ atomic flags, which helgrind cannot see as synchronisation, so while it exists
 it asks Vernier's library to have helgrind leave those two flags unchecked.
 The library carries valgrind's `helgrind.h` and makes the request in every
 build, whatever the build machine has installed and whatever the benchmark's
-own build has. The rest of the program is checked as before: a race between
-the workers of a contention test is still reported
+own build has. The marking covers only those two flags: a race between the
+workers of a contention test is reported
 ([What Keeps This Page True](#what-keeps-this-page-true)). A library built
-with `NVALGRIND` makes no request, and the same run reports five races in
-`contentionRun` ([If It Does Not Match](#if-it-does-not-match)).
+with `NVALGRIND` makes no request, and the same run then reports the gate's
+flags as races in `contentionRun`
+([If It Does Not Match](#if-it-does-not-match)).
 
 ## Failing a Job on a Race
 
@@ -519,11 +520,11 @@ Note: Google Test filter = Helgrind.RacyTotal
 [----------] Global test environment set-up.
 [----------] 1 test from Helgrind
 [ RUN      ] Helgrind.RacyTotal
-[       OK ] Helgrind.RacyTotal (117 ms)
+[       OK ] Helgrind.RacyTotal (116 ms)
 [----------] 1 test from Helgrind (131 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (184 ms total)
+[==========] 1 test from 1 test suite ran. (183 ms total)
 [  PASSED  ] 1 test.
 exit 1
 ```
@@ -544,12 +545,12 @@ Note: Google Test filter = Helgrind.LockedTotal
 [----------] Global test environment set-up.
 [----------] 1 test from Helgrind
 [ RUN      ] Helgrind.LockedTotal
-[Helgrind.LockedTotal]  14587.089 us/call  CV=0.0%  ~69 calls/s  (p10=14587.089 p90=14587.089 sd=0.000)
-[       OK ] Helgrind.LockedTotal (394 ms)
-[----------] 1 test from Helgrind (418 ms total)
+[Helgrind.LockedTotal]  14267.131 us/call  CV=0.0%  ~70 calls/s  (p10=14267.131 p90=14267.131 sd=0.000)
+[       OK ] Helgrind.LockedTotal (393 ms)
+[----------] 1 test from Helgrind (417 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (470 ms total)
+[==========] 1 test from 1 test suite ran. (469 ms total)
 [  PASSED  ] 1 test.
 exit 0
 ```
@@ -559,24 +560,23 @@ which is 0 in both cases here.
 
 ## What Should Reproduce
 
-| Reading                           | On this rig                                                                                                                                                      | Elsewhere                                                                                                                                                                                                            |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the race                          | a read and a write of size 8 at line 21 of the racy file, in `addJoinedLength`, each against an earlier write at the same line, `Locks held: none` on both sides | should match: it depends on the code, not the machine; the same on an x86-64 laptop with GCC 11.4 and valgrind 3.18.1, and in this project's container with clang 21, whose report names the file with its directory |
-| errors and contexts               | 6 errors from 2 contexts, in all eight runs of the racy case                                                                                                     | 6 from 2 on the laptop and in the container                                                                                                                                                                          |
-| suppressed reports                | 6 from 2, valgrind's `helgrind-glibc2X-005`                                                                                                                      | depend on valgrind and the C library: 0 from 0 on the laptop                                                                                                                                                         |
-| the racy case's answer            | right in all eight runs                                                                                                                                          | right on the laptop and in the container too; the case never runs without valgrind                                                                                                                                   |
-| the locked version under helgrind | 0 errors from 0 contexts, in all eight runs of it                                                                                                                | 0 errors on the laptop and in the container too; five races in `contentionRun` where the start gate is not marked                                                                                                    |
-| four threads against one (step 1) | four threads slower per call, 22.1 against 18.9 us, in step 1 and in every run of the session                                                                    | no faster than one thread wherever the lock covers the whole call, since only one call runs at a time; by how much depends on the machine                                                                            |
-| helgrind's cost                   | the locked version 13.7 to 14.6 ms per call over eight runs, against 22.1 us                                                                                     | depends on the machine, and changes from run to run                                                                                                                                                                  |
-| absolute times                    | 22.1 and 18.9 us per call in step 1; 21.7 to 22.5 over twelve runs and 18.9 to 19.2 over six                                                                     | will differ                                                                                                                                                                                                          |
+| Reading                           | On this rig                                                                                                                                                      | Elsewhere                                                                                                                                 |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| the race                          | a read and a write of size 8 at line 21 of the racy file, in `addJoinedLength`, each against an earlier write at the same line, `Locks held: none` on both sides | should match: it depends on the code, not the machine; a compiler's debug information can name the file with its directory                |
+| errors and contexts               | 6 errors from 2 contexts, in all eight runs of the racy case                                                                                                     | the same: three races at each of the two accesses                                                                                         |
+| suppressed reports                | 6 from 2, valgrind's `helgrind-glibc2X-005`                                                                                                                      | depend on valgrind and the C library                                                                                                      |
+| the racy case's answer            | right in all eight runs                                                                                                                                          | right wherever valgrind runs one thread at a time; the case never runs without valgrind                                                   |
+| the locked version under helgrind | 0 errors from 0 contexts, in all eight runs of it                                                                                                                | 0 errors; races in `contentionRun` where the start gate is not marked                                                                     |
+| four threads against one (step 1) | four threads slower per call, 21.0 against 19.1 us, in step 1 and in every run of step 1's command                                                               | no faster than one thread wherever the lock covers the whole call, since only one call runs at a time; by how much depends on the machine |
+| helgrind's cost                   | the locked version 13.6 to 13.9 ms per call over eight runs, against 21.0 us                                                                                     | depends on the machine, and changes from run to run                                                                                       |
+| absolute times                    | 21.0 and 19.1 us per call in step 1; 20.9 to 21.7 over twelve runs and 18.9 to 19.1 over six                                                                     | will differ                                                                                                                               |
 
-The twelve runs are step 1's command run twelve times in one session on this
-rig, the reference capture and this page's run among them; the six are the
-one-thread command in the same session, this page's run among them. Those
+The twelve runs are step 1's command run twelve times on this rig, the
+reference's run and this page's among them; the six are the one-thread
+command, this page's run among them. Those
 ranges describe those runs; they are not a bound a run has to meet, and
 another run of the same command can land outside them. The helgrind readings
-are the ones to carry elsewhere. The laptop's come from a GCC 11.4 Release
-build linked by GNU ld, the container's from a clang 21 Debug build.
+are the ones to carry elsewhere.
 
 ## If It Does Not Match
 
@@ -615,68 +615,61 @@ build linked by GNU ld, the container's from a clang 21 Debug build.
   reads `missing: valgrind not found on PATH`. Install the package from the
   rig document's one-time setup.
 
-- **The locked version reports five races in `contentionRun`.** The log ends
-  `ERROR SUMMARY: 5 errors from 2 contexts`: a `write of size 1` by thread #1
-  and four `read of size 1` by the workers, in
+- **The locked version reports races in `contentionRun`.** Races reported in
   `vernier::bench::PerfCase::contentionRun` and in the thread function it
-  starts. That is Vernier's start gate, unmarked: Vernier's library was built
-  with `-DNVALGRIND`. On this rig, a library built with `-DNVALGRIND` gave
-  exactly that for step 4's case. Rebuild Vernier without `NVALGRIND`; how the
-  benchmark itself is built does not matter.
+  starts, between thread #1 and the workers, are Vernier's start gate,
+  unmarked: Vernier's library was built with `-DNVALGRIND`, and makes no
+  request to leave the gate's flags unchecked. Rebuild Vernier without
+  `NVALGRIND`; how the benchmark itself is built does not matter.
   `Helgrind.LockedTotalReportsNothing` skips with such a library, with
   `this libbench was built with NVALGRIND, so contentionRun's start gate is not marked for helgrind and is reported`.
 
 - **`Helgrind.FindsTheRace` reports `SKIPPED`, quoting valgrind.** valgrind
   could not read the demo binary: it gave up reading its debug information
   before the program ran, an assertion in its debug-information reader
-  stopped it before the program started, or it could not read its symbols.
-  The assertion is what valgrind 3.18.1 printed for GCC 11.4 Debug builds
-  linked by mold, with UBSan and without, before it was killed by SIGSEGV:
-  `valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion 'di->bss_svma + di->bss_size == svma' failed.`
-  Both helgrind checks skip on it, saying helgrind checked nothing, only when
-  nothing of the run came first: the program wrote nothing, only blank lines
-  stand between valgrind's opening lines and the line and after it, and
-  valgrind was killed by a signal. For a GCC 11.4 Release build linked by
-  mold 1.0.3 on an x86-64 laptop, valgrind 3.18.1
-  printed `Can't make sense of .rodata section mapping` about the binary, and
-  its report gave the racy frame as `???` while still counting 6 errors from 2
-  contexts. The check asserts everything else, and the function and the line
-  in any frame valgrind did name, then skips, quoting valgrind's lines. The build used mold because the project
-  links with it when it finds it (`VERNIER_USE_FAST_LINKER`, on by default);
-  configured with `-DVERNIER_USE_FAST_LINKER=OFF`, the same build was linked
-  by GNU ld, and the same valgrind named `addJoinedLength` at line 21.
+  stopped it before the program started, or it could not read its symbols;
+  which of these happens depends on the versions of valgrind, the compiler and
+  the linker. Both helgrind checks skip on the assertion (a line starting
+  `valgrind: m_debuginfo/readelf.c:`), saying helgrind checked nothing, only
+  when nothing of the run came first: the program wrote nothing, only blank
+  lines stand between valgrind's opening lines and the line and after it, and
+  valgrind was killed by a signal. Where valgrind cannot read the symbols, it
+  says so about the binary (`Can't make sense of .rodata section mapping`, for
+  one), and its report gives the racy frame as `???`; the check asserts
+  everything else, and the function and the line in any frame valgrind did
+  name, then skips, quoting valgrind's lines. The project links with mold or
+  lld when it finds one (`VERNIER_USE_FAST_LINKER`, on by default);
+  `-DVERNIER_USE_FAST_LINKER=OFF` links with the compiler's default linker
+  instead.
 
 - **The helgrind checks report `SKIPPED` in a build with the address or the
-  thread sanitizer.** valgrind cannot check such a build: on the laptop,
-  valgrind 3.18.1 stopped on an assertion in its debug-information reader
-  before the demo's address-sanitizer build ran. `Helgrind.FindsTheRace` and
+  thread sanitizer.** valgrind cannot check such a build. `Helgrind.FindsTheRace` and
   `Helgrind.LockedTotalReportsNothing` skip with
   `this binary is built with the address or the thread sanitizer, whose builds valgrind cannot check; run this test in a build without either`,
   and the harness's two helgrind tests with a reason of their own.
 
 - **The log is drd's after `--profile-args drd`.** `bench run` wraps with
-  `--tool=drd` then: step 2's command with `--profile-args drd` prints
-  `Running: valgrind --tool=drd --fair-sched=try --log-file=helgrind-drd/BenchDemo_14_HelgrindProfiler.helgrind/helgrind.log ...`
-  (with `--profile-output-dir helgrind-drd`), and the log opens with
-  `drd, a thread error detector`; the folder and the file keep helgrind's
-  names. This page uses helgrind only.
+  `--tool=drd` then: step 2's command with `--profile-args drd` (and
+  `--profile-output-dir helgrind-drd`) prints
+  `Running: valgrind --tool=drd --fair-sched=try --log-file=helgrind-drd/BenchDemo_14_HelgrindProfiler.helgrind/helgrind.log ...`,
+  and the log opens with `drd, a thread error detector`; the folder and the
+  file keep helgrind's names. This page uses helgrind only.
 
 ## Check Against the Reference
 
-A capture from this rig is committed with the demo:
+A reference CSV from this rig ships with the demo:
 
 ```bash
 bench compare src/bench/demo/reference/pi4/20_helgrind_profiler.csv run.csv
 ```
 
-Output for step 1's `run.csv`, printed by the `bench` CLI built from the tree
-this page ships in (`bench 1.0.3`):
+Output for step 1's `run.csv`:
 
 ```
 
 Test                      Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 --------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-Helgrind.LockedTotal      22.09600      22.11040    +0.01440     +0.1%      2.8%      1.4%  neutral
+Helgrind.LockedTotal      21.29670      20.94960    -0.34710     -1.6%      1.4%      2.2%  neutral
 
   1 neutral
 
@@ -685,24 +678,23 @@ Helgrind.LockedTotal      22.09600      22.11040    +0.01440     +0.1%      2.8%
   the CV of each run is its own spread, not the spread between the runs.
 ```
 
-The reference was captured by the same binary on this board immediately
-before step 1's run (the two CSVs' timestamps are three seconds apart), and
-nothing changed between them: the median came out +0.1% against it, inside
-the 5% threshold the labels are drawn at, so the row says `neutral`. That is
-this pair of runs, not a property of the code. The CSVs' `hostname` column
-records the name visible to the process that captured each: this reference was
-captured in a UTS namespace named `pi4` on the same rig, so it records `pi4`,
-while the rig's ordinary captures, step 1's `run.csv` among them, record
-`raspberrypi`. As the note under the table says, a label compares two runs'
-medians; it is not a significance test, and `Base CV` and `Cand CV` are each
-run's own spread, which says nothing about the spread between runs: 2.8% and
-1.4% here. Over the session's twelve runs of step 1, the median ranged from
-21.7 to 22.5 us, 3.9%, with nothing changed: inside the threshold, but that
-range describes those runs, and another run can land outside it. The
-four-thread median is the noisiest measurement on this page, against 1.5% for
-the one-thread median over its six runs. Read the median and the CV, and compare the four-thread time with one
-thread's. The CSV holds times only; what helgrind found is checked by
-`Helgrind.FindsTheRace`, below.
+The reference is a run of step 1's command by the same binary on this board, and
+nothing changed between it and step 1's run: the median came out 1.6% faster
+against it, inside the 5% threshold the labels are drawn at, so the row says
+`neutral`. That is this pair of runs, not a property of the code. The CSVs'
+`hostname` column records the host name the writing process saw: the board's,
+`raspberrypi`, in the reference and in step 1's `run.csv` alike. As the note
+under the table says, a label compares two runs' medians; it is not a
+significance test, and `Base CV` and `Cand CV` are each run's own spread,
+which says nothing about the spread between runs: 1.4% and 2.2% here. Over
+twelve runs of step 1's command, with the same build and settings, the median
+ranged from 20.9 to 21.7 us, 3.5%, and the other eleven runs each read
+`neutral` against the reference: inside the threshold, but that range
+describes those runs, and another run can land outside it. The four-thread
+median is the noisiest measurement on this page, against 0.9% for the
+one-thread median over its six runs. Read the median and the CV, and compare
+the four-thread time with one thread's. The CSV holds times only; what
+helgrind found is checked by `Helgrind.FindsTheRace`, below.
 
 ## What Keeps This Page True
 
@@ -720,13 +712,13 @@ Three things check what this page shows, and all fail loudly:
   access with no lock held at the same line, and unless valgrind exits with
   the code it was given. The check finds the statement's line in the racy
   source, so an edit that moves the statement moves what the check looks for;
-  the file may carry the directory its debug information records, as a clang
-  build's does. Given a lock, the racy addition fails it ("the racy addition
+  the file may carry the directory its debug information records, as some
+  compilers' does. Given a lock, the racy addition fails it ("the racy addition
   has stopped racing"), and so does looking for any other line.
   `Helgrind.LockedTotalReportsNothing` runs `Helgrind.LockedTotal` the same
   way, on four threads, two calls each, and fails unless the case runs to its
   end, helgrind counts no error and valgrind exits 0: with the start gate's
-  marking taken out of the harness it fails on the gate's five reports.
+  marking taken out of the harness it fails on the gate's reports.
   `Helgrind.RacyTotalSkipsOutsideValgrind` runs the racy case without valgrind
   and fails unless it reports `SKIPPED`, says how to run it, and does not run.
   The first two skip in a build with the address or the thread sanitizer
@@ -772,14 +764,16 @@ and the demo's check runs with the example's tests under the `demo` label:
 ctest --test-dir build -L demo
 ```
 
-Every test they select should pass. The racy probe of the harness's test,
+On this rig `-L helgrind` selects 20 tests, and all pass. `-L demo` selects
+161: 157 pass and four skip, each saying why: the two jemalloc checks, because
+the jemalloc loaded is built without profiling; the RAPL check, which needs an
+Intel CPU; and the Compute Sanitizer helper's run under the tool, which is not
+on `PATH`. The racy probe of the harness's test,
 `StartGateProbe.RacyWorkers`, is not among them: it is compiled into that
 test's program, which runs it under helgrind, and is not registered, since
-outside valgrind it only skips. The demo's timing test is not registered: what it
-measures belongs to the machine it runs on. This repository has no
-continuous-integration lane on the reference board, so before a release the
-page's commands are run on the rig by hand, and the page and its reference CSV
-are re-captured when what they show changes.
+outside valgrind it only skips. The demo's timing test is not registered:
+what it measures belongs to the machine it runs on; run it on the rig with the
+page's commands.
 
 ## See Also
 
