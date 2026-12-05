@@ -790,12 +790,16 @@ Three things check what this page shows, and all fail loudly:
 
   A run that fails keeps the check's temporary directory,
   `vernier-demo-gpu03-` followed by six random characters, with ncu's CSV and
-  the demo's output in it. Run as root, the check leaves it under `/tmp`,
-  owned by root, and the `chown` of `build` above does not reach it. Read it
-  as root, then remove it:
+  the demo's output in it. The failure in `LastTest.log` names it
+  (`ncu output kept in ...`), or a file in it; where it names neither, as when
+  the demo did not start under ncu, `ls -ld /tmp/vernier-demo-gpu03-*` lists
+  such directories with their times. Run as root, the check leaves it under
+  `/tmp`, owned by root, and the `chown` of `build` above does not reach it.
+  Read it as root, then remove that directory alone, with your run's name in
+  place of this example's:
 
   ```bash
-  sudo rm -rf /tmp/vernier-demo-gpu03-*
+  sudo rm -rf -- '/tmp/vernier-demo-gpu03-Ab12Cd'
   ```
 
 - `TestDemoTranspose`
