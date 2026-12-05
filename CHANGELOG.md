@@ -414,6 +414,12 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **`--profile offcpu` says when it killed a tracer still printing** -- a
+  capture whose tracer was killed at the end of the stop while its stacks
+  still printed after SIGINT was reported as one that ignored SIGINT and
+  SIGTERM and was killed before it printed its maps. It is now reported as
+  still printing, as `--profile bpftrace` reports such a tracer, with the 6 s
+  the stop gives it.
 - **A bpftrace script that takes seconds to print its maps is waited for** --
   `--profile bpftrace` gave a capture's tracer 2 s after SIGINT to print its
   maps and 1 s after SIGTERM, then killed it and reported a tracer that

@@ -229,9 +229,8 @@ std::string grantRemedy(const BpftraceRoute& route, const ReadinessContext& ctx)
  * SIGINT or SIGTERM. A tracer seen to end so, at the stop or before it, is
  * complete, whatever its stderr holds (warnings included). Any other end is
  * not, and is printed: one still running, killed (still printing after
- * SIGINT when its output at @p outputPath holds more than
- * @p outputSizeAtStop, the size it had when the stop began; otherwise as one
- * that ignored SIGINT and SIGTERM), gone without a status this process could
+ * SIGINT when stillPrintingWhenKilled() says so; otherwise as one that
+ * ignored SIGINT and SIGTERM), gone without a status this process could
  * read (HelperStopResult::statusObtained false: it ignores SIGCHLD, sets
  * SA_NOCLDWAIT, or another wait took it; said with describeStatusLoss(), and
  * the files kept named), ended by a signal it did not handle, or exited with
@@ -248,6 +247,16 @@ reportStop(const char* tag, const std::string& what, const HelperStopResult& sto
            const BpftraceRoute& route, const std::string& errorPath = {},
            const std::string& outputPath = {},
            std::optional<std::uintmax_t> outputSizeAtStop = std::nullopt);
+
+/**
+ * @brief Whether a tracer the stop killed was still printing its maps: its
+ * output at @p outputPath holds more than @p outputSizeAtStop, the size it had
+ * when the stop began, so it took SIGINT and was printing when the stop's
+ * bounds ran out. False for a tracer @p stop did not kill, and when either
+ * size is not known.
+ */
+bool stillPrintingWhenKilled(const HelperStopResult& stop, const std::string& outputPath,
+                             std::optional<std::uintmax_t> outputSizeAtStop);
 
 /* ----------------------------- The capture window ----------------------------- */
 

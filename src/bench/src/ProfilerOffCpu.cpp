@@ -14,6 +14,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -810,9 +811,15 @@ void OffCpuProfiler::stopBpftrace() {
   // not make; reportStop() judges how the tracer ended, at the stop or before
   // it, and prints every end but one seen to be status 0, whose stacks are
   // not claimed. An end this process could not observe is never status 0.
+  // The output's size when the stop begins tells a tracer killed while it
+  // still printed its maps from one that ignored the stop's signals.
+  std::error_code sizeError;
+  const std::uintmax_t SIZE = std::filesystem::file_size(outputPath_, sizeError);
+  const std::optional<std::uintmax_t> SIZE_AT_STOP =
+      sizeError ? std::nullopt : std::optional<std::uintmax_t>{SIZE};
   const HelperStopResult STOPPED = CAPTURE->tracer.stop();
-  const std::optional<ReadinessResult> INCOMPLETE =
-      bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
+  const std::optional<ReadinessResult> INCOMPLETE = bpftrace_tool::reportStop(
+      "offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_, SIZE_AT_STOP);
   // At the stop bpftrace prints the lines it still had queued, then its
   // maps: a disarm line that did not arrive in time can arrive there.
   if (!CAPTURE->watch.disarmed()) {
@@ -832,6 +839,17 @@ void OffCpuProfiler::stopBpftrace() {
                              SUDO ? bpftrace_tool::grantRemedy(plan_->route, *plan_->context)
                                   : std::string{},
                              CAPTURE_STAGE));
+    } else if (bpftrace_tool::stillPrintingWhenKilled(STOPPED, outputPath_, SIZE_AT_STOP)) {
+      finish(readinessResult(
+          ReadinessCause::UNUSABLE,
+          "the tracer was still printing after SIGINT when it was killed" + KEPT,
+          "bpftrace prints the off-CPU stacks on SIGINT, and the stop gives it " +
+              std::to_string(
+                  (bpftrace_tool::STOP_INTERRUPT_WAIT_MS + bpftrace_tool::STOP_TERMINATE_WAIT_MS) /
+                  1000) +
+              " s, SIGTERM included: a capture with fewer distinct sleeping stacks prints in "
+              "less time.",
+          CAPTURE_STAGE));
     } else {
       finish(readinessResult(ReadinessCause::UNUSABLE,
                              std::string{"the tracer "} +

@@ -4612,6 +4612,69 @@ TEST_F(OffCpuCaptureTest, TracerStoppedOnSigtermIsJudgedByItsDump) {
 }
 
 /**
+ * @test A tracer still printing its stacks when the stop's bounds run out
+ * (one that prints for 8 s, past the 4 s the stop gives SIGINT and the 2 s it
+ * then gives SIGTERM) is killed, and the capture fails naming that, not as
+ * one that ignored SIGINT and SIGTERM: what it printed is kept. Waits out the
+ * stop's real bounds.
+ */
+TEST_F(OffCpuCaptureTest, TracerKilledWhileStillPrintingIsNamedSo) {
+  const Captured C = capture(decided(), "OffCpu.LongDrain",
+                             {{"FAKE_WINDOW", "slow-drain"},
+                              {"FAKE_DRAIN_S", "8"},
+                              {"FAKE_TERM", "maps"},
+                              {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(C.outcome->report.message,
+            "completion: unusable: the tracer was still printing after SIGINT when it was killed; "
+            "the capture in " +
+                C.dir + " is incomplete");
+  EXPECT_EQ(C.outcome->report.hint,
+            "bpftrace prints the off-CPU stacks on SIGINT, and the stop gives it 6 s, SIGTERM "
+            "included: a capture with fewer distinct sleeping stacks prints in less time.");
+  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: the tracer was still printing after SIGINT "
+                       "when it was killed; its output is incomplete"),
+            std::string::npos)
+      << C.err;
+  EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
+  EXPECT_NE(C.output.find("@drain: 1"), std::string::npos) << "what it printed is kept";
+  for (const pid_t PID : tracerPids(dir_)) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
+    endIfLeft(PID);
+  }
+}
+
+/**
+ * @test A tracer that ignores SIGINT and SIGTERM, its output not growing once
+ * the stop began, is killed and named as one that ignored both, not as one
+ * still printing. Waits out the stop's real bounds.
+ */
+TEST_F(OffCpuCaptureTest, TracerIgnoringBothStopSignalsIsNamedSo) {
+  const Captured C = capture(decided(), "OffCpu.Ignores",
+                             {{"FAKE_BPFTRACE_MODE", "ignore-int-run"},
+                              {"FAKE_TERM", "ignore"},
+                              {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(C.outcome->report.message,
+            "completion: unusable: the tracer ignored SIGINT and SIGTERM and was killed before it "
+            "printed its maps; the capture in " +
+                C.dir + " is incomplete");
+  EXPECT_EQ(C.outcome->report.hint,
+            "bpftrace prints its maps on SIGINT; check that this build handles it.");
+  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: the tracer ignored SIGINT and SIGTERM and "
+                       "was killed; its output is incomplete"),
+            std::string::npos)
+      << C.err;
+  EXPECT_NE(C.output.find("offcpu disarmed "), std::string::npos) << "the output is kept";
+  for (const pid_t PID : tracerPids(dir_)) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
+    endIfLeft(PID);
+  }
+}
+
+/**
  * @test The capture gives the thread that starts and stops it its own name
  * back: the tracer sees it as vernier-wait and vernier-stop only while the
  * capture waits.

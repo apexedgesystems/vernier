@@ -501,11 +501,7 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
         "the tracer is still running and its output may be incomplete; stop it with: " + MANUAL;
     remedy = "Stop it by hand, then run the script by hand to see why it did not stop.";
   } else if (stop.stoppedBy == SIGKILL) {
-    // Output that grew during the stop came after SIGINT: the tracer took the
-    // signal and was printing its maps when the bounds ran out.
-    std::error_code ec;
-    const std::uintmax_t SIZE = outputPath.empty() ? 0 : std::filesystem::file_size(outputPath, ec);
-    if (outputSizeAtStop && !outputPath.empty() && !ec && SIZE > *outputSizeAtStop) {
+    if (stillPrintingWhenKilled(stop, outputPath, outputSizeAtStop)) {
       detail = "the tracer was still printing after SIGINT when it was killed; its output is "
                "incomplete";
       remedy = "bpftrace prints its maps on SIGINT, and the stop gives it " +
@@ -561,6 +557,18 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
   }
   std::fprintf(stderr, "[%s] %s: %s\n", tag, what.c_str(), detail.c_str());
   return readinessResult(ReadinessCause::UNUSABLE, what + ": " + detail, remedy);
+}
+
+bool stillPrintingWhenKilled(const HelperStopResult& stop, const std::string& outputPath,
+                             std::optional<std::uintmax_t> outputSizeAtStop) {
+  if (stop.stillAlive || stop.stoppedBy != SIGKILL || !outputSizeAtStop || outputPath.empty()) {
+    return false;
+  }
+  // Output that grew during the stop came after SIGINT: the tracer took the
+  // signal and was printing its maps when the bounds ran out.
+  std::error_code ec;
+  const std::uintmax_t SIZE = std::filesystem::file_size(outputPath, ec);
+  return !ec && SIZE > *outputSizeAtStop;
 }
 
 /* ----------------------------- The capture window ----------------------------- */

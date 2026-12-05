@@ -65,9 +65,9 @@
 # FAKE_BPFTRACE_OUTPUT, else 0. A launch whose program exits on
 # sched_process_exit ends when its target pid does, printing its maps, unless
 # the mode is ignore-target. FAKE_TERM=maps answers SIGTERM as SIGINT, as
-# bpftrace does; otherwise SIGTERM ends the fake. FAKE_WINDOW changes the
-# answer, for every tracer, or, with FAKE_WINDOW_FOR set, only for one whose
-# script path contains that text:
+# bpftrace does, and FAKE_TERM=ignore ignores it; otherwise SIGTERM ends the
+# fake. FAKE_WINDOW changes the answer, for every tracer, or, with
+# FAKE_WINDOW_FOR set, only for one whose script path contains that text:
 #   end-before-arm exit 0 at once, acknowledging nothing
 #   no-arm         never acknowledge the arm
 #   wrong-arm      acknowledge it with the main thread's id for the thread's
@@ -380,6 +380,8 @@ if [ "$int_ignored" = no ]; then
 fi
 if [ "${FAKE_TERM:-}" = maps ]; then
   trap on_interrupt TERM
+elif [ "${FAKE_TERM:-}" = ignore ]; then
+  trap '' TERM
 fi
 
 if [ "$window" = end-before-arm ]; then
