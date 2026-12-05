@@ -478,7 +478,8 @@ std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const Att
 std::optional<ReadinessResult> reportStop(const char* tag, const std::string& what,
                                           const HelperStopResult& stop, const BpftraceRoute& route,
                                           const std::string& errorPath,
-                                          const std::string& outputPath) {
+                                          const std::string& outputPath,
+                                          std::optional<std::uintmax_t> outputSizeAtStop) {
   for (const StopDelivery& delivery : stop.deliveries) {
     if (!delivery.statusObtained) {
       std::fprintf(stderr, "[%s] %s: whether %s reached tracer %d is not known: %s: %s\n", tag,
@@ -500,8 +501,21 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
         "the tracer is still running and its output may be incomplete; stop it with: " + MANUAL;
     remedy = "Stop it by hand, then run the script by hand to see why it did not stop.";
   } else if (stop.stoppedBy == SIGKILL) {
-    detail = "the tracer ignored SIGINT and SIGTERM and was killed; its output is incomplete";
-    remedy = "bpftrace prints its maps on SIGINT; check that this build handles it.";
+    // Output that grew during the stop came after SIGINT: the tracer took the
+    // signal and was printing its maps when the bounds ran out.
+    std::error_code ec;
+    const std::uintmax_t SIZE = outputPath.empty() ? 0 : std::filesystem::file_size(outputPath, ec);
+    if (outputSizeAtStop && !outputPath.empty() && !ec && SIZE > *outputSizeAtStop) {
+      detail = "the tracer was still printing after SIGINT when it was killed; its output is "
+               "incomplete";
+      remedy = "bpftrace prints its maps on SIGINT, and the stop gives it " +
+               std::to_string((STOP_INTERRUPT_WAIT_MS + STOP_TERMINATE_WAIT_MS) / 1000) +
+               " s, SIGTERM included: keep the script's maps smaller, or clear() in its END "
+               "block the ones it need not print.";
+    } else {
+      detail = "the tracer ignored SIGINT and SIGTERM and was killed; its output is incomplete";
+      remedy = "bpftrace prints its maps on SIGINT; check that this build handles it.";
+    }
   } else if (!stop.statusObtained) {
     // Gone without its status: nothing shows how it ended, so nothing shows
     // that it printed its maps. No status is ever read as a clean exit.
@@ -914,9 +928,6 @@ namespace { // Internal implementation details
 constexpr int PROBE_RUN_MS = 1000;   // how long a readiness probe copy runs before its stop
 constexpr int PROBE_SELF_EXIT_S = 5; // a readiness probe copy exits by itself after this
 constexpr const char* WINDOW_LABEL = "bpftrace"; // the capture window's acknowledgement label
-constexpr int INTERRUPT_WAIT_MS = 2000;
-constexpr int TERMINATE_WAIT_MS = 1000;
-constexpr int KILL_WAIT_MS = 1000;
 
 #ifndef VERNIER_BPF_SCRIPTS_DIR
 #error "VERNIER_BPF_SCRIPTS_DIR must name the bundled scripts (src/bench/CMakeLists.txt sets it)"
@@ -1120,7 +1131,8 @@ public:
     // process this runner tracks, and the executed tools are the ones the
     // check verified. No start grace: the capture window's arm is awaited.
     helper_ = std::make_unique<OwnedHelper>(plan_->route.stopPolicy(
-        INTERRUPT_WAIT_MS, TERMINATE_WAIT_MS, KILL_WAIT_MS, plan_->context));
+        bpftrace_tool::STOP_INTERRUPT_WAIT_MS, bpftrace_tool::STOP_TERMINATE_WAIT_MS,
+        bpftrace_tool::STOP_KILL_WAIT_MS, plan_->context));
     const HelperStart STARTED = helper_->start(argv, stdoutPath_, stderrPath_, 0, nullptr);
     if (!STARTED.started) {
       std::fprintf(stderr, "[bpftrace] script '%s' could not start: %s\n", name_.c_str(),
@@ -1253,12 +1265,10 @@ public:
     }
     // The stop acknowledged, or the tracer ended before it: stop it, judge
     // how it ended, then the output it left.
-    const HelperStopResult STOPPED = helper_->stop();
-    const std::optional<ReadinessResult> INCOMPLETE = bpftrace_tool::reportStop(
-        "bpftrace", what_, STOPPED, plan_->route, stderrPath_, stdoutPath_);
+    const Stopped STOPPED = stopAndJudge();
     helper_.reset();
     phase_ = Phase::DONE;
-    ReadinessResult result = stopOutcome(what_, STOPPED, INCOMPLETE);
+    ReadinessResult result = stopOutcome(what_, STOPPED.stop, STOPPED.incomplete);
     if (result.report.status == EnvReport::Status::Ok) {
       result = judgeOutput(pid);
     }
@@ -1271,16 +1281,36 @@ public:
 private:
   enum class Phase { IDLE, LAUNCHED, ARMED, FAILED, DONE };
 
+  /** @brief A stop of the tracer, and how reportStop() judged it. */
+  struct Stopped {
+    HelperStopResult stop;
+    std::optional<ReadinessResult> incomplete; ///< reportStop()'s Error; empty for status 0.
+  };
+
+  /**
+   * @brief Stop the tracer and judge how it ended (reportStop()), with the
+   * size its output had when the stop began: one killed while that output
+   * still grew was still printing.
+   */
+  Stopped stopAndJudge() {
+    std::error_code ec;
+    const std::uintmax_t SIZE = std::filesystem::file_size(stdoutPath_, ec);
+    Stopped stopped;
+    stopped.stop = helper_->stop();
+    stopped.incomplete = bpftrace_tool::reportStop(
+        "bpftrace", what_, stopped.stop, plan_->route, stderrPath_, stdoutPath_,
+        ec ? std::nullopt : std::optional<std::uintmax_t>{SIZE});
+    return stopped;
+  }
+
   /** @brief Stop a tracer still running; the outcome of a stop nothing judged yet. */
   void stopTracer() noexcept {
     if (!helper_) {
       return;
     }
-    const HelperStopResult STOPPED = helper_->stop();
-    const std::optional<ReadinessResult> INCOMPLETE = bpftrace_tool::reportStop(
-        "bpftrace", what_, STOPPED, plan_->route, stderrPath_, stdoutPath_);
+    const Stopped STOPPED = stopAndJudge();
     if (!outcome_) {
-      outcome_ = stopOutcome(what_, STOPPED, INCOMPLETE);
+      outcome_ = stopOutcome(what_, STOPPED.stop, STOPPED.incomplete);
     }
     helper_.reset();
     phase_ = Phase::DONE;
@@ -1295,9 +1325,7 @@ private:
     outcome_ = std::move(why);
     phase_ = Phase::FAILED;
     if (helper_) {
-      const HelperStopResult STOPPED = helper_->stop();
-      (void)bpftrace_tool::reportStop("bpftrace", what_, STOPPED, plan_->route, stderrPath_,
-                                      stdoutPath_);
+      (void)stopAndJudge();
       helper_.reset();
     }
   }

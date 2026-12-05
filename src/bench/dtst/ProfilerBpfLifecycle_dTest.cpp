@@ -2322,16 +2322,51 @@ TEST_F(BpfCheckTest, BpftraceEachScriptNeedsItsOwnAcknowledgement) {
   }
 }
 
-/** @test A tracer that takes a while to print its maps at the stop is waited for */
+/**
+ * @test A tracer that takes a while to print its maps at the stop is waited
+ * for: one printing for 5.5 s, past the 4 s the stop gives SIGINT and half
+ * way through the 2 s it then gives SIGTERM, which bpftrace answers as
+ * SIGINT, completes its capture. Waits out the stop's real bounds.
+ */
 TEST_F(BpfCheckTest, BpftraceSlowDrainIsWaitedFor) {
   const ReadinessResult R = check("bpftrace", ctx());
   ASSERT_TRUE(R.collectionReady()) << R.report.message;
-  const WindowRun RUN = runWindowed(
-      R, "Bpf.SlowDrain",
-      {{"FAKE_WINDOW", "slow-drain"}, {"FAKE_DRAIN_S", "1"}, {"FAKE_BPFTRACE_EXIT", "@c: 5"}});
+  const WindowRun RUN = runWindowed(R, "Bpf.SlowDrain",
+                                    {{"FAKE_WINDOW", "slow-drain"},
+                                     {"FAKE_DRAIN_S", "5.5"},
+                                     {"FAKE_TERM", "maps"},
+                                     {"FAKE_BPFTRACE_EXIT", "@c: 5"}});
   ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
   EXPECT_EQ(RUN.outcome->cause, ReadinessCause::READY) << RUN.outcome->report.message;
-  EXPECT_NE(fileText(reportPath("Bpf.SlowDrain")).find("@c: 5"), std::string::npos);
+  const std::string REPORT = fileText(reportPath("Bpf.SlowDrain"));
+  EXPECT_NE(REPORT.find("@drain: 1"), std::string::npos) << REPORT;
+  EXPECT_NE(REPORT.find("@c: 5"), std::string::npos) << REPORT;
+}
+
+/**
+ * @test A tracer still printing its maps when the stop's bounds run out is
+ * killed, and the capture fails naming that, not as one that ignored SIGINT
+ * and SIGTERM: what it printed is kept. Waits out the stop's real bounds.
+ */
+TEST_F(BpfCheckTest, BpftraceLongDrainIsNotIgnoredSignals) {
+  const ReadinessResult R = check("bpftrace", ctx());
+  ASSERT_TRUE(R.collectionReady()) << R.report.message;
+  const WindowRun RUN =
+      runWindowed(R, "Bpf.LongDrain",
+                  {{"FAKE_WINDOW", "slow-drain"}, {"FAKE_DRAIN_S", "8"}, {"FAKE_TERM", "maps"}});
+  ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
+  EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(RUN.outcome->report.message,
+            "unusable: script 'probe_script': the tracer was still printing after SIGINT when it "
+            "was killed; its output is incomplete");
+  EXPECT_EQ(RUN.outcome->report.hint,
+            "bpftrace prints its maps on SIGINT, and the stop gives it 6 s, SIGTERM included: keep "
+            "the script's maps smaller, or clear() in its END block the ones it need not print.");
+  EXPECT_NE(fileText(reportPath("Bpf.LongDrain")).find("@drain: 1"), std::string::npos);
+  for (const pid_t PID : tracerPids(dir_)) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
+    endIfLeft(PID);
+  }
 }
 
 /** @test A script of the user's own, given by path, is captured as a bundled one, and left as it

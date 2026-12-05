@@ -115,9 +115,6 @@ constexpr const char* LABEL = "offcpu";
 // How long the check's probe must stay running: older, stripped bpftrace
 // builds take on the order of a second to attach.
 constexpr int START_GRACE_MS = 1500;
-constexpr int INTERRUPT_WAIT_MS = 4000;
-constexpr int TERMINATE_WAIT_MS = 2000;
-constexpr int KILL_WAIT_MS = 2000;
 const char* const WHAT = "the off-CPU script";
 
 /// The stage of a failure found once the tracer armed: the capture ran, and
@@ -689,7 +686,9 @@ void OffCpuProfiler::spawnBpftrace() {
   // The capture files are opened by the child as the invoking user, so they
   // stay the user's whatever the tracer runs as.
   auto capture = std::make_unique<Capture>(
-      plan_->route.stopPolicy(INTERRUPT_WAIT_MS, TERMINATE_WAIT_MS, KILL_WAIT_MS, plan_->context),
+      plan_->route.stopPolicy(bpftrace_tool::STOP_INTERRUPT_WAIT_MS,
+                              bpftrace_tool::STOP_TERMINATE_WAIT_MS,
+                              bpftrace_tool::STOP_KILL_WAIT_MS, plan_->context),
       outputPath_, STOP_TID);
   const HelperStart STARTED = capture->tracer.start(argv, outputPath_, errorPath_, 0, nullptr);
   if (!STARTED.started) {

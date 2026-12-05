@@ -414,6 +414,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **A bpftrace script that takes seconds to print its maps is waited for** --
+  `--profile bpftrace` gave a capture's tracer 2 s after SIGINT to print its
+  maps and 1 s after SIGTERM, then killed it and reported a tracer that
+  ignored SIGINT and SIGTERM, though it had been printing all along. The stop
+  now gives it what `--profile offcpu` gives its tracer, 4 s after SIGINT and
+  2 s after SIGTERM, and a tracer killed while its report still grew after
+  SIGINT is reported as still printing, with how to keep its maps smaller.
 - **The perf and RAPL profiler samples check their captures** --
   `Profilers.PerfIntegration` (`BenchmarkCPU_PTEST`) passed a run whose perf
   capture failed, and `Profilers.RAPLIntegration` measured on under a refused

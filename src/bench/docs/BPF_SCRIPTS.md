@@ -141,7 +141,11 @@ with status 0, as bpftrace does once it has printed its maps, whatever it
 acknowledged and printed before: one that exits with another status, with an
 error or without, or dies of a stop signal it does not handle. The `[bpftrace]`
 line says how it ended and quotes the line of its error output that says why;
-a warning there does not fail a tracer that exits with status 0. A status the
+a warning there does not fail a tracer that exits with status 0. The stop gives
+each tracer 4 s after SIGINT to print its maps, then 2 s after SIGTERM, which
+bpftrace answers the same way, and kills one still running; the `[bpftrace]`
+line says that a killed tracer was still printing when its report grew after
+SIGINT, and that it ignored both signals when the report did not. A status the
 benchmark could not read is none: where the system discarded it, the capture
 fails too, its files kept, and the `[bpftrace]` line says that the tracer's end
 could not be observed and why. A report that holds nothing but the two lines is
