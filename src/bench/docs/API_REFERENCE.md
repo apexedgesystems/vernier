@@ -755,6 +755,11 @@ Run directly with `--profile nsight`, without a tool around it, the run fails
 
 ## CSV Schema
 
+A run writes the header when it opens the `--csv` file, and each test's rows,
+in one write, when the test ends, so a run that ends early (the watchdog's
+timeout, Ctrl-C, a kill or a crash) leaves the header and every completed
+test's rows whole.
+
 ### CPU Columns
 
 | Column           | Type   | Description                  |

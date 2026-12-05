@@ -17,6 +17,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,11 @@ namespace detail {
  * cycles, a per-case thread count), which can differ from the process-wide
  * config; the harness that built the row is the only authority on them.
  *
+ * The header reaches the file when the listener opens it, and each test's
+ * rows reach it at the test's end, as one block written once and flushed, so
+ * a run that ends without closing the file (the watchdog's timeout, a kill, a
+ * crash) leaves the header and every completed test's rows whole.
+ *
  * @note NOT RT-safe (file I/O, heap allocation).
  */
 class CsvListener : public ::testing::EmptyTestEventListener {
@@ -53,6 +59,7 @@ public:
     out_.open(path_, std::ios::out | std::ios::trunc);
     if (out_) {
       writeCsvHeader(out_, includeProfile_, /*includeMetadata=*/true, includeGpu_);
+      out_.flush();
     } else {
       openError_ = errno;
     }
@@ -72,6 +79,7 @@ public:
       return;
     }
 
+    std::ostringstream block;
     for (PerfRow& row : rows) {
       // Clear profile metadata if not including profile columns
       if (!includeProfile_) {
@@ -81,8 +89,10 @@ public:
 
       // The header's own flags, so the row has the header's column count
       // whatever this particular row carries.
-      writeCsvRow(out_, row, includeProfile_, /*includeMetadata=*/true, includeGpu_);
+      writeCsvRow(block, row, includeProfile_, /*includeMetadata=*/true, includeGpu_);
     }
+    out_ << block.str();
+    out_.flush();
   }
 
   /** @return true when the file was opened for writing. */

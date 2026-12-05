@@ -51,15 +51,15 @@ inline void writeCsvCell(std::ostream& csv, const std::string& text) {
 
 /**
  * @brief Write a standard header for per-call wall-time results.
- * @param csv            Output stream (opened in text mode).
+ * @param csv            Output stream: a file opened in text mode, or a string stream.
  * @param includeProfile When true, append the columns: `profileTool,profileDir`.
  * @param includeMetadata When true, append metadata columns: `timestamp,gitHash,hostname,platform`.
  * @param includeGpu     When true, append GPU-specific columns (29 columns: device, timing and
  * transfer, NVML, CUPTI, multi-GPU, and the five unified-memory columns, which the GPU harness
  * fills only under --capture-um where CUPTI records the counters).
- * @note NOT RT-safe (file I/O).
+ * @note NOT RT-safe (stream I/O).
  */
-inline void writeCsvHeader(std::ofstream& csv, bool includeProfile = false,
+inline void writeCsvHeader(std::ostream& csv, bool includeProfile = false,
                            bool includeMetadata = false, bool includeGpu = false) {
   csv << "test,cycles,repeats,warmup,threads,msgBytes,console,nonBlocking,minLevel,"
          "wallMedian,wallP10,wallP90,wallP99,wallP999,wallMin,wallMax,wallMean,wallStddev,"
@@ -96,14 +96,14 @@ inline void writeCsvHeader(std::ofstream& csv, bool includeProfile = false,
  * text holding a comma, a quote or a line break stays one cell; numbers and
  * the 0/1 flags cannot hold a delimiter and are written as they are.
  *
- * @param csv             Output stream (opened in text mode).
+ * @param csv             Output stream: a file opened in text mode, or a string stream.
  * @param row             The result row.
  * @param includeProfile  Same value the header was written with.
  * @param includeMetadata Same value the header was written with.
  * @param includeGpu      Same value the header was written with.
- * @note NOT RT-safe (file I/O, heap allocation).
+ * @note NOT RT-safe (stream I/O, heap allocation).
  */
-inline void writeCsvRow(std::ofstream& csv, const PerfRow& row, bool includeProfile,
+inline void writeCsvRow(std::ostream& csv, const PerfRow& row, bool includeProfile,
                         bool includeMetadata, bool includeGpu) {
   // A text cell after the first, with the delimiter before it.
   const auto TEXT_CELL = [&csv](const std::string& text) {
@@ -187,9 +187,9 @@ inline void writeCsvRow(std::ofstream& csv, const PerfRow& row, bool includeProf
  * For a file whose rows are all of one kind. When rows of different kinds
  * share a file, pass the header's flags to the overload above instead.
  *
- * @note NOT RT-safe (file I/O, heap allocation).
+ * @note NOT RT-safe (stream I/O, heap allocation).
  */
-inline void writeCsvRow(std::ofstream& csv, const PerfRow& row) {
+inline void writeCsvRow(std::ostream& csv, const PerfRow& row) {
   const bool HAS_PROFILE = row.profileTool.has_value() || row.profileDir.has_value();
   const bool HAS_METADATA = !row.timestamp.empty() || !row.gitHash.empty() ||
                             !row.hostname.empty() || !row.platform.empty();

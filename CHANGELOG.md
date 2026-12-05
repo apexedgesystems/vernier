@@ -1170,6 +1170,12 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   relative path is resolved from the working directory and the path
   normalised, so `--csv run1.csv` in the mounted workspace does not warn and
   `/home/../tmp/rows.csv` does.
+- **A `--csv` file keeps every completed test's rows when a run ends early**
+  -- the header reaches the file when it opens and each test's rows at the
+  test's end, in one write, so the watchdog's timeout, Ctrl-C, a kill or a
+  crash leaves them whole, where the rows the stream still held were lost and
+  the last one written could be cut short. `writeCsvHeader()` and
+  `writeCsvRow()` take any `std::ostream`.
 - **Every numeric flag refuses a value that is not a number of its kind in
   range** -- `--cycles`, `--repeats`, `--warmup`, `--threads`, `--msg-bytes`,
   `--target-time`, `--gpu-warmup`, `--gpu-device` and `--min-speedup` exit 2
