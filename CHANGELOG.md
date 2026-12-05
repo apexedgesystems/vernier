@@ -375,8 +375,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **The walkthroughs show what their commands print** -- each output block
   of the walkthroughs and the rig pages is one run of the command above it on
   the page's rig, and the text follows those runs, with no dates of its
-  making. `scripts/check-shipped-text.py` reports a stamp or wording that
-  dates a page in a Markdown file.
+  making.
   ([#72](https://github.com/apexedgesystems/vernier/pull/72))
 - **`--min-speedup` is documented as stored and compared by nothing**, and
   the monitor guide shows the summary table the monitor prints.
