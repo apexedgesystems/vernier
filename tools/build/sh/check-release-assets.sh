@@ -24,9 +24,11 @@
 #   --help        Show this help
 #
 # Output:
-#   resolve: the path list on stdout.
+#   resolve: the path list on stdout; exit 2 when <version> is not
+#            MAJOR.MINOR.PATCH or the asset list is missing or names no file.
 #   verify:  one line per path on stdout (ok, MISSING, EMPTY or NOT-A-FILE);
-#            exit 1 if any path is not ok, exit 2 for a usage error.
+#            exit 1 if any path is not ok, exit 2 when stdin holds no path.
+#   Both exit 0 otherwise, and 2 for a usage error.
 # ==============================================================================
 set -euo pipefail
 

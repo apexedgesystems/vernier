@@ -17,6 +17,10 @@ DECLARATION = (
 )
 PINNED = b"ExternalDependencies: all FetchContent GIT_TAGs are immutable pins\n"
 REFUSED = b"%s: GIT_TAG '%s' is not an immutable ref (use a version tag or a full commit SHA)\n"
+STATUSES = (
+    b"Exit 0 when no tag is refused, 1 when any is, "
+    b"2 when the file is missing, unreadable or a folder."
+)
 
 
 def refused(path, tag):
@@ -93,3 +97,12 @@ def test_the_repositorys_own_pins_pass(run_script):
     assert (repository / "ExternalDependencies.cmake").is_file()
     done = run_script("check-pinned-deps", cwd=repository)
     assert (done.returncode, done.stdout, done.stderr) == (0, PINNED, b"")
+
+
+@pytest.mark.parametrize("option", ["-h", "--help"])
+def test_help_says_what_it_does_and_what_it_exits_with(run_script, option):
+    done = run_script("check-pinned-deps", option)
+    words = b" ".join(done.stdout.split())
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert b"check-pinned-deps.sh - fail if any FetchContent GIT_TAG is not immutable." in words
+    assert STATUSES in words
