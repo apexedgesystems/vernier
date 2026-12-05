@@ -260,11 +260,32 @@ ErrorSummary errorSummary(const std::string& log) {
   return summary;
 }
 
-/// True when helgrind reported a race on a read or a write of @p size bytes.
-bool reportsRaceOfSize(const std::string& log, std::size_t size) {
-  const std::string SIZE = " of size " + std::to_string(size) + " at ";
-  return log.find("Possible data race during read" + SIZE) != std::string::npos ||
-         log.find("Possible data race during write" + SIZE) != std::string::npos;
+/**
+ * @brief True when helgrind reported the racy probe's race: a race on a read
+ * or a write of the counter's eight bytes whose report places it at the
+ * counter, on thread #1's stack, where the probe's test body holds it, or in
+ * addUnlocked(), which adds to it. A report runs from its "Possible data race"
+ * line to helgrind's next separator line. A race of that size anywhere else
+ * (a coverage counter, in a segment of a mapped file, where valgrind names no
+ * frame) is not the probe's.
+ */
+bool reportsWorkerRace(const std::string& log) {
+  const std::string SIZE = " of size " + std::to_string(sizeof(std::uint64_t)) + " at ";
+  std::istringstream in(log);
+  std::string line;
+  bool inRace = false;
+  while (std::getline(in, line)) {
+    if (line.find("Possible data race during ") != std::string::npos) {
+      inRace = line.find("during read" + SIZE) != std::string::npos ||
+               line.find("during write" + SIZE) != std::string::npos;
+    } else if (line.find("------------") != std::string::npos) {
+      inRace = false;
+    } else if (inRace && (line.find("is on thread #1's stack") != std::string::npos ||
+                          line.find("addUnlocked") != std::string::npos)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 } // namespace
@@ -282,6 +303,87 @@ TEST(StartGateHelgrindTest, MarkedUnlessBuiltWithNvalgrind) {
 #else
   EXPECT_TRUE(vernier::bench::helgrind::requestsBuiltIn());
 #endif
+}
+
+namespace {
+
+/// One helgrind error report as helgrind prints it in its log: @p heading,
+/// then @p lines, then helgrind's separator.
+std::string reportOf(const std::string& heading, const std::string& lines) {
+  return "==7== " + heading + "\n" + lines + "==7== \n" +
+         "==7== ----------------------------------------------------------------\n" + "==7== \n";
+}
+
+/// The first frame of both accesses of the racy probe's race, as helgrind
+/// 3.22 named it for a clang 21 Debug build.
+constexpr const char* IN_ADD_UNLOCKED =
+    "at 0x13C513: (anonymous namespace)::addUnlocked(unsigned long&) "
+    "(src/bench/utst/StartGateHelgrind_Probe.cpp:23)";
+
+/// A frame valgrind could not name, in this program.
+constexpr const char* UNNAMED = "at 0x10D2A8: ??? (in /b/bin/tests/TestStartGateHelgrind)";
+
+/**
+ * @brief A race report shaped as helgrind 3.22 prints the racy probe's: a
+ * write of @p size bytes by thread #3 against an earlier write by thread #2,
+ * both with no lock held and first frame @p frame, and what helgrind says of
+ * the address, @p address (no line when empty). helgrind's next line, the
+ * frame that holds the address, is left out.
+ */
+std::string raceReport(const std::string& size, const std::string& frame,
+                       const std::string& address) {
+  return reportOf(
+      "Possible data race during write of size " + size + " at 0x1FFEFFF7B8 by thread #3",
+      "==7== Locks held: none\n"
+      "==7==    " +
+          frame +
+          "\n"
+          "==7== \n"
+          "==7== This conflicts with a previous write of size " +
+          size +
+          " by thread #2\n"
+          "==7== Locks held: none\n"
+          "==7==    " +
+          frame + "\n" +
+          (address.empty() ? std::string{} : "==7==  Address 0x1ffefff7b8 " + address + "\n"));
+}
+
+/// What helgrind says of the counter's address: the probe's test body holds it.
+constexpr const char* ON_THE_STACK = "is on thread #1's stack";
+
+/// What helgrind says of a coverage counter's address.
+constexpr const char* IN_A_SEGMENT =
+    "is in a rw- mapped file /b/bin/tests/TestStartGateHelgrind segment";
+
+/// Another kind of error after a race, whose own address is on thread #1's stack.
+const std::string UNLOCKED_ON_THE_STACK = reportOf(
+    "Thread #1 unlocked a not-locked lock at 0x1FFEFFF7C0",
+    "==7==    at 0x4854D2E: ??? (in /usr/libexec/valgrind/vgpreload_helgrind-amd64-linux.so)\n"
+    "==7==  Address 0x1ffefff7c0 is on thread #1's stack\n");
+
+} // namespace
+
+/**
+ * @test The racy probe's race is a race on the counter's eight bytes placed
+ * on thread #1's stack, or in addUnlocked(): neither a race of another size,
+ * nor a coverage counter's race of the same size with no frame named, nor
+ * another error's address on the stack after such a race passes for it
+ */
+TEST(StartGateHelgrindTest, WorkerRaceIsTheCountersOrInItsAdd) {
+  EXPECT_TRUE(reportsWorkerRace(raceReport("8", IN_ADD_UNLOCKED, ON_THE_STACK)));
+  EXPECT_TRUE(reportsWorkerRace(raceReport("8", UNNAMED, ON_THE_STACK)))
+      << "no frame named, on the stack";
+  EXPECT_TRUE(reportsWorkerRace(raceReport("8", IN_ADD_UNLOCKED, "")))
+      << "in addUnlocked(), the address not described";
+
+  const std::string COUNTER = raceReport("8", UNNAMED, IN_A_SEGMENT);
+  EXPECT_FALSE(reportsWorkerRace(COUNTER)) << "a coverage counter's race";
+  EXPECT_FALSE(reportsWorkerRace(raceReport("4", IN_ADD_UNLOCKED, ON_THE_STACK)))
+      << "a race of four bytes";
+  EXPECT_FALSE(reportsWorkerRace(COUNTER + UNLOCKED_ON_THE_STACK))
+      << "another error's address after a counter's race";
+  EXPECT_TRUE(reportsWorkerRace(COUNTER + raceReport("8", IN_ADD_UNLOCKED, ON_THE_STACK)))
+      << "the probe's race after a counter's";
 }
 
 /** @test Under helgrind the locked probe reports no error: the gate's flags are not reported */
@@ -348,8 +450,9 @@ TEST(StartGateHelgrindTest, WorkerRaceIsStillReported) {
   std::printf("[StartGateHelgrindTest.WorkerRaceIsStillReported]  %ld errors from %ld contexts\n",
               SUMMARY.errors, SUMMARY.contexts);
   EXPECT_TRUE(probePassed(RUN.output, RACY_PROBE)) << RUN.output;
-  EXPECT_TRUE(reportsRaceOfSize(RUN.log, sizeof(std::uint64_t)))
-      << "helgrind reported no race on the workers' eight-byte counter:\n"
+  EXPECT_TRUE(reportsWorkerRace(RUN.log))
+      << "helgrind reported no race on the workers' eight-byte counter, on thread #1's stack or "
+         "in addUnlocked():\n"
       << RUN.log;
   EXPECT_EQ(RUN.status, HELGRIND_ERROR_EXIT)
       << "valgrind exited with " << RUN.status << ", not the --error-exitcode "
