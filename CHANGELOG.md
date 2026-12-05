@@ -702,6 +702,8 @@ heaptrack` passed. It reports
   `check-release-assets.sh verify`, which names every path that is missing,
   empty or not a regular file and fails the job before the publish step. The
   publish step also sets `fail_on_unmatched_files`.
+- **`make artifacts` removes its container when a copy fails** -- before, a
+  failed copy out of the final image left the container behind.
 - **The tools report the project version** -- `tools/rust/Cargo.toml` and
   `tools/py/pyproject.toml` carried 1.0.2 while the project was 1.0.3, so
   `bench --version` printed `bench 1.0.2` from a 1.0.3 tree and the wheel was

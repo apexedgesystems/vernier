@@ -103,6 +103,7 @@ def environment(tree):
     """The environment a tool runs in, with the tree's stand-ins on PATH first;
     the caller's LD_LIBRARY_PATH and sanitizer options are left out."""
     _program(tree / "path" / "ctest", "ctest.py")
+    _program(tree / "path" / "docker", "docker.py")
     keep = {
         k: v
         for k, v in os.environ.items()

@@ -18,6 +18,7 @@ bash. The command-line tools a user runs are elsewhere: `bench` in
 | `py/bin/run-selection.py` (class) | Runs a program on its cases of one class, as the tree's CTest inventory labels them; fails on a case no class covers | `sanitizer-lane.py`                                                                                                       |
 | `py/bin/sanitizer-lane.py`        | Runs a selection under a sanitizer with the runtimes' failure policy; fails on any report in the run's log           | `make asan`, `asan-component`, `tsan`, `ubsan`                                                                            |
 | `sh/check-tools-built.sh`         | Checks that a build made the command-line tools, naming each one missing                                             | `make tools-check`                                                                                                        |
+| `sh/extract-artifacts.sh`         | Copies the release artifacts out of the final image, removing its container on every exit                            | `make artifacts`                                                                                                          |
 
 Each tool's `--help` says what it does and what it exits with.
 
@@ -29,7 +30,7 @@ Each tool's `--help` says what it does and what it exits with.
 py/bin/             the Python tools, one file each, named as the Make files call them
 sh/                 the shell tools, the same way
 py/tests/           their tests, one test_<tool>.py a tool
-py/tests/stand_ins/ programs the tests run in place of a GoogleTest program and ctest
+py/tests/stand_ins/ programs the tests run in place of a GoogleTest program, ctest and docker
 fixtures/<tool>/    what the tests read: logs, reports, and the output expected
 ```
 
