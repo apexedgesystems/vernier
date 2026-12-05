@@ -12,17 +12,24 @@
  * between or after them, and under the wrap `bench run --profile callgrind`
  * uses, which must record the whole process.
  * A second test prints whether libbench has callgrind's client requests,
- * which the driver asks before the cases that need them.
+ * which the driver asks before the cases that need them. A third builds the
+ * profiler of the run's --profile (massif or callgrind) with the backend's own
+ * factory, as a benchmark that builds one directly does, and prints its tool
+ * and its folder, for the valgrind wrap runs (ValgrindWindowWraps_uTest.cpp).
  *
  * Usage: CallgrindWindowProbe --profile callgrind --cycles N --repeats 1
  *        CallgrindWindowProbe --gtest_filter=CallgrindWindow.ClientRequests
+ *        CallgrindWindowProbe --gtest_filter=CallgrindWindow.DirectProfiler --profile massif
  */
 
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <memory>
 
 #include "src/bench/inc/Perf.hpp"
+#include "src/bench/inc/ProfilerCallgrind.hpp"
+#include "src/bench/inc/ProfilerMassif.hpp"
 #include "src/bench/src/CallgrindRequests.hpp"
 
 namespace {
@@ -105,6 +112,27 @@ PERF_TEST(CallgrindWindow, Phases) {
 TEST(CallgrindWindow, ClientRequests) {
   std::printf("callgrind client requests: %s\n",
               vernier::bench::callgrind::requestsBuiltIn() ? "built in" : "compiled out");
+}
+
+/**
+ * @brief The profiler makeMassifProfiler() or makeCallgrindProfiler() builds
+ * for this run's --profile, printed as "direct profiler: <tool>, folder
+ * '<folder>'", or "direct profiler: none" when the factory builds none.
+ */
+TEST(CallgrindWindow, DirectProfiler) {
+  const vernier::bench::PerfConfig& CFG = vernier::bench::detail::getPerfConfig();
+  std::unique_ptr<vernier::bench::Profiler> profiler;
+  if (CFG.profileTool == "massif") {
+    profiler = vernier::bench::makeMassifProfiler(CFG, "CallgrindWindow.DirectProfiler");
+  } else if (CFG.profileTool == "callgrind") {
+    profiler = vernier::bench::makeCallgrindProfiler(CFG, "CallgrindWindow.DirectProfiler");
+  }
+  if (!profiler) {
+    std::printf("direct profiler: none\n");
+    return;
+  }
+  std::printf("direct profiler: %s, folder '%s'\n", profiler->toolName().c_str(),
+              profiler->artifactDir().c_str());
 }
 
 PERF_MAIN()

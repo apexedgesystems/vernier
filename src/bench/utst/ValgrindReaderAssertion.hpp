@@ -11,7 +11,9 @@
  * skip on that line, quoting it, only with the evidence that the program never
  * ran. This is the one reading of that evidence, whether valgrind writes to a
  * log file of its own or shares a stream with the program;
- * ValgrindReaderAssertionCli.cpp gives it to checks written in CMake.
+ * ValgrindReaderAssertionCli.cpp gives it to checks written in CMake. Beside
+ * it, the reading of the lines valgrind prints when its debug-information
+ * reader gives up before the program runs.
  */
 
 #include <cstddef>
@@ -124,6 +126,36 @@ inline std::string readerAssertionBeforeStart(bool killedBySignal, const std::st
     return "";
   }
   return ASSERTION;
+}
+
+/* ----------------------------- The Reader's Give-Up ----------------------------- */
+
+/**
+ * @brief valgrind's own two lines, as it printed them, when its
+ * debug-information reader gave up before the program ran, as a valgrind
+ * older than the compiler that wrote a file does: the reader's line
+ * ("Valgrind: debuginfo reader: Possibly corrupted debuginfo file.") and the
+ * next one, "Valgrind: I can't recover.  Giving up.  Sorry.". Empty for any
+ * other outcome. A skip quotes these lines, so what it rests on is valgrind's
+ * text, not the check's.
+ */
+inline std::string debugInfoGiveUp(const std::string& text) {
+  const std::size_t GAVE_UP = text.find("Valgrind: I can't recover.  Giving up.");
+  if (GAVE_UP == std::string::npos) {
+    return "";
+  }
+  const std::size_t LINE_START = text.rfind('\n', GAVE_UP);
+  if (LINE_START == std::string::npos || LINE_START == 0) {
+    return "";
+  }
+  const std::size_t READER_BREAK = text.rfind('\n', LINE_START - 1);
+  const std::size_t FROM = READER_BREAK == std::string::npos ? 0 : READER_BREAK + 1;
+  if (text.substr(FROM, LINE_START - FROM).find("Valgrind: debuginfo reader: ") ==
+      std::string::npos) {
+    return "";
+  }
+  const std::size_t TO = text.find('\n', GAVE_UP);
+  return text.substr(FROM, (TO == std::string::npos ? text.size() : TO) - FROM);
 }
 
 } // namespace test

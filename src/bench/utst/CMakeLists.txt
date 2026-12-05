@@ -568,6 +568,44 @@ if (TARGET CallgrindWindowProbe)
 endif ()
 
 # ------------------------------------------------------------------------------
+# Valgrind Wraps of the Window Probe (1 program)
+# ------------------------------------------------------------------------------
+# The window probe under a real valgrind, started by a C++ program as a user's
+# wrap or bench run's starts it: under massif's wrap a massif request collects
+# and the CSV names massif, a callgrind request fails naming both tools, and
+# under bench run's wrap of either tool the backend's own factory builds a
+# profiler that reports the wrap's folder. Component tests: each runs
+# valgrind. They skip without valgrind and in a build with the address or the
+# thread sanitizer, which the program learns from the build's SANITIZER
+# setting.
+# ------------------------------------------------------------------------------
+
+if (TARGET CallgrindWindowProbe)
+  vernier_add_gtest(
+    TARGET
+    TestValgrindWindowWraps
+    SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/ValgrindWindowWraps_uTest.cpp"
+    LINK
+    bench
+    LABELS
+    benchmarking
+    massif
+    callgrind
+    CLASS
+    component
+  )
+endif ()
+if (TARGET TestValgrindWindowWraps)
+  target_compile_definitions(
+    TestValgrindWindowWraps
+    PRIVATE VERNIER_CALLGRIND_WINDOW_PROBE="$<TARGET_FILE:CallgrindWindowProbe>"
+            VALGRIND_WRAP_SANITIZER="${_probe_sanitizer}"
+  )
+  add_dependencies(TestValgrindWindowWraps CallgrindWindowProbe)
+endif ()
+
+# ------------------------------------------------------------------------------
 # Callgrind Window Probe, Instruction Total (1 test)
 # ------------------------------------------------------------------------------
 # The window tests' driver against a stand-in valgrind that writes a profile

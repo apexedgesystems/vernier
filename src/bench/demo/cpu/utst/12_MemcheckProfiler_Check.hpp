@@ -15,8 +15,9 @@
  * binary valgrind could not read the symbols of, or wrong. These are the
  * helpers it does that with; demo 14's helgrind check reads its frames with
  * the same ones. Whether an assertion of valgrind's reader stopped it before
- * the program started, and valgrind's line helpers, are the shared test
- * helper's (src/bench/utst/ValgrindReaderAssertion.hpp).
+ * the program started, whether its reader gave up before it ran, and
+ * valgrind's line helpers, are the shared test helper's
+ * (src/bench/utst/ValgrindReaderAssertion.hpp).
  * 12_MemcheckProfiler_uTest.cpp keeps what the check asserts and when it
  * skips.
  *
@@ -54,8 +55,9 @@ namespace memcheck_check {
 namespace fs = std::filesystem;
 
 // valgrind's text is read by the shared test helper (ValgrindReaderAssertion.hpp),
-// so every check reads its lines and its reader's assertion by one rule; these
-// are its names here.
+// so every check reads its lines, its reader's assertion and its reader's
+// give-up by one rule; these are its names here.
+using vernier::bench::test::debugInfoGiveUp;
 using vernier::bench::test::endsWith;
 using vernier::bench::test::payload;
 
@@ -248,31 +250,6 @@ inline bool testPassed(const std::string& output, const std::string& name) {
     }
   }
   return false;
-}
-
-/// valgrind's own two lines, as it printed them, when its debug-information
-/// reader gave up before the program ran, as a valgrind older than the
-/// compiler that wrote a file does: the reader's line ("Valgrind: debuginfo
-/// reader: Possibly corrupted debuginfo file.") and the next one, "Valgrind:
-/// I can't recover.  Giving up.  Sorry.". Empty for any other outcome. A skip
-/// quotes these lines, so what it rests on is valgrind's text, not the check's.
-inline std::string debugInfoGiveUp(const std::string& text) {
-  const std::size_t GAVE_UP = text.find("Valgrind: I can't recover.  Giving up.");
-  if (GAVE_UP == std::string::npos) {
-    return "";
-  }
-  const std::size_t LINE_START = text.rfind('\n', GAVE_UP);
-  if (LINE_START == std::string::npos || LINE_START == 0) {
-    return "";
-  }
-  const std::size_t READER_BREAK = text.rfind('\n', LINE_START - 1);
-  const std::size_t FROM = READER_BREAK == std::string::npos ? 0 : READER_BREAK + 1;
-  if (text.substr(FROM, LINE_START - FROM).find("Valgrind: debuginfo reader: ") ==
-      std::string::npos) {
-    return "";
-  }
-  const std::size_t TO = text.find('\n', GAVE_UP);
-  return text.substr(FROM, (TO == std::string::npos ? text.size() : TO) - FROM);
 }
 
 /// The shared reader (ValgrindReaderAssertion.hpp) on a run of this check,
