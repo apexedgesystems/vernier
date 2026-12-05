@@ -20,6 +20,7 @@
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/ProfilerReadiness.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/src/TextLines.hpp"
 #include "src/bench/utst/ProfileRoutesTable.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
@@ -418,6 +419,21 @@ TEST(JemallocRun, DecidesWithoutStartingAProcess) {
                                                                : ReadinessCause::MISSING)
       << RESULT.report.message;
   EXPECT_THAT(RESULT.report.message, Not(HasSubstr("probe")));
+}
+
+/* ----------------------------- Reading the Probe's Output ----------------------------- */
+
+/**
+ * @test The line the backend quotes is the first that holds the words, as
+ * printed but for the spaces and the carriage return at its end
+ */
+TEST(TextLinesTest, LineWithIsTheFirstLineTrimmed) {
+  const std::string OUTPUT = "<jemalloc>: Invalid conf pair: prof:true  \r\n"
+                             "<jemalloc>: Invalid conf pair: prof_final:true\n";
+  EXPECT_EQ(vernier::bench::text_lines::lineWith(OUTPUT, "<jemalloc>:"),
+            "<jemalloc>: Invalid conf pair: prof:true");
+  EXPECT_EQ(vernier::bench::text_lines::lineWith("a\n  b  \n", "b"), "  b");
+  EXPECT_EQ(vernier::bench::text_lines::lineWith(OUTPUT, "cannot be preloaded"), "");
 }
 
 /* ----------------------------- The Doctor ----------------------------- */
