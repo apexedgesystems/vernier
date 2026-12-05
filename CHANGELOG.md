@@ -9,6 +9,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The Make files only call tools** -- what a lane does beyond configuring,
+  building and running CTest runs from `tools/build/`, each tool with its
+  tests in `make test-py`, and `make format-check` fails when a Make file
+  holds a program or a line over 100 columns.
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.

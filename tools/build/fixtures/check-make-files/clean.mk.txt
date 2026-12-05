@@ -1,0 +1,48 @@
+# ==============================================================================
+# A Make file holding only forms check-make-files.py allows, each one a vernier
+# Make file uses: no finding. A comment may name sed, awk or perl, or say for f
+# in x; do, and if x; then, as these lines do.
+# ==============================================================================
+
+SHELL       := /bin/bash
+PROJECT_VERSION := $(word 2,$(shell grep -m1 -oE 'VERSION [0-9]+' CMakeLists.txt))
+export PROJECT_VERSION
+BUILD_TOOLS := $(CURDIR)/tools/build
+LANE_REPORT := python3 "$(BUILD_TOOLS)/py/bin/lane-report.py"
+_empty :=
+_space := $(_empty) $(_empty)
+_gtest_join = $(subst $(_space),:,$(strip $(1)))
+_require_list = $(if $(strip $(2)),true,\
+  printf '%s is empty: the selection names nothing\n' '$(1)' >&2; exit 1)
+_selection_reports = $(foreach t,$(1),$(notdir $(firstword $(subst =, ,$(t)))).json)
+_remedy = it needs ASLR off for its own process; then it runs, as it does for each case
+CTEST_UNIT_LIST := ctest -N \
+  -LE "^($(UNIT_EXCLUDE))$$"
+
+define log
+	@printf '[%s] %s\n' '$(1)' '$(2)'
+endef
+
+define with_lib_path
+env LD_LIBRARY_PATH="$$PWD/lib:$$LD_LIBRARY_PATH" $(1)
+endef
+
+define _heap_configure
+	$(call log,test,Configuring the heap-profiling tree)
+	@cmake --preset debug -B "$(HEAP_BUILD_DIR)" \
+	  -DVERNIER_LINK_TCMALLOC=ON -DVERNIER_BUILD_GPU=OFF
+endef
+
+prep:
+	@if [ "$(PRE_COMMIT_INSTALL)" = "yes" ]; then \
+	  pre-commit install; \
+	fi
+
+testp: debug
+	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) require-tests "$(TEST_LOG)" -- $(CTEST_UNIT_LIST)
+	@cd "$(BUILD_DIR)" && CTEST_OUTPUT_ON_FAILURE=1 $(call with_lib_path,ctest -N) 2>&1
+	@printf '%s\n' 'quoted text may say sed -n p, awk, perl, or python3 -c'
+	@cd tools/py && (poetry run pytest -v tests || test $$? -eq 5)
+	@$(call _require_list,TOOLS,$(TOOLS))
+	@printf '%s\n' 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'

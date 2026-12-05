@@ -11,7 +11,8 @@
 # unless the stamp is dirty).
 #
 #   Format  make format-check in dev (vernier.dev.cpu): the formatters and
-#           linters, Rust's included, find nothing to change.
+#           linters, Rust's included, find nothing to change, and no Make
+#           file holds a program (tools/build/py/bin/check-make-files.py).
 #   C++     make debug, testp, test-heap in dev: the debug tree builds with the
 #           GPU off and its unit tests pass, and the allocator-dependent unit
 #           cases pass with tcmalloc linked.

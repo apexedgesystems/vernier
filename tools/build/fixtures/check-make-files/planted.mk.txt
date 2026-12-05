@@ -1,0 +1,34 @@
+# ==============================================================================
+# One planted instance of each rule of check-make-files.py, the rule named in the
+# comment above it. The expected findings are planted.expected.txt.
+# ==============================================================================
+
+# long-line: a comment is held to it as well
+# ---------------------------------------------------------------------------------------------------
+
+# interpreter
+_version := $(shell sed -n 's/^VERSION //p' VERSION.txt)
+
+# variable
+_refuse_skips = ; if grep -q SKIPPED report.json; then exit 1; fi
+
+# computed-name
+_targets = $($(_class)_TARGETS)
+
+# define
+define _guard
+[ -s report.json ] || { if [ -e flags ]; then exit 1; fi; }
+endef
+
+lane:
+# long-line: over 100 columns only with the tab at its stop of 8
+	@printf '%s\n' 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
+# substitution
+	@printf '%s\n' "$$(date)"
+# loop, its do on the line after its for
+	@for f in a b \
+	  c; do test -f "$$f"; done
+# assignment
+	@missing=0; test -f a || missing=1; exit $$missing
+# make-logic
+	@$(foreach p,$(PROGRAMS),./$(p) &&) true

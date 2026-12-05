@@ -186,6 +186,12 @@ repos:
         files: ^ExternalDependencies\.cmake$
         pass_filenames: false
 
+      - id: make-files-local
+        name: Make files hold no program (local)
+        entry: python3 tools/build/py/bin/check-make-files.py
+        language: system
+        files: ^(Makefile|mk/.*\.mk)$
+
       - id: shfmt-local
         name: shfmt (local)
         entry: shfmt -w
