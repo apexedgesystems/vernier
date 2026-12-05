@@ -14,6 +14,9 @@
  * print for the same request, the run's exit status, what the run leaves in
  * its working directory and what the fakes were asked to do. Every run's
  * command line, exit status and output are printed, so a failure shows them.
+ * heaptrack's collection path is run with HeaptrackPreloadStandIn preloaded,
+ * a library of heaptrack's preload library's name that records nothing, and
+ * under the real heaptrack where one is installed.
  */
 
 #include "src/bench/inc/ProfilerReadiness.hpp"
@@ -58,6 +61,9 @@
 #ifndef VERNIER_READINESS_HEAP_BUILT
 #error "VERNIER_READINESS_HEAP_BUILT must be 1 when heap profiling is compiled in, else 0"
 #endif
+#ifndef VERNIER_HEAPTRACK_PRELOAD_STAND_IN
+#error "VERNIER_HEAPTRACK_PRELOAD_STAND_IN must name the HeaptrackPreloadStandIn library"
+#endif
 
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
@@ -82,6 +88,9 @@ constexpr const char* BENCH_CLI = VERNIER_BENCH_CLI;
 /// Heap profiling is compiled into libbench (VERNIER_LINK_TCMALLOC=ON).
 constexpr bool HEAP_BUILT = VERNIER_READINESS_HEAP_BUILT != 0;
 
+/// A library of the file name heaptrack's preload library has, which records nothing.
+constexpr const char* HEAPTRACK_STAND_IN = VERNIER_HEAPTRACK_PRELOAD_STAND_IN;
+
 /// The fixtures are built with a sanitizer jemalloc does not profile under,
 /// as this test is: the address or thread sanitizer, whose allocator serves
 /// the program, or clang's undefined-behaviour sanitizer, whose runtime,
@@ -98,6 +107,22 @@ constexpr bool SANITIZED = false;
 #endif
 #else
 constexpr bool SANITIZED = false;
+#endif
+
+/// The fixtures are built with the address or the thread sanitizer, whose
+/// runtime, linked into the program, defines the malloc family there: the
+/// program's allocations reach it, never heaptrack's preload, through which
+/// heaptrack records them.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr bool MALLOC_SANITIZED = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+constexpr bool MALLOC_SANITIZED = true;
+#else
+constexpr bool MALLOC_SANITIZED = false;
+#endif
+#else
+constexpr bool MALLOC_SANITIZED = false;
 #endif
 
 /// The options bench run sets for jemalloc, before the dumps' prefix.
@@ -708,6 +733,117 @@ TEST_F(ReadinessFixtureRun, HeaptrackRunEndsAsTheBenchmarkDid) {
       EXPECT_THAT(ENDING.status == 0 ? RUN.out : RUN.err, HasSubstr(ENDING.output)) << WHAT;
     }
   }
+}
+
+/* ----------------------------- heaptrack Runs the Fixture ----------------------------- */
+
+namespace {
+
+/// What a run heaptrack runs prints when heaptrack was started by hand.
+constexpr const char* HEAPTRACK_BY_HAND =
+    "[heaptrack] wrapping detected; heaptrack writes its trace at process\n"
+    "[heaptrack] exit, where its -o option points.\n";
+
+/**
+ * @brief The test (the case's name) and profileTool of each row of the CSV at
+ * @p path, in the file's order.
+ */
+std::vector<std::pair<std::string, std::string>> profileTools(const std::string& path) {
+  std::vector<std::pair<std::string, std::string>> tools;
+  for (const auto& row : csvRows(path)) {
+    tools.emplace_back(row.at("test"), row.at("profileTool"));
+  }
+  return tools;
+}
+
+/// Each case's row as profileTools() reads it when heaptrack profiles the guarded cases.
+const std::vector<std::pair<std::string, std::string>> HEAPTRACK_ROWS = {
+    {"ReadinessFixture.First", "heaptrack"},
+    {"ReadinessFixture.Second", "heaptrack"},
+    {"ReadinessFixture.Bare", ""}};
+
+} // namespace
+
+/**
+ * @test A run with heaptrack's preload library mapped, as heaptrack maps it
+ * into a program it starts, and no word from bench run: the request is ready
+ * as a wrap started by hand, so the guarded cases say where heaptrack writes
+ * its trace, their CSV rows name heaptrack, and the run exits 0.
+ */
+TEST_F(ReadinessFixtureRun, HeaptrackPreloadedByHandCollects) {
+  env_ = {std::string{"LD_PRELOAD="} + HEAPTRACK_STAND_IN};
+  const RunResult RUN = run(quick({"--profile", "heaptrack", "--csv", "run.csv"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_EQ(countOf(RUN.err, HEAPTRACK_BY_HAND), 2U) << "what each guarded case says";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("Artifact directory"))) << "the runner's folder named";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]"))) << "run-end report or notice";
+  EXPECT_EQ(profileTools(work_ + "/run.csv"), HEAPTRACK_ROWS) << "each case's profileTool";
+}
+
+/**
+ * @test The same under bench run's wrap: with its variables naming heaptrack
+ * and the wrap's folder, the guarded cases name that folder as where the
+ * heap profile is written, their CSV rows name heaptrack and the folder, no
+ * case makes a folder of its own, and the run exits 0.
+ */
+TEST_F(ReadinessFixtureRun, HeaptrackPreloadedByBenchRunCollects) {
+  const std::string WRAP_DIR = work_ + "/bench-out/ReadinessFixtureTarget.heaptrack";
+  env_ = {std::string{"LD_PRELOAD="} + HEAPTRACK_STAND_IN, "VERNIER_EXTERNAL_WRAP=heaptrack",
+          "VERNIER_EXTERNAL_WRAP_DIR=" + WRAP_DIR};
+  const RunResult RUN = run(quick({"--profile", "heaptrack", "--csv", "run.csv"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_EQ(countOf(RUN.err, "[heaptrack] wrapping detected; heap profile will be written at "
+                             "process\n[heaptrack] exit. Artifact directory: " +
+                                 WRAP_DIR + "\n"),
+            2U)
+      << "what each guarded case says";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("where its -o option points"))) << "a wrap by hand named";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]"))) << "run-end report or notice";
+  EXPECT_EQ(profileTools(work_ + "/run.csv"), HEAPTRACK_ROWS) << "each case's profileTool";
+  for (const auto& row : csvRows(work_ + "/run.csv")) {
+    if (!row.at("profileTool").empty()) {
+      EXPECT_EQ(row.at("profileDir"), WRAP_DIR) << "profileDir of " << row.at("test");
+    }
+  }
+  EXPECT_THAT(namesEndingWith(work_, ".heaptrack"), IsEmpty()) << "folders the cases made";
+}
+
+/**
+ * @test Where heaptrack is installed: the fixture run under heaptrack, as a
+ * user starts it by hand, exits 0, its guarded cases say where heaptrack
+ * writes its trace and name heaptrack in their CSV rows, and heaptrack leaves
+ * its trace where its -o option points. Skipped where a sanitizer serves the
+ * fixture's malloc.
+ */
+TEST_F(ReadinessFixtureRun, HeaptrackRecordsTheFixture) {
+  if (MALLOC_SANITIZED) {
+    GTEST_SKIP() << "the fixture is built with the address or the thread sanitizer, whose runtime "
+                    "serves its malloc in place of heaptrack's preload";
+  }
+  const char* PATH = std::getenv("PATH");
+  const vernier::bench::ReadinessContext CTX(::geteuid(), ::getpid(),
+                                             {{"PATH", PATH != nullptr ? PATH : ""}});
+  const auto HEAPTRACK = vernier::bench::resolveExecutable("heaptrack", CTX);
+  if (!HEAPTRACK || !HEAPTRACK->executable) {
+    GTEST_SKIP() << "heaptrack is not installed (not on PATH)";
+  }
+  // heaptrack's script runs the system's utilities by name.
+  env_ = {std::string{"PATH="} + PATH};
+  const RunResult RUN =
+      run({"-o", work_ + "/trace/run", FIXTURE, "--profile", "heaptrack", "--csv",
+           work_ + "/run.csv", "--cycles", "50", "--repeats", "2", "--warmup", "0"},
+          HEAPTRACK->path);
+  EXPECT_EQ(RUN.status, 0) << "heaptrack's exit status (it passes the fixture's through)";
+  EXPECT_EQ(countOf(RUN.err, HEAPTRACK_BY_HAND), 2U) << "what each guarded case says";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]"))) << "run-end report or notice";
+  EXPECT_EQ(profileTools(work_ + "/run.csv"), HEAPTRACK_ROWS) << "each case's profileTool";
+  std::error_code ec;
+  std::uintmax_t size = 0;
+  for (const char* SUFFIX : {".zst", ".gz"}) {
+    const std::uintmax_t FOUND = std::filesystem::file_size(work_ + "/trace/run" + SUFFIX, ec);
+    size = ec ? size : FOUND;
+  }
+  EXPECT_GT(size, 0U) << "heaptrack's trace (run.zst or run.gz) under " << work_ << "/trace";
 }
 
 /* --------------------------------- perf --------------------------------- */

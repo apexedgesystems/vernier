@@ -127,15 +127,20 @@ TEST_F(TcmallocOptInTest, HeaptrackWarnsOnlyWhenTcmallocMapped) {
   EXPECT_EQ(warned, tcmallocMapped()) << err;
 }
 
-/** @test Doctor reports heaptrack as a warning naming tcmalloc exactly when tcmalloc is mapped */
+/**
+ * @test Doctor reports heaptrack as a warning naming tcmalloc exactly when tcmalloc is mapped; a
+ * heaptrack that is installed and does not record fails the test
+ */
 TEST_F(TcmallocOptInTest, HeaptrackDoctorWarnsOnlyWhenTcmallocMapped) {
   // The check bench doctor prints: it runs in this process, as it does in a
   // benchmark started with --profile-check.
   const EnvReport report = ProfilerRegistry::instance().runCheck("heaptrack");
-  if (report.status == EnvReport::Status::Error) {
-    GTEST_SKIP() << "heaptrack cannot run here, so the allocator is not checked: "
+  if (report.message.rfind("missing: ", 0) == 0) {
+    GTEST_SKIP() << "heaptrack is not installed here, so the allocator is not checked: "
                  << report.message;
   }
+  ASSERT_TRUE(report.status == EnvReport::Status::Ok || report.status == EnvReport::Status::Warning)
+      << "heaptrack is installed and its probe failed: " << report.message;
 
   const bool warned = report.status == EnvReport::Status::Warning;
   EXPECT_EQ(warned, tcmallocMapped()) << report.message;
