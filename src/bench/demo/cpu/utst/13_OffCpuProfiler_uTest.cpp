@@ -14,8 +14,10 @@
  * does, and reads the capture each case left; 09_BpftraceProfiler_Check.hpp
  * holds the traced run and the reading of its lines. What decides the traced
  * check's findings and its skips is checked in every run, on captures and
- * notices from the reference rig. ctest runs them under the demo label, the
- * traced one also under the bpftrace label.
+ * notices from the reference rig, their counts read by the backend's own
+ * reader (src/bench/src/OffCpuDump.hpp) and their stacks by this test. ctest
+ * runs them under the demo label, the traced one also under the bpftrace
+ * label.
  *
  * Usage:
  *   @code{.sh}
@@ -33,6 +35,7 @@
 #include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerOffCpu.hpp"
+#include "src/bench/src/OffCpuDump.hpp"
 
 #include <unistd.h>
 
@@ -122,16 +125,16 @@ struct OffCpuStack {
   long count = 0;
 };
 
-/// What an off-CPU capture's output (offcpu.txt) holds.
+/// What an off-CPU capture's output (offcpu.txt) holds: the dump's counts as
+/// the backend reads them, and the lines and frames this test reads.
 struct OffCpuDump {
-  int armedLines = 0;               ///< "offcpu armed " lines
-  int disarmedLines = 0;            ///< "offcpu disarmed " lines
+  vernier::bench::offcpu_dump::DumpCounts counts; ///< The backend's reading of the dump
+  int armedLines = 0;                             ///< "offcpu armed " lines
+  int disarmedLines = 0;                          ///< "offcpu disarmed " lines
   long stopCount = -1;              ///< The count after the first stop line's two ids; -1 without
   bool armedBeforeDisarmed = false; ///< The first arm line comes before any disarm line
-  bool disarmedState = false;       ///< "@armed: 2": the maps as the stop left them
   int startLines = 0;               ///< "@start[" lines: starts left behind
-  long recorded = -1;               ///< The "@recorded: " value; -1 without the line
-  std::vector<OffCpuStack> stacks;  ///< The @offcpu_blocks entries
+  std::vector<OffCpuStack> stacks;  ///< The @offcpu_blocks entries, with their frames
   std::vector<long> threads;        ///< The @offcpu_ns keys: the threads that slept
 };
 
@@ -153,9 +156,11 @@ long countAfterTheIds(const std::string& line) {
 }
 
 /// Read the output an off-CPU capture left: its two acknowledgement lines, the
-/// count the stop line carries, and the maps bpftrace printed at the stop.
+/// count the stop line carries, and the maps bpftrace printed at the stop,
+/// their counts through the backend's reader and their stacks' frames here.
 OffCpuDump readDump(const std::string& text) {
   OffCpuDump dump;
+  dump.counts = vernier::bench::offcpu_dump::countsIn(text);
   bool inStack = false;
   std::istringstream lines(text);
   std::string line;
@@ -176,12 +181,8 @@ OffCpuDump readDump(const std::string& text) {
     } else if (line.rfind("offcpu disarmed ", 0) == 0) {
       dump.stopCount = dump.disarmedLines == 0 ? countAfterTheIds(line) : dump.stopCount;
       ++dump.disarmedLines;
-    } else if (line == "@armed: 2") {
-      dump.disarmedState = true;
     } else if (line.rfind("@start[", 0) == 0) {
       ++dump.startLines;
-    } else if (line.rfind("@recorded: ", 0) == 0) {
-      dump.recorded = std::strtol(line.c_str() + 11, nullptr, 10);
     } else if (line.rfind("@offcpu_blocks[", 0) == 0) {
       dump.stacks.emplace_back();
       inStack = true;
@@ -192,8 +193,11 @@ OffCpuDump readDump(const std::string& text) {
   return dump;
 }
 
-/// The sleeping switch-outs the capture's stacks count.
-long switchOuts(const OffCpuDump& dump) {
+/// The sleeping switch-outs the capture's stacks count, as the backend sums them.
+long switchOuts(const OffCpuDump& dump) { return dump.counts.blocks; }
+
+/// The sum of the counts this test read with each stack's frames.
+long framedSwitchOuts(const OffCpuDump& dump) {
   long total = 0;
   for (const OffCpuStack& stack : dump.stacks) {
     total += stack.count;
@@ -397,11 +401,13 @@ TEST(OffCpuCaptureReadingTest, FindsTheLockWaitInTheRigsCoarseLockCapture) {
   EXPECT_EQ(DUMP.armedLines, 1);
   EXPECT_EQ(DUMP.disarmedLines, 1);
   EXPECT_TRUE(DUMP.armedBeforeDisarmed);
-  EXPECT_TRUE(DUMP.disarmedState);
+  EXPECT_TRUE(DUMP.counts.disarmed);
+  EXPECT_TRUE(DUMP.counts.wellFormed);
   EXPECT_EQ(DUMP.startLines, 0);
-  EXPECT_EQ(DUMP.recorded, 10934);
+  EXPECT_EQ(DUMP.counts.recorded, 10934);
   ASSERT_EQ(DUMP.stacks.size(), 2U);
   EXPECT_EQ(switchOuts(DUMP), 10938);
+  EXPECT_EQ(framedSwitchOuts(DUMP), switchOuts(DUMP));
   EXPECT_EQ(lockWaitsUnderTheCoarseLock(DUMP), 10928);
   EXPECT_EQ(switchOutsThrough(DUMP, "OffCpu_CoarseLock_Test::TestBody"), 10)
       << "the main thread's own waits, in join";
@@ -423,9 +429,11 @@ TEST(OffCpuCaptureReadingTest, FindsTheLockWaitInTheRigsCoarseLockCapture) {
  */
 TEST(OffCpuCaptureReadingTest, FindsNoCoarseLockWaitInTheRigsNoSharingCapture) {
   const OffCpuDump DUMP = readDump(RIG_NO_SHARING_DUMP);
-  EXPECT_TRUE(DUMP.disarmedState);
+  EXPECT_TRUE(DUMP.counts.disarmed);
+  EXPECT_TRUE(DUMP.counts.wellFormed);
   EXPECT_EQ(DUMP.startLines, 0);
   EXPECT_EQ(switchOuts(DUMP), 9);
+  EXPECT_EQ(framedSwitchOuts(DUMP), switchOuts(DUMP));
   EXPECT_EQ(switchOutsThrough(DUMP, "pthread_mutex_lock"), 1);
   EXPECT_EQ(lockWaitsUnderTheCoarseLock(DUMP), 0);
   EXPECT_EQ(switchOutsThrough(DUMP, "OffCpu_NoSharing_Test::TestBody"), 8);
@@ -518,11 +526,15 @@ void expectAWholeCapture(const TracedCase& traced, const std::string& testName) 
       << "the stop was acknowledged from a thread other than the demo's main thread, which "
          "ends the measured repeats";
   EXPECT_NE(ACKS.armed->tid, ACKS.armed->pid) << "the arm was acknowledged from the main thread";
-  EXPECT_TRUE(traced.dump.disarmedState) << "no \"@armed: 2\": the maps the stop left are missing";
+  EXPECT_TRUE(traced.dump.counts.disarmed)
+      << "no \"@armed: 2\": the maps the stop left are missing";
+  EXPECT_TRUE(traced.dump.counts.wellFormed) << "an entry is cut:\n" << traced.output;
   EXPECT_EQ(traced.dump.startLines, 0) << "starts were left behind:\n" << traced.output;
-  EXPECT_EQ(traced.dump.stopCount, traced.dump.recorded < 0 ? 0 : traced.dump.recorded)
+  EXPECT_EQ(traced.dump.stopCount,
+            traced.dump.counts.recorded < 0 ? 0 : traced.dump.counts.recorded)
       << "the stop's count (-1: none after its ids) and the dump's @recorded differ";
-  EXPECT_LE(traced.dump.recorded, switchOuts(traced.dump));
+  EXPECT_LE(traced.dump.counts.recorded, switchOuts(traced.dump));
+  EXPECT_EQ(framedSwitchOuts(traced.dump), switchOuts(traced.dump)) << traced.output;
   // The backend's own waits, at the capture's start and its stop, run under
   // names the script leaves out: no recorded stack passes through its code.
   for (const char* own : {"vernier::bench::OffCpuProfiler::", "vernier::bench::bpftrace_tool::"}) {
