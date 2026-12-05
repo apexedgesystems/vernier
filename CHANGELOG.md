@@ -400,6 +400,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **The examples' counter tests skip with the refusal's real cause** -- the
+  join and filter tests that read a hardware counter skip, where the counter
+  cannot open, with its reason, which blamed `kernel.perf_event_paranoid` for
+  any refusal, at 2 or lower too, where the setting lets a user count its own
+  process and a container's seccomp profile was what refused it. The reason
+  names the setting only above 2; at 2 or lower it says that something else
+  refused the count.
 - **Off-CPU captures leave out the watchdog's thread** -- under
   `--profile offcpu` the capture's own thread makes the process threaded, so
   a measured loop starts the watchdog's thread, and every capture counted
