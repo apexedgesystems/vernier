@@ -152,7 +152,7 @@ PERF_TEST(Codec, Encode) {
 
   volatile int sink = 0;
   auto result = perf.throughputLoop([&] {
-    sink += encode(input.data(), INPUT_SIZE, output.data(), OUTPUT_SIZE);
+    sink = encode(input.data(), INPUT_SIZE, output.data(), OUTPUT_SIZE);
   }, "encode", memProfile);
 
   // Output shows:

@@ -1096,10 +1096,11 @@ does.
 int sum = computeSum(data);
 volatile int result = sum;  // Prevents dead code elimination
 
-// OR: Accumulate into volatile
+// OR: Assign each call's result to a volatile, so the call is not
+// optimized away
 volatile int sink = 0;
 auto result = perf.throughputLoop([&] {
-  sink += computeValue();
+  sink = computeValue();
 }, "operation");
 ```
 
@@ -1194,7 +1195,7 @@ PERF_TEST(MyComponent, Throughput) {
 
   volatile int sink = 0;
   auto result = perf.throughputLoop([&] {
-    sink += process(data);
+    sink = process(data);
   }, "throughput");
 
   EXPECT_GT(result.callsPerSecond, 10000);
@@ -1211,12 +1212,12 @@ PERF_TEST(MyComponent, CompareAlgorithms) {
   // Test baseline
   volatile int sink = 0;
   auto baseline = perf.throughputLoop([&] {
-    sink += algorithmA(data);
+    sink = algorithmA(data);
   }, "baseline");
 
   // Test optimized
   auto optimized = perf.throughputLoop([&] {
-    sink += algorithmB(data);
+    sink = algorithmB(data);
   }, "optimized");
 
   double speedup = baseline.stats.median / optimized.stats.median;

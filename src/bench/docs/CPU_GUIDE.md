@@ -222,7 +222,7 @@ PERF_TEST(MyComponent, Throughput) {
   // Measure: Framework times each call
   volatile int sink = 0;
   auto result = perf.throughputLoop([&] {
-    sink += component.processData(data);
+    sink = component.processData(data);
   }, "throughput");
 
   // Results printed automatically, but available:
@@ -398,10 +398,11 @@ for (int i = 0; i < N; ++i) {
 volatile int result = sum;  // Tells compiler: "sum must be computed"
 (void)result;  // Suppresses unused variable warning
 
-// ALSO GOOD: Accumulate into volatile variable
+// ALSO GOOD: Assign each call's result to a volatile variable, so the call
+// is not optimized away
 volatile int sink = 0;
 auto result = perf.throughputLoop([&] {
-  sink += computeValue();
+  sink = computeValue();
 }, "compute");
 ```
 
@@ -415,11 +416,12 @@ auto result = perf.throughputLoop([&] {
   (void)_sink;
 }
 
-// Pattern 2: Accumulation (preferred for throughput tests)
+// Pattern 2: Each call's result in a throughput loop, assigned to a
+// volatile, so the call is not optimized away
 {
   volatile int sink = 0;
   auto result = perf.throughputLoop([&] {
-    sink += computeValue();
+    sink = computeValue();
   }, "compute");
 }
 
@@ -577,7 +579,7 @@ PERF_TEST(Algorithm, CompareVersions) {
 
   volatile int sink = 0;
   auto baseline = perf.throughputLoop([&] {
-    sink += algorithmV1(data);
+    sink = algorithmV1(data);
   }, "v1-baseline");
 
   std::printf("\nBaseline (v1):\n");
@@ -593,7 +595,7 @@ PERF_TEST(Algorithm, CompareVersions) {
   });
 
   auto optimized = perf.throughputLoop([&] {
-    sink += algorithmV2(data);
+    sink = algorithmV2(data);
   }, "v2-optimized");
 
   std::printf("\nOptimized (v2):\n");
@@ -1183,10 +1185,11 @@ int result = compute();
 volatile int _sink = result;
 (void)_sink;
 
-// BEST: Accumulate in benchmark loop
+// BEST: In the benchmark loop, assign each call's result to a volatile, so
+// the call is not optimized away
 volatile int sink = 0;
 auto result = perf.throughputLoop([&] {
-  sink += compute();
+  sink = compute();
 }, "compute");
 ```
 
@@ -1357,7 +1360,7 @@ PERF_TEST(MyComponent, Throughput) {
    // Add volatile to force computation
    volatile int sink = 0;
    auto result = perf.throughputLoop([&] {
-     sink += compute();
+     sink = compute();
    }, "compute");
    ```
 
