@@ -185,7 +185,7 @@ TEST(PerfCsvTest, RowWithProfileMetadata) {
   row.profileTool = "perf";
   row.profileDir = "/tmp/perf";
 
-  writeCsvRow(csv.stream(), row);
+  writeCsvRow(csv.stream(), row, true, false, false);
 
   const std::string CONTENT = csv.content();
 
@@ -215,7 +215,7 @@ TEST(PerfCsvTest, RowWithRunMetadata) {
   row.hostname = "myhost";
   row.platform = "x86_64";
 
-  writeCsvRow(csv.stream(), row);
+  writeCsvRow(csv.stream(), row, false, true, false);
 
   const std::string CONTENT = csv.content();
 
@@ -243,7 +243,7 @@ TEST(PerfCsvTest, RowEndsWithNewline) {
   row.stats = S;
   row.callsPerSecond = 1000.0;
 
-  writeCsvRow(csv.stream(), row);
+  writeCsvRow(csv.stream(), row, false, false, false);
 
   const std::string CONTENT = csv.content();
 
@@ -257,7 +257,7 @@ TEST(PerfCsvTest, BooleanFieldsSerializeAs01) {
   const Stats S = makeTestStats();
 
   // console=true, nonBlocking=false
-  writeCsvRow(csv.stream(), makeBasicRow(S));
+  writeCsvRow(csv.stream(), makeBasicRow(S), false, false, false);
 
   const std::string CONTENT = csv.content();
 
@@ -313,7 +313,7 @@ TEST(PerfCsvTest, RowHasStabilityFields) {
   row.stable = false;
   row.cvThreshold = 0.10;
 
-  writeCsvRow(csv.stream(), row);
+  writeCsvRow(csv.stream(), row, false, false, false);
 
   const std::string CONTENT = csv.content();
 

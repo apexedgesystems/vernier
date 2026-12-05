@@ -40,8 +40,10 @@ namespace profiler_env {
  * @brief Return true if @p binaryName resolves to an executable on PATH.
  *
  * Uses `command -v` rather than spawning the binary itself.
+ * @deprecated Use resolveExecutable(name, ReadinessContext::capture()).
  */
-inline bool isOnPath(const char* binaryName) {
+[[deprecated("use resolveExecutable(name, ReadinessContext::capture())")]] inline bool
+isOnPath(const char* binaryName) {
   char buf[256];
   std::snprintf(buf, sizeof(buf), "command -v %s >/dev/null 2>&1", binaryName);
   return std::system(buf) == 0;
@@ -545,8 +547,11 @@ inline bool cuptiMustYield() {
  * Pairs with a scoped sudoers grant (bpftrace + kill) so kernel-probe
  * backends work from unprivileged test runs -- the tests and their artifacts
  * stay owned by the user; only the probe tooling elevates.
+ * @deprecated Use decidePrivilege(ReadinessContext::capture()).
  */
-inline bool benchSudoActive() {
+[[deprecated(
+    "use decidePrivilege(ReadinessContext::capture()): its route is SCOPED_SUDO")]] inline bool
+benchSudoActive() {
   return decidePrivilege(ReadinessContext::capture()).route == PrivilegeRoute::SCOPED_SUDO;
 }
 
@@ -560,8 +565,10 @@ inline bool benchSudoActive() {
  * Proves that one invocation only: a grant restricted to other arguments can
  * refuse an attach this allows. The bpftrace and offcpu backends decide with
  * their readiness checks, which attach the selected script instead.
+ * @deprecated Use checkBpftraceRequest(), which attaches the selected script.
  */
-inline bool sudoBpftraceUsable() {
+[[deprecated("use checkBpftraceRequest(), which attaches the selected script")]] inline bool
+sudoBpftraceUsable() {
   const ReadinessContext CTX = ReadinessContext::capture();
   const auto SUDO = resolveExecutable("sudo", CTX);
   const auto TOOL = resolveExecutable("bpftrace", CTX);
@@ -589,8 +596,10 @@ inline bool sudoBpftraceUsable() {
  * still shipping every sched tracepoint, and a kprobe-based check
  * reports a false negative on exactly the targets where the backends
  * work fine.
+ * @deprecated Use checkBpftraceRequest(), which attaches the selected script.
  */
-inline bool bpftraceAttachViable(bool viaSudo) {
+[[deprecated("use checkBpftraceRequest(), which attaches the selected script")]] inline bool
+bpftraceAttachViable(bool viaSudo) {
   const ReadinessContext CTX = ReadinessContext::capture();
   const auto TOOL = resolveExecutable("bpftrace", CTX);
   if (!TOOL || !TOOL->executable) {
@@ -615,8 +624,12 @@ inline bool bpftraceAttachViable(bool viaSudo) {
 /**
  * @brief True when @p pid exists -- including root children an unprivileged
  * caller cannot signal (kill(pid, 0) failing with EPERM still means alive).
+ * A child that has ended and not yet been reaped reads alive.
+ * @deprecated Use OwnedHelper, which starts a helper and says whether it runs
+ * (running()).
  */
-inline bool processAlive(pid_t pid) {
+[[deprecated("use OwnedHelper, which starts a helper and says whether it runs")]] inline bool
+processAlive(pid_t pid) {
   if (::kill(pid, 0) == 0)
     return true;
   return errno == EPERM;
@@ -633,8 +646,9 @@ inline bool processAlive(pid_t pid) {
  * test signals its own fork. Signaling the monitor's child directly
  * sidesteps the relay: if @p child has exactly one living child of its
  * own, that grandchild is the tracer.
+ * @deprecated Use childProcesses().
  */
-inline pid_t tracerPid(pid_t child) {
+[[deprecated("use childProcesses()")]] inline pid_t tracerPid(pid_t child) {
   const std::vector<pid_t> CHILDREN = childProcesses(child);
   return CHILDREN.size() == 1 ? CHILDREN.front() : child;
 }
@@ -650,8 +664,11 @@ inline pid_t tracerPid(pid_t child) {
  * SIGINT-triggered END-block flush. @return true when delivery is proven:
  * false when it was refused, and when the sudo kill's exit status could not
  * be read, which proves neither (OwnedHelper::stop() tells the two apart).
+ * @deprecated Use OwnedHelper::stop(), with a HelperStopPolicy on the sudo
+ * route.
  */
-inline bool sudoKill(pid_t pid, int sig) {
+[[deprecated("use OwnedHelper::stop(), with a HelperStopPolicy on the sudo route")]] inline bool
+sudoKill(pid_t pid, int sig) {
   if (::geteuid() == 0)
     return ::kill(pid, sig) == 0;
   const ReadinessContext CTX = ReadinessContext::capture();

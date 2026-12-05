@@ -463,6 +463,104 @@ endif ()
 include("${CMAKE_CURRENT_LIST_DIR}/ReadinessCli.cmake")
 
 # ------------------------------------------------------------------------------
+# Deprecated Uses (24)
+# ------------------------------------------------------------------------------
+# DeprecatedUse.cpp, compiled by the build's own compiler with vernier's
+# headers on its plain include path, gtest's as system headers, bench's
+# definitions and -Werror=deprecated-declarations, once for each deprecated
+# macro or function it can use: each use fails, naming its replacement.
+# Compiled with no use, it passes: the headers that declare them warn nowhere
+# a deprecated entity is not used. Never built into a program.
+# ------------------------------------------------------------------------------
+
+set(_deprecated_use_flags "${CMAKE_CURRENT_BINARY_DIR}/DeprecatedUse.rsp")
+set(_deprecated_use_gtest
+    "$<FILTER:$<TARGET_PROPERTY:GTest::gtest,INTERFACE_INCLUDE_DIRECTORIES>,EXCLUDE,^$>"
+)
+set(_deprecated_use_defs
+    "$<FILTER:$<TARGET_PROPERTY:bench,INTERFACE_COMPILE_DEFINITIONS>,EXCLUDE,^$>"
+)
+file(
+  GENERATE
+  OUTPUT "${_deprecated_use_flags}"
+  CONTENT
+    "-std=c++17\n-fsyntax-only\n-Werror=deprecated-declarations\n\"-I${PROJECT_SOURCE_DIR}\"\n\"-isystem$<JOIN:${_deprecated_use_gtest},\"\n\"-isystem>\"\n\"-D$<JOIN:${_deprecated_use_defs},\"\n\"-D>\"\n"
+)
+set(_deprecated_use_source "${CMAKE_CURRENT_SOURCE_DIR}/DeprecatedUse.cpp")
+
+add_test(NAME DeprecatedUseTest.NoUse COMMAND "${CMAKE_CXX_COMPILER}" "@${_deprecated_use_flags}"
+                                              "${_deprecated_use_source}"
+)
+set_tests_properties(DeprecatedUseTest.NoUse PROPERTIES LABELS "benchmarking;component")
+
+# What each use's error names: the entity and its replacement.
+set(_stable "is deprecated: use EXPECT_TRUE\\(result\\.stable\\)")
+set(_attaches "is deprecated: use checkBpftraceRequest\\(\\), which attaches")
+set(_deprecated_PERF_LATENCY "PERF_LATENCY is deprecated: use PERF_TEST")
+set(_deprecated_PERF_TEST_F "PERF_TEST_F is deprecated: use TEST_F")
+set(_deprecated_PERF_TEST_P "PERF_TEST_P is deprecated: use TEST_P")
+set(_deprecated_EXPECT_STABLE_CV_CPU "EXPECT_STABLE_CV_CPU ${_stable}")
+set(_deprecated_EXPECT_STABLE_CV "EXPECT_STABLE_CV ${_stable}")
+set(_deprecated_VERNIER_REGISTER_PROFILER_BACKEND
+    "VERNIER_REGISTER_PROFILER_BACKEND is deprecated: use VERNIER_REGISTER_READINESS_BACKEND"
+)
+set(_deprecated_registerBackend "registerBackend[^\n]*is deprecated: register a readiness check")
+set(_deprecated_globalPerfConfig "globalPerfConfig[^\n]*is deprecated: keep the PerfConfig")
+set(_deprecated_setGlobalPerfConfig "setGlobalPerfConfig[^\n]*is deprecated: nothing in vernier")
+set(_deprecated_gPerfCfg "gPerfCfg[^\n]*is deprecated: nothing in vernier")
+set(_deprecated_writeCsvRow "writeCsvRow[^\n]*is deprecated: pass the flags the header")
+set(_deprecated_runProfileCheck "runProfileCheck[^J\n]*is deprecated: pass the request")
+set(_deprecated_runProfileCheckJson "runProfileCheckJson[^\n]*is deprecated: pass the request")
+set(_deprecated_captureMetadata "captureMetadata[^\n]*is deprecated: call captureMetadata\\(\\)")
+set(_deprecated_isOnPath "isOnPath[^\n]*is deprecated: use resolveExecutable")
+set(_deprecated_benchSudoActive "benchSudoActive[^\n]*is deprecated: use decidePrivilege")
+set(_deprecated_sudoBpftraceUsable "sudoBpftraceUsable[^\n]*${_attaches}")
+set(_deprecated_bpftraceAttachViable "bpftraceAttachViable[^\n]*${_attaches}")
+set(_deprecated_processAlive "processAlive[^\n]*is deprecated: use OwnedHelper")
+set(_deprecated_tracerPid "tracerPid[^\n]*is deprecated: use childProcesses")
+set(_deprecated_sudoKill "sudoKill[^\n]*is deprecated: use OwnedHelper::stop")
+set(_deprecated_environment "environment[^\n]*is deprecated: read one variable with get")
+set(_deprecated_checkCallgrindRequestWithIdentity
+    "checkCallgrindRequestWithIdentity[^\n]*is deprecated: use checkCallgrindRequest\\(\\)"
+)
+foreach (
+  _use
+  PERF_LATENCY
+  PERF_TEST_F
+  PERF_TEST_P
+  EXPECT_STABLE_CV_CPU
+  EXPECT_STABLE_CV
+  VERNIER_REGISTER_PROFILER_BACKEND
+  registerBackend
+  globalPerfConfig
+  setGlobalPerfConfig
+  gPerfCfg
+  writeCsvRow
+  runProfileCheck
+  runProfileCheckJson
+  captureMetadata
+  isOnPath
+  benchSudoActive
+  sudoBpftraceUsable
+  bpftraceAttachViable
+  processAlive
+  tracerPid
+  sudoKill
+  environment
+  checkCallgrindRequestWithIdentity
+)
+  add_test(NAME DeprecatedUseTest.${_use}
+           COMMAND "${CMAKE_CXX_COMPILER}" "@${_deprecated_use_flags}"
+                   -DVERNIER_DEPRECATED_USE_${_use} "${_deprecated_use_source}"
+  )
+  set_tests_properties(
+    DeprecatedUseTest.${_use}
+    PROPERTIES PASS_REGULAR_EXPRESSION "error: [^\n]*${_deprecated_${_use}}" LABELS
+               "benchmarking;component"
+  )
+endforeach ()
+
+# ------------------------------------------------------------------------------
 # Layout Check Consumers (2)
 # ------------------------------------------------------------------------------
 # Separately compiled programs that exercise the start-up layout check, the

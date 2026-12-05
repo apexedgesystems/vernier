@@ -131,8 +131,13 @@ public:
   /** @brief Value of one environment variable in the snapshot, if set (possibly empty). */
   [[nodiscard]] std::optional<std::string> get(std::string_view name) const;
 
-  /** @brief The whole snapshot environment. */
-  [[nodiscard]] const std::map<std::string, std::string>& environment() const noexcept {
+  /**
+   * @brief The whole snapshot environment.
+   * @deprecated Read one variable with get().
+   */
+  [[deprecated(
+      "read one variable with get()")]] [[nodiscard]] const std::map<std::string, std::string>&
+  environment() const noexcept {
     return environment_;
   }
 

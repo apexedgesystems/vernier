@@ -195,11 +195,11 @@ auto result = perf.throughputLoop([&] {
 
 ## Parameterized Tests
 
-### PERF_TEST_P
+### TEST_P
 
-`PERF_TEST_P(Fixture, Name)` is an alias of GoogleTest's `TEST_P`, as
-`PERF_TEST_F` is of `TEST_F` (`PerfTestMacros.hpp`), so either spelling works.
-A parameterized test needs what `TEST_P` needs: a fixture derived from
+A parameterized perf test is a GoogleTest `TEST_P` (`PERF_TEST_P` and
+`PERF_TEST_F`, aliases of `TEST_P` and `TEST_F`, are deprecated). It needs
+what any `TEST_P` needs: a fixture derived from
 `::testing::TestWithParam<T>` and an `INSTANTIATE_TEST_SUITE_P` for its values.
 `PERF_GUARD` works inside it when every value runs with the global
 configuration. To give each value a configuration of its own, build the
@@ -213,7 +213,7 @@ protected:
   }
 };
 
-PERF_TEST_P(MyTest, Case) {  // Same as TEST_P(MyTest, Case)
+TEST_P(MyTest, Case) {
   const int size = GetParam();
 
   ub::PerfConfig cfg = getCfg();
@@ -324,7 +324,7 @@ protected:
   }
 };
 
-TEST_P(PayloadTest, Encode) {  // PERF_TEST_P(PayloadTest, Encode) is the same
+TEST_P(PayloadTest, Encode) {
   const int payloadSize = GetParam();
 
   // Custom config with parameter
@@ -751,7 +751,8 @@ Quick mode may show higher coefficient of variation:
 | Normal     | <10%        | Good               |
 | Quick      | <15%        | Acceptable for dev |
 
-Use `EXPECT_STABLE_CV_CPU` - it automatically relaxes thresholds in quick mode.
+Check `result.stable`: its threshold, `recommendedCVThreshold()`, relaxes in
+quick mode.
 
 ---
 
@@ -805,8 +806,8 @@ int main(int argc, char** argv) {
   auto& cfg = vernier::bench::detail::perfConfigSingleton();
   vernier::bench::parsePerfFlags(cfg, &argc, argv);
 
-  // 3. Register global config for CSV export
-  vernier::bench::setGlobalPerfConfig(&cfg);
+  // 3. Keep the configuration where the deprecated globalPerfConfig() reads it
+  vernier::bench::detail::mainPerfConfig.store(&cfg, std::memory_order_release);
 
   // 4. Install CSV listener
   vernier::bench::installPerfEventListener(cfg);
@@ -1250,7 +1251,7 @@ ncu-ui bench-out/test.nsight/kernel_replay.ncu-rep
 2. **Use `MemoryProfile`** for memory-bound code analysis
 3. **Set `cfg.msgBytes`** to actual payload size in parameterized tests
 4. **Use `--quick`** during development, full config for production
-5. **Check CV%** with `EXPECT_STABLE_CV_CPU` for result stability
+5. **Check CV%** with `EXPECT_TRUE(result.stable)` for result stability
 
 ### GPU Benchmarking
 
@@ -1264,8 +1265,7 @@ ncu-ui bench-out/test.nsight/kernel_replay.ncu-rep
 
 11. **Call `PERF_MAIN()`** to handle all boilerplate
 12. **Check CSV schema** to understand available metrics
-13. **Use `PERF_TEST_P` or `TEST_P` for parameterized tests** - they are the
-    same macro
+13. **Use `TEST_P` for parameterized tests**
 
 ---
 

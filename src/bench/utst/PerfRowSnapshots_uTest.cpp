@@ -88,7 +88,7 @@ TEST(RowSnapshots, PublishedRowTakesNoSnapshot) {
   const unsigned long BEFORE = g_geteuidCalls.load(std::memory_order_relaxed);
   (void)vernier::bench::ReadinessContext::capture();
   ASSERT_EQ(g_geteuidCalls.load(std::memory_order_relaxed) - BEFORE, 1U);
-  (void)vernier::bench::captureMetadata(/*cacheMetadata=*/true);
+  (void)vernier::bench::captureMetadata();
   ASSERT_FALSE(vernier::bench::profiledByNcu());
 
   const ScopedEnv LATER_NCU("NV_NSIGHT_INJECTION_PORT_BASE", "49152");

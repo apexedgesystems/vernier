@@ -873,19 +873,21 @@ private:
   std::string testName_;
 };
 
-std::unique_ptr<ub::Profiler> makeGpuHookProbe(const ub::PerfConfig& /*cfg*/,
-                                               const std::string& testName) {
-  return std::make_unique<GpuHookProbe>(testName);
+ub::ReadinessResult checkGpuHookProbe(const ub::ReadinessRequest& /*request*/,
+                                      const ub::ReadinessContext& /*ctx*/) {
+  return ub::readinessResult(ub::ReadinessCause::READY, "test backend", "");
 }
 
-ub::EnvReport checkGpuHookProbe() {
-  return ub::EnvReport{ub::EnvReport::Status::Ok, "test backend", ""};
+std::unique_ptr<ub::Profiler> makeGpuHookProbe(const ub::PerfConfig& /*cfg*/,
+                                               const std::string& testName,
+                                               const ub::ReadinessResult& /*decision*/) {
+  return std::make_unique<GpuHookProbe>(testName);
 }
 
 } // namespace
 
-VERNIER_REGISTER_PROFILER_BACKEND("gpu-hook-probe", makeGpuHookProbe, checkGpuHookProbe,
-                                  "Registered by the GPU harness unit tests only.")
+VERNIER_REGISTER_READINESS_BACKEND("gpu-hook-probe", checkGpuHookProbe, makeGpuHookProbe,
+                                   "Registered by the GPU harness unit tests only.")
 
 /**
  * @test A kernel measurement runs the before hook, then the after hook once its

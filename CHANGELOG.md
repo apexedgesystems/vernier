@@ -407,6 +407,37 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   exited 0. **Action needed:** run a benchmark that builds it itself under
   the tool, or through `bench run --profile compute-sanitizer`.
 
+### Deprecated
+
+- **Harness functions and macros nothing in vernier needs** -- each still
+  works in this release and warns where it is used, naming its replacement:
+  `PERF_LATENCY` (use `PERF_TEST`), `PERF_TEST_F` and `PERF_TEST_P`
+  (`TEST_F`, `TEST_P`); `EXPECT_STABLE_CV_CPU` and `EXPECT_STABLE_CV`
+  (`EXPECT_TRUE(result.stable)`, which the harness sets from
+  `recommendedCVThreshold()`); the zero-argument registration route,
+  `VERNIER_REGISTER_PROFILER_BACKEND` and
+  `ProfilerRegistry::registerBackend()` (`VERNIER_REGISTER_READINESS_BACKEND`,
+  `registerReadinessBackend()`); `globalPerfConfig()`,
+  `setGlobalPerfConfig()` and `gPerfCfg`, which nothing in vernier reads
+  (keep the `PerfConfig` your `main()` parsed, or read
+  `PerfCase::config()`); the two-argument `writeCsvRow()` (pass the header's
+  flags); `runProfileCheck()` and `runProfileCheckJson()` without a request
+  (pass `PerfConfig{}`); `captureMetadata(bool)` (`captureMetadata()`, or
+  `captureTimestamp()` and its three siblings for values taken at the call);
+  the `profiler_env` helpers `isOnPath()` (`resolveExecutable()`),
+  `benchSudoActive()` (`decidePrivilege()`), `sudoBpftraceUsable()` and
+  `bpftraceAttachViable()` (`checkBpftraceRequest()`), `processAlive()` and
+  `sudoKill()` (`OwnedHelper`) and `tracerPid()` (`childProcesses()`);
+  `ReadinessContext::environment()` (`get()`); and
+  `checkCallgrindRequestWithIdentity()` (`checkCallgrindRequest()`). A
+  deprecated macro warns through a deprecated entity its expansion names:
+  clang reports it at the macro's use, GCC at the macro's line with the use
+  in its "in expansion of" note, and GCC reports nothing for a macro from a
+  header it takes as a system header, as a benchmark takes an installed
+  package's headers through CMake's imported targets by default.
+  **Action needed:** move to the replacements; the deprecated names go with
+  the next ABI step.
+
 ### Removed
 
 - **Unread members and functions of the profiler headers** -- `RAPLDomain`,

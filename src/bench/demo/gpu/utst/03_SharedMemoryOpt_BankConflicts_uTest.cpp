@@ -91,7 +91,9 @@ constexpr const char* DEMO_BINARY = VERNIER_DEMO_GPU_03_BINARY;
  * must exit 0; anything else fails with the run's last lines.
  */
 TEST(BankConflicts, CountedByNsightCompute) {
-  if (!vernier::bench::profiler_env::isOnPath("ncu")) {
+  const auto NCU =
+      vernier::bench::resolveExecutable("ncu", vernier::bench::ReadinessContext::capture());
+  if (!NCU || !NCU->executable) {
     GTEST_SKIP() << "ncu is not on PATH; this test runs the demo under Nsight Compute";
   }
   int devices = 0;

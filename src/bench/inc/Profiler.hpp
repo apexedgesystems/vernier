@@ -155,7 +155,7 @@ inline std::unique_ptr<Profiler> Profiler::make(const PerfConfig& cfg,
   // taken here, it runs before this process starts any profiler. So is the
   // process's answer to whether Nsight Compute profiles it, which every row
   // reads, and which its first use takes from a snapshot of the environment.
-  (void)captureMetadata(/*cacheMetadata=*/true);
+  (void)captureMetadata();
   (void)profiledByNcu();
   // Dispatch via registry. Backends self-register at static init via
   // VERNIER_REGISTER_PROFILER_BACKEND, VERNIER_REGISTER_READINESS_BACKEND or

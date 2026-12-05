@@ -153,10 +153,23 @@ ReadinessResult checkCallgrindRequest(const ReadinessRequest& request, const Rea
  * @brief checkCallgrindRequest() for a process whose memory map shows
  * @p identity at the runtime scope (the two-argument form reads the map of
  * @p ctx's process).
+ * @deprecated Use checkCallgrindRequest(), which reads this process's map.
+ */
+[[deprecated("use checkCallgrindRequest(), which reads this process's memory map")]] ReadinessResult
+checkCallgrindRequestWithIdentity(const ReadinessRequest& request, const ReadinessContext& ctx,
+                                  const valgrind_tool::ValgrindIdentity& identity);
+
+namespace detail {
+
+/**
+ * @brief checkCallgrindRequest() for a process whose memory map shows
+ * @p identity at the runtime scope, where its tests decide one.
  */
 ReadinessResult checkCallgrindRequestWithIdentity(const ReadinessRequest& request,
                                                   const ReadinessContext& ctx,
                                                   const valgrind_tool::ValgrindIdentity& identity);
+
+} // namespace detail
 
 /**
  * @brief Factory function for callgrind profiler: the profiler takes the

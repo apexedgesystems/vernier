@@ -259,11 +259,15 @@ std::string cannotRun(const fs::path& dir) {
     return "jemalloc preloaded into /bin/true with profiling wrote no exit dump (env " +
            vg::describe(END) + "):\n" + vg::lastLines(SAID);
   }
-  if (!vernier::bench::profiler_env::isOnPath("jeprof")) {
+  const auto JEPROF =
+      vernier::bench::resolveExecutable("jeprof", vernier::bench::ReadinessContext::capture());
+  if (!JEPROF || !JEPROF->executable) {
     return "jeprof is not on PATH; this check reads the demo's dump with it";
   }
   for (const char* TOOL : {"nm", "addr2line", "objdump"}) {
-    if (!vernier::bench::profiler_env::isOnPath(TOOL)) {
+    const auto FOUND =
+        vernier::bench::resolveExecutable(TOOL, vernier::bench::ReadinessContext::capture());
+    if (!FOUND || !FOUND->executable) {
       return std::string{TOOL} + " is not on PATH: jeprof names functions with binutils";
     }
   }

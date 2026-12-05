@@ -184,12 +184,16 @@ inline void writeCsvRow(std::ofstream& csv, const PerfRow& row, bool includeProf
 /**
  * @brief Write a single result row, taking the column groups from the row.
  *
- * For a file whose rows are all of one kind. When rows of different kinds
- * share a file, pass the header's flags to the overload above instead.
+ * Its test for the GPU group leaves out the power, temperature and CUPTI
+ * cells, so a row holding only those is written without them.
  *
+ * @deprecated Pass the flags the header was written with to the overload
+ * above.
  * @note NOT RT-safe (file I/O, heap allocation).
  */
-inline void writeCsvRow(std::ofstream& csv, const PerfRow& row) {
+[[deprecated("pass the flags the header was written with: writeCsvRow(csv, row, includeProfile, "
+             "includeMetadata, includeGpu)")]] inline void
+writeCsvRow(std::ofstream& csv, const PerfRow& row) {
   const bool HAS_PROFILE = row.profileTool.has_value() || row.profileDir.has_value();
   const bool HAS_METADATA = !row.timestamp.empty() || !row.gitHash.empty() ||
                             !row.hostname.empty() || !row.platform.empty();

@@ -150,6 +150,16 @@ ReadinessResult checkCallgrindRequestWithIdentity(const ReadinessRequest& reques
   return decideCallgrind(request, ctx, &identity);
 }
 
+namespace detail {
+
+ReadinessResult checkCallgrindRequestWithIdentity(const ReadinessRequest& request,
+                                                  const ReadinessContext& ctx,
+                                                  const valgrind_tool::ValgrindIdentity& identity) {
+  return decideCallgrind(request, ctx, &identity);
+}
+
+} // namespace detail
+
 /* ----------------------------- Helpers ----------------------------- */
 
 namespace {

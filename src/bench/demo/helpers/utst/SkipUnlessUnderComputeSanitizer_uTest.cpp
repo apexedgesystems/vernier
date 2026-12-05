@@ -43,10 +43,11 @@
 namespace vg = vernier::bench::demo::memcheck_check;
 namespace fs = std::filesystem;
 
+using vernier::bench::ReadinessContext;
+using vernier::bench::resolveExecutable;
 using vernier::bench::demo::PROBE_RAN;
 using vernier::bench::demo::SKIP_UNLESS_UNDER_COMPUTE_SANITIZER_REASON;
 using vernier::bench::demo::sanitizer_check::BUILT_WITH_ASAN;
-using vernier::bench::profiler_env::isOnPath;
 
 /* ----------------------------- Constants ----------------------------- */
 
@@ -130,7 +131,8 @@ TEST(SkipUnlessUnderComputeSanitizerTest, ToolRunRunsTheProbe) {
                     "injected (`AddressSanitizer: alloc-dealloc-mismatch`); run this test in a "
                     "build without it";
   }
-  if (!isOnPath("compute-sanitizer")) {
+  const auto SANITIZER = resolveExecutable("compute-sanitizer", ReadinessContext::capture());
+  if (!SANITIZER || !SANITIZER->executable) {
     GTEST_SKIP() << "compute-sanitizer is not on PATH; this test runs the probe under it";
   }
   const fs::path DIR = scratchDir();

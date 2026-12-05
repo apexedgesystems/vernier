@@ -367,7 +367,7 @@ MultiGpuKernelBuilder::measureP2PBandwidth(int srcDevice, int dstDevice, size_t 
  *
  * Dispatches through the registry so any GPU-aware backend
  * (nsight, compute-sanitizer, future additions) plugs in automatically
- * via VERNIER_REGISTER_PROFILER_BACKEND. No backend special-cases here. The
+ * via VERNIER_REGISTER_READINESS_BACKEND. No backend special-cases here. The
  * profiler lives through the before, end, after and abort hooks: its
  * endMeasure() ends the window once the measurement's timed work is done,
  * and a measurement that ends by an exception calls its abortMeasure(),

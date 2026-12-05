@@ -37,11 +37,12 @@
 
 #include <gtest/gtest.h>
 
+using vernier::bench::ReadinessContext;
+using vernier::bench::resolveExecutable;
 using vernier::bench::demo::BUILT_WITH_ASAN_OR_TSAN;
 using vernier::bench::demo::PROBE_RAN;
 using vernier::bench::demo::SANITIZER_UNDER_VALGRIND_REASON;
 using vernier::bench::demo::SKIP_UNLESS_UNDER_VALGRIND_REASON;
-using vernier::bench::profiler_env::isOnPath;
 
 /* ----------------------------- Constants ----------------------------- */
 
@@ -179,7 +180,8 @@ TEST(SkipUnlessUnderValgrindTest, ValgrindRunRunsTheProbe) {
   if constexpr (BUILT_WITH_ASAN_OR_TSAN) {
     GTEST_SKIP() << SANITIZER_UNDER_VALGRIND_REASON;
   }
-  if (!isOnPath("valgrind")) {
+  const auto VALGRIND = resolveExecutable("valgrind", ReadinessContext::capture());
+  if (!VALGRIND || !VALGRIND->executable) {
     GTEST_SKIP() << "valgrind is not installed; this test runs the probe under it";
   }
   const ScratchDir SCRATCH;

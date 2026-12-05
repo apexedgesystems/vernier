@@ -167,6 +167,13 @@ public:
         "install the test tool", std::move(contextKeys));
   }
 
+  // The zero-argument route is deprecated and still ships: the legacy
+  // routing cases check it through this helper.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
   /** @brief Register a legacy backend; an empty @p check registers none. */
   void legacy(std::function<EnvReport()> check) {
     auto calls = calls_;
@@ -185,6 +192,10 @@ public:
         },
         counted, "install the test tool");
   }
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 private:
   static int& serial() {

@@ -51,7 +51,8 @@
 #include <gtest/gtest.h>
 
 using vernier::bench::PerfCase;
-using vernier::bench::profiler_env::isOnPath;
+using vernier::bench::ReadinessContext;
+using vernier::bench::resolveExecutable;
 using vernier::bench::test::LOCKED_PROBE;
 using vernier::bench::test::PROBE_CYCLES;
 using vernier::bench::test::PROBE_THREADS;
@@ -198,7 +199,8 @@ std::string reasonHelgrindCannotRun() {
            " sanitizer (SANITIZER=" + SANITIZER +
            "), which valgrind cannot run as an ordinary program";
   }
-  if (!isOnPath("valgrind")) {
+  const auto VALGRIND = resolveExecutable("valgrind", ReadinessContext::capture());
+  if (!VALGRIND || !VALGRIND->executable) {
     return "valgrind is not installed; this test runs a probe under helgrind";
   }
   return "";

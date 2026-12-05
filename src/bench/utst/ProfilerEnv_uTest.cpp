@@ -158,6 +158,13 @@ TEST(ProfilerEnv, CuptiDisableFalseDoesNotOverrideASession) {
   }
 }
 
+// The deprecated privilege helpers still ship: the cases from here to the
+// matching pop check them.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 /** @test BENCH_SUDO truthy parsing (only meaningful for non-root runs). */
 TEST(ProfilerEnv, BenchSudoActiveParsesEnv) {
   if (::geteuid() == 0) {
@@ -278,6 +285,10 @@ TEST(ProfilerEnv, SudoBpftraceUsableRunsTheVersion) {
   EXPECT_FALSE(vernier::bench::profiler_env::sudoBpftraceUsable());
 }
 
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
 /**
  * @test Only valgrind's preload in this process's memory map says valgrind
  *       runs it: a RUNNING_ON_VALGRIND variable, which valgrind never sets,
@@ -293,10 +304,34 @@ TEST(ProfilerEnv, RunningOnValgrindVariableIsNotValgrind) {
   EXPECT_EQ(vernier::bench::profiler_env::isRunningUnderValgrind(), UNDER_VALGRIND);
 }
 
-/** @test processAlive: our own pid is alive; a just-reaped child is not. */
+// processAlive() is deprecated and still ships: this case checks it.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
+/**
+ * @test processAlive: our own pid is alive; a child that has ended reads alive
+ *       until it is reaped, and not once it is.
+ */
 TEST(ProfilerEnv, ProcessAliveBasics) {
   EXPECT_TRUE(vernier::bench::profiler_env::processAlive(::getpid()));
+  const pid_t CHILD = ::fork();
+  ASSERT_GE(CHILD, 0);
+  if (CHILD == 0) {
+    ::_exit(0);
+  }
+  siginfo_t ended{};
+  ASSERT_EQ(::waitid(P_PID, static_cast<id_t>(CHILD), &ended, WEXITED | WNOWAIT), 0);
+  EXPECT_TRUE(vernier::bench::profiler_env::processAlive(CHILD)) << "ended, not yet reaped";
+  int status = 0;
+  ASSERT_EQ(::waitpid(CHILD, &status, 0), CHILD);
+  EXPECT_FALSE(vernier::bench::profiler_env::processAlive(CHILD)) << "reaped";
 }
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 /**
  * @test Each spelling of VERNIER_DISABLE_CUPTI is decided as its row says: a true

@@ -59,7 +59,7 @@ PERF_TEST(MyComponent, BasicThroughput) {
       << "Sort throughput below threshold";
 
   // Check stability (low jitter)
-  EXPECT_STABLE_CV_CPU(result, perf.config());
+  EXPECT_TRUE(result.stable);
 }
 
 // One-line main() with CSV export
@@ -211,7 +211,7 @@ PERF_TEST(MyComponent, Throughput) {
 
   // Validate performance
   EXPECT_GT(result.callsPerSecond, 10000) << "Throughput too low";
-  EXPECT_STABLE_CV_CPU(result, perf.config());
+  EXPECT_TRUE(result.stable);
 }
 ```
 
@@ -220,7 +220,7 @@ PERF_TEST(MyComponent, Throughput) {
 Focus on latency percentiles for latency-sensitive code:
 
 ```cpp
-PERF_LATENCY(Network, RequestLatency) {
+PERF_TEST(Network, RequestLatency) {
   PERF_GUARD(perf);
 
   NetworkClient client;

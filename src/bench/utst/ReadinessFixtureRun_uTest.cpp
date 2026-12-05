@@ -801,6 +801,17 @@ TEST_F(ReadinessFixtureRun, LaunchedToolHoldsNoResultsFile) {
 }
 
 /**
+ * @test In a PERF_MAIN() benchmark the deprecated globalPerfConfig() returns
+ * the configuration PERF_MAIN() parsed.
+ */
+TEST_F(ReadinessFixtureRun, DeprecatedGlobalConfigIsTheParsedOne) {
+  const RunResult RUN =
+      run(quick({"--gtest_also_run_disabled_tests",
+                 "--gtest_filter=ReadinessFixture.DISABLED_GlobalConfigIsTheParsedOne"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+}
+
+/**
  * @test A case that measures twice under --profile perf --csv has a row for
  * each window, each naming its own window's folder: the case's for the
  * first, `<case>.perf.2/` for the second, each holding the stat.txt of its

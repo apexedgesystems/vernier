@@ -848,6 +848,12 @@ void stopParentOf(const ParentOfPaused& parent) {
 
 } // namespace
 
+// tracerPid() is deprecated and still ships: this case checks it.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 /**
  * @test tracerPid() names a process's only child, and the process itself when
  * it has none or more than one.
@@ -867,6 +873,10 @@ TEST(ReadinessChildProcesses, TracerPidIsTheOnlyChild) {
   EXPECT_EQ(ALONE, ONLY) << "a process with no child is its own tracer";
   EXPECT_EQ(AMBIGUOUS, TWO.pid) << "two children: neither is the tracer";
 }
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 /* ----------------------------- Memo ----------------------------- */
 

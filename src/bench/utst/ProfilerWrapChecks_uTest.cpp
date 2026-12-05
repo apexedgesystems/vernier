@@ -609,7 +609,7 @@ TEST(ValgrindAnalysis, CallgrindAnalyzeInTheDoctorNeedsTheAnnotator) {
 TEST(ValgrindAnalysis, CallgrindUnderBenchRunAnnotatesAfterExit) {
   const FakeToolDir DIR;
   ASSERT_TRUE(DIR.ok());
-  const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
+  const ReadinessResult RESULT = vernier::bench::detail::checkCallgrindRequestWithIdentity(
       requestFor("callgrind", ReadinessScope::RUNTIME, "", /*analyze=*/true,
                  LaunchContext::RUNNER_WRAPPED),
       DIR.context(), running("callgrind"));
@@ -624,7 +624,7 @@ TEST(ValgrindAnalysis, CallgrindManualWrapCannotAnnotate) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   dir.install("fake_helper.sh", "callgrind_control");
-  const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
+  const ReadinessResult RESULT = vernier::bench::detail::checkCallgrindRequestWithIdentity(
       requestFor("callgrind", ReadinessScope::RUNTIME, "", /*analyze=*/true), dir.context(),
       running("callgrind"));
   EXPECT_EQ(RESULT.cause, ReadinessCause::UNSUPPORTED);
@@ -658,7 +658,7 @@ TEST(CallgrindWindowCheck, ManualWrapWithControlToggles) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   dir.install("fake_helper.sh", "callgrind_control");
-  const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
+  const ReadinessResult RESULT = vernier::bench::detail::checkCallgrindRequestWithIdentity(
       requestFor("callgrind", ReadinessScope::RUNTIME), dir.context(), running("callgrind"));
   if (vernier::bench::callgrind::requestsBuiltIn()) {
     EXPECT_EQ(RESULT.cause, ReadinessCause::READY) << RESULT.report.message;
@@ -680,7 +680,7 @@ TEST(CallgrindWindowCheck, ManualWrapWithControlToggles) {
 TEST(CallgrindWindowCheck, ManualWrapWithoutControlSwitchesWithRequests) {
   const FakeToolDir DIR;
   ASSERT_TRUE(DIR.ok());
-  const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
+  const ReadinessResult RESULT = vernier::bench::detail::checkCallgrindRequestWithIdentity(
       requestFor("callgrind", ReadinessScope::RUNTIME), DIR.context(), running("callgrind"));
   ASSERT_NE(planOf(RESULT), nullptr);
   if (vernier::bench::callgrind::requestsBuiltIn()) {
@@ -698,7 +698,7 @@ TEST(CallgrindWindowCheck, BenchRunsWrapIsLeftAlone) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   dir.install("fake_helper.sh", "callgrind_control");
-  const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
+  const ReadinessResult RESULT = vernier::bench::detail::checkCallgrindRequestWithIdentity(
       requestFor("callgrind", ReadinessScope::RUNTIME, "", false, LaunchContext::RUNNER_WRAPPED),
       dir.context(), running("callgrind"));
   EXPECT_EQ(RESULT.cause, ReadinessCause::READY);
@@ -718,7 +718,7 @@ TEST(CallgrindWindowCheck, WrapCommandOpensTheWindowWhenItCan) {
   const ReadinessRequest REQUEST = requestFor("callgrind", ReadinessScope::RUNTIME);
   const ValgrindIdentity NONE;
   const ReadinessResult WITHOUT =
-      vernier::bench::checkCallgrindRequestWithIdentity(REQUEST, dir.context(), NONE);
+      vernier::bench::detail::checkCallgrindRequestWithIdentity(REQUEST, dir.context(), NONE);
   EXPECT_EQ(WITHOUT.report.hint.rfind(vernier::bench::callgrind::requestsBuiltIn()
                                           ? "Wrap it: valgrind --tool=callgrind --fair-sched=try "
                                             "--instr-atstart=no "
@@ -732,7 +732,7 @@ TEST(CallgrindWindowCheck, WrapCommandOpensTheWindowWhenItCan) {
       << WITHOUT.report.hint;
   dir.install("fake_helper.sh", "callgrind_control");
   const ReadinessResult WITH =
-      vernier::bench::checkCallgrindRequestWithIdentity(REQUEST, dir.context(), NONE);
+      vernier::bench::detail::checkCallgrindRequestWithIdentity(REQUEST, dir.context(), NONE);
   EXPECT_EQ(WITH.report.hint.rfind("Wrap it: valgrind --tool=callgrind --fair-sched=try "
                                    "--instr-atstart=no --callgrind-out-file=./callgrind.out "
                                    "<this-binary>",
@@ -745,7 +745,7 @@ TEST(CallgrindWindowCheck, WrapCommandOpensTheWindowWhenItCan) {
 TEST(CallgrindWindowCheck, CorePreloadAloneIsNotCallgrind) {
   const FakeToolDir DIR;
   ASSERT_TRUE(DIR.ok());
-  const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
+  const ReadinessResult RESULT = vernier::bench::detail::checkCallgrindRequestWithIdentity(
       requestFor("callgrind", ReadinessScope::RUNTIME), DIR.context(),
       identityFromMaps(valgrindMaps("/usr/libexec/valgrind", "amd64-linux", {}, {})));
   EXPECT_EQ(RESULT.cause, ReadinessCause::UNVERIFIED);

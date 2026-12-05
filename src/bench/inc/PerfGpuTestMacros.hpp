@@ -87,7 +87,7 @@
     vernier::bench::PerfGpuConfig gpuCfg;                                                          \
     vernier::bench::parseGpuFlags(gpuCfg, &argc, argv);                                            \
     vernier::bench::detail::setGlobalGpuConfig(gpuCfg);                                            \
-    vernier::bench::setGlobalPerfConfig(&cfg);                                                     \
+    vernier::bench::detail::mainPerfConfig.store(&cfg, std::memory_order_release);                 \
     vernier::bench::installPerfEventListener(cfg);                                                 \
     ::testing::InitGoogleTest(&argc, argv);                                                        \
     const int _vernier_rc = RUN_ALL_TESTS();                                                       \

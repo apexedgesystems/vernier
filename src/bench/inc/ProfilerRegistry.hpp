@@ -5,11 +5,12 @@
  * @brief Self-registration registry for profiler backends.
  *
  * Each backend (perf, gperf, callgrind, bpftrace, rapl, nsight, ...)
- * registers a factory + an availability hint at static-init time via
- * VERNIER_REGISTER_PROFILER_BACKEND, or a readiness check + a planned
- * factory via VERNIER_REGISTER_READINESS_BACKEND. Profiler::make() dispatches
- * by looking up the registered factory rather than a hard-coded if-chain,
- * so new backends slot in by adding a file + one registration line.
+ * registers a readiness check + a planned factory at static-init time via
+ * VERNIER_REGISTER_READINESS_BACKEND. Profiler::make() dispatches by looking
+ * up the registered factory rather than a hard-coded if-chain, so new
+ * backends slot in by adding a file + one registration line. The zero-argument
+ * route, a factory + an availability hint registered through
+ * VERNIER_REGISTER_PROFILER_BACKEND or registerBackend(), is deprecated.
  *
  * One decision per request: the doctor rows, the doctor's selected row and
  * the construction of a profiler all ask checkRequest() the same question,
@@ -84,9 +85,12 @@ public:
    *                       (e.g. "Install linux-tools-$(uname -r) or run outside Docker.").
    *
    * Registration is idempotent: re-registering the same name replaces the prior entry.
+   * @deprecated Register a readiness check and a planned factory:
+   * registerReadinessBackend().
    */
-  void registerBackend(std::string name, Factory factory, EnvCheck check,
-                       std::string unavailableHint);
+  [[deprecated("register a readiness check and a planned factory: use "
+               "registerReadinessBackend()")]] void
+  registerBackend(std::string name, Factory factory, EnvCheck check, std::string unavailableHint);
 
   /**
    * @brief Register a backend that decides whole requests (mode, scripts, analysis).
@@ -362,16 +366,29 @@ private:
 
 namespace detail {
 
+// The registrar of the deprecated VERNIER_REGISTER_PROFILER_BACKEND calls the
+// deprecated registerBackend(); a use of the macro warns, naming the
+// replacement, and its definition here does not.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 /**
  * @brief RAII registrar; one instance per backend at file scope triggers registration.
  */
-struct ProfilerRegistrar {
+struct [[deprecated("VERNIER_REGISTER_PROFILER_BACKEND is deprecated: use "
+                    "VERNIER_REGISTER_READINESS_BACKEND")]] ProfilerRegistrar {
   ProfilerRegistrar(std::string name, ProfilerRegistry::Factory factory,
                     ProfilerRegistry::EnvCheck check, std::string hint) {
     ProfilerRegistry::instance().registerBackend(std::move(name), std::move(factory),
                                                  std::move(check), std::move(hint));
   }
 };
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 /** @brief RAII registrar for VERNIER_REGISTER_READINESS_BACKEND. */
 struct ReadinessRegistrar {
@@ -396,16 +413,10 @@ struct ReadinessFallbackRegistrar {
 } // namespace detail
 
 /**
- * @brief Convenience macro for backend self-registration at file scope.
+ * @brief Register a factory and a zero-argument check at file scope.
  *
- * Usage at the bottom of a profiler's translation unit:
- * @code
- * VERNIER_REGISTER_PROFILER_BACKEND(
- *     "perf",
- *     makePerfProfiler,
- *     checkPerfEnvironment,
- *     "Install linux-tools-$(uname -r) or run outside Docker.");
- * @endcode
+ * @deprecated Use VERNIER_REGISTER_READINESS_BACKEND: a readiness check that
+ * decides whole requests, and a factory built from its decision.
  *
  * The check function should be a `EnvReport(*)()` (no arguments, returns EnvReport).
  */

@@ -28,22 +28,40 @@ namespace bench {
 
 struct PerfConfig;
 
-inline std::atomic<const PerfConfig*> gPerfCfg{nullptr};
+namespace detail {
+
+/// The PerfConfig PERF_MAIN() or PERF_GPU_MAIN() parsed, or the one
+/// setGlobalPerfConfig() was given last; only globalPerfConfig() reads it.
+inline std::atomic<const PerfConfig*> mainPerfConfig{nullptr};
+
+} // namespace detail
+
+/// @deprecated Nothing in vernier reads it: keep the PerfConfig your main()
+/// parsed.
+[[deprecated("nothing in vernier reads it: keep the PerfConfig your main() parsed")]] inline std::
+    atomic<const PerfConfig*>& gPerfCfg = detail::mainPerfConfig;
 
 /**
- * @brief Set global perf config pointer.
+ * @brief Set the pointer globalPerfConfig() returns.
+ * @deprecated Nothing in vernier reads it: drop the call.
  * @note RT-safe (atomic store).
  */
-inline void setGlobalPerfConfig(const PerfConfig* cfg) noexcept {
-  gPerfCfg.store(cfg, std::memory_order_release);
+[[deprecated("nothing in vernier reads it: drop the call")]] inline void
+setGlobalPerfConfig(const PerfConfig* cfg) noexcept {
+  detail::mainPerfConfig.store(cfg, std::memory_order_release);
 }
 
 /**
- * @brief Get global perf config pointer.
+ * @brief The PerfConfig PERF_MAIN() or PERF_GPU_MAIN() parsed, or the one
+ * setGlobalPerfConfig() was given last.
+ * @deprecated Keep the PerfConfig your main() parsed, or read
+ * PerfCase::config().
  * @note RT-safe (atomic load).
  */
-inline const PerfConfig* globalPerfConfig() noexcept {
-  return gPerfCfg.load(std::memory_order_acquire);
+[[deprecated(
+    "keep the PerfConfig your main() parsed, or read PerfCase::config()")]] inline const PerfConfig*
+globalPerfConfig() noexcept {
+  return detail::mainPerfConfig.load(std::memory_order_acquire);
 }
 
 /* -------------------------------- PerfRow -------------------------------- */

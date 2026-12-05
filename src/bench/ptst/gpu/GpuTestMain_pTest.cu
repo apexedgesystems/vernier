@@ -24,9 +24,8 @@ int main(int argc, char** argv) {
   vernier::bench::PerfGpuConfig gpuCfg;
   vernier::bench::parseGpuFlags(gpuCfg, &argc, argv);
 
-  // Register configs globally
+  // Register the GPU configuration each case copies
   vernier::bench::detail::setGlobalGpuConfig(gpuCfg);
-  vernier::bench::setGlobalPerfConfig(&cfg);
 
   // Install CSV listener if --csv provided
   vernier::bench::installPerfEventListener(cfg);

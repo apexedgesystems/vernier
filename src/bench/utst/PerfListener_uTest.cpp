@@ -64,7 +64,6 @@ using vernier::bench::ReadinessContext;
 using vernier::bench::ReadinessRequest;
 using vernier::bench::ReadinessResult;
 using vernier::bench::readinessResult;
-using vernier::bench::setGlobalPerfConfig;
 using vernier::bench::Stats;
 using vernier::bench::detail::CsvListener;
 using vernier::bench::test::ScopedEnv;
@@ -127,7 +126,6 @@ protected:
     global_.console = false;
     global_.nonBlocking = false;
     global_.minLevel = "INFO";
-    setGlobalPerfConfig(&global_);
 
     path_ = "/tmp/vernier_listener_" + std::to_string(::getpid()) + "_" +
             ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".csv";
@@ -135,7 +133,6 @@ protected:
   }
 
   void TearDown() override {
-    setGlobalPerfConfig(nullptr);
     (void)PerfRegistry::instance().take();
     std::remove(path_.c_str());
   }

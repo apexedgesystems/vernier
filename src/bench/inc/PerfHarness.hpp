@@ -690,17 +690,12 @@ inline std::string capturePlatform() {
 }
 
 /**
- * @brief Capture all metadata at once (cached for performance).
- * @param cacheMetadata If true, capture once and reuse. If false, always fresh.
+ * @brief Capture all metadata at once: the git hash, host name and platform
+ * once per process, the timestamp at each call.
  * @return Tuple of (timestamp, gitHash, hostname, platform).
  * @note NOT RT-safe (system calls, subprocess, heap allocation).
  */
-inline std::tuple<std::string, std::string, std::string, std::string>
-captureMetadata(bool cacheMetadata = true) {
-  if (!cacheMetadata) {
-    return std::make_tuple(captureTimestamp(), captureGitHash(), captureHostname(),
-                           capturePlatform());
-  }
+inline std::tuple<std::string, std::string, std::string, std::string> captureMetadata() {
   // Magic-static initialization IS the synchronization: the first caller
   // captures under the compiler's init guard, everyone else waits, and
   // afterwards the tuple is immutable. The previous shape assigned bare
@@ -711,6 +706,25 @@ captureMetadata(bool cacheMetadata = true) {
       std::make_tuple(captureGitHash(), captureHostname(), capturePlatform());
   return std::make_tuple(captureTimestamp(), std::get<0>(CACHED), std::get<1>(CACHED),
                          std::get<2>(CACHED));
+}
+
+/**
+ * @brief captureMetadata(), or with @p cacheMetadata false every value taken
+ * at this call.
+ * @deprecated Call captureMetadata(); for values taken at the call, call
+ * captureTimestamp(), captureGitHash(), captureHostname() and
+ * capturePlatform().
+ * @note NOT RT-safe (system calls, subprocess, heap allocation).
+ */
+[[deprecated("call captureMetadata(); for values taken at the call, call captureTimestamp(), "
+             "captureGitHash(), captureHostname() and capturePlatform()")]] inline std::
+    tuple<std::string, std::string, std::string, std::string>
+    captureMetadata(bool cacheMetadata) {
+  if (!cacheMetadata) {
+    return std::make_tuple(captureTimestamp(), captureGitHash(), captureHostname(),
+                           capturePlatform());
+  }
+  return captureMetadata();
 }
 
 /* ----------------------------- MemoryProfile ----------------------------- */
@@ -786,7 +800,7 @@ struct PerfResult {
 inline PerfRow buildPerfRow(const std::string& testName, const PerfConfig& cfg, int actualWarmup,
                             int threadCount, const Stats& stats, double callsPerSecond,
                             std::string label = {}) {
-  auto [timestamp, gitHash, hostname, platform] = captureMetadata(/*cache=*/true);
+  auto [timestamp, gitHash, hostname, platform] = captureMetadata();
 
   const double CV_THRESHOLD = recommendedCVThreshold(cfg);
 
