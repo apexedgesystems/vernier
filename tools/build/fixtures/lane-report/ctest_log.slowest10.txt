@@ -1,0 +1,11 @@
+slowest 10 tests (information only):
+     10.01 s  ReadinessCli.WatchdogStopsAHungRun
+      0.47 s  ProfilerEnv.BpftraceAttachViableNeedsNoTimeout
+      0.41 s  ZombieCount.ChildStillReleasingAfterTheGraceCounts
+      0.30 s  PerfCsvTest.RowEndsWithNewline
+      0.30 s  PerfCsvTest.HeaderEndsWithNewline
+      0.30 s  PerfCaseTargetTimeTest.FastOperationRoundNearTarget
+      0.12 s  MonitorTest.Stops
+      0.12 s  MonitorTest.Starts
+      0.05 s  Crash.SegFaults
+      0.02 s  CsvTest.FailsOnPurpose

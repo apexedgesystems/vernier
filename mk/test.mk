@@ -121,6 +121,10 @@ CTEST_RIG := ctest \
 # Internal Helpers
 # ------------------------------------------------------------------------------
 
+# Lists a lane's slowest tests, information only, and stops a lane whose CTest
+# passes select no test
+LANE_REPORT := python3 "$(BUILD_TOOLS)/py/bin/lane-report.py"
+
 # Log section header (outputs to stdout, caller handles tee)
 # Usage: $(call _test_header,title)
 define _test_header
@@ -131,41 +135,6 @@ endef
 # Usage: $(call _test_footer,summary,logfile)
 define _test_footer
 printf '%s\ndone: %s\nlog: %s\n%s\n' "------------------------------------------------------------" "$(1)" "$(2)" "============================================================"
-endef
-
-# Stop the lane as --no-tests=error stops CTest (its message, exit 8) when the
-# listing $(1), a ctest -N command, selects no test (outputs to stdout and
-# appends to the log $(2)).
-# Usage: $(call _test_require_any,listing,logfile)
-define _test_require_any
-n=$$($(1) | sed -n 's/^Total Tests: //p'); [ "$${n:-0}" -gt 0 ] || { printf 'No tests were found!!!\n' | tee -a "$(2)"; exit 8; }
-endef
-
-# Each test's time in a CTest log, one "  <seconds> s  <name>" line a test.
-define _ctest_times
-awk '/^ *[0-9]+\/[0-9]+ Test +#[0-9]+: / { printf "  %8.2f s  %s\n", $$(NF-1), $$4 }'
-endef
-
-# Each test's time in GoogleTest JSON reports, in the same form: a test's
-# classname comes after its own name and time.
-define _gtest_times
-awk '/"name": "/ { n = $$0; sub(/.*"name": "/, "", n); sub(/".*/, "", n) } /"time": "/ { t = $$0; sub(/.*"time": "/, "", t); sub(/s".*/, "", t) } /"classname": "/ { c = $$0; sub(/.*"classname": "/, "", c); sub(/".*/, "", c); printf "  %8.2f s  %s.%s\n", t, c, n }'
-endef
-
-# The slowest tests in a lane's log, slowest first, with their times
-# (outputs to stdout, caller handles tee). Information for review only: no
-# time fails a test, and the listing's own status is never the lane's.
-# Usage: $(call _test_slowest,logfile)
-define _test_slowest
-{ printf 'slowest %s tests (information only):\n' "$(TEST_SLOWEST)"; $(_ctest_times) "$(1)" | sort -rn | head -n $(TEST_SLOWEST) || true; }
-endef
-
-# The same for a lane of GoogleTest selections: from the reports $(1) their
-# programs wrote and the CTest logs $(2), either list possibly empty, read
-# from inside the tree that holds them.
-# Usage: $(call _selection_slowest,reports[,ctest logs])
-define _selection_slowest
-{ printf 'slowest %s tests (information only):\n' "$(TEST_SLOWEST)"; { $(if $(strip $(1)),$(_gtest_times) $(1);) $(if $(strip $(2)),$(_ctest_times) $(2);) } | sort -rn | head -n $(TEST_SLOWEST) || true; }
 endef
 
 # Space-separated gtest patterns as one filter field.
@@ -228,7 +197,8 @@ test: debug
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT (serial) - excluding: $(UNIT_EXCLUDE)) | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_SERIAL)) 2>&1 | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_slowest,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_footer,unit (serial),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
 
 # Unit tests in parallel - runs the non-timing ones parallel, then the timing
@@ -237,13 +207,14 @@ test: debug
 testp: debug
 	$(call log,test,Running the unit tests (parallel + timing serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_require_any,$(CTEST_UNIT_LIST),$(TEST_LOG))
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) require-tests "$(TEST_LOG)" -- $(CTEST_UNIT_LIST)
 	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT NON-TIMING (parallel -j$(NUM_JOBS))) | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_PARALLEL)) 2>&1 | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && printf '\n' | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT TIMING (serial)) | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_TIMING_SERIAL)) 2>&1 | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_slowest,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_footer,unit parallel + timing,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
 
 # Component tests (parallel) - excludes the rig and Coverage labels; ends with
@@ -254,7 +225,8 @@ test-component: debug
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_header,COMPONENT (parallel -j$(NUM_JOBS)) - excluding: $(RIG_LABEL)|$(COVERAGE_LABEL)) | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_COMPONENT)) 2>&1 | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_slowest,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_footer,component (parallel),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
 
 # Rig tests (serial) - the tests labelled rig, of either class, which need
@@ -265,7 +237,8 @@ test-rig: debug
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_header,RIG (serial) - excluding: $(COVERAGE_LABEL)) | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_RIG)) 2>&1 | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_slowest,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_footer,rig (serial),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
 
 # Configure the heap-profiling tree, for both heap lanes.
@@ -287,7 +260,7 @@ test-heap:
 	@cmake --build "$(HEAP_BUILD_DIR)" -j$(NUM_JOBS) --target TestBench
 	$(call log,test,Running the heap-profiling unit tests)
 	@cd "$(HEAP_BUILD_DIR)" && $(call _gtest_selection,bin/tests/TestBench,$(HEAP_TEST_FILTERS))
-	@cd "$(HEAP_BUILD_DIR)" && $(call _selection_slowest,TestBench.json)
+	@cd "$(HEAP_BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' TestBench.json
 
 # Allocator-dependent component tests in the same tree: the gperf and heaptrack
 # readiness fixture runs, in the gtest selection above, and the command-line
@@ -306,7 +279,8 @@ test-heap-component:
 	  $(call with_lib_path,ctest --output-on-failure --no-tests=error -R "$$t") 2>&1 \
 	    | tee -a "$(TEST_LOG)" || exit $$?; \
 	done
-	@cd "$(HEAP_BUILD_DIR)" && $(call _selection_slowest,TestBenchReadinessRun.json,$(TEST_LOG))
+	@cd "$(HEAP_BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' \
+	  --ctest-log "$(TEST_LOG)" TestBenchReadinessRun.json
 
 # ------------------------------------------------------------------------------
 # CUDA lane
@@ -354,15 +328,18 @@ cuda-check:
 	@cmake --build build/cuda-check-nonvml -j$(NUM_JOBS) --target $(CUDA_NODEVICE_TARGETS)
 	$(call log,cuda,Running the unit cases that need no device)
 	@cd build/cuda-check-nonvml && { $(call _gtest_selections,$(CUDA_NODEVICE_TESTS),no-skips) }
-	@cd build/cuda-check-nonvml && $(call _selection_slowest,$(call _selection_reports,$(CUDA_NODEVICE_TESTS)))
+	@cd build/cuda-check-nonvml && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' \
+	  $(call _selection_reports,$(CUDA_NODEVICE_TESTS))
 
 .PHONY: cuda-check
 
-# Python tools unit tests (runs from source, no build dependency)
+# Python tools unit tests (runs from source, no build dependency), with the
+# build tools' tests (tools/build/py/tests)
 # Note: Run 'cd tools/py && poetry install' first if deps are missing
 test-py:
 	$(call log,test,Running Python tools tests)
-	@cd "$(PY_TOOLS_DIR)" && poetry install --quiet && (poetry run pytest -v || test $$? -eq 5)
+	@cd "$(PY_TOOLS_DIR)" && poetry install --quiet \
+	  && (poetry run pytest -v tests ../build/py/tests || test $$? -eq 5)
 
 # Rust tools unit tests. Inherit CARGO_HOME (the dev image bakes an offline-ready
 # registry cache; locally it is ~/.cargo) so tests reuse the shared crate cache

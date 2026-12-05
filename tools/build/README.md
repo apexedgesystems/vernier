@@ -1,0 +1,39 @@
+# tools/build
+
+The programs vernier's own build and CI run: what a Make lane does beyond
+configuring, building and calling CTest. Each runs in place from the source
+tree, called by its path; nothing builds or installs them. The Python tools
+need Python 3.10 or later and its standard library only. The command-line
+tools a user runs are elsewhere: `bench` in `tools/rust`, `bench-plot` in
+`tools/py`.
+
+---
+
+## Tools
+
+| Tool                    | What it does                                                                 | Invoked by                                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `py/bin/lane-report.py` | Lists a lane's slowest tests; stops a lane whose CTest passes select no test | `make test`, `testp`, `test-component`, `test-rig`, `test-heap`, `test-heap-component`, `cuda-check`, the sanitizer lanes |
+
+Each tool's `--help` says what it does and what it exits with.
+
+---
+
+## Layout
+
+```
+py/bin/            the tools, one file each, named as the Make files call them
+py/tests/          their tests, one test_<tool>.py a tool
+fixtures/<tool>/   what the tests read: logs, reports, and the output expected
+```
+
+A fixture that a formatter would rewrite is named `.txt`: a GoogleTest report
+keeps the slashes the program escapes, as the lanes read them.
+
+---
+
+## Tests
+
+`make test-py` runs `py/tests` beside the command-line tools' Python tests,
+and so do CI's Python job and `make verify`. A rule a tool holds has a test
+that fails when the rule is changed.

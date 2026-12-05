@@ -37,6 +37,10 @@ PROJECT_VERSION := $(shell sed -n 's/.*VERSION \([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p
   CMakeLists.txt | head -1)
 export PROJECT_VERSION
 
+# The build tools the targets call (tools/build/README.md), by absolute path, as
+# a recipe calls one from inside a build tree
+BUILD_TOOLS := $(CURDIR)/tools/build
+
 # ------------------------------------------------------------------------------
 # Logging Utilities
 # ------------------------------------------------------------------------------

@@ -24,7 +24,8 @@
 #   Rust    make test-rust and lint-rust in ci-build (vernier.build.cpu): the
 #           tools' Rust tests pass, and clippy, every warning an error, finds
 #           nothing in any of their targets.
-#   Python  make test-py in ci-build: the tools' Python tests pass.
+#   Python  make test-py in ci-build: the Python tests of the CLI tools and of
+#           the build tools (tools/build) pass.
 #
 # What no lane proves, and where it is proven:
 #   - The component tests, the heap tree's and the AddressSanitizer

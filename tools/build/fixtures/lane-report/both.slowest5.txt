@@ -1,0 +1,6 @@
+slowest 5 tests (information only):
+     12.35 s  ReadinessFixtureRun.GperfHeapCapture
+     10.01 s  ReadinessCli.WatchdogStopsAHungRun
+      2.50 s  SizesTest\/BufferSizesTest.FitsTheBuffer\/0
+      1.23 s  CsvOpenFailureDeathTest.ADirectoryAsThePathStopsTheRun
+      0.47 s  ProfilerEnv.BpftraceAttachViableNeedsNoTimeout
