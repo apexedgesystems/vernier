@@ -877,7 +877,7 @@ switch to DRD, which reports the same race classes with a smaller memory
 footprint. Run one test with a single cycle: helgrind's slowdown is large,
 hundreds of times in [walkthrough 20](../demo/docs/20_HELGRIND_PROFILER.md)
 with valgrind's fair scheduler, which `bench run` asks for, and thousands of
-times, seven times apart between runs, without it.
+times without it, from 89.4 to 383.4 ms a call over eight runs.
 
 ```bash
 valgrind --tool=helgrind --fair-sched=try --log-file=run.helgrind \

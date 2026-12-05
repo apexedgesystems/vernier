@@ -7,7 +7,10 @@
  * Behavior:
  *  - Wraps the benchmark binary execution under `valgrind --tool=callgrind`
  *  - Deterministic instruction counting (no sampling noise, no frequency tuning)
- *  - Perfect for A/B comparisons: identical instruction counts across runs
+ *  - Suited to A/B comparisons: the code under test counts the same run after
+ *    run with the same binary, machine, environment and working directory;
+ *    the whole process's total also holds work that varies between runs,
+ *    such as formatting the times it prints (walkthrough 07)
  *  - Outputs a callgrind.out file (callgrind.out.<pid> when valgrind dumps at
  *    exit) for analysis with callgrind_annotate or KCachegrind
  *
@@ -24,7 +27,7 @@
  *  - No special permissions needed (runs as normal user)
  *
  * Trade-offs vs sampling profilers:
- *  - Pro: Deterministic, zero noise, 1 repeat is sufficient, no DWARF issues
+ *  - Pro: Deterministic, no sampling noise, 1 repeat is sufficient
  *  - Con: much slower execution (instruction-level simulation), by a factor
  *    that depends on the code: 54 and 90 times for the join example's two
  *    versions on a Raspberry Pi 4 (walkthrough 07)
