@@ -59,22 +59,18 @@ ReadinessResult checkHelgrindRequest(const ReadinessRequest& request, const Read
 
 /* ----------------------------- HelgrindProfiler ----------------------------- */
 
-HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
+HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string /*testName*/) {
   // Decided as the registry decides the request, once for the run; a request
   // that cannot collect creates nothing.
-  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("helgrind", cfg_);
-  if (DECISION.collectionReady()) {
-    plan_ = valgrind_tool::readyPlan(DECISION);
+  if (ProfilerRegistry::instance().decideFor("helgrind", cfg).collectionReady()) {
     // The log is where the wrap writes it: no folder is created.
     artifactDir_ = profiler_env::wholeProcessArtifactDir("helgrind");
   }
 }
 
-HelgrindProfiler::HelgrindProfiler(const PerfConfig& cfg, std::string testName,
-                                   std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)),
-      artifactDir_(profiler_env::wholeProcessArtifactDir("helgrind")), plan_(std::move(plan)) {}
+HelgrindProfiler::HelgrindProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
+                                   std::shared_ptr<const valgrind_tool::ValgrindPlan> /*plan*/)
+    : artifactDir_(profiler_env::wholeProcessArtifactDir("helgrind")) {}
 
 void HelgrindProfiler::beforeMeasure() {
   // Helgrind/DRD instrument continuously; nothing to toggle. Logs at exit.

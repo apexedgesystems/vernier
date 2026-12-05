@@ -75,8 +75,6 @@ public:
   void afterMeasure(const Stats& s) override;
 
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
   std::shared_ptr<const HeaptrackPlan> plan_;
 };

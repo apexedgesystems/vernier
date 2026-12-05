@@ -64,22 +64,18 @@ ReadinessResult checkMemcheckRequest(const ReadinessRequest& request, const Read
 
 /* ----------------------------- MemcheckProfiler ----------------------------- */
 
-MemcheckProfiler::MemcheckProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
+MemcheckProfiler::MemcheckProfiler(const PerfConfig& cfg, std::string /*testName*/) {
   // Decided as the registry decides the request, once for the run; a request
   // that cannot collect creates nothing.
-  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("memcheck", cfg_);
-  if (DECISION.collectionReady()) {
-    plan_ = valgrind_tool::readyPlan(DECISION);
+  if (ProfilerRegistry::instance().decideFor("memcheck", cfg).collectionReady()) {
     // The log is where the wrap writes it: no folder is created.
     artifactDir_ = profiler_env::wholeProcessArtifactDir("memcheck");
   }
 }
 
-MemcheckProfiler::MemcheckProfiler(const PerfConfig& cfg, std::string testName,
-                                   std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)),
-      artifactDir_(profiler_env::wholeProcessArtifactDir("memcheck")), plan_(std::move(plan)) {}
+MemcheckProfiler::MemcheckProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
+                                   std::shared_ptr<const valgrind_tool::ValgrindPlan> /*plan*/)
+    : artifactDir_(profiler_env::wholeProcessArtifactDir("memcheck")) {}
 
 void MemcheckProfiler::beforeMeasure() {
   // Memcheck runs continuously; nothing to toggle. Logs at process exit.

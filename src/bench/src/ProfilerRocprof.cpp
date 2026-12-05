@@ -137,22 +137,19 @@ ReadinessResult checkRocprofRequest(const ReadinessRequest& request, const Readi
 
 /* ----------------------------- RocprofProfiler ----------------------------- */
 
-RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
+RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string /*testName*/) {
   // Decided as the registry decides the request, once for the run; a request
   // that cannot collect names no folder.
-  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("rocprof", cfg_));
-  if (!plan_) {
+  if (!readyPlan(ProfilerRegistry::instance().decideFor("rocprof", cfg))) {
     return;
   }
   // The reports are where rocprof's -o says: no folder is created.
   artifactDir_ = profiler_env::wholeProcessArtifactDir("rocprof");
 }
 
-RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string testName,
-                                 std::shared_ptr<const RocprofPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)),
-      artifactDir_(profiler_env::wholeProcessArtifactDir("rocprof")), plan_(std::move(plan)) {}
+RocprofProfiler::RocprofProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
+                                 std::shared_ptr<const RocprofPlan> /*plan*/)
+    : artifactDir_(profiler_env::wholeProcessArtifactDir("rocprof")) {}
 
 void RocprofProfiler::beforeMeasure() {
   // rocprof records the whole process when its injection is present.

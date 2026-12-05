@@ -1,8 +1,9 @@
 /**
  * @file ProfilerEnv_uTest.cpp
  * @brief Unit tests for profiler_env helpers: externalWrapTool(),
- *        nsightSessionTool(), cuptiDecision(), cuptiMustYield() and the
- *        privilege helpers kept for compatibility.
+ *        nsightSessionTool(), cuptiDecision(), cuptiMustYield(),
+ *        isRunningUnderValgrind() and the privilege helpers kept for
+ *        compatibility.
  *
  * The helpers read process environment variables, so each test clears or
  * sets the variables it touches through ScopedEnvCleared or ScopedEnv
@@ -13,6 +14,7 @@
  */
 
 #include "src/bench/inc/ProfilerEnv.hpp"
+#include "src/bench/inc/ValgrindTool.hpp"
 
 #include "src/bench/utst/ReadinessFixtures.hpp"
 
@@ -23,7 +25,9 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <fstream>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -272,6 +276,21 @@ TEST(ProfilerEnv, SudoBpftraceUsableRunsTheVersion) {
             (std::vector<std::string>{"sudo -n -- " + BPFTRACE + " --version"}));
   ScopedEnv refused("FAKE_SUDO_DENY", "--version");
   EXPECT_FALSE(vernier::bench::profiler_env::sudoBpftraceUsable());
+}
+
+/**
+ * @test Only valgrind's preload in this process's memory map says valgrind
+ *       runs it: a RUNNING_ON_VALGRIND variable, which valgrind never sets,
+ *       says nothing.
+ */
+TEST(ProfilerEnv, RunningOnValgrindVariableIsNotValgrind) {
+  std::ifstream maps("/proc/self/maps");
+  std::ostringstream text;
+  text << maps.rdbuf();
+  const bool UNDER_VALGRIND =
+      vernier::bench::valgrind_tool::identityFromMaps(text.str()).underValgrind;
+  ScopedEnv variable("RUNNING_ON_VALGRIND", "1");
+  EXPECT_EQ(vernier::bench::profiler_env::isRunningUnderValgrind(), UNDER_VALGRIND);
 }
 
 /** @test processAlive: our own pid is alive; a just-reaped child is not. */

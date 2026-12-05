@@ -1886,36 +1886,39 @@ std::shared_ptr<const BpftracePlan> readyPlan(const ReadinessResult& result) {
 
 } // namespace
 
-BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
+BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName) {
 #ifdef __linux__
   // Decided as the registry decides the request, once for the run; a
   // rejected request leaves no folder behind.
-  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("bpftrace", cfg_));
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("bpftrace", cfg));
   if (!plan) {
     return;
   }
   // A folder that cannot be created is the case's failure, reported once:
   // nothing then captures for it.
-  if (auto dir = captureFolder(cfg_.artifactRoot, testName_, *plan, 1)) {
-    impl_ = std::make_unique<Impl>(std::move(plan), testName_, cfg_.artifactRoot, std::move(*dir));
+  if (auto dir = captureFolder(cfg.artifactRoot, testName, *plan, 1)) {
+    impl_ = std::make_unique<Impl>(std::move(plan), testName, cfg.artifactRoot, std::move(*dir));
     artifactDir_ = impl_->artifactDir();
   }
+#else
+  (void)cfg;
+  (void)testName;
 #endif
 }
 
 BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName,
-                                   std::shared_ptr<const BpftracePlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)) {
+                                   std::shared_ptr<const BpftracePlan> plan) {
 #ifdef __linux__
   if (!plan) {
     return;
   }
-  if (auto dir = captureFolder(cfg_.artifactRoot, testName_, *plan, 1)) {
-    impl_ = std::make_unique<Impl>(std::move(plan), testName_, cfg_.artifactRoot, std::move(*dir));
+  if (auto dir = captureFolder(cfg.artifactRoot, testName, *plan, 1)) {
+    impl_ = std::make_unique<Impl>(std::move(plan), testName, cfg.artifactRoot, std::move(*dir));
     artifactDir_ = impl_->artifactDir();
   }
 #else
+  (void)cfg;
+  (void)testName;
   (void)plan;
 #endif
 }

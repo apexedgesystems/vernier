@@ -51,18 +51,6 @@
 namespace vernier {
 namespace bench {
 
-/* ----------------------------- Enums ----------------------------- */
-
-/**
- * @brief RAPL energy domain types.
- */
-enum class RAPLDomain {
-  Package, ///< Entire CPU package (most common)
-  Core,    ///< CPU cores only
-  DRAM,    ///< Memory controller
-  GPU      ///< Integrated GPU
-};
-
 /* ----------------------------- RAPLMeasurement ----------------------------- */
 
 /**
@@ -126,9 +114,6 @@ public:
    * endMeasure() did not.
    */
   void afterMeasure(const Stats& s) override;
-
-  /** @brief True when a default rapl request is ready here: the check's decision. */
-  [[nodiscard]] static bool isAvailable() noexcept;
 
 private:
   /// The package counter's low 32 bits, and when they were read.

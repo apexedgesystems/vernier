@@ -357,17 +357,6 @@ RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName,
   }
 }
 
-bool RAPLProfiler::isAvailable() noexcept {
-  try {
-    ReadinessRequest request;
-    request.backend = "rapl";
-    request.scope = ReadinessScope::RUNTIME;
-    return checkRaplRequest(request, ReadinessContext::capture()).collectionReady();
-  } catch (...) {
-    return false;
-  }
-}
-
 void RAPLProfiler::beforeMeasure() {
   // Each window's start is its own: a window ended by an exception gets no
   // after hook, and its readings go here. Nothing else outlives a window:

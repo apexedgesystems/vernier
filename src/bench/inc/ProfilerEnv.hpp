@@ -101,13 +101,11 @@ inline bool isInContainer() {
 /**
  * @brief True when the process is being executed by valgrind.
  *
- * RUNNING_ON_VALGRIND is set by `valgrind --tool=*` for child processes;
- * the libvgpreload_* mapping is the secondary signal for cases where the
- * env var is filtered (e.g. systemd / nspawn).
+ * valgrind maps its core preload (vgpreload_core-<platform>.so) into every
+ * process it runs; this reads the process's memory map for a vgpreload_
+ * library.
  */
 inline bool isRunningUnderValgrind() {
-  if (std::getenv("RUNNING_ON_VALGRIND") != nullptr)
-    return true;
   std::FILE* fp = std::fopen("/proc/self/maps", "r");
   if (!fp)
     return false;

@@ -38,13 +38,12 @@ ComputeSanitizerProfiler::ComputeSanitizerProfiler(const PerfConfig& cfg, std::s
     : ComputeSanitizerProfiler(cfg, std::move(testName),
                                ProfilerRegistry::instance().decideFor("compute-sanitizer", cfg)) {}
 
-ComputeSanitizerProfiler::ComputeSanitizerProfiler(const PerfConfig& cfg, std::string testName,
-                                                   const ReadinessResult& decision)
-    : cfg_(cfg), testName_(std::move(testName)) {
+ComputeSanitizerProfiler::ComputeSanitizerProfiler(const PerfConfig& cfg, std::string /*testName*/,
+                                                   const ReadinessResult& decision) {
   // The tool, by the readiness check's own parser. The registry refuses a
   // request holding a word the parser does not take before it decides; the
   // tool named decides (memcheck when none is).
-  (void)parseSanitizerTool(cfg_.profileArgs, sanitizerTool_);
+  (void)parseSanitizerTool(cfg.profileArgs, sanitizerTool_);
 
   // A decision that lets the check run is one for a process the tool
   // started: its report covers the whole process, in the runner's folder

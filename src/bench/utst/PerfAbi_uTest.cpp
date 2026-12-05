@@ -116,8 +116,10 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // Version 8 made GperfProfiler's members the same whatever headers a
 // benchmark is compiled with; its size is pinned with the others.
 // Version 9 added Profiler's endMeasure() slot (AbiProfilerInterface.cmake
-// holds that change) and members to PerfStatProfiler, GperfProfiler and
-// RAPLProfiler; the pinned sizes are this version's.
+// holds that change) and members to PerfStatProfiler, GperfProfiler,
+// RAPLProfiler and OffCpuProfiler, and dropped the unread members of seven
+// other profiler classes and of BpftracePlan; the pinned sizes are this
+// version's.
 static_assert(BENCH_ABI_VERSION == 9,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");

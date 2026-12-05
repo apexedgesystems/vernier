@@ -360,7 +360,6 @@ public:
 
   /** @brief True when the first stop line came before any arm line. */
   [[nodiscard]] bool disarmedBeforeArmed() const noexcept { return disarmedBeforeArmed_; }
-  [[nodiscard]] const std::string& path() const noexcept { return path_; }
 
 private:
   std::string path_;
@@ -467,7 +466,6 @@ struct BpftracePlan final : ReadinessPlan {
   std::vector<std::string> scriptPaths; ///< Their resolved files, same order.
   std::string format = "text";          ///< Output format (PERF_BPF_FMT).
   std::string outputDir;                ///< PERF_BPF_OUT, or empty.
-  bool envEnabled = false;              ///< Not read: PERF_BPF has no effect.
   std::shared_ptr<const ReadinessContext> context;
   int armWaitMs = bpftrace_tool::ARM_WAIT_MS;       ///< Bound of the wait for every arm.
   int disarmWaitMs = bpftrace_tool::DISARM_WAIT_MS; ///< Bound of the wait for every stop.
@@ -559,8 +557,6 @@ public:
   [[nodiscard]] const std::optional<ReadinessResult>& captureOutcome() const noexcept;
 
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
 
   // Forward declaration of implementation details (defined in .cpp)

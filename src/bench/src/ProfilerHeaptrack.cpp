@@ -428,11 +428,10 @@ ReadinessResult checkHeaptrackRequestWithMaps(const ReadinessRequest& request,
 
 /* ----------------------------- HeaptrackProfiler ----------------------------- */
 
-HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
+HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string /*testName*/) {
   // Decided as the registry decides the request, once for the run; a request
   // that cannot collect creates nothing.
-  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("heaptrack", cfg_);
+  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("heaptrack", cfg);
   if (DECISION.collectionReady()) {
     plan_ = readyPlan(DECISION);
     // The trace is where the wrap writes it: no folder is created.
@@ -440,10 +439,9 @@ HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string testName
   }
 }
 
-HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string testName,
+HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
                                      std::shared_ptr<const HeaptrackPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)),
-      artifactDir_(profiler_env::wholeProcessArtifactDir("heaptrack")), plan_(std::move(plan)) {}
+    : artifactDir_(profiler_env::wholeProcessArtifactDir("heaptrack")), plan_(std::move(plan)) {}
 
 void HeaptrackProfiler::beforeMeasure() {
   if (operatorNewReplaced(mapsOf(::getpid()))) {

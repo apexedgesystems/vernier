@@ -1112,6 +1112,60 @@ TEST_F(ProfilerArtifactDirTest, BuiltDirectlyUnderAHandStartedWrapCreatesNoFolde
   GTEST_FLAG_SET(death_test_style, SAVED);
 }
 
+/**
+ * @test Built directly under bench run's wrap of its tool, a backend whose
+ * tool records the whole process names no folder when the run's decision
+ * refuses the request: the runner's folder is named only for a decision that
+ * lets the request run. The refusal comes from a check registered in place
+ * of the backend's, in a process of its own (a death test), so this
+ * program's registrations stay.
+ */
+TEST_F(ProfilerArtifactDirTest, BuiltDirectlyAndRefusedUnderTheRunnersWrapNamesNoFolder) {
+  struct Row {
+    std::string tool;
+    DirectBackend backend;
+  };
+  const std::vector<Row> ROWS{
+      {"callgrind", constructed<vernier::bench::CallgrindProfiler>("callgrind")},
+      {"massif", constructed<vernier::bench::MassifProfiler>("massif")},
+      {"memcheck", constructed<vernier::bench::MemcheckProfiler>("memcheck")},
+      {"helgrind", constructed<vernier::bench::HelgrindProfiler>("helgrind")},
+      {"heaptrack", constructed<vernier::bench::HeaptrackProfiler>("heaptrack")}};
+  const std::string WRAP_DIR = (root_ / "Binary_PTEST.wrap").string();
+  const std::string SAVED = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const Row& ROW : ROWS) {
+    EXPECT_EXIT(
+        {
+          ::setenv("VERNIER_EXTERNAL_WRAP", ROW.tool.c_str(), 1);
+          ::setenv("VERNIER_EXTERNAL_WRAP_DIR", WRAP_DIR.c_str(), 1);
+          ProfilerRegistry::instance().registerReadinessBackend(
+              ROW.tool,
+              [](const vernier::bench::ReadinessRequest&, const vernier::bench::ReadinessContext&) {
+                return vernier::bench::readinessResult(vernier::bench::ReadinessCause::MISSING,
+                                                       "refused", "");
+              },
+              [](const PerfConfig&, const std::string&, const vernier::bench::ReadinessResult&) {
+                return std::unique_ptr<Profiler>();
+              },
+              "");
+          std::string dir;
+          {
+            const vernier::bench::test::StderrCapture QUIET;
+            dir = ROW.backend.make(configFor(ROW.tool), "Suite.Case")->artifactDir();
+          }
+          const std::string DIR = dir;
+          const bool CREATED = !entries().empty();
+          std::fprintf(stderr, "%s named '%s'%s\n", ROW.tool.c_str(), DIR.c_str(),
+                       CREATED ? " and created a folder" : "");
+          std::exit(DIR.empty() && !CREATED ? 0 : 1);
+        },
+        ::testing::ExitedWithCode(0), "")
+        << ROW.tool;
+  }
+  GTEST_FLAG_SET(death_test_style, SAVED);
+}
+
 static void captureAndCheckSibling(const std::string& siblingName) {
   const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
   const std::string OWN_NAME = std::string(info->test_suite_name()) + "." + info->name();

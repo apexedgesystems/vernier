@@ -643,7 +643,6 @@ public:
 
   OwnedHelper(const OwnedHelper&) = delete;
   OwnedHelper& operator=(const OwnedHelper&) = delete;
-  OwnedHelper(OwnedHelper&& other) noexcept;
   OwnedHelper& operator=(OwnedHelper&& other) noexcept;
 
   /**

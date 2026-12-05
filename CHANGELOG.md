@@ -407,6 +407,23 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   exited 0. **Action needed:** run a benchmark that builds it itself under
   the tool, or through `bench run --profile compute-sanitizer`.
 
+### Removed
+
+- **Unread members and functions of the profiler headers** -- `RAPLDomain`,
+  `RAPLProfiler::isAvailable()`, `bpftrace_tool::WindowWatch::path()`,
+  `BpftracePlan::envEnabled` and `OwnedHelper`'s move constructor, which
+  nothing called or read, are gone; the heaptrack, bpftrace, massif,
+  memcheck, helgrind, rocprof and compute-sanitizer profilers no longer keep
+  the configuration, test name and plan that nothing read after their
+  construction, and massif's measurement hooks are the base class's, which
+  do nothing as its own did. `profiler_env::isRunningUnderValgrind()` reads
+  only the process's memory map: a `RUNNING_ON_VALGRIND` variable, which
+  valgrind never sets, no longer makes it true. **Action needed:** rebuild
+  benchmarks against these headers (`BENCH_ABI_VERSION` is 9); in place of
+  `isAvailable()` ask `checkRaplRequest()` for a run's decision
+  (`collectionReady()`), and in place of `path()` keep the path the watch
+  was given; move-assign an `OwnedHelper`, or build it in place.
+
 ### Fixed
 
 - **RAPL checks register access and reports failed captures, retaining energy

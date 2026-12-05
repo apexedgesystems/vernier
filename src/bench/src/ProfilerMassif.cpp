@@ -74,30 +74,18 @@ ReadinessResult checkMassifRequest(const ReadinessRequest& request, const Readin
 
 /* ----------------------------- MassifProfiler ----------------------------- */
 
-MassifProfiler::MassifProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
+MassifProfiler::MassifProfiler(const PerfConfig& cfg, std::string /*testName*/) {
   // Decided as the registry decides the request, once for the run; a request
   // that cannot collect creates nothing.
-  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("massif", cfg_);
-  if (DECISION.collectionReady()) {
-    plan_ = valgrind_tool::readyPlan(DECISION);
+  if (ProfilerRegistry::instance().decideFor("massif", cfg).collectionReady()) {
     // The data is where the wrap writes it: no folder is created.
     artifactDir_ = profiler_env::wholeProcessArtifactDir("massif");
   }
 }
 
-MassifProfiler::MassifProfiler(const PerfConfig& cfg, std::string testName,
-                               std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)),
-      artifactDir_(profiler_env::wholeProcessArtifactDir("massif")), plan_(std::move(plan)) {}
-
-void MassifProfiler::beforeMeasure() {
-  // Massif samples continuously while running under valgrind; nothing to toggle.
-}
-
-void MassifProfiler::afterMeasure(const Stats& /*s*/) {
-  // Massif writes its output file at process exit when running under valgrind.
-}
+MassifProfiler::MassifProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
+                               std::shared_ptr<const valgrind_tool::ValgrindPlan> /*plan*/)
+    : artifactDir_(profiler_env::wholeProcessArtifactDir("massif")) {}
 
 /* --------------------------------- API --------------------------------- */
 

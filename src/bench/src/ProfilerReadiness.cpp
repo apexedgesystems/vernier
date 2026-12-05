@@ -1603,13 +1603,6 @@ OwnedHelper::~OwnedHelper() {
   }
 }
 
-OwnedHelper::OwnedHelper(OwnedHelper&& other) noexcept
-    : policy_(std::move(other.policy_)), child_(other.child_), reaped_(other.reaped_),
-      waitStatus_(other.waitStatus_), loss_(other.loss_) {
-  other.child_ = -1;
-  other.reaped_ = true;
-}
-
 OwnedHelper& OwnedHelper::operator=(OwnedHelper&& other) noexcept {
   if (this != &other) {
     if (child_ > 0 && !reaped_) {

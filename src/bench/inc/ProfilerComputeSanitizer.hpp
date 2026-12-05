@@ -73,8 +73,6 @@ public:
   void beforeMeasure() override;
 
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
   std::string sanitizerTool_;         // memcheck | racecheck | synccheck | initcheck
   bool runningUnderSanitizer_{false}; ///< The decision lets the tool's check run.

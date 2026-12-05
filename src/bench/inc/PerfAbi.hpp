@@ -78,7 +78,11 @@ namespace bench {
 /// (the replay metric list is one constant, REPLAY_METRICS).
 /// 8: GperfProfiler's members, the same whatever headers a benchmark sees.
 /// 9: Profiler::endMeasure(), and the members it adds to PerfStatProfiler,
-/// GperfProfiler and RAPLProfiler.
+/// GperfProfiler and RAPLProfiler; the window counters of PerfStatProfiler,
+/// GperfProfiler and OffCpuProfiler; the unread members dropped from
+/// HeaptrackProfiler, BpftraceProfiler, MassifProfiler, MemcheckProfiler,
+/// HelgrindProfiler, RocprofProfiler and ComputeSanitizerProfiler, and
+/// BpftracePlan::envEnabled.
 inline constexpr std::uint32_t BENCH_ABI_VERSION = 9;
 
 /// Exit status of a process ended by a failed check.
