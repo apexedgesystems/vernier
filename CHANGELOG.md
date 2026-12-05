@@ -240,9 +240,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   - `--profile ncu` names its per-test folder `<Suite.Case>.ncu/` (it was
     `.nsight`), matching `bench-out/<binary>.ncu/`. `--profile nsight` keeps
     `.nsight` in every mode.
-  - The compute-sanitizer hint prints its folder with a leading `./`, as the
-    other backends do; the folder is the same. The rocprof hint names no
-    folder: it sends rocprof's output to `./results.csv`.
+  - The rocprof and compute-sanitizer commands a refused request prints name
+    no per-test folder: rocprof's output goes to `./results.csv`, and
+    compute-sanitizer's log is named whole in the working directory.
     Default roots are unchanged: the working directory for in-process backends,
     `bench-out/` for wrapped ones.
 - **Unknown long options produce a warning** -- a test binary given a `--option`
@@ -376,10 +376,22 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `profileDir` cell is empty, as an unprofiled row's is; jemalloc's names the
   folder of its dump prefix (`.` for a prefix without a folder). Under
   `bench run`'s wrap the cell names the run's `<binary>.<tool>/` folder; a
-  Nsight or Compute Sanitizer profiler a benchmark builds itself outside any
-  session keeps its per-case folder, which the command it prints writes
-  into. **Action needed:** a script that reads `profileDir` from such a run
-  takes an empty cell.
+  Nsight profiler a benchmark builds itself outside any session keeps its
+  per-case folder, which the command it prints writes into. **Action
+  needed:** a script that reads `profileDir` from such a run takes an empty
+  cell.
+- **A Compute Sanitizer profiler a benchmark builds itself checks only under
+  the tool** -- `ComputeSanitizerProfiler(cfg, name)` and
+  `makeComputeSanitizerProfiler()` take the run's decision
+  (`ProfilerRegistry::decideFor()`), as the other backends' constructors and
+  factories do: outside the tool the request fails as a run's does, its
+  report naming the command that wraps the binary (the log named whole,
+  `--error-exitcode 5`); the constructor's profiler checks nothing and the
+  factory returns nullptr. They printed a hint of their own, with a relative
+  log and no exit code, and the factory returned a profiler whenever
+  `compute-sanitizer` was on `PATH`, so such a run went on unchecked and
+  exited 0. **Action needed:** run a benchmark that builds it itself under
+  the tool, or through `bench run --profile compute-sanitizer`.
 
 ### Fixed
 
@@ -1170,8 +1182,8 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 <reason>`, with the remedy to choose a `--profile-output-dir` this user can
   create folders in. Each backend gave its own guess before, or nothing: gperf
   that the previous run's CPU profile could not be cleared, perf that it could
-  not open `stat.txt`, and Nsight and Compute Sanitizer built outside their
-  tool nothing, their rows naming the missing folder and the run exiting 0.
+  not open `stat.txt`, and Nsight built outside a session nothing, its rows
+  naming the missing folder and the run exiting 0.
   The case's row names no folder, perf, gperf, bpftrace, offcpu and rapl
   collect nothing for it, and the run exits with status 4 once its tests
   pass. A backend of your own takes its folder with
