@@ -2,9 +2,10 @@
 //!
 //! `nsys stats --format csv` and `ncu --csv` print a banner before their CSV,
 //! so the records start at the first line that looks like a header: two or
-//! more commas, and no `#` first. A record shorter than its header leaves its
-//! last columns empty, a header name given twice keeps the later value, and
-//! blank lines are skipped.
+//! more commas, no `#` first, and not nsys's `Processing [...]` line, which
+//! names the export and the summary script and can hold commas. A record
+//! shorter than its header leaves its last columns empty, a header name given
+//! twice keeps the later value, and blank lines are skipped.
 //! A record longer than its header is refused rather than given made-up column
 //! names. Lines end at `\n`, `\r` and `\r\n` and at the other line boundaries
 //! Unicode names; the carriage returns matter: `nsys export` draws its progress
