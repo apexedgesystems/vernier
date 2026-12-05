@@ -52,7 +52,7 @@ PERF_TEST(MyComponent, Throughput) {
   // Measure
   volatile int sink = 0;
   auto result = perf.throughputLoop([&] {
-    sink += processData(data);
+    sink = processData(data);
   }, "throughput");
 
   // Validate
