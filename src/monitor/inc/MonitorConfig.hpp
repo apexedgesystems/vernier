@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -21,7 +22,7 @@ namespace monitor {
 enum class AlertLevel : std::uint8_t {
   INFO = 0, ///< All samples
   WARNING,  ///< Only threshold breaches and above
-  CRITICAL, ///< Reserved for future use
+  CRITICAL, ///< The same as WARNING: no sample is more severe than a breach
 };
 
 /* ----------------------------- Sink ----------------------------- */
@@ -37,7 +38,8 @@ enum Sink : std::uint8_t {
 
 /** @brief Monitor configuration. All fields have sensible defaults. */
 struct MonitorConfig {
-  std::size_t queueCapacity{4096};  ///< Ring buffer capacity (must be power of 2, minimum 64).
+  std::size_t queueCapacity{
+      4096}; ///< Ring buffer capacity, rounded up to a power of 2, minimum 64.
   std::uint8_t sinks{SINK_CONSOLE}; ///< Which sinks to enable (bitwise OR of Sink values).
   std::string filePath{}; ///< File path for the file sink (only used if SINK_FILE is set).
   AlertLevel consoleLevel{AlertLevel::INFO}; ///< Minimum alert level that reaches the console sink.
@@ -51,15 +53,21 @@ struct MonitorConfig {
 
 /* ----------------------------- API ----------------------------- */
 
+/// The fewest cells a monitor's queue has: MonitorConfig::queueCapacity's minimum.
+inline constexpr std::size_t MIN_QUEUE_CAPACITY = 64;
+
 /**
- * @brief Round up to next power of two (minimum 64).
+ * @brief Round up to the next power of two, at least @p minimum.
  * @param v Input value.
- * @return Next power of two >= max(v, 64).
+ * @param minimum The least result, a power of two: MIN_QUEUE_CAPACITY for a
+ * monitor's queue, 2 for a MonitorQueue made directly.
+ * @return Next power of two >= max(v, minimum).
  * @note RT-safe: Bounded computation, no allocation.
  */
-[[nodiscard]] inline std::size_t roundUpPow2(std::size_t v) noexcept {
-  if (v < 64)
-    v = 64;
+[[nodiscard]] inline std::size_t roundUpPow2(std::size_t v,
+                                             std::size_t minimum = MIN_QUEUE_CAPACITY) noexcept {
+  if (v < minimum)
+    v = minimum;
   v--;
   v |= v >> 1;
   v |= v >> 2;
@@ -69,6 +77,11 @@ struct MonitorConfig {
   v |= v >> 32;
   return v + 1;
 }
+
+/// The largest ring buffer VERNIER_MONITOR_QUEUE sets: 2^20 cells. A larger
+/// value is clamped to it with a warning, where it would otherwise ask for an
+/// allocation that can end the process.
+inline constexpr std::size_t MAX_ENV_QUEUE_CAPACITY = std::size_t{1} << 20;
 
 /* ----------------------------- Env-var helpers ----------------------------- */
 
@@ -109,9 +122,11 @@ inline AlertLevel parseAlertLevel(const char* s, AlertLevel fallback) {
  *                             unset leaves the struct default (enabled)
  *   VERNIER_MONITOR_DISABLE   truthy forces disabled (overrides VERNIER_MONITOR)
  *   VERNIER_MONITOR_FILE      path; sets filePath and turns on the file sink
- *   VERNIER_MONITOR_CONSOLE   INFO | WARNING | CRITICAL | off; controls
+ *   VERNIER_MONITOR_CONSOLE   INFO | WARNING | CRITICAL (as WARNING) | off; controls
  *                             console sink and its minimum alert level
- *   VERNIER_MONITOR_QUEUE     ring-buffer capacity; rounded up to pow2
+ *   VERNIER_MONITOR_QUEUE     ring-buffer capacity; rounded up to pow2, at
+ *                             most MAX_ENV_QUEUE_CAPACITY (a larger value is
+ *                             clamped to it, with one stderr line)
  *
  * One instrumented binary serves several deployments without a rebuild. The
  * defaults are this struct's: enabled, console sink at INFO, no file. A run
@@ -148,7 +163,15 @@ inline AlertLevel parseAlertLevel(const char* s, AlertLevel fallback) {
   if (const char* q = std::getenv("VERNIER_MONITOR_QUEUE")) {
     const long parsed = std::strtol(q, nullptr, 10);
     if (parsed > 0) {
-      cfg.queueCapacity = roundUpPow2(static_cast<std::size_t>(parsed));
+      std::size_t capacity = static_cast<std::size_t>(parsed);
+      if (capacity > MAX_ENV_QUEUE_CAPACITY) {
+        std::fprintf(stderr,
+                     "vernier::monitor: VERNIER_MONITOR_QUEUE=%s is more than %zu cells; "
+                     "using %zu\n",
+                     q, MAX_ENV_QUEUE_CAPACITY, MAX_ENV_QUEUE_CAPACITY);
+        capacity = MAX_ENV_QUEUE_CAPACITY;
+      }
+      cfg.queueCapacity = roundUpPow2(capacity);
     }
   }
 

@@ -9,34 +9,40 @@
 
 #include "src/bench/inc/PerfGpuConfig.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
-#include "src/bench/utst/SamplingRateTable.hpp"
+#include "src/bench/utst/SharedTables.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+using vernier::bench::parseDecimal;
 using vernier::bench::parseGpuFlags;
 using vernier::bench::parsePerfFlags;
+using vernier::bench::parseWholeNumber;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfGpuConfig;
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::sharedTableRows;
 using vernier::bench::test::StderrCapture;
+using vernier::bench::test::tableText;
 
 namespace {
 
 /** @brief Helper to create argc/argv from strings. */
 class ArgvBuilder {
 public:
-  explicit ArgvBuilder(std::initializer_list<const char*> args) {
-    for (const char* arg : args) {
-      storage_.emplace_back(arg);
-    }
+  explicit ArgvBuilder(std::initializer_list<const char*> args)
+      : ArgvBuilder(std::vector<std::string>(args.begin(), args.end())) {}
+
+  explicit ArgvBuilder(std::vector<std::string> args) : storage_(std::move(args)) {
     for (auto& s : storage_) {
       argv_.push_back(const_cast<char*>(s.c_str()));
     }
@@ -56,12 +62,43 @@ std::size_t countLines(const std::string& text) {
   return static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
 }
 
-/** @brief Parse `--profile perf --profile-test-timeout <value>`, then exit 0 (for death tests). */
-[[noreturn]] void parseTimeoutThenExit(const char* value) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--profile", "perf", "--profile-test-timeout", value};
-  parsePerfFlags(cfg, args.argc(), args.argv());
-  std::exit(0);
+/** @brief A field's value as text, so that one table holds fields of every type. */
+std::string asText(int value) { return std::to_string(value); }
+std::string asText(bool value) { return value ? "true" : "false"; }
+std::string asText(const std::string& value) { return value; }
+std::string asText(const std::optional<std::string>& value) { return value.value_or("<unset>"); }
+
+/** @brief PerfConfig's field @p FIELD as text. */
+template <auto FIELD> std::string fieldText(const PerfConfig& cfg) { return asText(cfg.*FIELD); }
+
+/**
+ * @brief A flag given alone, its value (nullptr for a switch), the field it
+ * sets and the text expected there.
+ */
+struct FlagCase {
+  const char* flag;
+  const char* value;
+  std::string (*field)(const PerfConfig&);
+  const char* expected;
+};
+
+/**
+ * @brief Parse each case's flag alone: its field holds the text expected, and
+ * the flag and its value are consumed.
+ */
+void parseEachAlone(const std::vector<FlagCase>& cases) {
+  for (const FlagCase& row : cases) {
+    std::vector<std::string> words{"prog", row.flag};
+    if (row.value != nullptr) {
+      words.emplace_back(row.value);
+    }
+    SCOPED_TRACE(words.size() == 3 ? words[1] + " " + words[2] : words[1]);
+    ArgvBuilder args(std::move(words));
+    PerfConfig cfg;
+    parsePerfFlags(cfg, args.argc(), args.argv());
+    EXPECT_EQ(row.field(cfg), row.expected);
+    EXPECT_EQ(*args.argc(), 1);
+  }
 }
 
 /** @brief Parse @p args (the program name first), then exit 0 (for death tests). */
@@ -83,6 +120,77 @@ std::size_t countLines(const std::string& text) {
   ArgvBuilder args{"prog", "--gpu-memory", value};
   parseGpuFlags(cfg, args.argc(), args.argv());
   std::exit(0);
+}
+
+/**
+ * @brief Parse `<flag> <value>` with the parser that takes the flag, the GPU
+ * parser's for a `--gpu-` flag or `--min-speedup`, then exit 0 (for death tests).
+ */
+[[noreturn]] void parseFlagThenExit(const std::string& flag, const std::string& value) {
+  if (flag.rfind("--gpu-", 0) == 0 || flag == "--min-speedup") {
+    PerfGpuConfig cfg;
+    ArgvBuilder args(std::vector<std::string>{"prog", flag, value});
+    parseGpuFlags(cfg, args.argc(), args.argv());
+    std::exit(0);
+  }
+  parseThenExit({"prog", flag, value});
+}
+
+/** @brief A regular expression that matches @p text as written. */
+std::string literally(const std::string& text) {
+  std::string pattern;
+  for (const char CH : text) {
+    if (CH != '\0' && std::strchr("\\^$.|?*+()[{", CH) != nullptr) {
+      pattern += '\\';
+    }
+    pattern += CH;
+  }
+  return pattern;
+}
+
+/**
+ * @brief Each value in @p values given to @p flag exits 2 with the line
+ * "<flag>: '<value>' is not <takes>", each part as written.
+ */
+void expectEachRefused(const std::string& flag, const std::vector<std::string>& values,
+                       const std::string& takes) {
+  const std::string SAVED = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const std::string& value : values) {
+    EXPECT_EXIT(parseFlagThenExit(flag, value), ::testing::ExitedWithCode(2),
+                literally(flag + ": '" + value + "' is not " + takes))
+        << flag << " '" << value << "'";
+  }
+  GTEST_FLAG_SET(death_test_style, SAVED);
+}
+
+/// One more digit than a double's largest finite value has.
+const std::string PAST_A_DOUBLE = "1" + std::string(309, '0');
+
+/// The table of the numeric flags bench passes on from its options and from
+/// .bench.yaml, which the CLI is tested against too.
+const char* const NUMERIC_FLAG_TABLE = "numeric_flags.tsv";
+
+/**
+ * @brief The field of @p cfg that the numeric-flag table's @p flag sets; -1
+ * and a failure for a flag whose field this test does not read.
+ */
+long long numericField(const PerfConfig& cfg, const std::string& flag) {
+  if (flag == "--cycles") {
+    return cfg.cycles;
+  }
+  if (flag == "--repeats") {
+    return cfg.repeats;
+  }
+  if (flag == "--target-time") {
+    return cfg.targetTimeUs;
+  }
+  if (flag == "--profile-test-timeout") {
+    return cfg.profileTestTimeoutSecs;
+  }
+  ADD_FAILURE() << "the numeric-flag table names " << flag
+                << ", whose field this test does not read";
+  return -1;
 }
 
 } // namespace
@@ -115,125 +223,30 @@ TEST(PerfConfigTest, DefaultValues) {
 
 /* ----------------------------- Flag Parsing Tests ----------------------------- */
 
-/** @test Parse --cycles flag. */
-TEST(PerfConfigTest, ParseCyclesFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--cycles", "5000"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.cycles, 5000);
-}
-
-/** @test Parse --repeats flag. */
-TEST(PerfConfigTest, ParseRepeatsFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--repeats", "20"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.repeats, 20);
-}
-
-/** @test Parse --warmup flag. */
-TEST(PerfConfigTest, ParseWarmupFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--warmup", "3"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.warmup, 3);
-}
-
-/** @test Parse --threads flag. */
-TEST(PerfConfigTest, ParseThreadsFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--threads", "8"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.threads, 8);
-}
-
-/** @test Parse --msg-bytes flag. */
-TEST(PerfConfigTest, ParseMsgBytesFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--msg-bytes", "1024"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.msgBytes, 1024);
-}
-
-/** @test Parse --console flag. */
-TEST(PerfConfigTest, ParseConsoleFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--console"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_TRUE(cfg.console);
-}
-
-/** @test Parse --nonblocking flag. */
-TEST(PerfConfigTest, ParseNonblockingFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--nonblocking"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_TRUE(cfg.nonBlocking);
-}
-
-/** @test Parse --min-level flag. */
-TEST(PerfConfigTest, ParseMinLevelFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--min-level", "DEBUG"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.minLevel, "DEBUG");
-}
-
-/** @test Parse --csv flag. */
-TEST(PerfConfigTest, ParseCsvFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--csv", "/tmp/results.csv"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  ASSERT_TRUE(cfg.csv.has_value());
-  EXPECT_EQ(cfg.csv.value(), "/tmp/results.csv");
-}
-
-/** @test Parse --profile flag. */
-TEST(PerfConfigTest, ParseProfileFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--profile", "perf"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.profileTool, "perf");
-}
-
-/** @test Parse --profile-args flag. */
-TEST(PerfConfigTest, ParseProfileArgsFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--profile-args", "record -g"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.profileArgs, "record -g");
-}
-
-/** @test Parse --artifact-root flag. */
-TEST(PerfConfigTest, ParseArtifactRootFlag) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--artifact-root", "/tmp/artifacts"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.artifactRoot, "/tmp/artifacts");
+/**
+ * @test Each flag given alone sets its own field to the value given, a switch
+ * to true, and is consumed with its value.
+ */
+TEST(PerfConfigTest, EachFlagSetsItsField) {
+  const std::vector<FlagCase> FLAGS{
+      {"--cycles", "5000", fieldText<&PerfConfig::cycles>, "5000"},
+      {"--repeats", "20", fieldText<&PerfConfig::repeats>, "20"},
+      {"--warmup", "3", fieldText<&PerfConfig::warmup>, "3"},
+      {"--warmup", "0", fieldText<&PerfConfig::warmup>, "0"},
+      {"--threads", "8", fieldText<&PerfConfig::threads>, "8"},
+      {"--msg-bytes", "1024", fieldText<&PerfConfig::msgBytes>, "1024"},
+      {"--console", nullptr, fieldText<&PerfConfig::console>, "true"},
+      {"--nonblocking", nullptr, fieldText<&PerfConfig::nonBlocking>, "true"},
+      {"--min-level", "DEBUG", fieldText<&PerfConfig::minLevel>, "DEBUG"},
+      {"--csv", "/tmp/results.csv", fieldText<&PerfConfig::csv>, "/tmp/results.csv"},
+      {"--profile", "perf", fieldText<&PerfConfig::profileTool>, "perf"},
+      {"--profile-args", "record -g", fieldText<&PerfConfig::profileArgs>, "record -g"},
+      {"--artifact-root", "/tmp/artifacts", fieldText<&PerfConfig::artifactRoot>, "/tmp/artifacts"},
+      {"--profile-output-dir", "/tmp/out", fieldText<&PerfConfig::artifactRoot>, "/tmp/out"},
+      {"--profile-analyze", nullptr, fieldText<&PerfConfig::profileAnalyze>, "true"},
+      {"--target-time", "40ms", fieldText<&PerfConfig::targetTimeUs>, "40000"},
+  };
+  parseEachAlone(FLAGS);
 }
 
 /* ----------------------------- List Parsing Tests ----------------------------- */
@@ -333,71 +346,126 @@ TEST(PerfConfigTest, QuickModeDoesNotOverrideExplicit) {
   EXPECT_EQ(cfg.repeats, 5);   // Quick mode applied (not explicitly set)
 }
 
-/* ----------------------------- Pass-through Tests ----------------------------- */
+/* ----------------------------- Numeric Flag Values ----------------------------- */
 
-/** @test Unknown flags are passed through (argc updated). */
-TEST(PerfConfigTest, UnknownFlagsPassedThrough) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--gtest_filter=*Test*", "--cycles", "1000", "--unknown"};
-
-  const int ORIGINAL_ARGC = *args.argc();
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  // --cycles and 1000 consumed, 3 args remain: prog, --gtest_filter, --unknown
-  EXPECT_EQ(*args.argc(), 3);
-  EXPECT_LT(*args.argc(), ORIGINAL_ARGC);
+/** @test A whole number is ASCII digits in range: nothing else, nothing past an int */
+TEST(PerfConfigNumericFlagTest, WholeNumberIsDigitsInRange) {
+  EXPECT_EQ(parseWholeNumber("0", 0, 10), 0);
+  EXPECT_EQ(parseWholeNumber("007", 0, 10), 7);
+  EXPECT_EQ(parseWholeNumber("10", 1, 10), 10);
+  EXPECT_EQ(parseWholeNumber("2147483647", 1, INT_MAX), INT_MAX);
+  for (const char* TEXT :
+       {"", "abc", "12abc", " 12", "+12", "-1", "-0", "1.5", "2147483648", "99999999999"}) {
+    EXPECT_EQ(parseWholeNumber(TEXT, 0, INT_MAX), std::nullopt) << "'" << TEXT << "'";
+  }
+  EXPECT_EQ(parseWholeNumber("0", 1, 10), std::nullopt);
+  EXPECT_EQ(parseWholeNumber("11", 1, 10), std::nullopt);
 }
 
-/* ----------------------------- Minimum Value Tests ----------------------------- */
-
-/** @test Cycles minimum is 1. */
-TEST(PerfConfigTest, CyclesMinimumIsOne) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--cycles", "0"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.cycles, 1);
+/** @test A decimal is ASCII digits with at most one point: no sign, exponent, inf or nan */
+TEST(PerfConfigNumericFlagTest, DecimalIsDigitsWithAnOptionalFraction) {
+  EXPECT_EQ(parseDecimal("0"), 0.0);
+  EXPECT_EQ(parseDecimal("2.5"), 2.5);
+  EXPECT_EQ(parseDecimal(".5"), 0.5);
+  EXPECT_EQ(parseDecimal("3."), 3.0);
+  for (const std::string& TEXT :
+       std::vector<std::string>{"", ".", "abc", "12abc", "-1", "+1", " 1", "1e3", "0x10", "nan",
+                                "inf", "1.2.3", PAST_A_DOUBLE}) {
+    EXPECT_EQ(parseDecimal(TEXT), std::nullopt) << "'" << TEXT << "'";
+  }
 }
 
-/** @test Repeats minimum is 1. */
-TEST(PerfConfigTest, RepeatsMinimumIsOne) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--repeats", "-5"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.repeats, 1);
+/**
+ * @test Every count flag no .bench.yaml key stands for refuses a value that
+ * is not a whole number in its range (text, trailing text, a number past an
+ * int, an empty value, a negative, and 0 where the count starts at 1): exit
+ * 2, naming the flag, the value and the range. --cycles and --repeats refuse
+ * the numeric-flag table's values (RefusesTheSharedTablesValues).
+ */
+TEST(PerfConfigNumericFlagTest, CountFlagsRefuseWhatIsNotACount) {
+  struct Count {
+    const char* flag;
+    int min;
+    const char* note;
+  };
+  const Count COUNTS[] = {
+      {"--warmup", 0, " (0 scales the warmup to --cycles)"},
+      {"--threads", 1, ""},
+      {"--msg-bytes", 1, ""},
+      {"--gpu-warmup", 1, ""},
+      {"--gpu-device", 0, ""},
+  };
+  for (const Count& count : COUNTS) {
+    std::vector<std::string> refused{"abc", "12abc", "99999999999", "", "-1"};
+    if (count.min == 1) {
+      refused.emplace_back("0");
+    }
+    expectEachRefused(count.flag, refused,
+                      "a whole number from " + std::to_string(count.min) + " to 2147483647" +
+                          count.note);
+  }
 }
 
-/** @test Warmup minimum is 0. */
-TEST(PerfConfigTest, WarmupMinimumIsZero) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--warmup", "-1"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.warmup, 0);
+/**
+ * @test --min-speedup refuses what is not a number of 0 or more (text,
+ * trailing text, a number past a double, an empty value, a negative, NaN,
+ * infinity): exit 2, naming the value
+ */
+TEST(PerfConfigNumericFlagTest, MinSpeedupRefusesWhatIsNotANumber) {
+  expectEachRefused("--min-speedup", {"abc", "12abc", PAST_A_DOUBLE, "", "-1", "nan", "inf"},
+                    "a number of 0 or more (digits with an optional fraction)");
 }
 
-/** @test Threads minimum is 1. */
-TEST(PerfConfigTest, ThreadsMinimumIsOne) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--threads", "0"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.threads, 1);
+/**
+ * @test Each value the numeric-flag table accepts
+ * (tools/rust/tests/fixtures/numeric_flags.tsv, which the CLI's options and
+ * its .bench.yaml reader are tested against too), given alone to each flag of
+ * its kind, sets the flag's field to the table's value, and the flag is
+ * consumed with it
+ */
+TEST(PerfConfigNumericFlagTest, AcceptsTheSharedTablesValues) {
+  const auto FLAGS = sharedTableRows(NUMERIC_FLAG_TABLE, "flag");
+  ASSERT_EQ(FLAGS.size(), 4U) << "the shared table was not read";
+  for (const auto& flag : FLAGS) {
+    ASSERT_EQ(flag.size(), 4U);
+    const auto ROWS = sharedTableRows(NUMERIC_FLAG_TABLE, flag[3]);
+    ASSERT_GE(ROWS.size(), 15U) << flag[3] << ": the shared table lost its values";
+    for (const auto& row : ROWS) {
+      ASSERT_EQ(row.size(), 4U);
+      if (row[2] != "ok") {
+        continue;
+      }
+      PerfConfig cfg;
+      ArgvBuilder args(std::vector<std::string>{"prog", flag[1], tableText(row[1])});
+      parsePerfFlags(cfg, args.argc(), args.argv());
+      EXPECT_EQ(numericField(cfg, flag[1]), std::stoll(row[3])) << flag[1] << " '" << row[1] << "'";
+      EXPECT_EQ(*args.argc(), 1) << flag[1] << " '" << row[1] << "' was not consumed";
+    }
+  }
 }
 
-/** @test MsgBytes minimum is 1. */
-TEST(PerfConfigTest, MsgBytesMinimumIsOne) {
-  PerfConfig cfg;
-  ArgvBuilder args{"prog", "--msg-bytes", "0"};
-
-  parsePerfFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.msgBytes, 1);
+/**
+ * @test Each value the numeric-flag table refuses, given to each flag of its
+ * kind, exits 2 with the line naming the flag, the value and what the table
+ * says the kind takes
+ */
+TEST(PerfConfigNumericFlagTest, RefusesTheSharedTablesValues) {
+  const auto FLAGS = sharedTableRows(NUMERIC_FLAG_TABLE, "flag");
+  ASSERT_EQ(FLAGS.size(), 4U) << "the shared table was not read";
+  const auto TAKES = sharedTableRows(NUMERIC_FLAG_TABLE, "takes");
+  for (const auto& flag : FLAGS) {
+    const auto KIND = std::find_if(TAKES.begin(), TAKES.end(),
+                                   [&](const auto& row) { return row[1] == flag[3]; });
+    ASSERT_NE(KIND, TAKES.end()) << "the shared table does not say what " << flag[3] << " takes";
+    std::vector<std::string> refused;
+    for (const auto& row : sharedTableRows(NUMERIC_FLAG_TABLE, flag[3])) {
+      if (row[2] == "refused") {
+        refused.push_back(tableText(row[1]));
+      }
+    }
+    ASSERT_GE(refused.size(), 15U) << flag[3] << ": the shared table lost its values";
+    expectEachRefused(flag[1], refused, (*KIND)[2]);
+  }
 }
 
 /* ----------------------------- Profile Test Timeout ----------------------------- */
@@ -440,28 +508,9 @@ TEST(PerfConfigTest, NoProfileLeavesItUnset) {
   EXPECT_EQ(given.profileTestTimeoutSecs, 30);
 }
 
-/**
- * @test A negative value, a non-number, a number with a unit or trailing text,
- * and one beyond an int's range exit 2 naming the flag, the value and the
- * accepted range.
- */
-TEST(PerfConfigTest, InvalidTimeoutExits) {
-  const std::string SAVED = GTEST_FLAG_GET(death_test_style);
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  for (const char* VALUE : {"-5", "abc", "30s", "", "+30", "99999999999"}) {
-    EXPECT_EXIT(
-        parseTimeoutThenExit(VALUE), ::testing::ExitedWithCode(2),
-        "--profile-test-timeout: '.*' is not a whole number of seconds from 0 to 2147483647 \\(0 "
-        "turns the watchdog off; without the flag, --profile sets 300\\)")
-        << "'" << VALUE << "'";
-  }
-  GTEST_FLAG_SET(death_test_style, SAVED);
-}
-
 /* ----------------------------- Profile Frequency ----------------------------- */
 
 using vernier::bench::test::samplingRateRows;
-using vernier::bench::test::tableText;
 
 /** @test Every rate the shared table accepts is kept as its value; the flag is consumed. */
 TEST(PerfConfigFrequencyTest, AcceptsTheSharedTablesRates) {
@@ -563,6 +612,46 @@ TEST(PerfConfigTest, MultipleFlagsParsedTogether) {
   EXPECT_EQ(cfg.csv.value(), "out.csv");
   EXPECT_EQ(cfg.profileTool, "gperf");
   EXPECT_TRUE(cfg.console);
+}
+
+/* ----------------------------- CSV Path Warning ----------------------------- */
+
+/**
+ * @test The container warning follows where a --csv path resolves: a
+ * relative path is judged from the working directory, a path is normalised
+ * first, and outside a container nothing warns
+ */
+TEST(PerfConfigTest, CsvContainerWarningFollowsTheResolvedPath) {
+  using vernier::bench::detail::warnsOfContainerCsv;
+  struct Case {
+    const char* path;
+    const char* workingDir;
+    bool warns;
+  };
+  const Case CASES[] = {
+      {"rows.csv", "/home/dev/workspace", false},
+      {"out/../rows.csv", "/workspace/repo", false},
+      {"/home/dev/rows.csv", "/tmp", false},
+      {"/tmp/rows.csv", "/home/dev/workspace", true},
+      {"rows.csv", "/tmp", true},
+      {"../../tmp/rows.csv", "/home/dev", true},
+      {"/home/../tmp/rows.csv", "/home/dev", true},
+  };
+  for (const Case& c : CASES) {
+    SCOPED_TRACE(std::string(c.path) + " from " + c.workingDir);
+    EXPECT_EQ(warnsOfContainerCsv(true, c.path, c.workingDir), c.warns);
+    EXPECT_FALSE(warnsOfContainerCsv(false, c.path, c.workingDir));
+  }
+
+  // The parser asks it: CONTAINER=yes marks the process as in a container.
+  const ScopedEnv inContainer("CONTAINER", "yes");
+  PerfConfig cfg;
+  ArgvBuilder args{"prog", "--csv", "/tmp/rows.csv"};
+  StderrCapture capture;
+  parsePerfFlags(cfg, args.argc(), args.argv());
+  const std::string err = capture.text();
+  EXPECT_NE(err.find("[csv] writing to '/tmp/rows.csv' inside a container"), std::string::npos)
+      << err;
 }
 
 /* ----------------------------- Unknown Option Tests ----------------------------- */
@@ -673,6 +762,22 @@ TEST(PerfConfigUnknownOptionTest, KnownOptionsDoNotWarn) {
   EXPECT_EQ(*args.argc(), 1);
 }
 
+/** @test Each GPU numeric flag sets its field to the value given, 0 where the flag takes it */
+TEST(PerfGpuConfigTest, NumericFlagsSetTheirFields) {
+  PerfGpuConfig cfg;
+  ArgvBuilder args{"prog", "--gpu-warmup", "3", "--gpu-device", "0", "--min-speedup", "2.5"};
+  cfg.deviceId = 7;
+  parseGpuFlags(cfg, args.argc(), args.argv());
+  EXPECT_EQ(cfg.gpuWarmup, 3);
+  EXPECT_EQ(cfg.deviceId, 0);
+  EXPECT_EQ(cfg.minSpeedupVsCpu, 2.5);
+  EXPECT_EQ(*args.argc(), 1);
+
+  ArgvBuilder zero{"prog", "--min-speedup", "0"};
+  parseGpuFlags(cfg, zero.argc(), zero.argv());
+  EXPECT_EQ(cfg.minSpeedupVsCpu, 0.0);
+}
+
 /** @test Passes the GPU parser's options through silently so that parser can consume them */
 TEST(PerfConfigUnknownOptionTest, GpuParserOptionsDoNotWarn) {
   PerfConfig cfg;
@@ -693,17 +798,6 @@ TEST(PerfConfigUnknownOptionTest, GpuParserOptionsDoNotWarn) {
 }
 
 /* ----------------------------- PerfGpuConfig Tests ----------------------------- */
-
-/** @test --gpu-memory unified records the Unified strategy and no unified-memory request */
-TEST(PerfGpuConfigTest, ManagedMemoryStrategyAsksForNoCounters) {
-  PerfGpuConfig cfg;
-  ArgvBuilder args{"prog", "--gpu-memory", "unified"};
-  parseGpuFlags(cfg, args.argc(), args.argv());
-
-  EXPECT_EQ(cfg.memStrategy, PerfGpuConfig::MemoryStrategy::Unified);
-  EXPECT_FALSE(cfg.captureUnifiedMemory);
-  EXPECT_EQ(*args.argc(), 1);
-}
 
 /**
  * @test Each of the four --gpu-memory values selects its strategy over the one

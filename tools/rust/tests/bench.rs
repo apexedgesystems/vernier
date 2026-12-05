@@ -2,6 +2,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::RwLock;
 
+use vernier_rust_tools::bench::report::SUMMARY_COLUMNS;
+use vernier_rust_tools::bench::{load_csv_strict, BenchRow};
+
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_bench"))
 }
@@ -124,6 +127,29 @@ fn fixture(name: &str) -> String {
     p.push("tests/fixtures");
     p.push(name);
     p.to_string_lossy().into_owned()
+}
+
+/// The rows of @p kind in the shared table @p file of `tests/fixtures`, which
+/// the library's tests and the C++ tests read too: each line split on tabs,
+/// the kind first, with `-` read as empty; a comment line, starting with `#`,
+/// and a blank line are no rows.
+fn shared_table_rows(file: &str, kind: &str) -> Vec<Vec<String>> {
+    let text = std::fs::read_to_string(fixture(file)).expect("the shared table");
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            l.split('\t')
+                .map(|f| {
+                    if f == "-" {
+                        String::new()
+                    } else {
+                        f.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|fields| fields[0] == kind)
+        .collect()
 }
 
 /* ----------------------------- Help ----------------------------- */
@@ -284,8 +310,9 @@ fn summary_unreadable_measurement_is_an_error() {
     }
 }
 
-/// @test Zeros are values, and optional columns a layout or a row leaves out
-/// take their defaults, as do the columns a GPU CSV's CPU rows stop before.
+/// @test Zeros are values, and a file whose layout or rows leave optional
+/// columns out is summarized, as are a GPU CSV's CPU rows, which stop before
+/// its GPU columns.
 #[test]
 fn summary_accepts_zeros_and_left_out_columns() {
     let rows = summary_json(&fixture("compare_cv_zero.csv"));
@@ -302,23 +329,65 @@ fn summary_accepts_zeros_and_left_out_columns() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("3 tests"), "{out}");
 
-    // No cycles, repeats or cvThreshold column; an empty wallP10; a row that
-    // stops before stable.
-    let rows = summary_json(&fixture("summary_left_out.csv"));
-    let latency = &rows["Queue.Latency"];
-    assert_eq!(latency["wall_p10"], 0.0);
-    assert_eq!(latency["wall_p90"], 0.013);
-    assert_eq!(latency["stable"], true);
-    assert_eq!(latency["cycles"], 0);
-    assert_eq!(rows["Queue.Throughput"]["wall_p10"], 0.042);
+    assert_eq!(summary_json(&fixture("summary_left_out.csv")).len(), 3);
 
     let rows = summary_json(&fixture("summary_gpu_rows.csv"));
     assert_eq!(rows["Saxpy.Cpu"]["wall_median"], 0.045);
     assert_eq!(rows["Saxpy.Gpu"]["wall_median"], 0.015);
 
+    assert_eq!(
+        summary_json(&fixture("sample_bench_old_format.csv")).len(),
+        2
+    );
+}
+
+/// @test An optional column a file leaves out, by its layout (no such
+/// column, or the column under another name), by an empty field or by a row
+/// that stops before it, shows as "-" in the table and as null in the JSON;
+/// a CV is not coloured where the row gives no cvThreshold. A value a file
+/// gives is shown.
+#[test]
+fn summary_marks_absent_optional_columns() {
+    // wallQ10 and isStable in place of wallP10 and stable.
+    let renamed = fixture("renamed_optional_columns.csv");
+    let rows = summary_json(&renamed);
+    let at = &rows["Edge.At"];
+    assert_eq!(at["wall_p10"], serde_json::Value::Null);
+    assert_eq!(at["stable"], serde_json::Value::Null);
+    assert_eq!(at["wall_p90"], 1.01);
+    assert_eq!(at["cycles"], 10000);
+    let (code, out, err) = run(&["summary", &renamed]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        table_row(&out, "Edge.At"),
+        "Edge.At 1.00000 - 1.01000 1.0% 1000000 -"
+    );
+
+    // No cycles, repeats or cvThreshold column; Queue.Latency leaves wallP10
+    // empty and stops before stable; Queue.Spread's CV is 25%.
+    let left_out = fixture("summary_left_out.csv");
+    let rows = summary_json(&left_out);
+    let latency = &rows["Queue.Latency"];
+    for field in ["wall_p10", "stable", "cycles", "repeats"] {
+        assert_eq!(latency[field], serde_json::Value::Null, "{field}");
+    }
+    assert_eq!(latency["wall_p90"], 0.013);
+    assert_eq!(rows["Queue.Throughput"]["wall_p10"], 0.042);
+    assert_eq!(rows["Queue.Throughput"]["stable"], true);
+    let (code, out, err) = run(&["summary", &left_out]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        table_row(&out, "Queue.Latency"),
+        "Queue.Latency 0.01200 - 0.01300 8.3% 83333333 -"
+    );
+    let spread = out.lines().find(|line| line.starts_with("Queue.Spread "));
+    assert!(
+        spread.is_some_and(|line| !line.contains("\x1b[93m")),
+        "{spread:?}"
+    );
+
     let rows = summary_json(&fixture("sample_bench_old_format.csv"));
-    assert_eq!(rows["Queue.Latency"]["stable"], true);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows["Queue.Latency"]["stable"], serde_json::Value::Null);
 }
 
 /// A test name that is empty or only whitespace, and what the loader says.
@@ -595,6 +664,33 @@ fn missing_test_column_is_an_error() {
         assert!(out.is_empty(), "{args:?}: {out}");
         assert!(
             err.contains(&format!("missing required column 'test' in {csv}")),
+            "{args:?}: {err}"
+        );
+    }
+}
+
+/// @test A CSV whose header names a column twice is refused by summary and
+/// compare, as text and as JSON, naming the column and the file: compared
+/// with a run of the same test, its second wallMedian is not read as a
+/// regression.
+#[test]
+fn repeated_column_is_an_error() {
+    let csv = fixture("compare_repeated_column.csv");
+    let good = fixture("compare_repeated_column_base.csv");
+    let (csv, good) = (csv.as_str(), good.as_str());
+    for args in [
+        vec!["summary", csv],
+        vec!["summary", csv, "--json"],
+        vec!["compare", good, csv],
+        vec!["compare", csv, good, "--json", "--fail-on-regression"],
+    ] {
+        let (code, out, err) = run(&args);
+        assert_eq!(code, 1, "{args:?}: {err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(
+            err.contains(&format!(
+                "column 'wallMedian' appears more than once in the header of {csv}"
+            )),
             "{args:?}: {err}"
         );
     }
@@ -5125,9 +5221,9 @@ fn run_stops_on_a_bench_yaml_it_cannot_use() {
         "cycles: many\ngtest_filter: \"Join.*\"\nbin_roots: out\n",
     );
     let expected = format!(
-        "Error: {} cannot be used: line 1: cycles: expected a whole number greater than 0, \
-         got 'many'; line 3: bin_roots: expected a list ([\"a\", \"b\"], or one '- item' line \
-         each), got 'out'\n",
+        "Error: {} cannot be used: line 1: cycles: expected a whole number from 1 to \
+         2147483647, got 'many'; line 3: bin_roots: expected a list ([\"a\", \"b\"], or one \
+         '- item' line each), got 'out'\n",
         rig_file(&rig).display()
     );
     let (code, err, log) = run_rig(&rig, &[]);
@@ -5139,7 +5235,7 @@ fn run_stops_on_a_bench_yaml_it_cannot_use() {
     assert_eq!(code, 1, "{out}{err}");
     assert_eq!(err, expected);
     for line in [
-        "  [FAIL] line 1: cycles: expected a whole number greater than 0, got 'many'\n",
+        "  [FAIL] line 1: cycles: expected a whole number from 1 to 2147483647, got 'many'\n",
         "  [FAIL] line 3: bin_roots: expected a list ([\"a\", \"b\"], or one '- item' line each), \
          got 'out'\n",
         "  2 fail(s).\n",
@@ -5181,8 +5277,8 @@ fn profile_all_stops_on_a_bench_yaml_it_cannot_use() {
     assert_eq!(
         err,
         format!(
-            "Error: {} cannot be used: line 1: repeats: expected a whole number greater than \
-             0, got '0'\n",
+            "Error: {} cannot be used: line 1: repeats: expected a whole number from 1 to \
+             2147483647, got '0'\n",
             rig_file(&rig).display()
         )
     );
@@ -5191,6 +5287,136 @@ fn profile_all_stops_on_a_bench_yaml_it_cannot_use() {
         !rig.dir.path().join("out").exists(),
         "the output folder was made"
     );
+}
+
+/// The numeric-flag table's values for @p flag (a `flag` row), given to the
+/// `bench run` option of the flag's name, and to `bench profile-all`'s for
+/// `--cycles` and `--repeats`, each run in rigs of its own; @p takes is what
+/// the table says the flag takes. Each value handled otherwise than the flag
+/// reads it, described.
+fn numeric_option_disagreements(flag: &[String], takes: &str) -> Vec<String> {
+    let (option, kind) = (flag[1].as_str(), flag[3].as_str());
+    let (run, all) = (route_rig(&[]), profile_all_rig());
+    let out = all.dir.path().join("out");
+    let rows = shared_table_rows("numeric_flags.tsv", kind);
+    assert!(rows.len() >= 15, "{kind}: the shared table lost its values");
+    let mut otherwise = Vec::new();
+    for row in rows {
+        let input = row[1].as_str();
+        // What the benchmark is given for a value the flag takes: a duration
+        // as written, a count or a timeout as its number.
+        let passed = match row[2].as_str() {
+            "ok" if kind == "duration" => Some(input.to_string()),
+            "ok" => Some(row[3].clone()),
+            _ => None,
+        };
+        let commands: &[&str] = match option {
+            "--cycles" | "--repeats" => &["run", "profile-all"],
+            _ => &["run"],
+        };
+        for &command in commands {
+            let rig = if command == "run" { &run } else { &all };
+            let _ = std::fs::remove_file(&rig.log);
+            let _ = std::fs::remove_dir_all(&out);
+            let (code, err, log) = if command == "run" {
+                run_rig(rig, &[option, input])
+            } else {
+                let given = output_of(
+                    Command::new(bin())
+                        .arg("profile-all")
+                        .arg(&rig.bench)
+                        .args(["--profilers", "perf", "--out"])
+                        .arg(&out)
+                        .args([option, input])
+                        .env("PATH", rig.dir.path().join("tools"))
+                        .current_dir(rig.dir.path()),
+                );
+                (
+                    given.status.code().unwrap_or(255),
+                    String::from_utf8_lossy(&given.stderr).into_owned(),
+                    std::fs::read_to_string(&rig.log).unwrap_or_default(),
+                )
+            };
+            // The value the benchmark was started with, if it was started.
+            let started = log.lines().find(|l| l.starts_with("bench ")).map(|line| {
+                let words: Vec<&str> = line.split(' ').collect();
+                let at = words.iter().position(|w| *w == option);
+                at.and_then(|at| words.get(at + 1))
+                    .unwrap_or(&"")
+                    .to_string()
+            });
+            let saw = match &started {
+                Some(value) => format!("started the benchmark with {option} '{value}'"),
+                None => format!("exited {code}: {}", err.lines().next().unwrap_or("")),
+            };
+            let held = match &passed {
+                Some(value) => code == 0 && started.as_deref() == Some(value.as_str()),
+                None => {
+                    let got = if input.is_empty() {
+                        "an empty value".to_string()
+                    } else {
+                        format!("'{input}'")
+                    };
+                    let line = format!(
+                        "Error: invalid arguments: {option}: expected {takes}, got {got}\n"
+                    );
+                    code == 1 && err == line && log.is_empty() && !out.exists()
+                }
+            };
+            if !held {
+                let flag_reads = passed
+                    .as_ref()
+                    .map_or("refuses it".to_string(), |v| format!("takes it as {v}"));
+                otherwise.push(format!("{command} {option} '{input}': the flag {flag_reads}; bench {saw} ({} stderr lines)", err.lines().count()));
+            }
+        }
+    }
+    otherwise
+}
+
+/// @test Each value of the numeric-flag table
+/// (`tests/fixtures/numeric_flags.tsv`, which the benchmark's flags and the
+/// .bench.yaml reader are tested against too), given to the bench run option
+/// of its flag's name, and to bench profile-all's for `--cycles` and
+/// `--repeats`: a value the flag takes reaches the benchmark, a count or a
+/// timeout as its number and a duration as written; any other value is
+/// refused before anything starts, with one line naming the option, what the
+/// table says the flag takes and the value. Each value handled otherwise is
+/// listed. After `--`, a value is the user's own word to the benchmark,
+/// passed as written.
+#[test]
+fn numeric_options_follow_the_shared_table() {
+    let flags = shared_table_rows("numeric_flags.tsv", "flag");
+    assert_eq!(flags.len(), 4, "the shared table was not read");
+    let takes = shared_table_rows("numeric_flags.tsv", "takes");
+    let otherwise: Vec<String> = std::thread::scope(|scope| {
+        let checks: Vec<_> = flags
+            .iter()
+            .map(|flag| {
+                let takes = &takes
+                    .iter()
+                    .find(|row| row[1] == flag[3])
+                    .unwrap_or_else(|| {
+                        panic!("the shared table does not say what {} takes", flag[3])
+                    })[2];
+                scope.spawn(move || numeric_option_disagreements(flag, takes))
+            })
+            .collect();
+        checks
+            .into_iter()
+            .flat_map(|check| check.join().expect("a flag's checks"))
+            .collect()
+    });
+    assert!(
+        otherwise.is_empty(),
+        "handled otherwise than the flags read them:\n{}",
+        otherwise.join("\n")
+    );
+
+    let rig = route_rig(&[]);
+    let (code, err, log) = run_rig(&rig, &["--", "--cycles", "+5"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(log.contains(" --cycles +5"), "{log}");
 }
 
 /// @test What config-validate only warns about does not stop a run: a key
@@ -6597,6 +6823,31 @@ fn bench_json(args: &[&str], code: i32) -> (serde_json::Value, String) {
     (json, err)
 }
 
+/// A summary column, its field in `bench summary --json` and its field in the
+/// row the summary loads.
+type SummaryField = (
+    &'static str,
+    Option<&'static str>,
+    fn(&BenchRow) -> Option<f64>,
+);
+
+/// Where a summary gives each column of SUMMARY_COLUMNS: its field in `bench
+/// summary --json` (none for cvThreshold, which only sets the table's CV
+/// colour) and in the row the summary loads.
+const SUMMARY_FIELDS: [SummaryField; 9] = [
+    ("wallMedian", Some("wall_median"), |r| Some(r.wall_median)),
+    ("wallCV", Some("wall_cv"), |r| Some(r.wall_cv)),
+    ("callsPerSecond", Some("calls_per_second"), |r| {
+        Some(r.calls_per_second)
+    }),
+    ("wallP10", Some("wall_p10"), |r| r.wall_p10),
+    ("wallP90", Some("wall_p90"), |r| r.wall_p90),
+    ("stable", Some("stable"), |r| r.stable.map(f64::from)),
+    ("cvThreshold", None, |r| r.cv_threshold),
+    ("cycles", Some("cycles"), |r| r.cycles.map(f64::from)),
+    ("repeats", Some("repeats"), |r| r.repeats.map(f64::from)),
+];
+
 /// The strings of a JSON array, or the `member` of each of its objects, sorted.
 fn sorted_strings(array: &serde_json::Value, member: Option<&str>) -> Vec<String> {
     let items = array
@@ -6617,9 +6868,10 @@ fn sorted_strings(array: &serde_json::Value, member: Option<&str>) -> Vec<String
 }
 
 /// @test bench summary and bench compare read every row the measurement-rows
-/// fixture writes under the name its CSV gives it, and a baseline written one
-/// row per test compares as a migration: the case names missing, the row names
-/// new.
+/// fixture writes under the name its CSV gives it; every column a summary
+/// reads is in the fixture's header and each row's summary gives its cells;
+/// and a baseline written one row per test compares as a migration: the case
+/// names missing, the row names new.
 #[test]
 #[ignore = "runs the measurement-rows fixture, which CTest names in MEASUREMENT_ROWS_PROBE"]
 fn measurement_rows_cli_agreement() {
@@ -6659,6 +6911,52 @@ fn measurement_rows_cli_agreement() {
     // run against itself pairs every row.
     let (summary, _) = bench_json(&["summary", "--json", &rows], 0);
     assert_eq!(sorted_strings(&summary, Some("test")), names);
+
+    // Every column a summary reads, as the library lists them, is in the
+    // header the native writer wrote, and each row's summary holds the row's
+    // own cell for it: in the JSON, and in the rows bench summary loads.
+    let loaded = load_csv_strict(Path::new(&rows), &SUMMARY_COLUMNS).expect("load the CSV");
+    assert_eq!(
+        loaded.len(),
+        records.len(),
+        "rows loaded against rows written"
+    );
+    for (name, _) in SUMMARY_COLUMNS {
+        let at = header
+            .iter()
+            .position(|column| column == name)
+            .unwrap_or_else(|| panic!("the native header has no {name} column: {header:?}"));
+        let (_, json_field, field) = SUMMARY_FIELDS
+            .iter()
+            .find(|(column, _, _)| *column == name)
+            .unwrap_or_else(|| panic!("SUMMARY_FIELDS has no entry for {name}"));
+        for (record, row) in records.iter().zip(&loaded) {
+            let test = &record[0];
+            let cell: f64 = record[at]
+                .parse()
+                .unwrap_or_else(|e| panic!("{test}'s {name} cell {:?}: {e}", &record[at]));
+            assert_eq!(row.test, *test, "rows loaded out of order");
+            assert_eq!(field(row), Some(cell), "{test}'s {name} as loaded");
+            if let Some(json_field) = json_field {
+                let entry = summary
+                    .as_array()
+                    .and_then(|entries| entries.iter().find(|entry| entry["test"] == *test))
+                    .unwrap_or_else(|| panic!("no summary entry for {test}"));
+                let value = &entry[json_field];
+                let number = value.as_f64().or(value.as_bool().map(f64::from));
+                assert_eq!(
+                    number,
+                    Some(cell),
+                    "{test}'s {name} as {json_field}: {value}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        SUMMARY_FIELDS.len(),
+        SUMMARY_COLUMNS.len(),
+        "an entry for no summary column"
+    );
     let (itself, _) = bench_json(&["compare", "--json", &rows, &rows], 0);
     assert_eq!(sorted_strings(&itself["results"], Some("test")), names);
     assert_eq!(sorted_strings(&itself["baseline_only"], None), none);

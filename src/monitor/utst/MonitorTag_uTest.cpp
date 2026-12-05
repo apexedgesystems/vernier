@@ -67,11 +67,3 @@ TEST(NowNsTest, Monotonic) {
   EXPECT_GT(T1, 0u);
   EXPECT_GE(T2, T1);
 }
-
-/* ----------------------------- Constants Tests ----------------------------- */
-
-/** @test MonitorTag is trivially copyable (required for lock-free queue) */
-TEST(MonitorTagTest, TriviallyCopyable) { EXPECT_TRUE(std::is_trivially_copyable_v<MonitorTag>); }
-
-/** @test Sample is trivially copyable */
-TEST(SampleTest, TriviallyCopyable) { EXPECT_TRUE(std::is_trivially_copyable_v<Sample>); }

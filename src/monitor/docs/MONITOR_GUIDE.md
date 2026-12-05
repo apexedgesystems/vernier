@@ -104,7 +104,7 @@ file, 4096-slot queue. Set the variables to change them.
 | `VERNIER_MONITOR_DISABLE=1`          | disable, whatever `VERNIER_MONITOR` says              |
 | `VERNIER_MONITOR_FILE=/tmp/run.vmon` | add the file sink with this path                      |
 | `VERNIER_MONITOR_CONSOLE=WARNING`    | console minimum level; `off` removes the console sink |
-| `VERNIER_MONITOR_QUEUE=8192`         | ring-buffer capacity (rounded up to a power of two)   |
+| `VERNIER_MONITOR_QUEUE=8192`         | capacity, rounded up to a power of two; at most 2^20  |
 
 `VERNIER_MONITOR` and `VERNIER_MONITOR_DISABLE` treat `0`, `false`, `off`,
 `no` and an empty value as false and any other value as true. The
@@ -184,7 +184,8 @@ emitted immediately so an operator can react in real time.
 
 ## Output
 
-The end-of-run summary table groups samples by tag + scope:
+The end-of-run summary table groups samples by tag, scope and kind, so a
+counter (`(c)`) or gauge (`(g)`) sharing a scope's name has a row of its own:
 
 ```
 vernier::monitor summary
@@ -197,6 +198,11 @@ vernier::monitor summary
 --------------------------------------------------------------------------
  Total samples: 31263 | Dropped: 0 | Wall time: 62.3 s
 ```
+
+Each row keeps its first 4096 values exactly. Past them it keeps a histogram
+of 64 buckets per power of two instead, so its memory stops growing with the
+run: its median and P99 are then within 1/128 of the exact values, and its
+`Calls`, a counter's sum, `Max` and `Breaches` stay exact.
 
 `stop()` writes it to stderr when the console sink is configured, after
 the queue has been drained: `Total samples` counts every sample the

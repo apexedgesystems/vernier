@@ -486,6 +486,33 @@ pub(crate) fn tempfile_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// The rows of @p kind in the shared table @p file of `tests/fixtures`, which
+/// the C++ tests read too: each line split on tabs, the kind first, with `-`
+/// read as empty; a comment line, starting with `#`, and a blank line are no
+/// rows.
+#[cfg(test)]
+pub(crate) fn fixture_rows(file: &str, kind: &str) -> Vec<Vec<String>> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(file);
+    let text = std::fs::read_to_string(&path).expect("the shared table");
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            l.split('\t')
+                .map(|f| {
+                    if f == "-" {
+                        String::new()
+                    } else {
+                        f.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|fields| fields[0] == kind)
+        .collect()
+}
+
 /// A FIFO a test makes in its own folder and opens for reading, without
 /// waiting. The processes a test script starts open it too (`exec 9<>`) and
 /// keep it open while they run, so whether they still run is read from it,

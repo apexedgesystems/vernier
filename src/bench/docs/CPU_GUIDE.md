@@ -153,7 +153,9 @@ auto result = perf.throughputLoop([&] {
 Use when:
 
 - Measuring cost of a single operation
-- Operation is very fast (<1us)
+- Operation is fast (<1us); for one of a few nanoseconds, write the loop in
+  `measured()`: each `throughputLoop()` call goes through `std::function`, an
+  indirect call the per-call value includes
 - Want per-call latency breakdown
 
 **measured - Batch measurement:**
@@ -315,7 +317,12 @@ auto result = perf.throughputLoop([&] {
 
 ### Multi-Threaded Testing
 
-Measure contention and scalability with multiple threads:
+Measure contention and scalability with multiple threads. Each repeat is timed
+from before the threads are created to after they are joined, so the per-call
+value also carries creating, starting and joining them, spread over threads x
+cycles calls: enough cycles per repeat keep that share small, as
+[walkthrough 06](../demo/docs/06_THREAD_SCALING.md#what-contentionrun-measures)
+shows.
 
 ```cpp
 PERF_CONTENTION(SharedCounter, Increment) {

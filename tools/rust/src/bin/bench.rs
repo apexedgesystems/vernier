@@ -138,16 +138,20 @@ enum Command {
         #[arg(long)]
         quick: bool,
 
-        /// Number of cycles (passed to binary as --cycles)
-        #[arg(long)]
-        cycles: Option<u32>,
-        /// Auto-size cycles so one repeat spans ~this wall time (e.g. 500us, 100ms, 2s; bare number = ms). Passed to the binary as --target-time
-        #[arg(long)]
+        /// Number of cycles, a whole number from 1 to 2147483647 (passed to
+        /// binary as --cycles; any other value is refused before the run)
+        #[arg(long, allow_hyphen_values = true)]
+        cycles: Option<String>,
+        /// Auto-size cycles so one repeat spans ~this wall time, from 1us to
+        /// 2000s (e.g. 500us, 100ms, 2s; bare number = ms). Passed to the
+        /// binary as --target-time; any other value is refused before the run
+        #[arg(long, allow_hyphen_values = true)]
         target_time: Option<String>,
 
-        /// Number of repeats (passed to binary as --repeats)
-        #[arg(long)]
-        repeats: Option<u32>,
+        /// Number of repeats, a whole number from 1 to 2147483647 (passed to
+        /// binary as --repeats; any other value is refused before the run)
+        #[arg(long, allow_hyphen_values = true)]
+        repeats: Option<String>,
 
         /// Profiling tool, passed to the binary as --profile by its canonical
         /// name (nsys is nsight)
@@ -171,11 +175,12 @@ enum Command {
         #[arg(long, allow_hyphen_values = true)]
         profile_frequency: Option<String>,
 
-        /// Per-test profiler watchdog timeout in seconds, passed to the binary
-        /// as --profile-test-timeout: 0 turns the watchdog off; omitted, the
-        /// binary uses 300 under --profile
-        #[arg(long)]
-        profile_test_timeout: Option<u32>,
+        /// Per-test profiler watchdog timeout in seconds, a whole number from 0
+        /// to 2147483647, passed to the binary as --profile-test-timeout: 0
+        /// turns the watchdog off; omitted, the binary uses 300 under
+        /// --profile. Any other value is refused before the run
+        #[arg(long, allow_hyphen_values = true)]
+        profile_test_timeout: Option<String>,
 
         /// Where wrap-externally backends (massif, memcheck, callgrind,
         /// heaptrack, compute-sanitizer) write their artifacts, from the
@@ -286,13 +291,15 @@ enum Command {
         #[arg(long)]
         filter: Option<String>,
 
-        /// --cycles override
-        #[arg(long)]
-        cycles: Option<u32>,
+        /// --cycles override, a whole number from 1 to 2147483647; any other
+        /// value is refused before the first run
+        #[arg(long, allow_hyphen_values = true)]
+        cycles: Option<String>,
 
-        /// --repeats override
-        #[arg(long)]
-        repeats: Option<u32>,
+        /// --repeats override, a whole number from 1 to 2147483647; any other
+        /// value is refused before the first run
+        #[arg(long, allow_hyphen_values = true)]
+        repeats: Option<String>,
 
         /// --quick mode; .bench.yaml's cycles and repeats are then not used
         #[arg(long)]
@@ -556,6 +563,16 @@ fn run(args: Args) -> Result<u8, Error> {
             analyze,
             extra_args,
         } => {
+            // A value the benchmark's flag would refuse is refused here,
+            // before anything starts, as a .bench.yaml value is.
+            let cycles = bench::config::count_option("--cycles", cycles.as_deref())?;
+            let repeats = bench::config::count_option("--repeats", repeats.as_deref())?;
+            let target_time =
+                bench::config::duration_option("--target-time", target_time.as_deref())?;
+            let profile_test_timeout = bench::config::timeout_option(
+                "--profile-test-timeout",
+                profile_test_timeout.as_deref(),
+            )?;
             // Pull defaults from .bench.yaml if one exists; unset CLI flags
             // win from the file. CLI takes precedence when both are set, and
             // a --quick given here over the file's sizes.
@@ -719,6 +736,10 @@ fn run(args: Args) -> Result<u8, Error> {
             repeats,
             quick,
         } => {
+            // As for bench run: a value the benchmark's flag would refuse is
+            // refused before anything starts.
+            let cycles = bench::config::count_option("--cycles", cycles.as_deref())?;
+            let repeats = bench::config::count_option("--repeats", repeats.as_deref())?;
             // .bench.yaml fills in any unset flags (its sizes not beside a
             // --quick given here), and says where a short name is looked for,
             // as for bench run.

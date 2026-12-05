@@ -28,19 +28,21 @@ use super::Error;
 
 /// One row from a benchmark results CSV.
 ///
-/// Fields match the core columns emitted by PerfCsv.hpp. Optional columns
-/// (stable, cvThreshold, GPU columns) default to sensible values when absent.
+/// Fields match the core columns emitted by PerfCsv.hpp. The columns `bench
+/// summary` shows where a file gives them (`cycles`, `repeats`, `wallP10`,
+/// `wallP90`, `stable`, `cvThreshold`) are None where the row holds no number
+/// of the column's kind; any other numeric column reads 0 there.
 #[derive(Debug, Clone)]
 pub struct BenchRow {
     pub test: String,
-    pub cycles: u32,
-    pub repeats: u32,
+    pub cycles: Option<u32>,
+    pub repeats: Option<u32>,
     pub warmup: u32,
     pub threads: u32,
     pub msg_bytes: u32,
     pub wall_median: f64,
-    pub wall_p10: f64,
-    pub wall_p90: f64,
+    pub wall_p10: Option<f64>,
+    pub wall_p90: Option<f64>,
     pub wall_p99: f64,
     pub wall_p999: f64,
     pub wall_min: f64,
@@ -49,8 +51,8 @@ pub struct BenchRow {
     pub wall_stddev: f64,
     pub wall_cv: f64,
     pub calls_per_second: f64,
-    pub stable: u8,
-    pub cv_threshold: f64,
+    pub stable: Option<u8>,
+    pub cv_threshold: Option<f64>,
 }
 
 /* ----------------------------- Need ----------------------------- */
@@ -68,13 +70,17 @@ pub enum Need {
 
 /* ----------------------------- Helpers ----------------------------- */
 
-/// Build a column-name-to-index map from the CSV header.
-fn header_map(headers: &csv::StringRecord) -> HashMap<String, usize> {
-    headers
-        .iter()
-        .enumerate()
-        .map(|(i, name)| (name.to_string(), i))
-        .collect()
+/// Build a column-name-to-index map from the CSV header. A name the header
+/// gives more than once is the error: a reader could not tell which of its
+/// columns holds the values.
+fn header_map(headers: &csv::StringRecord) -> Result<HashMap<String, usize>, String> {
+    let mut map = HashMap::new();
+    for (i, name) in headers.iter().enumerate() {
+        if map.insert(name.to_string(), i).is_some() {
+            return Err(name.to_string());
+        }
+    }
+    Ok(map)
 }
 
 /// Get a string field from a record by header name. Returns "" if missing.
@@ -140,24 +146,29 @@ struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
-    /// The column read as `T`: `default` where the row holds no number of
-    /// that kind, and a NaN or infinity as read.
-    fn number<T: Number>(&mut self, name: &'static str, default: T) -> T {
+    /// The column read as `T`: None where the row holds no number of that
+    /// kind, and a NaN or infinity as read.
+    fn optional<T: Number>(&mut self, name: &'static str) -> Option<T> {
         let record: &'a csv::StringRecord = self.record;
         let (found, value) = match self.hmap.get(name) {
-            None => (Found::NoColumn, default),
+            None => (Found::NoColumn, None),
             Some(&i) => match record.get(i) {
-                None => (Found::CutOff(record.len()), default),
-                Some("") => (Found::Empty, default),
+                None => (Found::CutOff(record.len()), None),
+                Some("") => (Found::Empty, None),
                 Some(text) => match text.parse::<T>() {
-                    Ok(value) if value.usable() => (Found::Value, value),
-                    Ok(value) => (Found::NotFinite(text), value),
-                    Err(_) => (Found::NotANumber(text, T::KIND), default),
+                    Ok(value) if value.usable() => (Found::Value, Some(value)),
+                    Ok(value) => (Found::NotFinite(text), Some(value)),
+                    Err(_) => (Found::NotANumber(text, T::KIND), None),
                 },
             },
         };
         self.found.push((name, found));
         value
+    }
+
+    /// The column read as `optional` reads it, `default` where that is None.
+    fn number<T: Number>(&mut self, name: &'static str, default: T) -> T {
+        self.optional(name).unwrap_or(default)
     }
 }
 
@@ -300,14 +311,14 @@ fn parse_row<'a>(
     };
     let row = BenchRow {
         test: get_str(record, hmap, "test").to_string(),
-        cycles: fields.number("cycles", 0),
-        repeats: fields.number("repeats", 0),
+        cycles: fields.optional("cycles"),
+        repeats: fields.optional("repeats"),
         warmup: fields.number("warmup", 0),
         threads: fields.number("threads", 0),
         msg_bytes: fields.number("msgBytes", 0),
         wall_median: fields.number("wallMedian", 0.0),
-        wall_p10: fields.number("wallP10", 0.0),
-        wall_p90: fields.number("wallP90", 0.0),
+        wall_p10: fields.optional("wallP10"),
+        wall_p90: fields.optional("wallP90"),
         // Absent in pre-v1.0.4 CSVs, which read them as 0.0.
         wall_p99: fields.number("wallP99", 0.0),
         wall_p999: fields.number("wallP999", 0.0),
@@ -317,8 +328,8 @@ fn parse_row<'a>(
         wall_stddev: fields.number("wallStddev", 0.0),
         wall_cv: fields.number("wallCV", 0.0),
         calls_per_second: fields.number("callsPerSecond", 0.0),
-        stable: fields.number("stable", 1),
-        cv_threshold: fields.number("cvThreshold", 0.10),
+        stable: fields.optional("stable"),
+        cv_threshold: fields.optional("cvThreshold"),
     };
     (row, fields.found)
 }
@@ -332,7 +343,8 @@ fn parse_row<'a>(
 /// GPU-extended headers). A numeric field that is missing, empty or not a
 /// number gets its default and a NaN or infinity is kept as read;
 /// `load_csv_strict` refuses them in the columns a caller names. A row whose
-/// test name is empty or only whitespace is an error here too.
+/// test name is empty or only whitespace, and a header that names a column
+/// more than once, are errors here too.
 pub fn load_csv(path: &Path) -> Result<Vec<BenchRow>, Error> {
     load_csv_strict(path, &[])
 }
@@ -340,8 +352,9 @@ pub fn load_csv(path: &Path) -> Result<Vec<BenchRow>, Error> {
 /// Load benchmark rows, checking every row against the caller's `needs`.
 ///
 /// A file that is not UTF-8 is an error naming the line of its first byte
-/// that is not. Every row, whatever the needs, must have a test name that is
-/// not empty or only whitespace.
+/// that is not, and a header that names a column more than once an error
+/// naming the column and the file. Every row, whatever the needs, must have a
+/// test name that is not empty or only whitespace.
 ///
 /// A caller that computes from or presents a numeric column cannot tell the
 /// default `load_csv` gives an unreadable field, or a NaN, from a measured
@@ -369,7 +382,12 @@ pub fn load_csv_strict(path: &Path, needs: &[(&str, Need)]) -> Result<Vec<BenchR
         .from_reader(bytes.as_slice());
 
     let headers = rdr.headers()?.clone();
-    let hmap = header_map(&headers);
+    let hmap = header_map(&headers).map_err(|column| {
+        Error::Parse(format!(
+            "column '{column}' appears more than once in the header of {}",
+            path.display()
+        ))
+    })?;
 
     // Validate required headers are present
     let required = ["test", "wallMedian", "wallCV", "callsPerSecond"];
@@ -445,11 +463,11 @@ mod tests {
         let rows = load_csv(tmp.path()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].test, "Foo.Bar");
-        assert_eq!(rows[0].stable, 1);
-        assert!((rows[0].cv_threshold - 0.10).abs() < 1e-9);
+        assert_eq!(rows[0].stable, Some(1));
+        assert_eq!(rows[0].cv_threshold, Some(0.10));
     }
 
-    /// @test Parses old-format CSV without stable/cvThreshold; defaults apply.
+    /// @test Parses old-format CSV without stable/cvThreshold, which read as None.
     #[test]
     fn parse_old_format() {
         let mut tmp = tempfile::NamedTempFile::new().unwrap();
@@ -460,9 +478,9 @@ mod tests {
         let rows = load_csv(tmp.path()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].test, "Baz.Qux");
-        // Defaults for old format
-        assert_eq!(rows[0].stable, 1);
-        assert!((rows[0].cv_threshold - 0.10).abs() < 1e-9);
+        // The old format has neither column.
+        assert_eq!(rows[0].stable, None);
+        assert_eq!(rows[0].cv_threshold, None);
     }
 
     /// @test Parses GPU-extended CSV where CPU rows are shorter than header.
@@ -771,7 +789,8 @@ mod tests {
         }
     }
 
-    /// @test An IfPresent column may be absent from the header, empty, or cut off.
+    /// @test An IfPresent column may be absent from the header, empty, or cut
+    /// off, and then reads as None.
     #[test]
     fn if_present_column_may_be_left_out() {
         let needs = [
@@ -786,12 +805,12 @@ mod tests {
             &["A,1,0.1,1,,0", "B,1,0.1,1,0.9"],
         );
         let rows = load_csv_strict(tmp.path(), &needs).unwrap();
-        assert_eq!(rows[0].wall_p10, 0.0);
-        assert_eq!(rows[0].stable, 0);
-        assert_eq!(rows[1].wall_p10, 0.9);
-        assert_eq!(rows[1].stable, 1);
-        assert_eq!(rows[1].wall_p90, 0.0);
-        assert_eq!(rows[1].cycles, 0);
+        assert_eq!(rows[0].wall_p10, None);
+        assert_eq!(rows[0].stable, Some(0));
+        assert_eq!(rows[1].wall_p10, Some(0.9));
+        assert_eq!(rows[1].stable, None);
+        assert_eq!(rows[1].wall_p90, None);
+        assert_eq!(rows[1].cycles, None);
     }
 
     /// @test An IfPresent column must hold a finite number of its kind where a row gives one.
@@ -819,6 +838,26 @@ mod tests {
                     tmp.path().display()
                 )
             );
+        }
+    }
+
+    /// @test A header that names a column more than once is refused, by the
+    /// lenient and the strict loader, naming the column and the file.
+    #[test]
+    fn repeated_column_is_refused() {
+        let tmp = csv_with(
+            "test,wallMedian,wallCV,callsPerSecond,wallMedian",
+            &["A,1,0.1,1,9"],
+        );
+        let expected = format!(
+            "parse error: column 'wallMedian' appears more than once in the header of {}",
+            tmp.path().display()
+        );
+        for err in [
+            load_csv(tmp.path()).unwrap_err(),
+            load_csv_strict(tmp.path(), &[("wallMedian", Need::Required)]).unwrap_err(),
+        ] {
+            assert_eq!(err.to_string(), expected);
         }
     }
 

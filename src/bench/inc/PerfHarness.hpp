@@ -22,6 +22,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -92,11 +93,17 @@ inline void printStats(const char* label, const Stats& s, double callsPerSecond,
               s.median, s.cv * 100.0, cpsBuf, s.p10, s.p90, s.stddev, STABILITY);
 }
 
+/** @brief What a measured test ran: host code alone (CPU), or GPU kernels (GPU). */
+enum class TestKind : std::uint8_t { CPU, GPU };
+
 /**
  * @brief Print actionable hints based on benchmark results.
+ *
+ * A high variance offers the profilers that see the test's work: perf for
+ * a CPU test, and Nsight beside it for a GPU test, whose kernels it analyses.
  * @note NOT RT-safe (console I/O).
  */
-inline void printHints(const Stats& s, const PerfConfig& cfg) {
+inline void printHints(const Stats& s, const PerfConfig& cfg, TestKind kind = TestKind::CPU) {
   if (cfg.quickMode && s.cv > 0.15) {
     std::fprintf(stderr,
                  "  [INFO] High CV%% (%.1f%%) in quick mode is expected.\n"
@@ -108,9 +115,11 @@ inline void printHints(const Stats& s, const PerfConfig& cfg) {
   if (s.cv > 0.20 && cfg.profileTool.empty()) {
     std::fprintf(stderr,
                  "  [!] High variance (CV=%.1f%%). Consider:\n"
-                 "      --profile perf    # CPU counters + flamegraph\n"
-                 "      --profile nsight  # GPU kernel analysis\n",
+                 "      --profile perf    # CPU counters + flamegraph\n",
                  s.cv * 100.0);
+    if (kind == TestKind::GPU) {
+      std::fputs("      --profile nsight  # GPU kernel analysis\n", stderr);
+    }
   } else if (!cfg.quickMode && s.cv > 0.10 && cfg.profileTool.empty()) {
     std::fprintf(stderr, "  [WARN] Moderate variance (CV=%.1f%%). Try --repeats 20 or --profile\n",
                  s.cv * 100.0);
@@ -118,13 +127,14 @@ inline void printHints(const Stats& s, const PerfConfig& cfg) {
 }
 
 /**
- * @brief Print stats with automatic hints (convenience wrapper).
+ * @brief Print stats with automatic hints (convenience wrapper); @p kind is
+ *        the test's, as printHints() takes it.
  * @note NOT RT-safe (console I/O).
  */
 inline void printStatsWithHints(const char* label, const Stats& s, double callsPerSecond,
-                                const PerfConfig& cfg, bool stable) {
+                                const PerfConfig& cfg, bool stable, TestKind kind = TestKind::CPU) {
   printStats(label, s, callsPerSecond, stable);
-  printHints(s, cfg);
+  printHints(s, cfg, kind);
 }
 
 /* ----------------------------- Under Nsight Compute ----------------------------- */
@@ -858,6 +868,9 @@ public:
    *   - cycles >= 10000: warmup = 1 (large workloads already warm caches)
    *
    * Otherwise, use the explicitly specified warmup count.
+   *
+   * Each call of @p fn that returns counts toward the warmup cell of the next
+   * row the case publishes (see warmup() below).
    */
   void warmup(Fn fn) {
     if (!fn) {
@@ -865,21 +878,22 @@ public:
     }
 
     // Determine warmup count
-    actualWarmup_ = cfg_.warmup;
+    int count = cfg_.warmup;
 
     // Auto-scaling: if warmup is 0, calculate based on cycles
-    if (actualWarmup_ == 0) {
+    if (count == 0) {
       if (cfg_.cycles < 1000) {
-        actualWarmup_ = 5; // Small workloads need more warmup
+        count = 5; // Small workloads need more warmup
       } else if (cfg_.cycles < 10000) {
-        actualWarmup_ = 3; // Medium workloads
+        count = 3; // Medium workloads
       } else {
-        actualWarmup_ = 1; // Large workloads (already warmed by sheer volume)
+        count = 1; // Large workloads (already warmed by sheer volume)
       }
     }
 
-    for (int w = 0; w < actualWarmup_; ++w) {
+    for (int w = 0; w < count; ++w) {
       fn();
+      ++actualWarmup_;
     }
   }
 
@@ -909,6 +923,9 @@ public:
    *
    * Progress is printed to stderr every ~2 seconds for long-running measurements.
    *
+   * A repeats or cycles count below 1 throws std::invalid_argument, naming the
+   * case and the count, before the before hook or @p fn runs.
+   *
    * An exception from @p fn, or from starting the watchdog's thread under
    * --profile, ends the measurement: the watchdog is turned off, the abort
    * hook runs (attachProfilerHooks(): the profiler ends what its before hook
@@ -917,6 +934,8 @@ public:
    * case can then measure again.
    */
   PerfResult measured(Fn fn, std::string label = "measured") {
+    requireAtLeastOne("repeats", cfg_.repeats);
+    requireAtLeastOne("cycles", cfg_.cycles);
     if (beforeHook_) {
       beforeHook_(*this);
     }
@@ -990,6 +1009,7 @@ public:
     // The row, untimed under Nsight Compute; its line, stats with automatic
     // hints or why there are none.
     PerfRow row = buildPerfRow(testName_, cfg_, actualWarmup_, /*threadCount=*/1, S, CPS, label);
+    actualWarmup_ = 0; // the next row counts the warmup calls made for it
     untimeUnderNcu(row);
     const std::string LABEL_STR = "[" + testName_ + "]";
     if (row.timed) {
@@ -1022,10 +1042,18 @@ public:
    * @brief Throughput loop: runs a lambda `op()` exactly `cycles()` times.
    * The lambda should perform one operation and be allocation-free in hot paths.
    *
+   * Each call of @p op goes through the std::function, an indirect call the
+   * per-call value includes: for an operation of a few nanoseconds it is a
+   * visible share, and a loop written inside measured() leaves it out.
+   *
    * Optional memory profile for bandwidth analysis.
+   *
+   * A repeats count below 1 is refused before the calibration calls @p op, and
+   * a cycles count below 1 after it, as measured() refuses them.
    */
   PerfResult throughputLoop(const std::function<void()>& op, std::string label = "throughput",
                             std::optional<MemoryProfile> memProfile = std::nullopt) {
+    requireAtLeastOne("repeats", cfg_.repeats);
     maybeCalibrate(op);
     auto loop = [&]() {
       for (int i = 0; i < cfg_.cycles; ++i) {
@@ -1111,15 +1139,24 @@ public:
    * Publishes its own row, which records the workers it started, named as measured() names its
    * rows.
    *
+   * Each repeat is timed from before the workers are created to after the last is joined, so
+   * the per-call value also carries creating, starting and joining them, spread over threads()
+   * x cycles() calls: enough cycles per repeat keep that share small.
+   *
    * An exception from a worker, or a worker thread that cannot be started, ends the run as an
    * exception from measured()'s callback ends that: the workers started are joined, the abort
    * hook runs, nothing is summarized or published, the after hook does not run, and the first
    * exception reaches the caller on the calling thread. The case can then measure again.
+   *
+   * A repeats count below 1 is refused before the calibration calls @p worker, and a cycles
+   * count below 1 after it, before the before hook runs, as measured() refuses them.
    */
   PerfResult contentionRun(const std::function<void()>& worker, std::string label = "contention") {
+    requireAtLeastOne("repeats", cfg_.repeats);
     // Calibrates from one uncontended call; contention only lengthens the
     // repeat, which errs the window in the safe (longer) direction.
     maybeCalibrate(worker);
+    requireAtLeastOne("cycles", cfg_.cycles);
     const int THREAD_COUNT = threads();
     std::vector<double> perCall;
     perCall.reserve(static_cast<std::size_t>(cfg_.repeats));
@@ -1168,6 +1205,7 @@ public:
     // The row, untimed under Nsight Compute; its line, stats with automatic
     // hints or why there are none.
     PerfRow row = buildPerfRow(testName_, cfg_, actualWarmup_, THREAD_COUNT, S, CPS, label);
+    actualWarmup_ = 0; // the next row counts the warmup calls made for it
     untimeUnderNcu(row);
     const std::string LABEL_STR = "[" + testName_ + "]";
     if (row.timed) {
@@ -1190,6 +1228,7 @@ public:
   [[nodiscard]] int repeats() const noexcept { return cfg_.repeats; }
   /// Workers contentionRun() starts: the case's thread count (`--threads`), at least 1.
   [[nodiscard]] int threads() const noexcept { return (cfg_.threads > 0) ? cfg_.threads : 1; }
+  /// Warmup calls run since the case last published a row: the next row's warmup cell.
   [[nodiscard]] int warmup() const noexcept { return actualWarmup_; }
   [[nodiscard]] const PerfConfig& config() const noexcept { return cfg_; }
   [[nodiscard]] const std::string& testName() const noexcept { return testName_; }
@@ -1198,7 +1237,8 @@ private:
   /**
    * @brief One repeat of contentionRun(): @p threadCount workers released at
    * once, each making cycles() calls of @p worker; the wall microseconds per
-   * call. A worker's exception is taken on its own thread, and the first one
+   * call, timed from before the first worker is created to after the last is
+   * joined. A worker's exception is taken on its own thread, and the first one
    * rethrown here once every worker has been joined. A worker thread that
    * cannot be started ends the repeat once those started have made their
    * calls and been joined, with its error: none is left joinable, which would
@@ -1246,6 +1286,15 @@ private:
     return std::chrono::duration<double, std::micro>(T1 - T0).count() / TOTAL_CALLS;
   }
 
+  /// Throws std::invalid_argument naming the case and @p field when @p value,
+  /// a repeats or cycles count, is below 1: no measurement runs on it.
+  void requireAtLeastOne(const char* field, int value) const {
+    if (value < 1) {
+      throw std::invalid_argument("PerfCase '" + testName_ + "': " + field + " is " +
+                                  std::to_string(value) + "; a measurement needs at least 1");
+    }
+  }
+
   /// Run the abort hook, if any. What it throws is dropped, so the exception
   /// that ended the measurement is the one the caller gets.
   void runAbortHook() noexcept {
@@ -1260,8 +1309,11 @@ private:
   }
 
   /**
-   * @brief --target-time auto-sizing: estimate one call's cost, then set
-   * this instance's cycle count so a repeat targets the requested wall time.
+   * @brief --target-time auto-sizing: estimate one call's cost of the
+   * operation about to be measured, then set the case's cycle count so a
+   * repeat targets the requested wall time. throughputLoop() and
+   * contentionRun() calibrate at each call, so each measurement of a case is
+   * sized for its own operation and its row records the cycles it ran.
    *
    * A single call of a sub-microsecond operation costs little more than the
    * two clock reads around it, and a call of a few nanoseconds can be
@@ -1273,8 +1325,10 @@ private:
    * The estimate is best effort. A sample's wall time also counts time the
    * thread did not run, so the estimate is the least per-call time among the
    * samples long enough to resolve it (CALIBRATION_RESOLVED_US), and a sample
-   * that spans the sample span ends the doubling only after a resolved one.
-   * This reduces isolated scheduling interference. A first call stretched
+   * that spans the sample span ends the doubling only after a resolved sample
+   * of two calls or more. A lone first call, the sample a cold start or
+   * another thread's slice stretches most easily, is never the only one before
+   * it. This reduces isolated scheduling interference. A first call stretched
    * past the requested time, or consecutive stretched samples, can still size
    * the repeats short: 300 us of work with a 50 ms interruption on the first
    * call against a 40 ms target selects one cycle, and the repeats then take
@@ -1282,18 +1336,18 @@ private:
    *
    * A single call ends the calibration at once only when it spans the
    * requested time, so a slow operation is called once; an operation between
-   * the sample span and the requested time costs three calibration calls
-   * instead of one.
+   * the resolved span and the requested time costs seven calibration calls
+   * (batches of 1, 2 and 4) instead of one.
    *
    * cfg_ is a per-case copy, so the division in measured(), the CSV row, and
-   * the loops all follow automatically; raw measured() users keep explicit
-   * --cycles (they own their loop bodies).
+   * the loops all follow automatically. measured() itself does not calibrate
+   * (its callers own their loop bodies): it runs the case's cycles, --cycles
+   * or the last calibration's.
    */
   void maybeCalibrate(const std::function<void()>& op) {
-    if (cfg_.targetTimeUs <= 0 || calibrated_) {
+    if (cfg_.targetTimeUs <= 0) {
       return;
     }
-    calibrated_ = true;
 
     // 1 ms sample.
     constexpr double CALIBRATION_SAMPLE_US = 1000.0;
@@ -1326,7 +1380,8 @@ private:
       // A single call that spans the requested time sets a one-cycle window.
       const bool SPANS_THE_TARGET =
           batch == 1 && elapsedUs >= static_cast<double>(cfg_.targetTimeUs);
-      const bool GREW_INTO_IT = previousUs >= CALIBRATION_RESOLVED_US;
+      // The sample before this one resolved and held two calls or more.
+      const bool GREW_INTO_IT = previousUs >= CALIBRATION_RESOLVED_US && batch > 2;
       if (SPANS_THE_TARGET || (elapsedUs >= CALIBRATION_SAMPLE_US && GREW_INTO_IT) ||
           batch >= CALIBRATION_MAX_BATCH) {
         break;
@@ -1344,8 +1399,7 @@ private:
 
   std::string testName_;
   PerfConfig cfg_{};
-  bool calibrated_ = false;
-  int actualWarmup_ = 1;
+  int actualWarmup_ = 0; ///< Warmup calls since the last published row
 
   // Optional hooks (no-ops unless set)
   BeforeHook beforeHook_{};

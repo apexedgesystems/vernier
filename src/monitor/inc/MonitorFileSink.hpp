@@ -2,9 +2,12 @@
 #define VERNIER_MONITORFILESINK_HPP
 /**
  * @file MonitorFileSink.hpp
- * @brief File output sink with atomic appends (O_APPEND).
+ * @brief File output sink: one run's records, one per line.
  *
- * Writes tab-delimited records, one per line, for post-run analysis.
+ * Writes tab-delimited records, one per line, for post-run analysis. The
+ * file is truncated when the sink opens it, at each start() of a monitor, so
+ * it holds one run's records; two sinks open on one path overwrite each
+ * other.
  * Format: timestamp_ns \t kind \t tag/id \t scope \t duration_ns \t value
  *
  * A file it cannot open, and the first write, flush or close it cannot make,
@@ -33,7 +36,8 @@ namespace monitor {
 class MonitorFileSink : public MonitorSink {
 public:
   /**
-   * @brief Construct a file sink, opening the given path for append.
+   * @brief Construct a file sink, opening the given path for writing,
+   * truncated.
    * @param path File path to write to.
    * @param minLevel Minimum alert level for filtering.
    * @note NOT RT-safe: File I/O.

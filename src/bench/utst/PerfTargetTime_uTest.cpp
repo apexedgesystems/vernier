@@ -7,10 +7,12 @@
 
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/PerfHarness.hpp"
+#include "src/bench/inc/PerfRegistry.hpp"
 
 #include <chrono>
 #include <cstdint>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -33,6 +35,16 @@ TEST(ParseDurationUs, RejectsGarbage) {
   EXPECT_EQ(parseDurationUs("-5ms"), -1);
   EXPECT_EQ(parseDurationUs("0"), -1);
   EXPECT_EQ(parseDurationUs("ms"), -1);
+}
+
+/** @test The number is checked before it is converted: only digits with an optional fraction */
+TEST(ParseDurationUs, RejectsWhatIsNotADecimalNumber) {
+  for (const char* TEXT : {" 5ms", "+5ms", "1e3ms", "0x10ms", "nan", "inf", "nanms", "infs",
+                           "1.2.3s", "99999999999999999999s"}) {
+    EXPECT_EQ(parseDurationUs(TEXT), -1) << "'" << TEXT << "'";
+  }
+  EXPECT_EQ(parseDurationUs("0.5us"), 0); // under a microsecond
+  EXPECT_EQ(parseDurationUs(".5s"), 500000);
 }
 
 TEST(CalibratedCycles, TargetOverEstimate) {
@@ -211,6 +223,47 @@ TEST(PerfCaseTargetTimeTest, StretchedFirstCallKeepsTheRoundNearTarget) {
   EXPECT_LT(roundUs, TARGET_US * 4.0) << "cycles=" << perf.cycles();
 }
 
+/**
+ * @test Takes one more calibration sample when the only resolved sample before
+ * the one that spans the sample is the first call, so two stretched calls in a
+ * row do not size the repeats
+ */
+TEST(PerfCaseTargetTimeTest, StretchedFirstTwoCallsKeepTheRoundNearTarget) {
+  constexpr int TARGET_US = 20000;
+  constexpr int REPEATS = 3;
+  vernier::bench::PerfConfig cfg;
+  cfg.targetTimeUs = TARGET_US;
+  cfg.repeats = REPEATS;
+
+  // Each call spins 300 us on the steady clock. The first call sleeps 10 ms
+  // first and the second 5 ms: the batch of 1 (10.3 ms) and the batch of 2
+  // (5.6 ms, 2.8 ms a call) both resolve and span the 1 ms sample, and only
+  // the batch of 4 (1.2 ms) shows the operation's 300 us.
+  constexpr auto CALL = std::chrono::microseconds(300);
+  long long calls = 0;
+  const auto op = [&] {
+    ++calls;
+    if (calls == 1) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    } else if (calls == 2) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto until = std::chrono::steady_clock::now() + CALL;
+    while (std::chrono::steady_clock::now() < until) {
+    }
+  };
+
+  vernier::bench::PerfCase perf{"TargetTime.StretchedFirstTwoCalls", cfg};
+  const vernier::bench::PerfResult result = perf.throughputLoop(op);
+
+  // Sized from the batch of 2, seven cycles, the round would be about 2 ms.
+  const double roundUs = result.stats.median * static_cast<double>(perf.cycles());
+  EXPECT_GT(roundUs, TARGET_US / 4.0) << "cycles=" << perf.cycles();
+  EXPECT_LT(roundUs, TARGET_US * 4.0) << "cycles=" << perf.cycles();
+  // The batches of 1, 2 and 4, then the measured calls.
+  EXPECT_EQ(calls - static_cast<long long>(REPEATS) * perf.cycles(), 1 + 2 + 4);
+}
+
 /** @test Runs one cycle per repeat when a single call already exceeds the requested time */
 TEST(PerfCaseTargetTimeTest, SlowOperationRunsOneCycle) {
   constexpr int REPEATS = 2;
@@ -230,4 +283,55 @@ TEST(PerfCaseTargetTimeTest, SlowOperationRunsOneCycle) {
   EXPECT_EQ(perf.cycles(), 1);
   // One calibration call, then one call per repeat.
   EXPECT_EQ(calls, 1 + REPEATS);
+}
+
+/**
+ * @test Sizes each measurement of a case for its own operation: a 20 us and a
+ * 1 us operation, then a 5 us worker, each get a round near the target, and
+ * each row records the cycles it ran
+ */
+TEST(PerfCaseTargetTimeTest, SecondMeasurementGetsItsOwnWindow) {
+  constexpr int TARGET_US = 20000;
+  vernier::bench::PerfConfig cfg;
+  cfg.targetTimeUs = TARGET_US;
+  cfg.repeats = 3;
+  cfg.threads = 1;
+  const auto spinFor = [](std::chrono::microseconds duration) {
+    const auto UNTIL = std::chrono::steady_clock::now() + duration;
+    while (std::chrono::steady_clock::now() < UNTIL) {
+    }
+  };
+
+  (void)vernier::bench::PerfRegistry::instance().takeAll();
+  vernier::bench::PerfCase perf{"TargetTime.ThreeOperations", cfg};
+  const vernier::bench::PerfResult TWENTY =
+      perf.throughputLoop([&] { spinFor(std::chrono::microseconds(20)); }, "20us");
+  const int TWENTY_CYCLES = perf.cycles();
+  const vernier::bench::PerfResult ONE =
+      perf.throughputLoop([&] { spinFor(std::chrono::microseconds(1)); }, "1us");
+  const int ONE_CYCLES = perf.cycles();
+  const vernier::bench::PerfResult FIVE =
+      perf.contentionRun([&] { spinFor(std::chrono::microseconds(5)); }, "5us");
+  const int FIVE_CYCLES = perf.cycles();
+  const std::vector<vernier::bench::PerfRow> ROWS =
+      vernier::bench::PerfRegistry::instance().takeAll();
+
+  // Each round within the suite's factor of four of the target. Sized by the
+  // first operation, the 1 us one would run a twentieth of the target; sized by
+  // the one before it, the worker would run five times the target.
+  const struct {
+    const char* name;
+    double medianUs;
+    int cycles;
+  } MEASURED[] = {{"20us", TWENTY.stats.median, TWENTY_CYCLES},
+                  {"1us", ONE.stats.median, ONE_CYCLES},
+                  {"5us", FIVE.stats.median, FIVE_CYCLES}};
+  ASSERT_EQ(ROWS.size(), 3U);
+  for (std::size_t i = 0; i < 3; ++i) {
+    SCOPED_TRACE(MEASURED[i].name);
+    const double ROUND_US = MEASURED[i].medianUs * static_cast<double>(MEASURED[i].cycles);
+    EXPECT_GT(ROUND_US, TARGET_US / 4.0) << "cycles=" << MEASURED[i].cycles;
+    EXPECT_LT(ROUND_US, TARGET_US * 4.0) << "cycles=" << MEASURED[i].cycles;
+    EXPECT_EQ(ROWS[i].cycles, MEASURED[i].cycles);
+  }
 }

@@ -30,6 +30,7 @@
 #include <iterator>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using vernier::monitor::AlertLevel;
@@ -37,7 +38,6 @@ using vernier::monitor::Monitor;
 using vernier::monitor::MonitorConfig;
 using vernier::monitor::MonitorTag;
 using vernier::monitor::nowNs;
-using vernier::monitor::ScopeGuard;
 using vernier::monitor::SINK_CONSOLE;
 using vernier::monitor::SINK_FILE;
 using vernier::monitor::SINK_NONE;
@@ -199,15 +199,28 @@ TEST(MonitorTest, DoubleStart) {
   mon.stop();
 }
 
-/** @test Double stop is idempotent */
+/** @test A second stop() does nothing more: the run prints one summary */
 TEST(MonitorTest, DoubleStop) {
   MonitorConfig cfg;
-  cfg.sinks = SINK_NONE;
+  cfg.sinks = SINK_CONSOLE;
   Monitor mon(cfg);
 
-  mon.start();
-  mon.stop();
-  mon.stop(); // Should not crash
+  std::string captured;
+  {
+    StderrCapture capture;
+    mon.start();
+    mon.stop();
+    mon.stop();
+    captured = capture.text();
+  }
+
+  std::size_t summaries = 0;
+  for (std::size_t at = captured.find("vernier::monitor summary"); at != std::string::npos;
+       at = captured.find("vernier::monitor summary", at + 1)) {
+    ++summaries;
+  }
+  EXPECT_EQ(summaries, 1u) << "stderr: " << captured;
+  EXPECT_FALSE(mon.isRunning());
 }
 
 /** @test Records a scope's duration from its two timestamps, and its start as its timestamp */
@@ -252,12 +265,10 @@ TEST(MonitorTest, CounterIncrement) {
   mon.increment("frames", TAG, 1.0);
   mon.increment("frames", TAG, 1.0);
   mon.increment("frames", TAG, 1.0);
-
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
   mon.stop();
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("counter/2::frames");
+  const auto IT = ENTRIES.find("counter/2::frames (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 3u);
   EXPECT_DOUBLE_EQ(IT->second.sum, 3.0);
@@ -273,12 +284,10 @@ TEST(MonitorTest, GaugeRecording) {
   const MonitorTag TAG("gauge", 3);
   mon.gauge("depth", TAG, 42.0);
   mon.gauge("depth", TAG, 100.0);
-
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
   mon.stop();
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("gauge/3::depth");
+  const auto IT = ENTRIES.find("gauge/3::depth (g)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 2u);
   EXPECT_DOUBLE_EQ(IT->second.maxVal, 100.0);
@@ -337,53 +346,88 @@ TEST(MonitorTest, ThresholdBreach) {
   std::filesystem::remove(TMP_PATH);
 }
 
-/** @test Disabled monitor skips all recording */
-TEST(MonitorTest, DisabledSkips) {
-  MonitorConfig cfg;
-  cfg.sinks = SINK_NONE;
-  cfg.enabled = false;
-  Monitor mon(cfg);
-  mon.start();
+/**
+ * @test A scope name of 32 characters or more finds its threshold, compared on
+ * the 31 characters a scope keeps; a shorter name, or one that differs within
+ * them, does not
+ */
+TEST(MonitorTest, ThresholdMatchesLongScopeName) {
+  const std::string LONG = "pipeline_stage_decode_and_validate_all"; // 38 characters
+  ASSERT_GE(LONG.size(), 32U);
+  std::string differs = LONG;
+  differs[29] = 'X';
 
-  const MonitorTag TAG("skip", 5);
-  mon.increment("counter", TAG, 1.0);
-  {
-    ScopeGuard guard(mon, "work", TAG);
-  }
-
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  mon.stop();
-
-  EXPECT_EQ(mon.summary().size(), 0u);
-}
-
-/** @test Runtime enable/disable toggle */
-TEST(MonitorTest, RuntimeToggle) {
   MonitorConfig cfg;
   cfg.sinks = SINK_NONE;
   Monitor mon(cfg);
+  mon.setThreshold(LONG.c_str(), 4, 1000); // 1 ms
   mon.start();
-
-  const MonitorTag TAG("toggle", 6);
-
-  // Record one sample while enabled
-  mon.increment("counter", TAG, 1.0);
-
-  // Disable and record another
-  mon.setEnabled(false);
-  mon.increment("counter", TAG, 1.0);
-
-  // Re-enable and record another
-  mon.setEnabled(true);
-  mon.increment("counter", TAG, 1.0);
-
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  const MonitorTag TAG("slow", 4);
+  mon.recordScope(LONG.c_str(), TAG, 1000, 1000 + 5000000);
+  mon.recordScope(LONG.substr(0, 20).c_str(), TAG, 1000, 1000 + 5000000);
+  mon.recordScope(differs.c_str(), TAG, 1000, 1000 + 5000000);
   mon.stop();
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("toggle/6::counter");
-  ASSERT_NE(IT, ENTRIES.end());
-  EXPECT_EQ(IT->second.count, 2u); // Skipped the disabled one
+  const auto breachesOf = [&](const std::string& scope) {
+    const auto IT = ENTRIES.find("slow/4::" + scope.substr(0, 31));
+    return IT == ENTRIES.end() ? std::uint64_t{99} : IT->second.breaches;
+  };
+  EXPECT_EQ(breachesOf(LONG), 1U);
+  EXPECT_EQ(breachesOf(LONG.substr(0, 20)), 0U);
+  EXPECT_EQ(breachesOf(differs), 0U);
+}
+
+/**
+ * @test Each start() begins a fresh file: after two runs to one path, the file
+ * holds the second run's record alone, and a file there before the first run
+ * holds neither its own text nor that run's
+ */
+TEST(MonitorTest, SecondRunStartsAFreshFile) {
+  const auto TMP_PATH = sinkPath("fresh");
+  {
+    std::ofstream before(TMP_PATH);
+    before << "left by another program\n";
+  }
+  MonitorConfig cfg;
+  cfg.sinks = SINK_FILE;
+  cfg.filePath = TMP_PATH.string();
+  Monitor mon(cfg);
+  const MonitorTag TAG("runs", 22);
+  mon.start();
+  mon.recordScope("first", TAG, 1000, 2000);
+  mon.stop();
+  mon.start();
+  mon.recordScope("second", TAG, 1000, 3000);
+  mon.stop();
+
+  const auto RECORDS = readRecords(TMP_PATH);
+  ASSERT_EQ(RECORDS.size(), 1u);
+  ASSERT_GE(RECORDS[0].size(), 4u);
+  EXPECT_EQ(RECORDS[0][3], "second");
+  std::filesystem::remove(TMP_PATH);
+}
+
+/**
+ * @test A running monitor disabled before it records takes no scope, gauge or
+ * counter: its drain runs, and the summary stays empty
+ */
+TEST(MonitorTest, DisabledMidRunRecordsNothing) {
+  MonitorConfig cfg;
+  cfg.sinks = SINK_NONE;
+  Monitor mon(cfg);
+  mon.start();
+  ASSERT_TRUE(mon.isRunning());
+  mon.setEnabled(false);
+
+  const MonitorTag TAG("skip", 5);
+  mon.recordScope("work", TAG, 1000, 2001000);
+  mon.gauge("depth", TAG, 7.0);
+  mon.increment("events", TAG, 1.0);
+  mon.stop();
+
+  EXPECT_EQ(mon.summary().size(), 0u);
+  EXPECT_EQ(mon.queue().droppedCount(), 0u);
 }
 
 /**
@@ -899,7 +943,7 @@ TEST(MonitorTest, StopDrainsSamplesQueuedBeforeStop) {
     ASSERT_EQ(mon.queue().droppedCount(), 0u) << "round " << round;
 
     const auto& ENTRIES = mon.summary().entries();
-    const auto IT = ENTRIES.find("pending/9::queued");
+    const auto IT = ENTRIES.find("pending/9::queued (c)");
     ASSERT_NE(IT, ENTRIES.end()) << "round " << round;
     EXPECT_EQ(IT->second.count, SAMPLES_PER_ROUND) << "summary, round " << round;
     EXPECT_EQ(countLines(TMP_PATH), SAMPLES_PER_ROUND) << "file sink, round " << round;
@@ -984,7 +1028,7 @@ TEST(MonitorTest, EnableThenStartActivatesAfterDisabledStart) {
   mon.stop();
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("late/10::events");
+  const auto IT = ENTRIES.find("late/10::events (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 1u);
 }
@@ -1012,7 +1056,7 @@ TEST(MonitorTest, ConsoleOffSuppressesAutomaticSummary) {
   EXPECT_TRUE(captured.empty()) << "stderr: " << captured;
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("fileonly/11::events");
+  const auto IT = ENTRIES.find("fileonly/11::events (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 1u);
   EXPECT_EQ(countLines(TMP_PATH), 1u);
@@ -1041,14 +1085,14 @@ TEST(MonitorTest, SinkNoneCollectsInMemoryAndPrintsNothing) {
   EXPECT_TRUE(captured.empty()) << "stderr: " << captured;
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("silent/12::events");
+  const auto IT = ENTRIES.find("silent/12::events (c)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 3u);
 }
 
 /**
  * @test Disabling a running monitor rejects later samples and keeps earlier ones,
- *       including in the summary printed at stop.
+ *       including in the summary printed at stop; enabling it again records again.
  */
 TEST(MonitorTest, DisableMidRunKeepsEarlierHistory) {
   const auto TMP_PATH = sinkPath("disable_midrun");
@@ -1072,6 +1116,9 @@ TEST(MonitorTest, DisableMidRunKeepsEarlierHistory) {
     mon.increment("rejected", TAG, 1.0);
     mon.increment("rejected", TAG, 1.0);
 
+    mon.setEnabled(true);
+    mon.increment("kept", TAG, 1.0);
+
     mon.stop();
     captured = capture.text();
   }
@@ -1080,12 +1127,12 @@ TEST(MonitorTest, DisableMidRunKeepsEarlierHistory) {
   EXPECT_NE(captured.find("history/13"), std::string::npos) << "stderr: " << captured;
 
   const auto& ENTRIES = mon.summary().entries();
-  const auto KEPT = ENTRIES.find("history/13::kept");
+  const auto KEPT = ENTRIES.find("history/13::kept (c)");
   ASSERT_NE(KEPT, ENTRIES.end());
-  EXPECT_EQ(KEPT->second.count, 3u);
-  EXPECT_EQ(ENTRIES.find("history/13::rejected"), ENTRIES.end());
+  EXPECT_EQ(KEPT->second.count, 4u);
+  EXPECT_EQ(ENTRIES.find("history/13::rejected (c)"), ENTRIES.end());
   EXPECT_EQ(mon.queue().droppedCount(), 0u);
-  EXPECT_EQ(countLines(TMP_PATH), 3u);
+  EXPECT_EQ(countLines(TMP_PATH), 4u);
 
   std::filesystem::remove(TMP_PATH);
 }
@@ -1125,6 +1172,50 @@ TEST(MonitorTest, SummaryTablePrintsEachKindsCells) {
   });
   ASSERT_NE(TOTALS, LINES.end()) << captured;
   EXPECT_EQ(TOTALS->rfind("Total samples: 8 | Dropped: 0 | Wall time: ", 0), 0u) << *TOTALS;
+}
+
+/**
+ * @test At WARNING the console prints a breach's SLOW line, its duration and
+ *       threshold in milliseconds, and no line for a scope under its threshold
+ */
+TEST(MonitorTest, ConsoleWarningPrintsOnlyTheSlowLine) {
+  MonitorConfig cfg;
+  cfg.sinks = SINK_CONSOLE;
+  cfg.consoleLevel = AlertLevel::WARNING;
+  Monitor mon(cfg);
+  mon.setThreshold("work", 20, 1000); // 1 ms
+
+  const MonitorTag TAG("slow", 20);
+  std::string captured;
+  {
+    StderrCapture capture;
+    mon.start();
+    mon.recordScope("work", TAG, 0, 500000);  // 0.5 ms: under the threshold
+    mon.recordScope("work", TAG, 0, 5000000); // 5 ms: a breach
+    mon.stop();
+    captured = capture.text();
+  }
+
+  std::vector<std::string> perSample;
+  for (const std::string& line : collapsedLines(captured)) {
+    if (line.rfind("[monitor:", 0) == 0) {
+      perSample.push_back(line);
+    }
+  }
+  ASSERT_EQ(perSample.size(), 1u) << captured;
+  EXPECT_EQ(perSample[0], "[monitor:slow/20] work SLOW 5.000 ms (threshold: 1.000 ms)") << captured;
+}
+
+/** @test A monitor's queue has the configured cells rounded up to a power of two, 64 at least */
+TEST(MonitorTest, QueueHasAtLeastTheMinimum) {
+  for (const auto& [ASKED, CELLS] :
+       {std::pair<std::size_t, std::size_t>{10, 64}, {64, 64}, {100, 128}}) {
+    MonitorConfig cfg;
+    cfg.sinks = SINK_NONE;
+    cfg.queueCapacity = ASKED;
+    const Monitor MON(cfg);
+    EXPECT_EQ(MON.queue().capacity(), CELLS) << ASKED;
+  }
 }
 
 /** @test Counts every sample in Total samples and the ring buffer's overflow in Dropped */
@@ -1286,4 +1377,31 @@ TEST(MonitorTest, ScopeMacro) {
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 1u);
   EXPECT_GE(IT->second.median(), 2.0); // ms
+}
+
+/**
+ * @test Each macro records through its call: INCREMENT adds 1 or the delta
+ *       given, GAUGE records its value, SCOPE one duration
+ */
+TEST(MonitorTest, EveryMacroForm) {
+  MonitorConfig cfg;
+  cfg.sinks = SINK_NONE;
+  Monitor mon(cfg);
+  mon.start();
+
+  const MonitorTag TAG("forms", 21);
+  VERNIER_MONITOR_INCREMENT(mon, "one", TAG);
+  VERNIER_MONITOR_INCREMENT(mon, "three", TAG, 3);
+  VERNIER_MONITOR_GAUGE(mon, "depth", TAG, 7);
+  {
+    VERNIER_MONITOR_SCOPE(mon, "stage", TAG);
+  }
+  mon.stop();
+
+  const auto& ENTRIES = mon.summary().entries();
+  ASSERT_EQ(ENTRIES.size(), 4u);
+  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::one (c)").sum, 1.0);
+  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::three (c)").sum, 3.0);
+  EXPECT_DOUBLE_EQ(ENTRIES.at("forms/21::depth (g)").maxVal, 7.0);
+  EXPECT_EQ(ENTRIES.at("forms/21::stage").count, 1u);
 }

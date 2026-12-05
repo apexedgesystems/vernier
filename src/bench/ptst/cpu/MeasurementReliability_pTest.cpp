@@ -8,18 +8,17 @@
  *
  * Features tested:
  *  - Repeatability: same benchmark run twice gives consistent results
- *  - Ground truth: timing matches wall-clock reality
- *  - Scaling: 2x work produces ~2x timing
  *  - Sensitivity: can detect 10% performance differences
  *  - Determinism: stable workloads have low variance
  *  - Statistics: mean/median relationship is correct
  *
  * Expected behavior:
  *  - Identical workloads measured twice differ by <15%
- *  - Sleep-based timing accurate within 20%
- *  - Work scaling is linear (2x work = 2x time)
  *  - 10% slowdowns are detectable
  *  - Stable workloads have CV <10%
+ *
+ * The per-call times against sleeps of known length are unit cases of
+ * TestBench's serial Timing lane (PerfMeasuredTime_uTest.cpp).
  *
  * Usage:
  *   @code{.sh}
@@ -41,9 +40,7 @@
  */
 
 #include <gtest/gtest.h>
-#include <chrono>
 #include <cstdint>
-#include <thread>
 
 #include "src/bench/inc/Perf.hpp"
 #include "helpers/TestHelpers.hpp"
@@ -114,100 +111,6 @@ PERF_TEST(MeasurementReliability, IdenticalWorkloadConsistency) {
   const double ratio = result1.stats.median / result2.stats.median;
   EXPECT_GT(ratio, 0.80) << "Run 1 much faster than Run 2 (ratio=" << ratio << ")";
   EXPECT_LT(ratio, 1.20) << "Run 1 much slower than Run 2 (ratio=" << ratio << ")";
-
-  (void)sink1;
-  (void)sink2;
-}
-
-/**
- * @brief Ground truth: timing matches wall-clock reality
- *
- * Uses std::this_thread::sleep_for as a ground truth timer to validate
- * that the framework's timing accurately reflects real elapsed time.
- *
- * @test TimingAccuracyVsSleep
- *
- * Validates:
- *  - Framework measures actual elapsed time
- *  - Timing is accurate within 30% of expected duration
- *  - The measured loop's clock correctly measures wall-clock time
- *
- * Expected performance:
- *  - 500us sleep measured as 350-750us (accounting for overhead)
- */
-PERF_TEST(MeasurementReliability, TimingAccuracyVsSleep) {
-  // Use fewer cycles/repeats for this test since sleep is slow
-  ub::PerfConfig sleepConfig = config();
-  sleepConfig.cycles = 1;   // One sleep per measurement
-  sleepConfig.repeats = 10; // Enough samples
-  sleepConfig.warmup = 1;
-
-  ub::PerfCase perf{"MeasurementReliability.TimingAccuracyVsSleep", sleepConfig};
-
-  const int SLEEP_US = 500; // 500 microseconds
-
-  // Warmup the timer
-  perf.warmup([&] { std::this_thread::sleep_for(std::chrono::microseconds(SLEEP_US)); });
-
-  // Measure sleep duration
-  auto result = perf.measured(
-      [&] { std::this_thread::sleep_for(std::chrono::microseconds(SLEEP_US)); }, "sleep_timing");
-
-  // Sleep has overhead, so allow 30% tolerance
-  // Minimum: 70% of expected (350us for 500us sleep)
-  // Maximum: 150% of expected (750us for 500us sleep, accounting for scheduling)
-  const double MIN_EXPECTED = static_cast<double>(SLEEP_US) * 0.70;
-  const double MAX_EXPECTED = static_cast<double>(SLEEP_US) * 1.50;
-
-  EXPECT_GT(result.stats.median, MIN_EXPECTED) << "Measured time too short: " << result.stats.median
-                                               << "us, expected >" << MIN_EXPECTED << "us";
-  EXPECT_LT(result.stats.median, MAX_EXPECTED) << "Measured time too long: " << result.stats.median
-                                               << "us, expected <" << MAX_EXPECTED << "us";
-
-  std::printf("\n[Ground Truth] Sleep %dus measured as %.1fus (%.0f%% of expected)\n", SLEEP_US,
-              result.stats.median, (result.stats.median / SLEEP_US) * 100.0);
-}
-
-/**
- * @brief Scaling: 2x work produces ~2x timing
- *
- * Validates that doubling the workload approximately doubles the
- * measured time. This proves measurements reflect actual work done.
- *
- * @test TimingScalesWithWork
- *
- * Validates:
- *  - 2x work takes ~2x time
- *  - Measurements scale linearly with work
- *  - Framework correctly tracks execution time
- *
- * Expected performance:
- *  - 2x work = 1.5-2.5x time (allowing for overhead)
- */
-PERF_TEST(MeasurementReliability, TimingScalesWithWork) {
-  ub::PerfCase perf{"MeasurementReliability.TimingScalesWithWork", config()};
-
-  const int BASE_ITERATIONS = 5000;
-
-  perf.warmup([&] { (void)scalableWork(BASE_ITERATIONS * 2); });
-
-  // Measure 1x work
-  volatile std::uint64_t sink1 = 0;
-  auto result1x = perf.throughputLoop([&] { sink1 += scalableWork(BASE_ITERATIONS); }, "1x_work");
-
-  // Measure 2x work
-  volatile std::uint64_t sink2 = 0;
-  auto result2x =
-      perf.throughputLoop([&] { sink2 += scalableWork(BASE_ITERATIONS * 2); }, "2x_work");
-
-  // 2x work should take approximately 2x time
-  const double ratio = result2x.stats.median / result1x.stats.median;
-
-  EXPECT_GT(ratio, 1.5) << "2x work not significantly slower (ratio=" << ratio << ")";
-  EXPECT_LT(ratio, 2.5) << "2x work more than 2.5x slower (ratio=" << ratio << ")";
-
-  std::printf("\n[Scaling] 1x=%.2fus, 2x=%.2fus, ratio=%.2fx\n", result1x.stats.median,
-              result2x.stats.median, ratio);
 
   (void)sink1;
   (void)sink2;

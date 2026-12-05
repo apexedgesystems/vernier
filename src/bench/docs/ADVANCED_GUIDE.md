@@ -576,8 +576,9 @@ measurement windows -- and the right `--cycles` differs per test size.
 `--target-time 100ms` sizes the window instead of the iteration count:
 the harness times a batch of calls before the measured phase (doubled
 until the sample spans about 1 ms) and picks cycles so a repeat targets
-the requested wall time (per test, so a parameterized sweep gets a
-per-size cycle count automatically). Applies where the harness owns
+the requested wall time (at each `throughputLoop()` and `contentionRun()`
+call, so each measurement of a test, and each size of a parameterized sweep,
+gets a cycle count of its own). Applies where the harness owns
 the loop (`throughputLoop`, `contentionRun`); bodies driven by raw
 `measured()` keep explicit `--cycles`.
 The floor is one cycle: a call that already outlasts the target runs
@@ -586,8 +587,8 @@ The sizing is best effort. Taking the least per-call time among the
 calibration samples reduces isolated scheduling interference, but a
 first call stretched past the target, or consecutive stretched samples,
 can still make the repeats shorter than the target. An operation slower
-than about 1 ms but shorter than the target is called three times to
-calibrate.
+than about 0.25 ms but shorter than the target is called seven times to
+calibrate, in batches of one, two and four calls.
 
 Run `bench doctor <ptest-binary>` (or `<ptest-binary> --profile-check`) to
 see each backend's status on the current host. For CI, the same data is

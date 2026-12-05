@@ -5,13 +5,14 @@
  * @brief Common tunables for microbenchmarks and a flag parser that preserves gtest args.
  */
 
-#include <algorithm> // std::max
-#include <charconv>  // std::from_chars
-#include <cstdio>    // std::fprintf
-#include <cstdlib>   // std::atoi, std::exit
-#include <cstring>   // std::strstr
-#include <fstream>   // profile-check file reads
-#include <limits>    // std::numeric_limits
+#include <charconv> // std::from_chars
+#include <cmath>    // std::isfinite
+#include <cstdio>   // std::fprintf
+#include <cstdlib>  // std::strtod, std::exit
+#include <cstring>  // std::strstr
+#include <filesystem>
+#include <fstream> // profile-check file reads
+#include <limits>  // std::numeric_limits
 #include <optional>
 #include <system_error> // std::errc
 #include <string>
@@ -68,11 +69,67 @@ struct PerfConfig {
 
 /* --------------------------------- API --------------------------------- */
 
-/** @brief Forward declaration -- defined below parsePerfFlags(). */
+/**
+ * @brief A whole number from @p min to @p max as the count flags read it:
+ * ASCII digits only, at least one; leading zeros are digits.
+ *
+ * Anything else (a sign, a space, a unit, a fraction, an empty text) is
+ * std::nullopt, and so is a number outside the range, one too large for an
+ * int included.
+ */
+inline std::optional<int> parseWholeNumber(std::string_view text, int min, int max) {
+  for (const char CH : text) {
+    if (CH < '0' || CH > '9') {
+      return std::nullopt;
+    }
+  }
+  // Digits alone: from_chars reads them all, or fails on an empty text or on
+  // one past an int.
+  int value = 0;
+  if (std::from_chars(text.data(), text.data() + text.size(), value).ec != std::errc{} ||
+      value < min || value > max) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+/**
+ * @brief A number of 0 or more as the duration and speedup flags read it:
+ * ASCII digits with at most one '.', at least one digit.
+ *
+ * Anything else (a sign, a space, an exponent, hexadecimal, `inf`, `nan`, an
+ * empty text) is std::nullopt, and so is a number too large for a finite
+ * double. The text is checked before it is converted.
+ */
+inline std::optional<double> parseDecimal(std::string_view text) {
+  bool digit = false;
+  bool point = false;
+  for (const char CH : text) {
+    if (CH >= '0' && CH <= '9') {
+      digit = true;
+    } else if (CH == '.' && !point) {
+      point = true;
+    } else {
+      return std::nullopt;
+    }
+  }
+  if (!digit) {
+    return std::nullopt;
+  }
+  const std::string DIGITS(text);
+  const double VALUE = std::strtod(DIGITS.c_str(), nullptr);
+  if (!std::isfinite(VALUE)) {
+    return std::nullopt;
+  }
+  return VALUE;
+}
+
 /**
  * @brief Parse a duration string to microseconds: "500us", "250ms", "2s",
- * or a bare number (interpreted as milliseconds). Returns -1 when
- * unparseable.
+ * or a bare number (interpreted as milliseconds), the number read as
+ * parseDecimal() reads it. Returns -1 when the text is no duration: not such
+ * a number, 0, or more microseconds than a long long holds (checked before it
+ * converts). A duration under a microsecond is 0.
  */
 inline long long parseDurationUs(const std::string& text) {
   if (text.empty()) {
@@ -90,14 +147,20 @@ inline long long parseDurationUs(const std::string& text) {
     suffixAt = text.size() - 1;
     scale = 1000000;
   }
-  const std::string NUM = text.substr(0, suffixAt);
-  char* end = nullptr;
-  const double VALUE = std::strtod(NUM.c_str(), &end);
-  if (end == NUM.c_str() || *end != '\0' || VALUE <= 0.0) {
+  const std::optional<double> VALUE = parseDecimal(std::string_view(text).substr(0, suffixAt));
+  if (!VALUE) {
     return -1;
   }
-  return static_cast<long long>(VALUE * static_cast<double>(scale));
+  const double US = *VALUE * static_cast<double>(scale);
+  // 2^63, the first value past a long long, is exact as a double.
+  if (US <= 0.0 || US >= static_cast<double>(std::numeric_limits<long long>::max())) {
+    return -1;
+  }
+  return static_cast<long long>(US);
 }
+
+/// The longest --target-time a repeat may be sized for: 2000 s.
+inline constexpr long long MAX_TARGET_TIME_US = 2000000000LL;
 
 /// The most samples a second gperftools takes; it clamps a higher rate to this.
 inline constexpr int GPERF_MAX_SAMPLING_HZ = 4000;
@@ -117,21 +180,7 @@ inline constexpr const char* SAMPLING_RATE_VARIABLE = "CPUPROFILE_FREQUENCY";
  * it took, which is why it is refused rather than passed on.
  */
 inline std::optional<int> parseProfileFrequency(std::string_view text) {
-  if (text.empty()) {
-    return std::nullopt;
-  }
-  for (const char CH : text) {
-    if (CH < '0' || CH > '9') {
-      return std::nullopt;
-    }
-  }
-  int hz = 0;
-  const auto [END, EC] = std::from_chars(text.data(), text.data() + text.size(), hz);
-  if (EC != std::errc{} || END != text.data() + text.size() || hz < 1 ||
-      hz > GPERF_MAX_SAMPLING_HZ) {
-    return std::nullopt;
-  }
-  return hz;
+  return parseWholeNumber(text, 1, GPERF_MAX_SAMPLING_HZ);
 }
 
 inline void runProfileCheck();
@@ -164,6 +213,53 @@ inline bool isUnclaimedOption(std::string_view arg) {
     }
   }
   return true;
+}
+
+/**
+ * @brief Whether a `--csv` path earns the container warning: inside a
+ * container (@p inContainer), a file outside the mounted workspace, under
+ * `/home/` or `/workspace`, stays in the container's filesystem and goes with
+ * it. A relative @p path is resolved against @p workingDir, and the path is
+ * normalised (`.` and `..` folded, no link followed) before it is judged.
+ */
+inline bool warnsOfContainerCsv(bool inContainer, std::string_view path,
+                                std::string_view workingDir) {
+  if (!inContainer) {
+    return false;
+  }
+  const std::string WHERE =
+      (std::filesystem::path(workingDir) / std::filesystem::path(path)).lexically_normal().string();
+  const bool IN_WORKSPACE = WHERE.rfind("/home/", 0) == 0 || WHERE.rfind("/workspace", 0) == 0;
+  return !IN_WORKSPACE;
+}
+
+/**
+ * @brief Refuse a numeric flag's value, as every numeric flag refuses one:
+ * one stderr line, "<flag>: '<value>' is not <what the flag takes>", then
+ * exit status 2.
+ */
+[[noreturn]] inline void refuseFlagValue(std::string_view flag, std::string_view value,
+                                         const std::string& takes) {
+  std::fprintf(stderr, "%.*s: '%.*s' is not %s\n", static_cast<int>(flag.size()), flag.data(),
+               static_cast<int>(value.size()), value.data(), takes.c_str());
+  std::exit(2);
+}
+
+/**
+ * @brief @p value of the count flag @p flag, a whole number from @p min to
+ * INT_MAX (parseWholeNumber()); anything else is refused (refuseFlagValue()),
+ * with @p note after the range.
+ */
+inline int countFlagValue(std::string_view flag, std::string_view value, int min,
+                          const char* note = "") {
+  constexpr int MAX = std::numeric_limits<int>::max();
+  const std::optional<int> COUNT = parseWholeNumber(value, min, MAX);
+  if (!COUNT) {
+    refuseFlagValue(flag, value,
+                    "a whole number from " + std::to_string(min) + " to " + std::to_string(MAX) +
+                        note);
+  }
+  return *COUNT;
 }
 
 } // namespace detail
@@ -241,35 +337,36 @@ inline void parsePerfFlags(PerfConfig& cfg, int* argc, char** argv) {
   for (int i = 1; i < *argc; ++i) {
     std::string_view a = argv[i];
 
+    // A numeric value is refused unless it is a number of its kind in range,
+    // so a typo cannot run a benchmark on another value unnoticed.
     if (a == "--cycles") {
-      cfg.cycles = std::max(1, std::atoi(NEED_ARG("--cycles", i, *argc, argv)));
+      cfg.cycles = detail::countFlagValue(a, NEED_ARG("--cycles", i, *argc, argv), 1);
       cyclesSet = true;
       ++i;
     } else if (a == "--target-time") {
       const char* RAW = NEED_ARG("--target-time", i, *argc, argv);
       const long long US = parseDurationUs(RAW);
-      if (US > 0) {
-        cfg.targetTimeUs = static_cast<int>(US > 2000000000LL ? 2000000000LL : US);
-      } else {
-        std::fprintf(stderr,
-                     "\n[WARN] --target-time: unparseable duration '%s' "
-                     "(use e.g. 500us, 100ms, 2s); ignoring.\n\n",
-                     RAW);
+      if (US < 1 || US > MAX_TARGET_TIME_US) {
+        detail::refuseFlagValue(a, RAW,
+                                "a duration from 1us to 2000s (a number with us, ms or s after "
+                                "it; a bare number is milliseconds)");
       }
+      cfg.targetTimeUs = static_cast<int>(US);
       ++i;
     } else if (a == "--repeats") {
-      cfg.repeats = std::max(1, std::atoi(NEED_ARG("--repeats", i, *argc, argv)));
+      cfg.repeats = detail::countFlagValue(a, NEED_ARG("--repeats", i, *argc, argv), 1);
       repeatsSet = true;
       ++i;
     } else if (a == "--warmup") {
-      cfg.warmup = std::max(0, std::atoi(NEED_ARG("--warmup", i, *argc, argv)));
+      cfg.warmup = detail::countFlagValue(a, NEED_ARG("--warmup", i, *argc, argv), 0,
+                                          " (0 scales the warmup to --cycles)");
       warmupSet = true;
       ++i;
     } else if (a == "--threads") {
-      cfg.threads = std::max(1, std::atoi(NEED_ARG("--threads", i, *argc, argv)));
+      cfg.threads = detail::countFlagValue(a, NEED_ARG("--threads", i, *argc, argv), 1);
       ++i;
     } else if (a == "--msg-bytes") {
-      cfg.msgBytes = std::max(1, std::atoi(NEED_ARG("--msg-bytes", i, *argc, argv)));
+      cfg.msgBytes = detail::countFlagValue(a, NEED_ARG("--msg-bytes", i, *argc, argv), 1);
       ++i;
     } else if (a == "--console") {
       cfg.console = true;
@@ -281,20 +378,18 @@ inline void parsePerfFlags(PerfConfig& cfg, int* argc, char** argv) {
     } else if (a == "--csv") {
       cfg.csv = std::string(NEED_ARG("--csv", i, *argc, argv));
       ++i;
-      // Inside a container, a relative or /tmp CSV path writes to the
+      // Inside a container, a CSV outside the mounted workspace writes to the
       // container fs and disappears on exit; warn the user before they
       // discover that the file isn't visible on the host.
-      if (profiler_env::isInContainer()) {
-        const std::string& p = *cfg.csv;
-        const bool inWorkspace = p.find("/home/") == 0 || p.find("/workspace") == 0;
-        if (!inWorkspace) {
-          std::fprintf(stderr,
-                       "\n[csv] writing to '%s' inside a container; this path is unlikely to be\n"
-                       "[csv] visible on the host. Prefer a path under /home/$USER/workspace/\n"
-                       "[csv] (or wherever your dev volume is mounted) so the file survives the\n"
-                       "[csv] container exit.\n\n",
-                       p.c_str());
-        }
+      std::error_code cwdError;
+      const std::filesystem::path CWD = std::filesystem::current_path(cwdError);
+      if (detail::warnsOfContainerCsv(profiler_env::isInContainer(), *cfg.csv, CWD.string())) {
+        std::fprintf(stderr,
+                     "\n[csv] writing to '%s' inside a container; this path is unlikely to be\n"
+                     "[csv] visible on the host. Prefer a path under /home/$USER/workspace/\n"
+                     "[csv] (or wherever your dev volume is mounted) so the file survives the\n"
+                     "[csv] container exit.\n\n",
+                     cfg.csv->c_str());
       }
     }
 
@@ -326,12 +421,10 @@ inline void parsePerfFlags(PerfConfig& cfg, int* argc, char** argv) {
       const std::string_view RAW = NEED_ARG("--profile-frequency", i, *argc, argv);
       const std::optional<int> HZ = parseProfileFrequency(RAW);
       if (!HZ) {
-        std::fprintf(stderr,
-                     "--profile-frequency: '%.*s' is not a whole number of Hz from 1 to %d "
-                     "(gperftools samples at most %d times a second)\n",
-                     static_cast<int>(RAW.size()), RAW.data(), GPERF_MAX_SAMPLING_HZ,
-                     GPERF_MAX_SAMPLING_HZ);
-        std::exit(2);
+        const std::string MAX = std::to_string(GPERF_MAX_SAMPLING_HZ);
+        detail::refuseFlagValue(a, RAW,
+                                "a whole number of Hz from 1 to " + MAX +
+                                    " (gperftools samples at most " + MAX + " times a second)");
       }
       cfg.profileFrequency = *HZ;
       ++i;
@@ -341,16 +434,15 @@ inline void parsePerfFlags(PerfConfig& cfg, int* argc, char** argv) {
       // A whole number of seconds from 0; anything else is refused, so a typo
       // cannot turn the watchdog off or shorten it unnoticed.
       const std::string_view RAW = NEED_ARG("--profile-test-timeout", i, *argc, argv);
-      int secs = -1;
-      const auto [END, EC] = std::from_chars(RAW.data(), RAW.data() + RAW.size(), secs);
-      if (RAW.empty() || EC != std::errc{} || END != RAW.data() + RAW.size() || secs < 0) {
-        std::fprintf(stderr,
-                     "--profile-test-timeout: '%.*s' is not a whole number of seconds from 0 to "
-                     "%d (0 turns the watchdog off; without the flag, --profile sets 300)\n",
-                     static_cast<int>(RAW.size()), RAW.data(), std::numeric_limits<int>::max());
-        std::exit(2);
+      constexpr int MAX = std::numeric_limits<int>::max();
+      const std::optional<int> SECS = parseWholeNumber(RAW, 0, MAX);
+      if (!SECS) {
+        detail::refuseFlagValue(a, RAW,
+                                "a whole number of seconds from 0 to " + std::to_string(MAX) +
+                                    " (0 turns the watchdog off; without the flag, --profile "
+                                    "sets 300)");
       }
-      cfg.profileTestTimeoutSecs = secs;
+      cfg.profileTestTimeoutSecs = *SECS;
       ++i;
     }
 

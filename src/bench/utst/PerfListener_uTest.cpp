@@ -1064,3 +1064,112 @@ TEST_F(CsvListenerTest, AFailedOpenStillTakesItsTestsRows) {
   ASSERT_EQ(rows.size(), 1U) << "a row of the test whose file did not open reached the next test";
   EXPECT_EQ(rows[0].at("test"), "Listener.Next");
 }
+
+/* ----------------------------- A run that ends early ----------------------------- */
+
+namespace {
+
+/**
+ * @brief The file a death test's child writes: named by the test and by @p pid,
+ *        the parent's process id, which the child reads as getppid() and the
+ *        parent as getpid().
+ */
+std::string rowsPathOf(::pid_t pid) {
+  return (fs::temp_directory_path() /
+          ("vernier_listener_early_end_" + std::to_string(pid) + "_" +
+           ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".csv"))
+      .string();
+}
+
+/// Every byte of the file at @p path; empty when it is empty or missing.
+std::string fileBytes(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::ostringstream out;
+  out << in.rdbuf();
+  return out.str();
+}
+
+/**
+ * @brief Opens a listener on @p path; when @p endATest, publishes one row and
+ *        ends the test as GoogleTest does; then ends the process with
+ *        _exit(2), as the watchdog's timeout does: no destructor and no stream
+ *        flush runs, as under a kill or a crash.
+ */
+[[noreturn]] void listenThenExit(const std::string& path, bool endATest) {
+  CsvListener listener(path, /*includeProfile=*/false, /*includeGpu=*/false);
+  if (endATest) {
+    PerfRow row;
+    row.testName = "Listener.EndsEarly";
+    row.cycles = 7;
+    row.repeats = 3;
+    PerfRegistry::instance().set(row);
+    listener.OnTestEnd(*::testing::UnitTest::GetInstance()->current_test_info());
+  }
+  ::_exit(2);
+}
+
+} // namespace
+
+/**
+ * @brief Each test's child ("threadsafe" re-executes the test binary) writes
+ *        through a listener and ends with _exit(2); the parent reads what
+ *        reached the file.
+ */
+class CsvListenerDeathTest : public ::testing::Test {
+protected:
+  std::string savedStyle_;
+  std::string path_;
+
+  void SetUp() override {
+    savedStyle_ = GTEST_FLAG_GET(death_test_style);
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    path_ = rowsPathOf(::getpid());
+  }
+
+  void TearDown() override {
+    GTEST_FLAG_SET(death_test_style, savedStyle_);
+    std::remove(path_.c_str());
+  }
+};
+
+/**
+ * @test The header reaches the file when the listener opens it: a run that
+ *       ends in its first test leaves it whole
+ */
+TEST_F(CsvListenerDeathTest, HeaderSurvivesExit) {
+  EXPECT_EXIT(listenThenExit(rowsPathOf(::getppid()), /*endATest=*/false),
+              ::testing::ExitedWithCode(2), "");
+
+  const std::string BYTES = fileBytes(path_);
+  ASSERT_FALSE(BYTES.empty()) << path_ << " is empty: the header stayed in the stream's buffer";
+  EXPECT_TRUE(BYTES.starts_with("test,cycles,")) << BYTES;
+  EXPECT_TRUE(BYTES.ends_with(",platform\n")) << BYTES;
+  EXPECT_EQ(BYTES.find('\n'), BYTES.size() - 1) << "not one whole line: " << BYTES;
+}
+
+/**
+ * @test A test's rows reach the file at the test's end: a run that ends
+ *       after it keeps them whole
+ */
+TEST_F(CsvListenerDeathTest, CompletedRowsSurviveExit) {
+  EXPECT_EXIT(listenThenExit(rowsPathOf(::getppid()), /*endATest=*/true),
+              ::testing::ExitedWithCode(2), "");
+
+  const std::string BYTES = fileBytes(path_);
+  ASSERT_FALSE(BYTES.empty()) << path_ << " is empty: the rows stayed in the stream's buffer";
+  ASSERT_TRUE(BYTES.ends_with("\n")) << "the file ends inside a line: " << BYTES;
+  std::istringstream in(BYTES);
+  std::string header;
+  std::string row;
+  std::string more;
+  ASSERT_TRUE(std::getline(in, header));
+  ASSERT_TRUE(std::getline(in, row)) << "the header and no row: " << BYTES;
+  EXPECT_FALSE(std::getline(in, more)) << "a line after the row: " << more;
+  EXPECT_TRUE(header.starts_with("test,cycles,repeats,")) << header;
+  const std::vector<std::string> NAMES = splitCsvLine(header);
+  const std::vector<std::string> CELLS = splitCsvLine(row);
+  ASSERT_EQ(CELLS.size(), NAMES.size()) << row;
+  EXPECT_EQ(CELLS[0], "Listener.EndsEarly");
+  EXPECT_EQ(CELLS[1], "7");
+  EXPECT_EQ(CELLS[2], "3");
+}

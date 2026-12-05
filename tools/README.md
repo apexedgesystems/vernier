@@ -81,11 +81,13 @@ bench summary results.csv --json
 only whitespace, and a finite number in `wallMedian`, `wallCV` and
 `callsPerSecond`. `wallP10`, `wallP90`, `stable`, `cvThreshold`, `cycles` and
 `repeats` may be left out, by the CSV's layout, by a row that stops early or
-by an empty field, and then show their defaults, but where a row gives one it
-must be a finite number of its kind. Anything else exits 1 with nothing on
-stdout, as text and as JSON, and a message naming the file and line and what
-it found there: the test, column and value, or the blank name. Zeros are
-values.
+by an empty field, and then show as `-` in the table and `null` in the JSON (a
+CV is coloured only against a `cvThreshold` the row gives), but where a row
+gives one it must be a finite number of its kind. Anything else exits 1 with
+nothing on stdout, as text and as JSON, and a message naming the file and line
+and what it found there: the test, column and value, or the blank name. Zeros
+are values. A header that names a column more than once is refused the same
+way, naming the file and the column.
 
 ### compare - Median Change Between Two Runs
 
@@ -134,8 +136,8 @@ exits 1 rather than reporting that nothing regressed.
 **Input it refuses.** The command exits 1 with nothing on stdout, and a
 message naming the file or run, the test, the column and the value involved,
 when given a `--threshold` that is not a finite percentage of zero or more, a
-row whose test name is empty or only whitespace, a test name a CSV reports
-twice, a `wallMedian` or `wallCV` that is missing from its row, empty, not a
+header that names a column more than once, a row whose test name is empty or
+only whitespace, a test name a CSV reports twice, a `wallMedian` or `wallCV` that is missing from its row, empty, not a
 number or not finite, a `wallMedian` of zero or less, a negative `wallCV`, or
 a candidate median so many times its baseline that the percentage change
 overflows.
@@ -418,6 +420,9 @@ line), and as `completion:` otherwise, as a missing report does; nothing is
 counted.
 
 Unset `--cycles` / `--repeats` / `--target-time` are filled in from `.bench.yaml` (see `init`).
+Given here, they and `--profile-test-timeout` take what the binary's flags of those names take
+(`bench run --help` gives each range), and any other value is refused before anything starts,
+in one line naming the option and the value; the arguments after `--` reach the binary as written.
 Its `gtest_filter` is passed to the binary as `--gtest_filter=<filter>`,
 before the arguments after `--`, unless one of those starts with
 `--gtest_filter=`: a filter given on the command line is the only one the
@@ -669,9 +674,11 @@ each problem, its line and what was expected there (for a value of the wrong
 kind, the key and what it takes). A problem is a line
 that is not a top-level `key: value`, a `- item` below a `key:` line or a
 comment; a quote left open; a key given twice; or a value of the wrong kind:
-`cycles` and `repeats` take a whole number above 0, `target_time` a duration
-the binary reads (at least `1us`), `profile_output_dir` a path, `gtest_filter`
-one value, `bin_roots` and `bin_subdirs` a list. `config-validate` checks the
+`cycles` and `repeats` take a whole number from 1 to 2147483647 in digits and
+`target_time` a duration from `1us` to `2000s`, as the binary's `--cycles`,
+`--repeats` and `--target-time` read them; `profile_output_dir` takes a path,
+`gtest_filter` one value, `bin_roots` and `bin_subdirs` a list.
+`config-validate` checks the
 file the same way: it lists each problem as `[FAIL]` and exits 1 with the
 error `run` would print. Its warnings do not stop a run: a key it does not
 know is the project's own (kept, read by nothing in bench; a misspelt key
@@ -929,10 +936,10 @@ Requires `make tools-py`.
 A file is read as `bench summary` reads it, and refused for the same reasons,
 each command stopping with one line that names the file and the reason, exit
 status 1: a file that cannot be read, or is not UTF-8 (naming the line of the
-first byte that is not); one without a `test`, `wallMedian`, `wallCV` or
-`callsPerSecond` column; one with no row; one with a row whose test name is
-empty or only whitespace (in `bench summary`'s words, naming the line the row
-starts on). A column the header names twice is read from its last place.
+first byte that is not); one whose header names a column more than once; one
+without a `test`, `wallMedian`, `wallCV` or `callsPerSecond` column; one with
+no row; one with a row whose test name is empty or only whitespace (in
+`bench summary`'s words, naming the line the row starts on).
 
 Every command plots the rows whose timing cells hold finite numbers. Any other row
 is left out, and stderr names it, saying when its every timing cell is empty,
