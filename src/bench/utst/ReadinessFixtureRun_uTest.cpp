@@ -20,6 +20,7 @@
  */
 
 #include "src/bench/inc/ProfilerReadiness.hpp"
+#include "src/bench/utst/GperfProfileRecords.hpp"
 #include "src/bench/utst/JemallocProfilingCheck.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 
@@ -70,6 +71,8 @@ using ::testing::Not;
 using vernier::bench::detail::shellQuote;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::test::noProfilingJemalloc;
+using vernier::bench::test::recordedPeriodUs;
+using vernier::bench::test::recordedSamples;
 
 namespace {
 
@@ -1185,21 +1188,6 @@ namespace {
 /// The cases of a fixture run that the profiler guard profiles.
 const std::vector<std::string> GUARDED = {"ReadinessFixture.First", "ReadinessFixture.Second"};
 
-/**
- * @brief The sampling period the header of the CPU profile at @p path records,
- * in microseconds (its fourth pointer-sized slot); -1 when it has no header.
- * Read here, apart from the backend's own reader.
- */
-long long recordedPeriodUs(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  std::uintptr_t slots[5] = {};
-  if (!in.read(reinterpret_cast<char*>(slots), sizeof slots) || slots[0] != 0 || slots[1] < 3 ||
-      slots[2] != 0) {
-    return -1;
-  }
-  return static_cast<long long>(slots[3]);
-}
-
 /// The doctor's message for a gperf CPU request with no analyzer on PATH, then @p clause.
 std::string gperfReady(const std::string& clause = "") {
   return std::string{"gperftools profiles cpu (built: "} + (HEAP_BUILT ? "cpu, heap" : "cpu") +
@@ -1220,16 +1208,18 @@ std::string startRemedy(const std::string& hz) {
 
 /**
  * @test A rate asked for and carried by the environment the fixture starts
- * with, at 250 and at 1000 Hz: the doctor says so, the run exits 0, each
- * guarded case writes its own folder and profile, both record the rate's
- * period, and each case prints its rate line.
+ * with, at 250, 1000 and 1500 Hz (a period of 666.67 us, which gperftools
+ * rounds down): the doctor says so, the run exits 0, each guarded case writes
+ * its own folder and profile, both record the rate's period, and each case's
+ * rate line gives the samples its profile holds.
  */
 TEST_F(ReadinessFixtureRun, GperfRequestedRateIsEveryCasesPeriod) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
   }
   for (const auto& [HZ, PERIOD] : {std::pair<std::string, long long>{"250", 4000},
-                                   std::pair<std::string, long long>{"1000", 1000}}) {
+                                   std::pair<std::string, long long>{"1000", 1000},
+                                   std::pair<std::string, long long>{"1500", 666}}) {
     env_ = {"CPUPROFILE_FREQUENCY=" + HZ};
     const std::vector<std::string> REQUEST = {"--profile", "gperf", "--profile-frequency", HZ};
     EXPECT_EQ(selectedField(doctorJson(REQUEST), "message"),
@@ -1239,7 +1229,10 @@ TEST_F(ReadinessFixtureRun, GperfRequestedRateIsEveryCasesPeriod) {
                          HZ + "); expected period " + std::to_string(PERIOD) +
                          " us, checked in each finished profile"))
         << HZ << " Hz: doctor message";
-    const RunResult RUN = run(quick(REQUEST));
+    // Two repeats of about 20 ms a case, so each profile holds samples to count.
+    std::vector<std::string> args = REQUEST;
+    args.insert(args.end(), {"--target-time", "20ms", "--repeats", "2", "--warmup", "0"});
+    const RunResult RUN = run(args);
     EXPECT_EQ(RUN.status, 0) << HZ << " Hz: run exit status";
     std::vector<std::string> folders = namesEndingWith(work_, ".gperf");
     std::sort(folders.begin(), folders.end());
@@ -1247,11 +1240,15 @@ TEST_F(ReadinessFixtureRun, GperfRequestedRateIsEveryCasesPeriod) {
                                                  "ReadinessFixture.Second.gperf"}))
         << HZ << " Hz: one folder per case";
     for (const std::string& TEST : GUARDED) {
-      EXPECT_EQ(recordedPeriodUs(work_ + "/" + TEST + ".gperf/cpu.prof"), PERIOD)
-          << HZ << " Hz: " << TEST << "'s profile";
-      EXPECT_THAT(RUN.err, HasSubstr("[gperf] " + TEST + ": cpu.prof records a period of " +
-                                     std::to_string(PERIOD) + " us (" + HZ + " Hz requested), "))
-          << HZ << " Hz: " << TEST << "'s rate line";
+      const std::string PROF = work_ + "/" + TEST + ".gperf/cpu.prof";
+      EXPECT_EQ(recordedPeriodUs(PROF), PERIOD) << HZ << " Hz: " << TEST << "'s profile";
+      const long long SAMPLES = recordedSamples(PROF);
+      EXPECT_GE(SAMPLES, 0) << HZ << " Hz: " << TEST << "'s records do not reach the trailer";
+      EXPECT_THAT(RUN.err,
+                  HasSubstr("[gperf] " + TEST + ": cpu.prof records a period of " +
+                            std::to_string(PERIOD) + " us (" + HZ + " Hz requested), " +
+                            std::to_string(SAMPLES) + (SAMPLES == 1 ? " sample\n" : " samples\n")))
+          << HZ << " Hz: " << TEST << "'s rate line, with the samples its profile holds";
     }
     EXPECT_EQ(countOf(RUN.err, ": cpu.prof records a period of "), 2U) << HZ << " Hz: rate lines";
   }

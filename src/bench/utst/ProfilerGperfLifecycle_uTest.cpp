@@ -18,6 +18,7 @@
 #include "src/bench/inc/Profiler.hpp"
 #include "src/bench/inc/ProfilerGperf.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/utst/GperfProfileRecords.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
@@ -61,6 +62,8 @@ using vernier::bench::ProfileFailure;
 using vernier::bench::ProfilerRegistry;
 using vernier::bench::Stats;
 using vernier::bench::test::FakeToolDir;
+using vernier::bench::test::recordedPeriodUs;
+using vernier::bench::test::recordedSamples;
 using vernier::bench::test::ScopedEnv;
 using vernier::bench::test::StderrCapture;
 
@@ -968,52 +971,6 @@ TEST_F(GperfLifecycleTest, CombinedCaptureWhoseReadFailsLeavesNoCaptureOn) {
 namespace {
 
 using vernier::bench::GperfRateSource;
-
-/**
- * @brief The sampling period the header of the CPU profile at @p path records,
- * in microseconds (its fourth pointer-sized slot); -1 when it has no header.
- * Read here, apart from the backend's own reader.
- */
-long long recordedPeriodUs(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  std::uintptr_t slots[5] = {};
-  if (!in.read(reinterpret_cast<char*>(slots), sizeof slots) || slots[0] != 0 || slots[1] < 3 ||
-      slots[2] != 0) {
-    return -1;
-  }
-  return static_cast<long long>(slots[3]);
-}
-
-/**
- * @brief The samples the CPU profile at @p path holds: the sum of its
- * records' counts, from the end of its header (two slots plus the count in its
- * second) to the trailer 0, 1, 0; -1 when the records do not reach the
- * trailer. Read here, apart from the backend's own reader.
- */
-long long recordedSamples(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  std::vector<std::uintptr_t> slots;
-  for (std::uintptr_t slot = 0; in.read(reinterpret_cast<char*>(&slot), sizeof slot);) {
-    slots.push_back(slot);
-  }
-  if (slots.size() < 5 || slots[0] != 0 || slots[1] < 3 || slots[2] != 0) {
-    return -1;
-  }
-  long long samples = 0;
-  for (std::size_t at = 2 + slots[1]; at + 1 < slots.size();) {
-    const std::uintptr_t COUNT = slots[at];
-    const std::uintptr_t DEPTH = slots[at + 1];
-    if (COUNT == 0 && DEPTH == 1) {
-      return samples;
-    }
-    if (COUNT == 0 || DEPTH == 0 || DEPTH > slots.size() - at - 2) {
-      return -1;
-    }
-    samples += static_cast<long long>(COUNT);
-    at += 2 + DEPTH;
-  }
-  return -1;
-}
 
 /**
  * @brief The period gperftools samples this process with: 1000000 / its
