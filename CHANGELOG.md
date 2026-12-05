@@ -1231,9 +1231,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - A profiler's window holds no copy of the environment: whether Nsight
   Compute profiles the process is asked once, before a profiler starts,
   where each row the harness published inside the window copied the whole
-  environment to ask it (since #73). Under callgrind a steady window of a
-  short case in a debug build counts 51,863 instructions, where it counted
-  227,280.
+  environment to ask it (since #73). Under callgrind, asking it so took
+  171,665 of the 227,280 instructions a steady window of a short case
+  counted in a debug build.
 - A profiler's window ends with the last measured call: `measured()`,
   `contentionRun()` and the GPU harness's measurements run a new end hook
   (`PerfCase::setEndMeasureHook()`, `PerfGpuCase::setEndMeasureHook()`)
