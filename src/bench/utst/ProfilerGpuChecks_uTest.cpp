@@ -19,6 +19,7 @@
 #include "src/bench/inc/ProfilerNsightChecks.hpp"
 #include "src/bench/inc/ProfilerReadiness.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/utst/ProfileRoutesTable.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
@@ -35,10 +36,6 @@
 #include <string>
 #include <system_error>
 #include <vector>
-
-#ifndef VERNIER_SHARED_FIXTURE_DIR
-#error "VERNIER_SHARED_FIXTURE_DIR must name tools/rust/tests/fixtures"
-#endif
 
 using vernier::bench::checkComputeSanitizerRequest;
 using vernier::bench::checkComputeSanitizerRequestWithMaps;
@@ -62,37 +59,10 @@ using vernier::bench::ReadinessStage;
 using vernier::bench::replayMetricList;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::sharedTableRows;
 using vernier::bench::test::StderrCapture;
 
 namespace {
-
-/** @brief The rows of @p kind in the route table `bench run` reads; '-' is an empty field. */
-std::vector<std::vector<std::string>> sharedTableRows(const std::string& kind) {
-  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/profile_routes.tsv");
-  std::vector<std::vector<std::string>> rows;
-  std::string line;
-  while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
-    std::vector<std::string> fields;
-    std::size_t start = 0;
-    for (std::size_t tab = line.find('\t'); tab != std::string::npos;
-         start = tab + 1, tab = line.find('\t', start)) {
-      fields.push_back(line.substr(start, tab - start));
-    }
-    fields.push_back(line.substr(start));
-    for (auto& field : fields) {
-      if (field == "-") {
-        field.clear();
-      }
-    }
-    if (fields[0] == kind) {
-      rows.push_back(fields);
-    }
-  }
-  return rows;
-}
 
 /** @brief A request for @p backend with @p profileArgs at @p scope. */
 ReadinessRequest request(const std::string& backend, const std::string& profileArgs,

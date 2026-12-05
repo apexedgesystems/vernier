@@ -23,11 +23,16 @@
 #include "src/bench/demo/helpers/SkipUnlessUnderValgrind.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 
+#include <sys/wait.h>
+
+#include <cerrno>
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -784,4 +789,92 @@ TEST(MemcheckLogTest, GiveUpAndAssertionAreTold) {
   EXPECT_TRUE(check::readerAssertionBeforeStart({check::ChildExit::How::Exited, 1}, "", GIVE_UP_LOG)
                   .empty());
   EXPECT_TRUE(check::debugInfoGiveUp(logEndingWith(READER_ASSERTION)).empty());
+}
+
+/* ----------------------------- Child Run Tests ----------------------------- */
+
+// How runLogged() ends a child's run: every check here starts its tools
+// through it, and its failure messages say how the child ended.
+
+namespace {
+
+/// A new temporary directory for one test's child output, removed with it.
+class ChildRunDir {
+public:
+  ChildRunDir() {
+    std::string dirTemplate = (fs::temp_directory_path() / "vernier-childrun-XXXXXX").string();
+    if (::mkdtemp(dirTemplate.data()) != nullptr) {
+      path_ = dirTemplate;
+    }
+  }
+  ~ChildRunDir() {
+    std::error_code ec;
+    fs::remove_all(path_, ec);
+  }
+  ChildRunDir(const ChildRunDir&) = delete;
+  ChildRunDir& operator=(const ChildRunDir&) = delete;
+
+  /// The directory; empty when it could not be made.
+  const fs::path& path() const { return path_; }
+
+private:
+  fs::path path_;
+};
+
+} // namespace
+
+/** @test A child that ends before its deadline is waited for, its output kept */
+TEST(ChildRunTest, ChildEndingBeforeItsDeadlineIsWaitedFor) {
+  const ChildRunDir DIR;
+  ASSERT_FALSE(DIR.path().empty()) << "cannot create a temporary directory";
+
+  const check::ChildExit END = check::runLogged({"sh", "-c", "echo said; exit 3"},
+                                                DIR.path() / "out.txt", std::chrono::seconds{10});
+
+  EXPECT_TRUE(check::exitedWith(END, 3)) << check::describe(END);
+  EXPECT_EQ(check::readText(DIR.path() / "out.txt"), "said\n");
+}
+
+/**
+ * @test A child still running at its deadline is killed and reaped, and the
+ * run says so: no child of this process is left
+ */
+TEST(ChildRunTest, ChildStillRunningAtItsDeadlineIsKilled) {
+  const ChildRunDir DIR;
+  ASSERT_FALSE(DIR.path().empty()) << "cannot create a temporary directory";
+
+  const auto STARTED = std::chrono::steady_clock::now();
+  const check::ChildExit END =
+      check::runLogged({"sleep", "10"}, DIR.path() / "out.txt", std::chrono::milliseconds{100});
+  const auto TOOK = std::chrono::steady_clock::now() - STARTED;
+  int status = 0;
+  const pid_t LEFT = ::waitpid(-1, &status, WNOHANG);
+  const int WHY = errno;
+
+  EXPECT_EQ(END.how, check::ChildExit::How::TimedOut) << check::describe(END);
+  EXPECT_EQ(check::describe(END), "was still running after 100 ms and was killed");
+  EXPECT_LT(TOOK, std::chrono::seconds{5});
+  EXPECT_EQ(LEFT, -1) << "a child of this process was left";
+  EXPECT_EQ(WHY, ECHILD);
+}
+
+/**
+ * @test A child that cannot be waited for is named so, not as one that could
+ * not be run: with SIGCHLD ignored, the system reaps it and waitpid() finds
+ * no child
+ */
+TEST(ChildRunTest, ChildThatCannotBeWaitedForIsNamed) {
+  const ChildRunDir DIR;
+  ASSERT_FALSE(DIR.path().empty()) << "cannot create a temporary directory";
+  struct sigaction ignore{};
+  ignore.sa_handler = SIG_IGN;
+  struct sigaction previous{};
+  ASSERT_EQ(::sigaction(SIGCHLD, &ignore, &previous), 0);
+
+  const check::ChildExit END = check::runLogged({"true"}, DIR.path() / "out.txt");
+  ::sigaction(SIGCHLD, &previous, nullptr);
+
+  EXPECT_EQ(END.how, check::ChildExit::How::NotWaited) << check::describe(END);
+  EXPECT_EQ(END.code, ECHILD);
+  EXPECT_EQ(check::describe(END), std::string("could not be waited for: ") + std::strerror(ECHILD));
 }

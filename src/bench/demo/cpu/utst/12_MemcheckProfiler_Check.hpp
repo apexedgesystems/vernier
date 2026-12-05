@@ -32,17 +32,20 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern char** environ;
@@ -65,12 +68,20 @@ using vernier::bench::test::payload;
 
 /// How a child process ended.
 struct ChildExit {
-  enum class How { NotStarted, Exited, Signaled };
+  enum class How { NotStarted, Exited, Signaled, TimedOut, NotWaited };
   How how = How::NotStarted;
-  /// The exit status, the signal number, or the error that kept it from
-  /// being run or waited for.
+  /// The exit status, the signal number, the error that kept it from being
+  /// run or waited for, or the deadline it was killed at, in milliseconds.
   int code = 0;
 };
+
+/// How long runLogged() gives a child by default before it kills it: far
+/// longer than a run of any of its callers takes, so only a child that hangs
+/// meets it, and shorter than the CTest bound of the checks that run valgrind.
+inline constexpr std::chrono::milliseconds CHILD_DEADLINE{std::chrono::seconds{120}};
+
+/// How often runLogged() looks whether its child has ended.
+inline constexpr std::chrono::milliseconds CHILD_POLL{10};
 
 /// What a run under memcheck left.
 struct MemcheckRun {
@@ -80,8 +91,10 @@ struct MemcheckRun {
 };
 
 /// Runs @p args with this process's environment, and with stdout and stderr
-/// in @p outputFile. Returns how the program ended.
-inline ChildExit runLogged(const std::vector<std::string>& args, const fs::path& outputFile) {
+/// in @p outputFile. Returns how the program ended; one still running at
+/// @p deadline is killed with SIGKILL and reaped, and reads TimedOut.
+inline ChildExit runLogged(const std::vector<std::string>& args, const fs::path& outputFile,
+                           std::chrono::milliseconds deadline = CHILD_DEADLINE) {
   std::vector<char*> argv;
   for (const std::string& arg : args) {
     argv.push_back(const_cast<char*>(arg.c_str()));
@@ -100,13 +113,23 @@ inline ChildExit runLogged(const std::vector<std::string>& args, const fs::path&
   if (SPAWNED != 0) {
     return {ChildExit::How::NotStarted, SPAWNED};
   }
+  const auto GIVE_UP = std::chrono::steady_clock::now() + deadline;
   int status = 0;
-  pid_t waited = 0;
-  do {
-    waited = ::waitpid(pid, &status, 0);
-  } while (waited == -1 && errno == EINTR);
-  if (waited != pid) {
-    return {ChildExit::How::NotStarted, errno};
+  for (;;) {
+    const pid_t WAITED = ::waitpid(pid, &status, WNOHANG);
+    if (WAITED == pid) {
+      break;
+    }
+    if (WAITED == -1 && errno != EINTR) {
+      return {ChildExit::How::NotWaited, errno};
+    }
+    if (std::chrono::steady_clock::now() >= GIVE_UP) {
+      ::kill(pid, SIGKILL);
+      while (::waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+      }
+      return {ChildExit::How::TimedOut, static_cast<int>(deadline.count())};
+    }
+    std::this_thread::sleep_for(CHILD_POLL);
   }
   if (WIFSIGNALED(status)) {
     return {ChildExit::How::Signaled, WTERMSIG(status)};
@@ -124,6 +147,13 @@ inline std::string describe(const ChildExit& end) {
   switch (end.how) {
   case ChildExit::How::NotStarted:
     return std::string("could not be run: ") + std::strerror(end.code);
+  case ChildExit::How::NotWaited:
+    return std::string("could not be waited for: ") + std::strerror(end.code);
+  case ChildExit::How::TimedOut:
+    return "was still running after " +
+           (end.code % 1000 == 0 ? std::to_string(end.code / 1000) + " s"
+                                 : std::to_string(end.code) + " ms") +
+           " and was killed";
   case ChildExit::How::Signaled:
     return "was killed by signal " + std::to_string(end.code) + " (" + ::strsignal(end.code) + ")";
   case ChildExit::How::Exited:

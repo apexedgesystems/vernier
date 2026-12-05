@@ -22,6 +22,7 @@
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/Profiler.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/utst/ProfileRoutesTable.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/SamplingRateTable.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
@@ -33,7 +34,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <fstream>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -59,6 +59,7 @@ using vernier::bench::ReadinessScope;
 using vernier::bench::ReadinessStage;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::sharedTableRows;
 using vernier::bench::test::StderrCapture;
 
 // Backends compiled into libbench that self-register on load. compute-sanitizer
@@ -953,29 +954,6 @@ TEST_F(ProfilerOutcomeTest, NoProfilerCreatedNotice) {
 }
 
 /* ----------------------------- Shared Route Table ----------------------------- */
-
-/** @brief The rows of @p kind in the table the Rust tools are tested against too. */
-std::vector<std::vector<std::string>> sharedTableRows(const std::string& kind) {
-  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/profile_routes.tsv");
-  std::vector<std::vector<std::string>> rows;
-  std::string line;
-  while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
-    std::vector<std::string> fields;
-    std::size_t start = 0;
-    for (std::size_t tab = line.find('\t'); tab != std::string::npos;
-         start = tab + 1, tab = line.find('\t', start)) {
-      fields.push_back(line.substr(start, tab - start));
-    }
-    fields.push_back(line.substr(start));
-    if (fields[0] == kind) {
-      rows.push_back(fields);
-    }
-  }
-  return rows;
-}
 
 /**
  * @test The aliases and the profile-failed status are the ones `bench run`

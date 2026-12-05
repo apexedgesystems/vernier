@@ -25,6 +25,7 @@
 #include "src/bench/src/CallgrindRequests.hpp"
 #include "src/bench/src/HeaptrackStatusTrap.hpp"
 #include "src/bench/src/ProcMaps.hpp"
+#include "src/bench/utst/ProfileRoutesTable.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
@@ -58,6 +59,7 @@ using vernier::bench::ReadinessResult;
 using vernier::bench::ReadinessScope;
 using vernier::bench::ReadinessStage;
 using vernier::bench::test::FakeToolDir;
+using vernier::bench::test::sharedTableRows;
 using vernier::bench::valgrind_tool::identityFromMaps;
 using vernier::bench::valgrind_tool::ValgrindIdentity;
 using vernier::bench::valgrind_tool::ValgrindMode;
@@ -87,34 +89,6 @@ ValgrindMode modeOf(const std::string& backend, const std::string& profileArgs =
   EXPECT_FALSE(REFUSED.has_value())
       << backend << " '" << profileArgs << "': " << (REFUSED ? REFUSED->report.message : "");
   return mode;
-}
-
-/** @brief The rows of @p kind in the route table `bench run` reads; '-' is an empty field. */
-std::vector<std::vector<std::string>> sharedTableRows(const std::string& kind) {
-  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/profile_routes.tsv");
-  std::vector<std::vector<std::string>> rows;
-  std::string line;
-  while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
-    std::vector<std::string> fields;
-    std::size_t start = 0;
-    for (std::size_t tab = line.find('\t'); tab != std::string::npos;
-         start = tab + 1, tab = line.find('\t', start)) {
-      fields.push_back(line.substr(start, tab - start));
-    }
-    fields.push_back(line.substr(start));
-    for (auto& field : fields) {
-      if (field == "-") {
-        field.clear();
-      }
-    }
-    if (fields[0] == kind) {
-      rows.push_back(fields);
-    }
-  }
-  return rows;
 }
 
 bool isValgrindBackend(const std::string& name) {
@@ -361,21 +335,6 @@ TEST(ValgrindRuntime, DrdRequestNeedsDrd) {
                                                          DIR.context())
                 .cause,
             ReadinessCause::READY);
-}
-
-/** @test valgrind running the process without a map that shows the tool is not READY. */
-TEST(ValgrindRuntime, AmbiguousEvidenceIsUnverified) {
-  const FakeToolDir DIR;
-  ASSERT_TRUE(DIR.ok());
-  const ValgrindIdentity CORE_ONLY =
-      identityFromMaps(valgrindMaps("/usr/libexec/valgrind", "arm64-linux", {}, {}));
-  const ReadinessResult RESULT = vernier::bench::valgrind_tool::decideRuntime(
-      "callgrind", modeOf("callgrind"), "", CORE_ONLY, LaunchContext::RUNNER_WRAPPED, "the remedy",
-      DIR.context());
-  EXPECT_EQ(RESULT.cause, ReadinessCause::UNVERIFIED);
-  EXPECT_EQ(RESULT.report.status, EnvReport::Status::Warning);
-  EXPECT_NE(RESULT.report.message.find("does not show which tool"), std::string::npos)
-      << RESULT.report.message;
 }
 
 /** @test A wrap started by hand cannot show the options a mode adds; bench run's wrap passed them.
@@ -742,15 +701,28 @@ TEST(CallgrindWindowCheck, WrapCommandOpensTheWindowWhenItCan) {
       << WITH.report.hint;
 }
 
-/** @test valgrind's core preload alone is not proof of callgrind. */
+/**
+ * @test valgrind's core preload alone is not proof of callgrind: valgrind runs
+ * the process and its map does not show which tool, a warning, on amd64 and
+ * arm64, under bench run's wrap or one started by hand.
+ */
 TEST(CallgrindWindowCheck, CorePreloadAloneIsNotCallgrind) {
   const FakeToolDir DIR;
   ASSERT_TRUE(DIR.ok());
-  const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
-      requestFor("callgrind", ReadinessScope::RUNTIME), DIR.context(),
-      identityFromMaps(valgrindMaps("/usr/libexec/valgrind", "amd64-linux", {}, {})));
-  EXPECT_EQ(RESULT.cause, ReadinessCause::UNVERIFIED);
-  EXPECT_NE(RESULT.cause, ReadinessCause::READY);
+  for (const char* PLATFORM : {"amd64-linux", "arm64-linux"}) {
+    for (const LaunchContext LAUNCH : {LaunchContext::IN_PROCESS, LaunchContext::RUNNER_WRAPPED}) {
+      SCOPED_TRACE(std::string(PLATFORM) + (LAUNCH == LaunchContext::RUNNER_WRAPPED
+                                                ? ", under bench run's wrap"
+                                                : ", under a wrap started by hand"));
+      const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
+          requestFor("callgrind", ReadinessScope::RUNTIME, "", false, LAUNCH), DIR.context(),
+          identityFromMaps(valgrindMaps("/usr/libexec/valgrind", PLATFORM, {}, {})));
+      EXPECT_EQ(RESULT.cause, ReadinessCause::UNVERIFIED);
+      EXPECT_EQ(RESULT.report.status, EnvReport::Status::Warning);
+      EXPECT_NE(RESULT.report.message.find("does not show which tool"), std::string::npos)
+          << RESULT.report.message;
+    }
+  }
 }
 
 /* ----------------------------- heaptrack ----------------------------- */

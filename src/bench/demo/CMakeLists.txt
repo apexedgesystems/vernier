@@ -300,6 +300,10 @@ target_compile_definitions(
     VERNIER_DEMO_12_OFF_BY_ONE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/cpu/12_MemcheckProfiler_OffByOne.cpp"
 )
 add_dependencies(TestDemoMemcheck BenchDemo_12_MemcheckProfiler)
+# A check that runs valgrind kills a run still going at runLogged()'s
+# deadline (12_MemcheckProfiler_Check.hpp) and says so; its own bound is above
+# the deadline of each of its runs.
+set_tests_properties(Memcheck.FindsTheOffByOne PROPERTIES TIMEOUT 300)
 
 vernier_add_gtest(
   TARGET
@@ -320,6 +324,9 @@ target_compile_definitions(
           VERNIER_DEMO_14_RACY_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/cpu/14_HelgrindProfiler_Racy.cpp"
 )
 add_dependencies(TestDemoHelgrind BenchDemo_14_HelgrindProfiler)
+set_tests_properties(
+  Helgrind.FindsTheRace Helgrind.LockedTotalReportsNothing PROPERTIES TIMEOUT 300
+)
 
 # Demo 16's check runs the demo as bench run's jemalloc wrap does and reads its
 # exit dump with jeprof; it takes the wrap's options from libbench

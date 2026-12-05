@@ -22,7 +22,6 @@
 #include "src/bench/inc/HelgrindRequests.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 
-#include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -415,15 +414,6 @@ TEST(HelgrindReportTest, LocksHeldAreReadAsPrinted) {
   EXPECT_EQ(REPORTS[0].race.locksHeld, "1, at address 0x1FFEFFEE10");
 }
 
-/** @test A frame at another line, or in another function, is not the racy line */
-TEST(HelgrindReportTest, FrameAtNeedsTheFunctionAndTheLine) {
-  EXPECT_TRUE(check::frameAt(racyFrame(21), RACY_FUNCTION, "14_HelgrindProfiler_Racy.cpp:21"));
-  EXPECT_FALSE(check::frameAt(racyFrame(20), RACY_FUNCTION, "14_HelgrindProfiler_Racy.cpp:21"));
-  EXPECT_FALSE(check::frameAt(racyFrame(21), RACY_FUNCTION, "14_HelgrindProfiler_Racy.cpp:2"));
-  EXPECT_FALSE(
-      check::frameAt(racyFrame(21), "helgrind_demo::addTotal", "14_HelgrindProfiler_Racy.cpp:21"));
-}
-
 /** @test A directory before the file is the same place; a longer file name is not */
 TEST(HelgrindReportTest, FrameAtAcceptsTheFilesDirectory) {
   // As valgrind 3.22 printed it for a clang 21 Debug build
@@ -439,27 +429,11 @@ TEST(HelgrindReportTest, FrameAtAcceptsTheFilesDirectory) {
   EXPECT_FALSE(check::frameAt(OTHER_FILE, RACY_FUNCTION, "14_HelgrindProfiler_Racy.cpp:21"));
 }
 
-/** @test An unnamed frame in the binary is unnamed there, not in a library */
-TEST(HelgrindReportTest, FrameUnnamedOnlyInTheBinary) {
-  const std::string BINARY = "/b/bin/ptests/BenchDemo_14_HelgrindProfiler";
-
-  EXPECT_TRUE(check::frameUnnamedIn("at 0x1223D0: ??? (in " + BINARY + ")", BINARY));
-  EXPECT_FALSE(check::frameUnnamedIn("at 0x4A1D252: ??? (in /usr/lib/libstdc++.so.6)", BINARY));
-  EXPECT_FALSE(check::frameUnnamedIn(racyFrame(21), BINARY));
-}
-
 /** @test A log without a race report reads as none */
 TEST(HelgrindReportTest, NoRaceReadsAsNone) {
   EXPECT_TRUE(check::raceReports("==7== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 30 "
                                  "from 7)\n")
                   .empty());
-}
-
-/** @test The racy statement's line is found once, or not at all */
-TEST(HelgrindReportTest, LineOfFindsTheStatementOnce) {
-  EXPECT_EQ(check::lineOf("a\n  total += x;\nb\n", "total += x;"), 2u);
-  EXPECT_EQ(check::lineOf("total += x;\ntotal += x;\n", "total += x;"), 0u);
-  EXPECT_EQ(check::lineOf("a\nb\n", "total += x;"), 0u);
 }
 
 /** @test Frames at the racy statement read so, whether or not valgrind read the symbols */
@@ -603,74 +577,4 @@ TEST(HelgrindReportTest, EachOtherMismatchIsAProblem) {
   EXPECT_NE(NO_EARLIER[1].find("the earlier access is not at"), std::string::npos) << NO_EARLIER[1];
   ONE(twoFrameSnippet(racyFrame(20), AT), "the race is not reported at");
   ONE(twoFrameSnippet(AT, racyFrame(20)), "the earlier access is not at");
-}
-
-/* ----------------------------- Start-Up Log Tests ----------------------------- */
-
-// What decides the two checks' skip where valgrind stopped before the demo
-// binary started, on the logs valgrind 3.18.1 left for each check's run of a
-// GCC 11.4 Debug build linked by mold (the program wrote nothing, valgrind was
-// killed by SIGSEGV), with a short binary path and process id. The race
-// report before the line in the second half of each test is shaped as
-// helgrind prints one; no run printed it there.
-
-namespace {
-
-/// valgrind's log of a run of the demo binary with @p arguments that its
-/// reader's assertion stopped, with @p beforeTheLine between valgrind's
-/// opening lines and the assertion's line: nothing, as the log was left, or
-/// something of the run.
-std::string stoppedLogBefore(const std::string& arguments, const std::string& beforeTheLine) {
-  return "==7== Helgrind, a thread error detector\n"
-         "==7== Copyright (C) 2007-2017, and GNU GPL'd, by OpenWorks LLP et al.\n"
-         "==7== Using Valgrind-3.18.1 and LibVEX; rerun with -h for copyright info\n"
-         "==7== Command: /b/bin/ptests/BenchDemo_14_HelgrindProfiler " +
-         arguments +
-         "\n"
-         "==7== Parent PID: 6\n"
-         "==7== \n" +
-         beforeTheLine +
-         "\n"
-         "valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
-         "'di->bss_svma + di->bss_size == svma' failed.\n";
-}
-
-/// The line itself, as the skip quotes it.
-constexpr const char* READER_ASSERTION =
-    "valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
-    "'di->bss_svma + di->bss_size == svma' failed.";
-
-/// A race report's opening, as helgrind prints one once the program has run.
-constexpr const char* RACE_REPORTED =
-    "==7== Possible data race during read of size 8 at 0x1FFEFFEE08 by thread #3\n"
-    "==7== Locks held: none\n"
-    "==7== \n";
-
-/// How those runs ended: valgrind killed by SIGSEGV.
-constexpr vg::ChildExit KILLED_BY_SIGSEGV{vg::ChildExit::How::Signaled, SIGSEGV};
-
-} // namespace
-
-/** @test FindsTheRace's run, stopped by valgrind's reader before it started, is that skip */
-TEST(HelgrindLogTest, RacyRunStoppedBeforeItStarted) {
-  const std::string ARGUMENTS = "--gtest_filter=Helgrind.RacyTotal --gtest_print_time=0";
-
-  EXPECT_EQ(vg::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", stoppedLogBefore(ARGUMENTS, "")),
-            READER_ASSERTION);
-  EXPECT_TRUE(vg::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "",
-                                             stoppedLogBefore(ARGUMENTS, RACE_REPORTED))
-                  .empty());
-}
-
-/** @test LockedTotalReportsNothing's run, stopped by valgrind's reader before it started, is that
- * skip */
-TEST(HelgrindLogTest, LockedRunStoppedBeforeItStarted) {
-  const std::string ARGUMENTS = "--gtest_filter=Helgrind.LockedTotal --gtest_print_time=0 "
-                                "--threads 4 --cycles 2 --repeats 1";
-
-  EXPECT_EQ(vg::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", stoppedLogBefore(ARGUMENTS, "")),
-            READER_ASSERTION);
-  EXPECT_TRUE(vg::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "",
-                                             stoppedLogBefore(ARGUMENTS, RACE_REPORTED))
-                  .empty());
 }

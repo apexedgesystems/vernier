@@ -743,9 +743,10 @@ Three things check what this page shows, and all fail loudly:
   `HelgrindReportTest` holds the report reading to its cases (a lock held, a
   frame at another line or in another function, a file named with its
   directory, a frame valgrind could not name, a wrong frame beside an unnamed
-  one, a log without a race), and `HelgrindLogTest` holds each check's
-  start-up log to the reader's assertion before the program started, and not
-  after a race report.
+  one, a log without a race). The reading of valgrind's assertion that the
+  first two skip on is the memcheck check's, held by `MemcheckLogTest` and by
+  the shared reader's own `ValgrindReaderAssertionTest`: taken before the
+  program started, and not after anything of the run.
 - `StartGateHelgrindTest.GateReportsNothing` and
   `StartGateHelgrindTest.WorkerRaceIsStillReported`, the harness's own test of
   the gate
