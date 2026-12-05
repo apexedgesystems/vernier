@@ -1,0 +1,62 @@
+
+[----------] 1 test from GateNegativeControl
+[ RUN      ] GateNegativeControl.UseAfterFree
+=================================================================
+==2322==ERROR: AddressSanitizer: heap-use-after-free on address 0x7658eedf204c at pc 0x5efc92f7d63a bp 0x7fffdcba4250 sp 0x7fffdcba4248
+READ of size 4 at 0x7658eedf204c thread T0
+    #0 0x5efc92f7d639 in GateNegativeControl_UseAfterFree_Test::TestBody() /workspace/src/bench/utst/PerfStats_uTest.cpp:200:20
+    #1 0x7a28f01e248d in void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #2 0x7a28f0196a45 in void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #3 0x7a28f014ca6d in testing::Test::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2728:5
+    #4 0x7a28f014e1dc in testing::TestInfo::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2874:11
+    #5 0x7a28f014f655 in testing::TestSuite::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:3052:30
+    #6 0x7a28f01706a1 in testing::internal::UnitTestImpl::RunAllTests() /opt/vernier-deps/googletest/googletest/src/gtest.cc:6004:44
+    #7 0x7a28f01e5d0d in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #8 0x7a28f019ba6a in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #9 0x7a28f016fa99 in testing::UnitTest::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:5583:10
+    #10 0x7a28f06d3540 in RUN_ALL_TESTS() /opt/vernier-deps/googletest/googletest/include/gtest/gtest.h:2334:73
+    #11 0x7a28f06d34da in main /opt/vernier-deps/googletest/googletest/src/gtest_main.cc:64:10
+    #12 0x7a28efbe31c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #13 0x7a28efbe328a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #14 0x5efc92e89574 in _start (/workspace/build/asan/bin/tests/TestBench+0x482574) (BuildId: 13e3959d7b408936cd5319384ddd42a814e1bcbc)
+
+0x7658eedf204c is located 12 bytes inside of 32-byte region [0x7658eedf2040,0x7658eedf2060)
+freed by thread T0 here:
+    #0 0x5efc92f737f1 in operator delete[](void*) (/workspace/build/asan/bin/tests/TestBench+0x56c7f1) (BuildId: 13e3959d7b408936cd5319384ddd42a814e1bcbc)
+    #1 0x5efc92f7d600 in GateNegativeControl_UseAfterFree_Test::TestBody() /workspace/src/bench/utst/PerfStats_uTest.cpp:199:3
+    #2 0x7a28f01e248d in void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #3 0x7a28f0196a45 in void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #4 0x7a28f014ca6d in testing::Test::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2728:5
+    #5 0x7a28f014e1dc in testing::TestInfo::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2874:11
+    #6 0x7a28f014f655 in testing::TestSuite::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:3052:30
+    #7 0x7a28f01706a1 in testing::internal::UnitTestImpl::RunAllTests() /opt/vernier-deps/googletest/googletest/src/gtest.cc:6004:44
+    #8 0x7a28f01e5d0d in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #9 0x7a28f019ba6a in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #10 0x7a28f016fa99 in testing::UnitTest::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:5583:10
+    #11 0x7a28f06d3540 in RUN_ALL_TESTS() /opt/vernier-deps/googletest/googletest/include/gtest/gtest.h:2334:73
+    #12 0x7a28f06d34da in main /opt/vernier-deps/googletest/googletest/src/gtest_main.cc:64:10
+    #13 0x7a28efbe31c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #14 0x7a28efbe328a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #15 0x5efc92e89574 in _start (/workspace/build/asan/bin/tests/TestBench+0x482574) (BuildId: 13e3959d7b408936cd5319384ddd42a814e1bcbc)
+
+previously allocated by thread T0 here:
+    #0 0x5efc92f72f91 in operator new[](unsigned long) (/workspace/build/asan/bin/tests/TestBench+0x56bf91) (BuildId: 13e3959d7b408936cd5319384ddd42a814e1bcbc)
+    #1 0x5efc92f7d5e5 in GateNegativeControl_UseAfterFree_Test::TestBody() /workspace/src/bench/utst/PerfStats_uTest.cpp:198:12
+    #2 0x7a28f01e248d in void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #3 0x7a28f0196a45 in void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #4 0x7a28f014ca6d in testing::Test::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2728:5
+    #5 0x7a28f014e1dc in testing::TestInfo::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2874:11
+    #6 0x7a28f014f655 in testing::TestSuite::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:3052:30
+    #7 0x7a28f01706a1 in testing::internal::UnitTestImpl::RunAllTests() /opt/vernier-deps/googletest/googletest/src/gtest.cc:6004:44
+    #8 0x7a28f01e5d0d in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #9 0x7a28f019ba6a in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #10 0x7a28f016fa99 in testing::UnitTest::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:5583:10
+    #11 0x7a28f06d3540 in RUN_ALL_TESTS() /opt/vernier-deps/googletest/googletest/include/gtest/gtest.h:2334:73
+    #12 0x7a28f06d34da in main /opt/vernier-deps/googletest/googletest/src/gtest_main.cc:64:10
+    #13 0x7a28efbe31c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #14 0x7a28efbe328a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #15 0x5efc92e89574 in _start (/workspace/build/asan/bin/tests/TestBench+0x482574) (BuildId: 13e3959d7b408936cd5319384ddd42a814e1bcbc)
+
+SUMMARY: AddressSanitizer: heap-use-after-free /workspace/src/bench/utst/PerfStats_uTest.cpp:200:20 in GateNegativeControl_UseAfterFree_Test::TestBody()
+Shadow bytes around the buggy address:
+  0x7658eedf1d80: fd fa fa fa fd fd fd fd fa fa fd fd fd fd fa fa

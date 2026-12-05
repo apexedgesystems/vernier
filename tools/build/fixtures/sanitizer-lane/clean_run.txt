@@ -1,0 +1,60 @@
+TestBench: the cases the CTest inventory labels unit (TestBench.unit.flags)
+   Available: bpftrace, callgrind, compute-sanitizer, gperf, heaptrack, helgrind, jemalloc, massif, memcheck, ncu, nsight, offcpu, perf, rapl, rocprof.
+[ RUN      ] ProfilerReadinessRouting.CollectionErrorSkipsTheFactory
+[       OK ] ProfilerReadinessRouting.CollectionErrorSkipsTheFactory (0 ms)
+[ RUN      ] ProfilerReadinessRouting.AnalysisErrorStillConstructs
+[       OK ] ProfilerReadinessRouting.AnalysisErrorStillConstructs (0 ms)
+[ RUN      ] ProfilerReadinessRouting.ThrowingCheckIsInternalError
+[       OK ] ProfilerReadinessRouting.ThrowingCheckIsInternalError (0 ms)
+[ RUN      ] ProfilerReadinessRouting.UnknownBackendIsError
+[       OK ] ProfilerReadinessRouting.UnknownBackendIsError (0 ms)
+[ RUN      ] ProfilerReadinessRouting.AnalysisStageErrorFailsEveryViewAndItsTwinIsOk
+[       OK ] ProfilerReadinessRouting.AnalysisStageErrorFailsEveryViewAndItsTwinIsOk (132 ms)
+[ RUN      ] ProfilerEnv.CuptiDisableInvalidInsideASessionIsStillAnError
+[       OK ] ProfilerEnv.CuptiDisableInvalidInsideASessionIsStillAnError (0 ms)
+[ RUN      ] ProfilerEnv.CuptiRuntimeErrorIsTheConfigurationReport
+[       OK ] ProfilerEnv.CuptiRuntimeErrorIsTheConfigurationReport (0 ms)
+[ RUN      ] RaplCheckTest.ModeWordIsAConfigurationError
+[       OK ] RaplCheckTest.ModeWordIsAConfigurationError (0 ms)
+[ RUN      ] ReadinessMemoTest.ThrowingComputationIsKeptAsError
+[       OK ] ReadinessMemoTest.ThrowingComputationIsKeptAsError (0 ms)
+[ RUN      ] GperfCheckTest.AnalysisOnWithoutAnalyzerIsAnalysisError
+[       OK ] GperfCheckTest.AnalysisOnWithoutAnalyzerIsAnalysisError (0 ms)
+[ RUN      ] GperfCheckTest.HeapWithoutSupportIsCollectionError
+[       OK ] GperfCheckTest.HeapWithoutSupportIsCollectionError (0 ms)
+[ RUN      ] GperfCheckTest.BrokenAnalyzerRequestIsAnalysisError
+[       OK ] GperfCheckTest.BrokenAnalyzerRequestIsAnalysisError (27 ms)
+[ RUN      ] GperfAnalysisTest.PromisedAnalysisWithoutAnalyzerIsAnalysisError
+[       OK ] GperfAnalysisTest.PromisedAnalysisWithoutAnalyzerIsAnalysisError (0 ms)
+[ RUN      ] GperfAnalysisTest.BrokenAnalyzerIsAnalysisError
+[       OK ] GperfAnalysisTest.BrokenAnalyzerIsAnalysisError (28 ms)
+[  SKIPPED ] GperfLifecycleTest.PreviousHeapDumpThatCannotBeRemovedFailsTheStart (0 ms)
+[  SKIPPED ] GperfLifecycleTest.HeapCaptureIsTheCasesOwn (0 ms)
+[  SKIPPED ] GperfLifecycleTest.CombinedCaptureEndsBeforeItsProfileIsRead (0 ms)
+[  SKIPPED ] GperfLifecycleTest.CombinedCaptureWhoseReadFailsLeavesNoCaptureOn (0 ms)
+[ RUN      ] JemallocRun.OptionsThatWriteNothingAreConfigurationErrors
+[       OK ] JemallocRun.OptionsThatWriteNothingAreConfigurationErrors (0 ms)
+[ RUN      ] JemallocRequest.SanitizerIsUnsupported
+[       OK ] JemallocRequest.SanitizerIsUnsupported (0 ms)
+[----------] 2 tests from SanitizerTools
+[ RUN      ] SanitizerTools.ParserSelectsOneTool
+[       OK ] SanitizerTools.ParserSelectsOneTool (0 ms)
+[ RUN      ] SanitizerTools.RoutesMatchTheSharedTable
+[       OK ] SanitizerTools.RoutesMatchTheSharedTable (1 ms)
+[----------] 2 tests from SanitizerTools (1 ms total)
+[ RUN      ] GpuRuntime.SanitizerSessionIsUnverified
+[       OK ] GpuRuntime.SanitizerSessionIsUnverified (0 ms)
+[ RUN      ] GpuRuntime.SanitizerRemedyUsesTheReservedStatus
+[       OK ] GpuRuntime.SanitizerRemedyUsesTheReservedStatus (0 ms)
+[ RUN      ] GpuRuntime.SanitizerRemedyNamesItsLogWhole
+[       OK ] GpuRuntime.SanitizerRemedyNamesItsLogWhole (0 ms)
+[==========] 485 tests from 84 test suites ran. (8247 ms total)
+[  PASSED  ] 481 tests.
+[  SKIPPED ] 4 tests, listed below:
+[  SKIPPED ] GperfLifecycleTest.PreviousHeapDumpThatCannotBeRemovedFailsTheStart
+[  SKIPPED ] GperfLifecycleTest.HeapCaptureIsTheCasesOwn
+[  SKIPPED ] GperfLifecycleTest.CombinedCaptureEndsBeforeItsProfileIsRead
+[  SKIPPED ] GperfLifecycleTest.CombinedCaptureWhoseReadFailsLeavesNoCaptureOn
+TestMonitor: the cases the CTest inventory labels unit (TestMonitor.unit.flags)
+[==========] 55 tests from 10 test suites ran. (259 ms total)
+[  PASSED  ] 55 tests.

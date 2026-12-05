@@ -153,12 +153,9 @@ _require_lists = $(foreach v,$(1),$(if $(strip $($(v))),,printf '%s is empty: th
 _require_list = $(if $(strip $(2)),true,\
   printf '%s is empty: the selection names nothing\n' '$(1)' >&2; exit 1)
 
-# A selection word, program=pattern[:pattern...]: its program's name, the
-# program's path in the tree (bin/tests/<name>, or bin/dtests/<name> for
-# dtests/<name>), and the JSON report of each program of such words.
-_selection_name     = $(firstword $(subst =, ,$(1)))
-_selection_program  = bin/$(if $(findstring /,$(call _selection_name,$(1))),,tests/)$(call _selection_name,$(1))
-_selection_reports  = $(foreach t,$(1),$(notdir $(call _selection_name,$(t))).json)
+# The JSON report each program of program=pattern[:pattern...] words writes,
+# <program>.json, by the program's name without its folder
+_selection_reports = $(foreach t,$(1),$(notdir $(firstword $(subst =, ,$(t)))).json)
 
 # ------------------------------------------------------------------------------
 # Targets

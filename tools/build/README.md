@@ -11,10 +11,12 @@ tools a user runs are elsewhere: `bench` in `tools/rust`, `bench-plot` in
 
 ## Tools
 
-| Tool                      | What it does                                                                                                     | Invoked by                                                                                                                |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `py/bin/lane-report.py`   | Lists a lane's slowest tests; stops a lane whose CTest passes select no test                                     | `make test`, `testp`, `test-component`, `test-rig`, `test-heap`, `test-heap-component`, `cuda-check`, the sanitizer lanes |
-| `py/bin/run-selection.py` | Runs GoogleTest programs on named selections, each pattern required to select a test; runs CTest entries by name | `make test-heap`, `test-heap-component`, `cuda-check`                                                                     |
+| Tool                              | What it does                                                                                                         | Invoked by                                                                                                                |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `py/bin/lane-report.py`           | Lists a lane's slowest tests; stops a lane whose CTest passes select no test                                         | `make test`, `testp`, `test-component`, `test-rig`, `test-heap`, `test-heap-component`, `cuda-check`, the sanitizer lanes |
+| `py/bin/run-selection.py`         | Runs GoogleTest programs on named selections, each pattern required to select a test; runs CTest entries by name     | `make test-heap`, `test-heap-component`, `cuda-check`                                                                     |
+| `py/bin/run-selection.py` (class) | Runs a program on its cases of one class, as the tree's CTest inventory labels them; fails on a case no class covers | `sanitizer-lane.py`                                                                                                       |
+| `py/bin/sanitizer-lane.py`        | Runs a selection under a sanitizer with the runtimes' failure policy; fails on any report in the run's log           | `make asan`, `asan-component`, `tsan`, `ubsan`                                                                            |
 
 Each tool's `--help` says what it does and what it exits with.
 
