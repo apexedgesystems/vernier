@@ -397,6 +397,20 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   printed no analysis, and the heap is still captured. **Action needed:**
   drop `--profile-analyze` for a heap capture, or ask for
   `--profile-args both`.
+- `make cuda-check` builds every CUDA target and runs the GPU unit tests that
+  need no device, and `make verify` runs it beside every other pull-request
+  lane, the AddressSanitizer selection included.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- The heap-profiling and AddressSanitizer lanes run their unit cases on every
+  pull request and their component cases nightly, as
+  `make test-heap-component` and `make asan-component`.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- The nightly workflow also runs `make tsan` and `make ubsan`, so a data race
+  or undefined behaviour in a unit test's path fails a run on main.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- `make lint-rust` runs clippy over the Rust tools, every warning an error;
+  the Rust CI job and `make verify` run it after the Rust tests.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
 
 ### Fixed
 
@@ -1197,6 +1211,13 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   `[WARN] gperftools: Clang DWARF v5 detected` is gone: it printed for every
   clang build of libbench, even one built with `-gdwarf-4`, and for no GCC
   build, whatever the benchmark's own debug information.
+- `make asan`, `make tsan` and `make ubsan` run named CPU-only checks in
+  their own build trees, fail on any sanitizer report, and leave the debug
+  build's configuration as it was.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- A CUDA configure linked against NVML's driver stub reports the stub instead
+  of "NVML found".
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
 
 ## v1.0.3 - 2026-06-28
 
