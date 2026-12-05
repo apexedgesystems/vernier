@@ -17,7 +17,10 @@
  *  - Every struct and profiler class whose layout PerfAbi.hpp governs is
  *    described here: the structs the libraries take in and hand back, the
  *    registry the rows go through, the RAPL plan and sources a benchmark builds
- *    and passes in, and every profiler class a benchmark can construct itself.
+ *    and passes in, the readiness decision and every backend's plan a
+ *    benchmark can build and pass to a planned constructor or factory, with
+ *    the structs they hold, and every profiler class a benchmark can construct
+ *    itself.
  *    PerfGpuResult and MultiGpuResult, declared with the CUDA runtime's types,
  *    are described in PerfGpuResultLayout_uTest.cpp, in the GPU build.
  *  - The profiler classes and the registry keep their members private. This
@@ -60,6 +63,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -71,13 +75,17 @@ using vernier::bench::BENCH_ABI_MISMATCH_EXIT_CODE;
 using vernier::bench::BENCH_ABI_VERSION;
 using vernier::bench::BpftracePlan;
 using vernier::bench::BpftraceProfiler;
+using vernier::bench::BpftraceRoute;
 using vernier::bench::CallgrindProfiler;
 using vernier::bench::checkBenchAbi;
 using vernier::bench::ClockSpeedProfile;
 using vernier::bench::ComputeSanitizerProfiler;
 using vernier::bench::CuptiKernelStats;
+using vernier::bench::EnvReport;
+using vernier::bench::GperfModes;
 using vernier::bench::GperfPlan;
 using vernier::bench::GperfProfiler;
+using vernier::bench::GperfRateSource;
 using vernier::bench::GpuDeviceInfo;
 using vernier::bench::GpuStats;
 using vernier::bench::HeaptrackPlan;
@@ -86,6 +94,7 @@ using vernier::bench::HelgrindProfiler;
 using vernier::bench::HelperStopResult;
 using vernier::bench::JemallocPlan;
 using vernier::bench::JemallocProfiler;
+using vernier::bench::LaunchContext;
 using vernier::bench::MassifProfiler;
 using vernier::bench::MemcheckProfiler;
 using vernier::bench::MemoryTransferProfile;
@@ -99,19 +108,28 @@ using vernier::bench::OwnedHelper;
 using vernier::bench::P2PTransferProfile;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfGpuConfig;
+using vernier::bench::PerfMode;
 using vernier::bench::PerfPlan;
 using vernier::bench::PerfRegistry;
 using vernier::bench::PerfRow;
 using vernier::bench::PerfStatProfiler;
 using vernier::bench::PerfSummaryEntry;
 using vernier::bench::PowerThermalProfile;
+using vernier::bench::PrivilegeDecision;
+using vernier::bench::PrivilegeRoute;
 using vernier::bench::RaplPlan;
 using vernier::bench::RAPLProfiler;
 using vernier::bench::RaplSources;
+using vernier::bench::ReadinessCause;
+using vernier::bench::ReadinessContext;
+using vernier::bench::ReadinessPlan;
 using vernier::bench::ReadinessResult;
+using vernier::bench::ReadinessStage;
+using vernier::bench::RocprofPlan;
 using vernier::bench::RocprofProfiler;
 using vernier::bench::Stats;
 using vernier::bench::UnifiedMemoryProfile;
+using vernier::bench::bpftrace_tool::PidNamespaceId;
 using vernier::bench::detail::AbiField;
 using vernier::bench::detail::abiMismatchMessage;
 using vernier::bench::detail::gperfProfilerSize;
@@ -289,6 +307,21 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(P2PTransferProfile), 32U);
   EXPECT_EQ(sizeof(RaplPlan), 88U);
   EXPECT_EQ(sizeof(RaplSources), 64U);
+  // The decision and each backend's plan a benchmark can pass in to build a
+  // profiler, and the structs they hold.
+  EXPECT_EQ(sizeof(ReadinessResult), 112U);
+  EXPECT_EQ(sizeof(EnvReport), 72U);
+  EXPECT_EQ(sizeof(PerfPlan), 48U);
+  EXPECT_EQ(sizeof(GperfPlan), 104U);
+  EXPECT_EQ(sizeof(GperfModes), 2U);
+  EXPECT_EQ(sizeof(BpftracePlan), 408U);
+  EXPECT_EQ(sizeof(BpftraceRoute), 232U);
+  EXPECT_EQ(sizeof(PrivilegeDecision), 136U);
+  EXPECT_EQ(sizeof(OffCpuPlan), 264U);
+  EXPECT_EQ(sizeof(HeaptrackPlan), 16U);
+  EXPECT_EQ(sizeof(ValgrindPlan), 16U);
+  EXPECT_EQ(sizeof(RocprofPlan), 32U);
+  EXPECT_EQ(sizeof(JemallocPlan), 80U);
   // A benchmark can construct each profiler class itself: it sizes the object
   // from its own header, a constructor of the library builds it there, and
   // the header's inline destructor takes it apart, so its members belong to
@@ -742,6 +775,196 @@ TEST(RaplInputLayoutTest, SourcesHaveExactlyTheMembersOfThisAbiVersion) {
       VERNIER_PINNED_MEMBER(RaplSources, device, std::string),
   };
   expectContiguousFrom(0, PINNED);
+}
+
+/* ----------------------------- Readiness Input Layout Tests ----------------------------- */
+
+// A benchmark builds a backend's plan and passes it into libbench through the
+// planned constructor of that backend's profiler class, or a whole decision
+// through a planned factory (detail::plannedProfiler()); the plans and the
+// decision hold the structs below them. Each plan's members follow its
+// pointer to the virtual table (ReadinessPlan has no members).
+
+/** @test ReadinessResult has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, ResultHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](ReadinessResult& o) {
+    [[maybe_unused]] auto& [report, stage, cause, context, plan] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(ReadinessResult, report, EnvReport),
+      VERNIER_PINNED_MEMBER(ReadinessResult, stage, ReadinessStage),
+      VERNIER_PINNED_MEMBER(ReadinessResult, cause, ReadinessCause),
+      VERNIER_PINNED_MEMBER(ReadinessResult, context, std::shared_ptr<const ReadinessContext>),
+      VERNIER_PINNED_MEMBER(ReadinessResult, plan, std::shared_ptr<const ReadinessPlan>),
+  };
+  expectContiguousFrom(0, PINNED);
+}
+
+/** @test EnvReport has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, ReportHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](EnvReport& o) {
+    [[maybe_unused]] auto& [status, message, hint] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(EnvReport, status, EnvReport::Status),
+      VERNIER_PINNED_MEMBER(EnvReport, message, std::string),
+      VERNIER_PINNED_MEMBER(EnvReport, hint, std::string),
+  };
+  expectContiguousFrom(0, PINNED);
+}
+
+/** @test PerfPlan has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, PerfPlanHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](PerfPlan& o) {
+    [[maybe_unused]] auto& [perf, mode, answersPing] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(PerfPlan, perf, std::string),
+      VERNIER_PINNED_MEMBER(PerfPlan, mode, PerfMode),
+      VERNIER_PINNED_MEMBER(PerfPlan, answersPing, bool),
+  };
+  expectContiguousFrom(AFTER_VPTR, PINNED);
+}
+
+/** @test GperfPlan has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, GperfPlanHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](GperfPlan& o) {
+    [[maybe_unused]] auto& [modes, analyze, analyzer, analysisReady, analysisSkipped,
+                            expectedPeriodUs, samplingHz, samplingSource] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(GperfPlan, modes, GperfModes),
+      VERNIER_PINNED_MEMBER(GperfPlan, analyze, bool),
+      VERNIER_PINNED_MEMBER(GperfPlan, analyzer, std::string),
+      VERNIER_PINNED_MEMBER(GperfPlan, analysisReady, bool),
+      VERNIER_PINNED_MEMBER(GperfPlan, analysisSkipped, std::string),
+      VERNIER_PINNED_MEMBER(GperfPlan, expectedPeriodUs, std::optional<int>),
+      VERNIER_PINNED_MEMBER(GperfPlan, samplingHz, int),
+      VERNIER_PINNED_MEMBER(GperfPlan, samplingSource, GperfRateSource),
+  };
+  expectContiguousFrom(AFTER_VPTR, PINNED);
+}
+
+/** @test GperfModes has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, GperfModesHaveExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](GperfModes& o) {
+    [[maybe_unused]] auto& [cpu, heap] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(GperfModes, cpu, bool),
+      VERNIER_PINNED_MEMBER(GperfModes, heap, bool),
+  };
+  expectContiguousFrom(0, PINNED);
+}
+
+/** @test BpftracePlan has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, BpftracePlanHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](BpftracePlan& o) {
+    [[maybe_unused]] auto& [route, scripts, scriptPaths, format, outputDir, context, armWaitMs,
+                            disarmWaitMs, pidNamespace] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(BpftracePlan, route, BpftraceRoute),
+      VERNIER_PINNED_MEMBER(BpftracePlan, scripts, std::vector<std::string>),
+      VERNIER_PINNED_MEMBER(BpftracePlan, scriptPaths, std::vector<std::string>),
+      VERNIER_PINNED_MEMBER(BpftracePlan, format, std::string),
+      VERNIER_PINNED_MEMBER(BpftracePlan, outputDir, std::string),
+      VERNIER_PINNED_MEMBER(BpftracePlan, context, std::shared_ptr<const ReadinessContext>),
+      VERNIER_PINNED_MEMBER(BpftracePlan, armWaitMs, int),
+      VERNIER_PINNED_MEMBER(BpftracePlan, disarmWaitMs, int),
+      VERNIER_PINNED_MEMBER(BpftracePlan, pidNamespace, std::function<PidNamespaceId()>),
+  };
+  expectContiguousFrom(AFTER_VPTR, PINNED);
+}
+
+/** @test BpftraceRoute has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, BpftraceRouteHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](BpftraceRoute& o) {
+    [[maybe_unused]] auto& [privilege, bpftrace, sudo, killTool] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(BpftraceRoute, privilege, PrivilegeDecision),
+      VERNIER_PINNED_MEMBER(BpftraceRoute, bpftrace, std::string),
+      VERNIER_PINNED_MEMBER(BpftraceRoute, sudo, std::string),
+      VERNIER_PINNED_MEMBER(BpftraceRoute, kill, std::string),
+  };
+  expectContiguousFrom(0, PINNED);
+}
+
+/** @test PrivilegeDecision has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, PrivilegeDecisionHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](PrivilegeDecision& o) {
+    [[maybe_unused]] auto& [route, optIn, source, warning, error, remedy] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(PrivilegeDecision, route, PrivilegeRoute),
+      VERNIER_PINNED_MEMBER(PrivilegeDecision, optIn, bool),
+      VERNIER_PINNED_MEMBER(PrivilegeDecision, source, std::string),
+      VERNIER_PINNED_MEMBER(PrivilegeDecision, warning, std::string),
+      VERNIER_PINNED_MEMBER(PrivilegeDecision, error, std::string),
+      VERNIER_PINNED_MEMBER(PrivilegeDecision, remedy, std::string),
+  };
+  expectContiguousFrom(0, PINNED);
+}
+
+/** @test OffCpuPlan has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, OffCpuPlanHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](OffCpuPlan& o) {
+    [[maybe_unused]] auto& [route, context, armWaitMs, disarmWaitMs] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(OffCpuPlan, route, BpftraceRoute),
+      VERNIER_PINNED_MEMBER(OffCpuPlan, context, std::shared_ptr<const ReadinessContext>),
+      VERNIER_PINNED_MEMBER(OffCpuPlan, armWaitMs, int),
+      VERNIER_PINNED_MEMBER(OffCpuPlan, disarmWaitMs, int),
+  };
+  expectContiguousFrom(AFTER_VPTR, PINNED);
+}
+
+/** @test HeaptrackPlan has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, HeaptrackPlanHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](HeaptrackPlan& o) {
+    [[maybe_unused]] auto& [launch] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(HeaptrackPlan, launch, LaunchContext),
+  };
+  expectContiguousFrom(AFTER_VPTR, PINNED);
+}
+
+/** @test ValgrindPlan has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, ValgrindPlanHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](ValgrindPlan& o) {
+    [[maybe_unused]] auto& [launch, canToggle] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(ValgrindPlan, launch, LaunchContext),
+      VERNIER_PINNED_MEMBER(ValgrindPlan, canToggle, bool),
+  };
+  expectContiguousFrom(AFTER_VPTR, PINNED);
+}
+
+/** @test RocprofPlan has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, RocprofPlanHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](RocprofPlan& o) { [[maybe_unused]] auto& [flags] = o; };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(RocprofPlan, flags, std::vector<std::string>),
+  };
+  expectContiguousFrom(AFTER_VPTR, PINNED);
+}
+
+/** @test JemallocPlan has exactly the members of this ABI version, in this order */
+TEST(ReadinessInputLayoutTest, JemallocPlanHasExactlyTheMembersOfThisAbiVersion) {
+  [[maybe_unused]] const auto MEMBERS = [](JemallocPlan& o) {
+    [[maybe_unused]] auto& [library, prefix, finalDump, launch] = o;
+  };
+  const Member PINNED[] = {
+      VERNIER_PINNED_MEMBER(JemallocPlan, library, std::string),
+      VERNIER_PINNED_MEMBER(JemallocPlan, prefix, std::string),
+      VERNIER_PINNED_MEMBER(JemallocPlan, finalDump, bool),
+      VERNIER_PINNED_MEMBER(JemallocPlan, launch, LaunchContext),
+  };
+  expectContiguousFrom(AFTER_VPTR, PINNED);
 }
 
 /* ----------------------------- Profiler Class Layout Tests ----------------------------- */

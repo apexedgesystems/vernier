@@ -67,7 +67,11 @@ namespace bench {
 /// change to the members of PerfConfig, Stats, PerfGpuConfig, of a struct the
 /// libraries hand back (GpuStats, PerfGpuResult, MultiGpuResult, PerfRow), of
 /// the PerfRegistry both sides publish rows through, of the RaplPlan and
-/// RaplSources a benchmark builds and passes in, or of a profiler class
+/// RaplSources a benchmark builds and passes in, of the ReadinessResult and
+/// the backends' plans (PerfPlan, GperfPlan, BpftracePlan, OffCpuPlan,
+/// HeaptrackPlan, ValgrindPlan, RocprofPlan, JemallocPlan) a benchmark may
+/// build and pass to a planned constructor or factory, with the structs they
+/// hold, or of a profiler class
 /// these headers declare (a benchmark may construct one itself, in storage of
 /// the size its headers give, through a constructor libbench runs): added
 /// (also at the end), removed, reordered or retyped; and for every change to
