@@ -14,6 +14,14 @@
 set -euo pipefail
 
 file="${1:-ExternalDependencies.cmake}"
+
+# grep's status in the process substitution below is not seen: a file it
+# cannot read would leave the loop with no tag to check, and pass.
+if [ ! -r "$file" ] || [ -d "$file" ]; then
+  echo "$file: cannot read it" >&2
+  exit 2
+fi
+
 status=0
 
 while read -r tag; do

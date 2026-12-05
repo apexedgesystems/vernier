@@ -1,5 +1,6 @@
 """Tests of check-pinned-deps.sh: every FetchContent GIT_TAG an immutable pin."""
 
+import os
 import pathlib
 
 import pytest
@@ -52,6 +53,39 @@ def test_the_file_is_external_dependencies_in_the_working_folder_by_default(run_
     (tmp_path / "ExternalDependencies.cmake").write_text(DECLARATION % "main")
     done = run_script("check-pinned-deps", cwd=tmp_path)
     assert (done.returncode, done.stdout) == (1, refused("ExternalDependencies.cmake", "main"))
+
+
+def no_file(path):
+    pass
+
+
+def a_folder(path):
+    path.mkdir()
+
+
+def a_file_without_read_permission(path):
+    path.write_text(DECLARATION % "main")
+    path.chmod(0o000)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        no_file,
+        a_folder,
+        pytest.param(
+            a_file_without_read_permission,
+            marks=pytest.mark.skipif(os.geteuid() == 0, reason="root reads it whatever its mode"),
+        ),
+    ],
+    ids=["no-file", "folder", "no-read-permission"],
+)
+def test_what_it_cannot_read_is_named_and_the_check_fails(run_script, tmp_path, make):
+    path = tmp_path / "ExternalDependencies.cmake"
+    make(path)
+    done = run_script("check-pinned-deps", path)
+    named = b"%s: cannot read it\n" % str(path).encode()
+    assert (done.returncode, done.stdout, done.stderr) == (2, b"", named)
 
 
 def test_the_repositorys_own_pins_pass(run_script):
