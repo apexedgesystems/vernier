@@ -186,6 +186,22 @@ def test_a_count_that_is_not_a_whole_number_lists_none_and_passes(run_tool, data
     assert done.stderr == b"lane-report: 'ten' is not a whole number of tests\n"
 
 
+@pytest.mark.parametrize("count", ["--bogus", "-h", "--ctest-log"])
+def test_the_count_is_the_word_after_slowest_whatever_it_starts_with(run_tool, data, count):
+    # A lane passes TEST_SLOWEST as it is given: one that reads as an option
+    # is a count that is not a whole number, not an option or a usage error.
+    done = run_tool("lane-report", "slowest", count, "--ctest-log", "ctest_log.txt", cwd=data)
+    header = b"slowest %s tests (information only):\n" % count.encode()
+    assert (done.returncode, done.stdout) == (0, header)
+    assert done.stderr == b"lane-report: '%s' is not a whole number of tests\n" % count.encode()
+
+
+def test_slowest_with_no_count_is_a_usage_error(run_tool, data):
+    done = run_tool("lane-report", "slowest", cwd=data)
+    assert (done.returncode, done.stdout) == (2, b"")
+    assert b"the following arguments are required: COUNT" in done.stderr
+
+
 # =============================================================================
 # The no-tests stop
 # =============================================================================

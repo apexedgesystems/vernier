@@ -1,5 +1,10 @@
 """Tests of sanitizer-lane.py: a selection under a sanitizer, failing on any report."""
 
+import pathlib
+import shutil
+import subprocess
+import sys
+
 import pytest
 
 UNIT = [
@@ -36,7 +41,7 @@ def lane(run_tool, program, tree, environment, fixtures):
     environment["PWD"] = str(tree.parent)
 
     def run(sanitizer, *programs, slowest="10"):
-        arguments = ["--tree", tree.name, "--log", "sanitizer.log", *UNIT, "--slowest", slowest]
+        arguments = ["--tree", tree.name, "--log", "sanitizer.log", *UNIT, "--slowest=" + slowest]
         return run_tool(
             "sanitizer-lane", sanitizer, *arguments, *programs, cwd=tree.parent, env=environment
         )
@@ -177,27 +182,41 @@ def test_a_clean_run_logs_what_ran_and_ends_with_the_listing(lane, program, tree
     assert done.stdout == log
 
 
+def test_a_count_that_reads_as_an_option_lists_none_and_the_lane_passes(lane, program, tree):
+    program("TestBench", PASSING)
+    done = lane("asan", "TestBench", slowest="--bogus")
+    assert done.returncode == 0
+    assert done.stderr == b"lane-report: '--bogus' is not a whole number of tests\n"
+    log = (tree / "sanitizer.log").read_bytes()
+    assert log.endswith(b"\nslowest --bogus tests (information only):\n")
+    assert done.stdout == log
+
+
+@pytest.mark.parametrize(
+    "listing, status",
+    [("raise SystemExit(3)", 3), ("import os, signal\nos.kill(os.getpid(), signal.SIGTERM)", 143)],
+    ids=["exit-3", "SIGTERM"],
+)
 def test_a_listing_that_fails_gives_the_lane_its_status(
-    run_tool, program, tree, environment, fixtures
+    tool, program, tree, environment, fixtures, tmp_path_factory, listing, status
 ):
+    # The tool beside a stand-in lane-report.py that fails as given.
+    copy = tmp_path_factory.mktemp("bin")
+    for name in ("sanitizer-lane.py", "run-selection.py"):
+        shutil.copy(pathlib.Path(tool.__file__).with_name(name), copy / name)
+    (copy / "lane-report.py").write_text(listing + "\n")
     program("TestBench", PASSING)
     environment["STAND_IN_INVENTORY"] = str(fixtures("run-selection") / "inventory.json")
     environment["PWD"] = str(tree.parent)
-    done = run_tool(
-        "sanitizer-lane",
-        "asan",
-        "--tree",
-        tree.name,
-        "--log",
-        "sanitizer.log",
-        *UNIT,
-        "--slowest=--no-such-option",
-        "TestBench",
+    arguments = ["--tree", tree.name, "--log", "sanitizer.log", *UNIT, "TestBench"]
+    done = subprocess.run(
+        [sys.executable, str(copy / "sanitizer-lane.py"), "asan", *arguments],
         cwd=tree.parent,
         env=environment,
+        capture_output=True,
+        check=False,
     )
-    assert done.returncode == 2
-    assert b"lane-report.py: error: unrecognized arguments: --no-such-option" in done.stderr
+    assert done.returncode == status
     assert (tree / "TestBench.json").exists()
 
 

@@ -12,8 +12,8 @@ report, each test, disabled ones included, named as the report writes it (a
 slash as \\/). Times are compared as printed, two decimals; equal times list
 the later line in byte order first. The listing
 is information only: it exits 0 whatever it finds, and a file it cannot read
-is named on standard error and skipped. A COUNT that is not a whole number
-lists no test.
+is named on standard error and skipped. COUNT is the word after slowest,
+whatever it starts with; one that is not a whole number lists no test.
 
 require-tests runs LISTING, a ctest -N command, with its standard output kept
 from the terminal. When the listing's "Total Tests:" line is missing or not a
@@ -230,8 +230,13 @@ def parse(argv):
             "--ctest-log", action="append", default=[], metavar="LOG", help="a CTest log to read"
         )
         parser.add_argument("reports", nargs="*", metavar="REPORT", help="a GoogleTest report")
-        # Reports may come before or after the logs.
-        return parser.parse_intermixed_args(argv)
+        # Reports may come before or after the logs. COUNT is the word after
+        # slowest whatever it starts with: argparse reads a stand-in word in its
+        # place, so a count that reads as an option lists no test.
+        count = argv[1:2]
+        args = parser.parse_intermixed_args(argv[:1] + ["COUNT"] * len(count) + argv[2:])
+        args.count = count[0]
+        return args
     if command == "require-tests":
         parser.add_argument("log", metavar="LOG", help="the lane's log, appended to")
         parser.add_argument("listing", nargs="+", metavar="LISTING", help="a ctest -N command")
