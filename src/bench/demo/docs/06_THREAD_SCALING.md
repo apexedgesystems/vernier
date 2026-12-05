@@ -45,10 +45,10 @@ start line itself: see [Which Cores](#which-cores).
 **In Vernier:** `PERF_CONTENTION(Suite, Name)` declares the test (it is
 GoogleTest's `TEST`, named for what it measures), and `PERF_GUARD(perf)` gives
 it the harness. `--threads N` sets how many threads `contentionRun()` starts,
-and each test's CSV row records that number in its `threads` column. Only
+and its CSV row records that number in its `threads` column. Only
 `contentionRun()` starts threads: a test in the same binary that measures with
-`throughputLoop()` runs on the calling thread alone, and its row records
-`--threads` all the same. The worker makes one call: `contentionRun()`
+`throughputLoop()` runs on the calling thread alone, and its row records one
+thread, whatever `--threads` says. The worker makes one call: `contentionRun()`
 supplies the loop, so a worker that loops `perf.cycles()` times itself makes
 `--cycles` times too many calls.
 
