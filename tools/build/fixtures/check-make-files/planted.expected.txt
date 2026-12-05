@@ -1,0 +1,10 @@
+planted.mk.txt:7: long-line: # ---------------------------------------------------------------------------------------------- ...
+planted.mk.txt:10: interpreter: _version := $(shell sed -n 's/^VERSION //p' VERSION.txt)
+planted.mk.txt:13: variable: _refuse_skips = ; if grep -q SKIPPED report.json; then exit 1; fi
+planted.mk.txt:16: computed-name: _targets = $($(_class)_TARGETS)
+planted.mk.txt:20: define: [ -s report.json ] || { if [ -e flags ]; then exit 1; fi; }
+planted.mk.txt:25: long-line: @printf '%s\n' 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
+planted.mk.txt:27: substitution: @printf '%s\n' "$$(date)"
+planted.mk.txt:29: loop: @for f in a b c; do test -f "$$f"; done
+planted.mk.txt:32: assignment: @missing=0; test -f a || missing=1; exit $$missing
+planted.mk.txt:34: make-logic: @$(foreach p,$(PROGRAMS),./$(p) &&) true

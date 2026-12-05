@@ -1,0 +1,17 @@
+# A FetchContent GIT_TAG and check-pinned-deps.sh's verdict on it: a version
+# (dotted numbers, an optional v before them and an optional suffix after) or a
+# full 40-character commit SHA is accepted, anything else refused.
+v1.16.0                                   accept
+1.16.0                                    accept
+v1.16.0-rc1                               accept
+v1.16.0+build.5                           accept
+0123456789abcdef0123456789abcdef01234567  accept
+v1.16.x                                   accept
+1.x                                       accept
+v1                                        accept
+2                                         accept
+v1.16                                     accept
+1.16.0.1                                  accept
+main                                      refuse
+release-1.16                              refuse
+abcdef0123456789abcdef0123456789abcdef0   refuse

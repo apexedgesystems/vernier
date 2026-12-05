@@ -30,6 +30,16 @@ export HOST_KERNEL := $(shell uname -r)
 # Artifact output directory
 DOCKER_OUT_DIR := output
 
+# What make artifacts copies out of the final image: each platform's package,
+# the tools' archive and the Python wheel's staging folder
+_artifact_files = /output/vernier-$(PROJECT_VERSION)-x86_64-linux.tar.gz \
+  /output/vernier-$(PROJECT_VERSION)-x86_64-linux-cuda.tar.gz \
+  /output/vernier-$(PROJECT_VERSION)-aarch64-jetson.tar.gz \
+  /output/vernier-$(PROJECT_VERSION)-aarch64-rpi.tar.gz \
+  /output/vernier-$(PROJECT_VERSION)-riscv64-linux.tar.gz \
+  /output/vernier-tools-$(PROJECT_VERSION)-x86_64-linux.tar.gz \
+  /output/tools-py-staging/.
+
 # ------------------------------------------------------------------------------
 # Internal Helpers
 # ------------------------------------------------------------------------------
@@ -166,15 +176,8 @@ docker-final: docker-builders
 artifacts: docker-final
 	$(call log,docker,Extracting artifacts to $(DOCKER_OUT_DIR)/)
 	@mkdir -p $(DOCKER_OUT_DIR)
-	@CID=$$(docker create vernier.final) && \
-	  docker cp $$CID:/output/vernier-$(PROJECT_VERSION)-x86_64-linux.tar.gz $(DOCKER_OUT_DIR)/ && \
-	  docker cp $$CID:/output/vernier-$(PROJECT_VERSION)-x86_64-linux-cuda.tar.gz $(DOCKER_OUT_DIR)/ && \
-	  docker cp $$CID:/output/vernier-$(PROJECT_VERSION)-aarch64-jetson.tar.gz $(DOCKER_OUT_DIR)/ && \
-	  docker cp $$CID:/output/vernier-$(PROJECT_VERSION)-aarch64-rpi.tar.gz $(DOCKER_OUT_DIR)/ && \
-	  docker cp $$CID:/output/vernier-$(PROJECT_VERSION)-riscv64-linux.tar.gz $(DOCKER_OUT_DIR)/ && \
-	  docker cp $$CID:/output/vernier-tools-$(PROJECT_VERSION)-x86_64-linux.tar.gz $(DOCKER_OUT_DIR)/ && \
-	  docker cp $$CID:/output/tools-py-staging/. $(DOCKER_OUT_DIR)/ && \
-	  docker rm $$CID
+	@bash "$(BUILD_TOOLS)/sh/extract-artifacts.sh" vernier.final $(DOCKER_OUT_DIR) \
+	  $(_artifact_files)
 	$(call log,docker,Artifacts ready in $(DOCKER_OUT_DIR)/)
 
 # ------------------------------------------------------------------------------
@@ -212,7 +215,8 @@ docker-clean-deep:
 
 docker-prune:
 	$(call log,docker,Removing vernier project images)
-	@docker images --format '{{.Repository}}:{{.Tag}}' | grep '^vernier\.' | xargs -r docker rmi -f 2>/dev/null || true
+	@docker images --format '{{.Repository}}:{{.Tag}}' | grep '^vernier\.' \
+	  | xargs -r docker rmi -f 2>/dev/null || true
 	@docker image prune -f
 
 docker-disk-usage:
@@ -220,7 +224,8 @@ docker-disk-usage:
 	@docker system df
 	@echo ""
 	@echo "Vernier Image Sizes:"
-	@docker images --format "  {{.Repository}}:{{.Tag}} => {{.Size}}" | { grep vernier || true; } | sort
+	@docker images --format "  {{.Repository}}:{{.Tag}} => {{.Size}}" \
+	  | { grep vernier || true; } | sort
 
 # ------------------------------------------------------------------------------
 # Validation

@@ -1,0 +1,59 @@
+============================================================
+ctest: UNIT NON-TIMING (parallel -j4)
+dir: /workspace/build/native-linux-debug
+------------------------------------------------------------
+Test project /workspace/build/native-linux-debug
+        Start    1: PerfStatsTest.EmptyVectorReturnsZeroStats
+        Start    2: PerfCsvTest.HeaderEndsWithNewline
+        Start    3: PerfCsvTest.RowEndsWithNewline
+        Start    4: ProfilerEnv.BpftraceAttachViableNeedsNoTimeout
+  1/10 Test  #1: PerfStatsTest.EmptyVectorReturnsZeroStats ...........      Passed   0.01 sec
+  2/10 Test  #2: PerfCsvTest.HeaderEndsWithNewline ...................      Passed   0.30 sec
+  3/10 Test  #3: PerfCsvTest.RowEndsWithNewline ......................      Passed   0.30 sec
+  4/10 Test  #4: ProfilerEnv.BpftraceAttachViableNeedsNoTimeout ......      Passed   0.47 sec
+        Start    5: ReadinessCli.WatchdogStopsAHungRun
+        Start    6: CsvTest.FailsOnPurpose
+  5/10 Test  #6: CsvTest.FailsOnPurpose ..............................   ***Failed   0.02 sec
+Note: Google Test filter = CsvTest.FailsOnPurpose
+[==========] Running 1 test from 1 test suite.
+[ RUN      ] CsvTest.FailsOnPurpose
+csv.cpp:12: Failure
+  echoed: 9/9 Test  #9: Echoed.ResultLine .......................   Passed   99.99 sec
+[  FAILED  ] CsvTest.FailsOnPurpose (20 ms)
+
+        Start    7: GpuTest.NeedsADevice
+  6/10 Test  #7: GpuTest.NeedsADevice ................................  ***Not Run   0.00 sec
+        Start    8: Crash.SegFaults
+  7/10 Test  #8: Crash.SegFaults .....................................***Exception: SegFault   0.05 sec
+        Start    9: MonitorTest.Starts
+        Start   10: MonitorTest.Stops
+  8/10 Test  #9: MonitorTest.Starts ..................................      Passed   0.12 sec
+  9/10 Test  #10: MonitorTest.Stops ..................................      Passed   0.12 sec
+ 10/10 Test  #5: ReadinessCli.WatchdogStopsAHungRun ..................  ***Timeout  10.01 sec
+
+70% tests passed, 3 tests failed out of 10
+
+Label Time Summary:
+benchmarking    =  10.81 sec*proc (8 tests)
+unit            =  11.03 sec*proc (10 tests)
+
+Total Test time (real) =  10.05 sec
+
+The following tests FAILED:
+	  5 - ReadinessCli.WatchdogStopsAHungRun (Timeout)
+	  6 - CsvTest.FailsOnPurpose (Failed)
+	  8 - Crash.SegFaults (SEGFAULT)
+
+============================================================
+ctest: UNIT TIMING (serial)
+dir: /workspace/build/native-linux-debug
+------------------------------------------------------------
+Test project /workspace/build/native-linux-debug
+    Start 11: PerfCaseTargetTimeTest.FastOperationRoundNearTarget
+  1/2 Test  #11: PerfCaseTargetTimeTest.FastOperationRoundNearTarget ...      Passed   0.30 sec
+    Start 12: ZombieCount.ChildStillReleasingAfterTheGraceCounts
+  2/2 Test  #12: ZombieCount.ChildStillReleasingAfterTheGraceCounts ...      Passed   0.41 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.72 sec

@@ -181,10 +181,16 @@ repos:
 
       - id: pinned-deps-local
         name: FetchContent deps pinned to immutable refs (local)
-        entry: bash scripts/check-pinned-deps.sh
+        entry: bash tools/build/sh/check-pinned-deps.sh
         language: system
         files: ^ExternalDependencies\.cmake$
         pass_filenames: false
+
+      - id: make-files-local
+        name: Make files hold no program (local)
+        entry: python3 tools/build/py/bin/check-make-files.py
+        language: system
+        files: ^(Makefile|mk/.*\.mk)$
 
       - id: shfmt-local
         name: shfmt (local)

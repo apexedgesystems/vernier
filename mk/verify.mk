@@ -11,7 +11,8 @@
 # unless the stamp is dirty).
 #
 #   Format  make format-check in dev (vernier.dev.cpu): the formatters and
-#           linters, Rust's included, find nothing to change.
+#           linters, Rust's included, find nothing to change, and no Make
+#           file holds a program (tools/build/py/bin/check-make-files.py).
 #   C++     make debug, testp, test-heap in dev: the debug tree builds with the
 #           GPU off and its unit tests pass, and the allocator-dependent unit
 #           cases pass with tcmalloc linked.
@@ -24,7 +25,8 @@
 #   Rust    make test-rust and lint-rust in ci-build (vernier.build.cpu): the
 #           tools' Rust tests pass, and clippy, every warning an error, finds
 #           nothing in any of their targets.
-#   Python  make test-py in ci-build: the tools' Python tests pass.
+#   Python  make test-py in ci-build: the Python tests of the CLI tools and of
+#           the build tools (tools/build) pass.
 #
 # What no lane proves, and where it is proven:
 #   - The component tests, the heap tree's and the AddressSanitizer
@@ -76,7 +78,8 @@ verify:
 	$(call log,verify,Format lane [dev])
 	@$(_CI_COMPOSE) run --rm -T dev make format-check
 	$(call log,verify,C++ lane: debug build + testp + test-heap [dev with GPU off])
-	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"
+	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev \
+	  make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"
 	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make testp
 	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make test-heap
 	$(call log,verify,Rust lane: tests and clippy [ci-build])
@@ -88,7 +91,8 @@ verify:
 	@$(_CI_COMPOSE) run --rm -T dev make tools-check
 	$(call log,verify,ASan lane: the unit selection in build/asan [dev])
 	@$(_CI_COMPOSE) run --rm -T dev make asan
-	$(call log,verify,CUDA lane: every CUDA target and the device-free unit cases [ci-build-cuda])
+	$(call log,verify,CUDA lane: every CUDA target and the device-free unit cases \
+	  [ci-build-cuda])
 	@$(_CI_COMPOSE) run --rm -T ci-build-cuda make cuda-check
 	$(call log,verify,Every pull-request lane green locally)
 

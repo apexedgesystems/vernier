@@ -1,0 +1,10 @@
+# ==============================================================================
+# An asset list for the tests, in release-assets.txt's form: comments, blank
+# lines, and names with {version} in them once, twice or not at all.
+# ==============================================================================
+
+# Packages
+pkg-{version}-x86_64-linux.tar.gz
+
+pkg-{version}-docs-{version}.zip
+NOTICE.txt

@@ -121,51 +121,25 @@ CTEST_RIG := ctest \
 # Internal Helpers
 # ------------------------------------------------------------------------------
 
-# Log section header (outputs to stdout, caller handles tee)
+# Lists a lane's slowest tests, information only, and stops a lane whose CTest
+# passes select no test
+LANE_REPORT := python3 "$(BUILD_TOOLS)/py/bin/lane-report.py"
+
+# Runs GoogleTest programs on named selections, or CTest entries by name
+RUN_SELECTION := python3 "$(BUILD_TOOLS)/py/bin/run-selection.py"
+
+# A lane log's header and footer (outputs to stdout, caller handles tee)
 # Usage: $(call _test_header,title)
+#        $(call _test_footer,summary,logfile)
+_test_rule_top    := ============================================================
+_test_rule_bottom := ------------------------------------------------------------
+
 define _test_header
-printf '%s\nctest: %s\ndir: %s\n%s\n' "============================================================" "$(1)" "$$PWD" "------------------------------------------------------------"
+printf '%s\nctest: %s\ndir: %s\n%s\n' "$(_test_rule_top)" "$(1)" "$$PWD" "$(_test_rule_bottom)"
 endef
 
-# Log section footer (outputs to stdout, caller handles tee)
-# Usage: $(call _test_footer,summary,logfile)
 define _test_footer
-printf '%s\ndone: %s\nlog: %s\n%s\n' "------------------------------------------------------------" "$(1)" "$(2)" "============================================================"
-endef
-
-# Stop the lane as --no-tests=error stops CTest (its message, exit 8) when the
-# listing $(1), a ctest -N command, selects no test (outputs to stdout and
-# appends to the log $(2)).
-# Usage: $(call _test_require_any,listing,logfile)
-define _test_require_any
-n=$$($(1) | sed -n 's/^Total Tests: //p'); [ "$${n:-0}" -gt 0 ] || { printf 'No tests were found!!!\n' | tee -a "$(2)"; exit 8; }
-endef
-
-# Each test's time in a CTest log, one "  <seconds> s  <name>" line a test.
-define _ctest_times
-awk '/^ *[0-9]+\/[0-9]+ Test +#[0-9]+: / { printf "  %8.2f s  %s\n", $$(NF-1), $$4 }'
-endef
-
-# Each test's time in GoogleTest JSON reports, in the same form: a test's
-# classname comes after its own name and time.
-define _gtest_times
-awk '/"name": "/ { n = $$0; sub(/.*"name": "/, "", n); sub(/".*/, "", n) } /"time": "/ { t = $$0; sub(/.*"time": "/, "", t); sub(/s".*/, "", t) } /"classname": "/ { c = $$0; sub(/.*"classname": "/, "", c); sub(/".*/, "", c); printf "  %8.2f s  %s.%s\n", t, c, n }'
-endef
-
-# The slowest tests in a lane's log, slowest first, with their times
-# (outputs to stdout, caller handles tee). Information for review only: no
-# time fails a test, and the listing's own status is never the lane's.
-# Usage: $(call _test_slowest,logfile)
-define _test_slowest
-{ printf 'slowest %s tests (information only):\n' "$(TEST_SLOWEST)"; $(_ctest_times) "$(1)" | sort -rn | head -n $(TEST_SLOWEST) || true; }
-endef
-
-# The same for a lane of GoogleTest selections: from the reports $(1) their
-# programs wrote and the CTest logs $(2), either list possibly empty, read
-# from inside the tree that holds them.
-# Usage: $(call _selection_slowest,reports[,ctest logs])
-define _selection_slowest
-{ printf 'slowest %s tests (information only):\n' "$(TEST_SLOWEST)"; { $(if $(strip $(1)),$(_gtest_times) $(1);) $(if $(strip $(2)),$(_ctest_times) $(2);) } | sort -rn | head -n $(TEST_SLOWEST) || true; }
+printf '%s\ndone: %s\nlog: %s\n%s\n' "$(_test_rule_bottom)" "$(1)" "$(2)" "$(_test_rule_top)"
 endef
 
 # Space-separated gtest patterns as one filter field.
@@ -173,49 +147,13 @@ _gtest_join = $(subst $(_space),:,$(strip $(1)))
 
 # Fail, naming the variable, when a selection list is empty: a target would
 # otherwise run nothing from it and pass. Checked before anything is built.
-# Usage: $(call _require_lists,VAR...)
-_require_lists = $(foreach v,$(1),$(if $(strip $($(v))),,printf '%s is empty: the selection names nothing\n' '$(v)' >&2; exit 1;)) true
+# Usage: $(call _require_list,VAR,$(VAR))
+_require_list = $(if $(strip $(2)),true,\
+  printf '%s is empty: the selection names nothing\n' '$(1)' >&2; exit 1)
 
-# Run a GoogleTest program on a named selection, from inside its build tree.
-# Each pattern must select a test, so a renamed suite fails the run instead of
-# leaving it; the program then runs once on the whole selection. No pattern at
-# all fails too: gtest runs no test for an empty filter. Each failure exits
-# explicitly, since errexit does not hold where a caller tests the run's status
-# (a teed run followed by ||). The program writes gtest's JSON report,
-# <program>.json, removed before the run: the parent's own, which no child's
-# output can fake. The lane's slowest-tests listing reads it, and with a third
-# argument, no-skips, a skipped test it records fails the run too.
-# Usage: $(call _gtest_selection,program,patterns[,no-skips])
-define _gtest_selection
-$(if $(strip $(2)),,printf '%s: the selection names no pattern\n' '$(notdir $(1))' >&2; exit 1;) \
-for p in $(foreach p,$(2),'$(p)'); do \
-  listed=$$($(call with_lib_path,$(1)) --gtest_list_tests --gtest_filter="$$p") || exit $$?; \
-  if [ "$$(printf '%s\n' "$$listed" | grep -c '^  ' || true)" -eq 0 ]; then \
-    printf '%s: %s selects no test\n' '$(notdir $(1))' "$$p" >&2; \
-    exit 1; \
-  fi; \
-done; \
-rm -f $(notdir $(1)).json; $(call with_lib_path,$(1)) \
-  --gtest_filter='$(call _gtest_join,$(2))' \
-  --gtest_output=json:$(notdir $(1)).json || exit $$?$(if $(3),$(call _gtest_refuse_skips,$(notdir $(1))))
-endef
-
-# The end of a run that refuses skips, for the program named: its JSON report
-# must exist and record no skipped test.
-_gtest_refuse_skips = ; [ -s $(1).json ] || { printf '%s: gtest wrote no JSON report\n' '$(1)' >&2; exit 1; }; if grep -q '"result": "SKIPPED"' $(1).json; then printf '%s: a selected test skipped, and this selection refuses skips\n' '$(1)' >&2; exit 1; fi
-
-# Run program=pattern[:pattern...] words (a program under bin/tests, or
-# dtests/<program> for one under bin/dtests), each through _gtest_selection
-# with the same skip rule, from inside the build tree; each run ends with a
-# semicolon.
-# Usage: $(call _gtest_selections,words[,no-skips])
-_selection_name     = $(firstword $(subst =, ,$(1)))
-_selection_program  = bin/$(if $(findstring /,$(call _selection_name,$(1))),,tests/)$(call _selection_name,$(1))
-_selection_patterns = $(subst :, ,$(word 2,$(subst =, ,$(1))))
-_gtest_selections   = $(foreach t,$(1),$(call _gtest_selection,$(call \
-  _selection_program,$(t)),$(call _selection_patterns,$(t)),$(2));)
-# The JSON reports those runs write, one a program
-_selection_reports  = $(foreach t,$(1),$(notdir $(call _selection_name,$(t))).json)
+# The JSON report each program of program=pattern[:pattern...] words writes,
+# <program>.json, by the program's name without its folder
+_selection_reports = $(foreach t,$(1),$(notdir $(firstword $(subst =, ,$(t)))).json)
 
 # ------------------------------------------------------------------------------
 # Targets
@@ -226,9 +164,11 @@ _selection_reports  = $(foreach t,$(1),$(notdir $(call _selection_name,$(t))).js
 test: debug
 	$(call log,test,Running the unit tests (serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT (serial) - excluding: $(UNIT_EXCLUDE)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT (serial) - excluding: $(UNIT_EXCLUDE)) \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_SERIAL)) 2>&1 | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_slowest,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_footer,unit (serial),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
 
 # Unit tests in parallel - runs the non-timing ones parallel, then the timing
@@ -237,14 +177,19 @@ test: debug
 testp: debug
 	$(call log,test,Running the unit tests (parallel + timing serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_require_any,$(CTEST_UNIT_LIST),$(TEST_LOG))
-	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT NON-TIMING (parallel -j$(NUM_JOBS))) | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_PARALLEL)) 2>&1 | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) require-tests "$(TEST_LOG)" -- $(CTEST_UNIT_LIST)
+	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT NON-TIMING (parallel -j$(NUM_JOBS))) \
+	  | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_PARALLEL)) 2>&1 \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && printf '\n' | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT TIMING (serial)) | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_TIMING_SERIAL)) 2>&1 | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_slowest,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_footer,unit parallel + timing,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_TIMING_SERIAL)) 2>&1 \
+	  | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
+	  | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_footer,unit parallel + timing,$(TEST_LOG)) \
+	  | tee -a "$(TEST_LOG)"
 
 # Component tests (parallel) - excludes the rig and Coverage labels; ends with
 # the slowest. The nightly workflow runs them on main (mk/checks.mk); no pull
@@ -252,10 +197,13 @@ testp: debug
 test-component: debug
 	$(call log,test,Running the component tests (parallel))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_header,COMPONENT (parallel -j$(NUM_JOBS)) - excluding: $(RIG_LABEL)|$(COVERAGE_LABEL)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_header,COMPONENT (parallel -j$(NUM_JOBS)) - excluding: \
+	  $(RIG_LABEL)|$(COVERAGE_LABEL)) | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_COMPONENT)) 2>&1 | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_slowest,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_footer,component (parallel),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
+	  | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_footer,component (parallel),$(TEST_LOG)) \
+	  | tee -a "$(TEST_LOG)"
 
 # Rig tests (serial) - the tests labelled rig, of either class, which need
 # hardware, privileges or a device a hosted runner lacks; where it is missing
@@ -263,9 +211,11 @@ test-component: debug
 test-rig: debug
 	$(call log,test,Running the rig tests (serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_header,RIG (serial) - excluding: $(COVERAGE_LABEL)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_header,RIG (serial) - excluding: $(COVERAGE_LABEL)) \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_RIG)) 2>&1 | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_slowest,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_footer,rig (serial),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
 
 # Configure the heap-profiling tree, for both heap lanes.
@@ -281,32 +231,33 @@ endef
 # above. Builds TestBench, with the helper program its watchdog cases run.
 # Every pull request runs it (ci.yml's C++ job).
 test-heap:
-	@$(call _require_lists,HEAP_TEST_FILTERS)
+	@$(call _require_list,HEAP_TEST_FILTERS,$(HEAP_TEST_FILTERS))
 	$(_heap_configure)
 	$(call log,test,Building TestBench with tcmalloc)
 	@cmake --build "$(HEAP_BUILD_DIR)" -j$(NUM_JOBS) --target TestBench
 	$(call log,test,Running the heap-profiling unit tests)
-	@cd "$(HEAP_BUILD_DIR)" && $(call _gtest_selection,bin/tests/TestBench,$(HEAP_TEST_FILTERS))
-	@cd "$(HEAP_BUILD_DIR)" && $(call _selection_slowest,TestBench.json)
+	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) patterns \
+	  'TestBench=$(call _gtest_join,$(HEAP_TEST_FILTERS))'
+	@cd "$(HEAP_BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' TestBench.json
 
 # Allocator-dependent component tests in the same tree: the gperf and heaptrack
 # readiness fixture runs, in the gtest selection above, and the command-line
 # heap case through CTest. Builds only what they need. The nightly workflow
 # runs it (mk/checks.mk); no pull request does.
 test-heap-component:
-	@$(call _require_lists,HEAP_RUN_FILTERS HEAP_CTEST_TESTS)
+	@$(call _require_list,HEAP_RUN_FILTERS,$(HEAP_RUN_FILTERS))
+	@$(call _require_list,HEAP_CTEST_TESTS,$(HEAP_CTEST_TESTS))
 	$(_heap_configure)
 	$(call log,test,Building the readiness fixture run with tcmalloc)
 	@cmake --build "$(HEAP_BUILD_DIR)" -j$(NUM_JOBS) --target TestBenchReadinessRun \
 	  ReadinessFixtureTarget ReadinessCustomMainTarget
 	$(call log,test,Running the heap-profiling component tests)
-	@cd "$(HEAP_BUILD_DIR)" && $(call _gtest_selection,bin/tests/TestBenchReadinessRun,$(HEAP_RUN_FILTERS))
-	@cd "$(HEAP_BUILD_DIR)" && : > "$(TEST_LOG)" && \
-	  for t in $(foreach t,$(HEAP_CTEST_TESTS),'^$(subst .,\.,$(t))$$'); do \
-	  $(call with_lib_path,ctest --output-on-failure --no-tests=error -R "$$t") 2>&1 \
-	    | tee -a "$(TEST_LOG)" || exit $$?; \
-	done
-	@cd "$(HEAP_BUILD_DIR)" && $(call _selection_slowest,TestBenchReadinessRun.json,$(TEST_LOG))
+	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) patterns \
+	  'TestBenchReadinessRun=$(call _gtest_join,$(HEAP_RUN_FILTERS))'
+	@cd "$(HEAP_BUILD_DIR)" && : > "$(TEST_LOG)"
+	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) ctest --log "$(TEST_LOG)" '$(HEAP_CTEST_TESTS)'
+	@cd "$(HEAP_BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' \
+	  --ctest-log "$(TEST_LOG)" TestBenchReadinessRun.json
 
 # ------------------------------------------------------------------------------
 # CUDA lane
@@ -333,10 +284,15 @@ CUDA_NODEVICE_TESTS ?= TestBenchNsight=* TestBenchNsightRange=NsightRangeTest.*
 _cuda_check_needs_nvcc = cuda-check needs the CUDA toolkit (nvcc), which this environment \
   lacks: run it in the CUDA build image, docker compose -f docker-compose.yml -f \
   docker-compose.ci-cache.yml run --rm -T ci-build-cuda make cuda-check
+_cuda_check_no_cupti = cuda-check: CuptiCollector.cu was not compiled with CUPTI
+_cuda_check_no_nvml  = cuda-check: PerfGpuHarness.cu was not compiled with NVML
 
 cuda-check:
-	@$(call _require_lists,CUDA_TARGETS CUDA_NODEVICE_TARGETS CUDA_NODEVICE_TESTS)
-	@command -v nvcc >/dev/null 2>&1 || { printf '%s\n' '$(_cuda_check_needs_nvcc)' >&2; exit 1; }
+	@$(call _require_list,CUDA_TARGETS,$(CUDA_TARGETS))
+	@$(call _require_list,CUDA_NODEVICE_TARGETS,$(CUDA_NODEVICE_TARGETS))
+	@$(call _require_list,CUDA_NODEVICE_TESTS,$(CUDA_NODEVICE_TESTS))
+	@command -v nvcc >/dev/null 2>&1 \
+	  || { printf '%s\n' '$(_cuda_check_needs_nvcc)' >&2; exit 1; }
 	$(call log,cuda,Configuring build/cuda-check in the shipped configuration)
 	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check --fresh $(CMAKE_VERBOSE_FLAG) \
 	  -DVERNIER_BUILD_TOOLS=OFF -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
@@ -344,25 +300,29 @@ cuda-check:
 	@cmake --build build/cuda-check -j$(NUM_JOBS) --target $(CUDA_TARGETS)
 	@grep -qE '"command": .*-DCOMPAT_CUPTI_AVAILABLE=1 .*CuptiCollector\.cu' \
 	  build/cuda-check/compile_commands.json \
-	  || { printf '%s\n' 'cuda-check: CuptiCollector.cu was not compiled with CUPTI' >&2; exit 1; }
+	  || { printf '%s\n' '$(_cuda_check_no_cupti)' >&2; exit 1; }
 	@grep -qE '"command": .*-DCOMPAT_NVML_AVAILABLE=1 .*PerfGpuHarness\.cu' \
 	  build/cuda-check/compile_commands.json \
-	  || { printf '%s\n' 'cuda-check: PerfGpuHarness.cu was not compiled with NVML' >&2; exit 1; }
+	  || { printf '%s\n' '$(_cuda_check_no_nvml)' >&2; exit 1; }
 	$(call log,cuda,Configuring build/cuda-check-nonvml without NVML)
-	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check-nonvml --fresh $(CMAKE_VERBOSE_FLAG) \
-	  -DVERNIER_BUILD_TOOLS=OFF -DVERNIER_USE_NVML=OFF -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check-nonvml --fresh \
+	  $(CMAKE_VERBOSE_FLAG) -DVERNIER_BUILD_TOOLS=OFF -DVERNIER_USE_NVML=OFF \
+	  -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
 	@cmake --build build/cuda-check-nonvml -j$(NUM_JOBS) --target $(CUDA_NODEVICE_TARGETS)
 	$(call log,cuda,Running the unit cases that need no device)
-	@cd build/cuda-check-nonvml && { $(call _gtest_selections,$(CUDA_NODEVICE_TESTS),no-skips) }
-	@cd build/cuda-check-nonvml && $(call _selection_slowest,$(call _selection_reports,$(CUDA_NODEVICE_TESTS)))
+	@cd build/cuda-check-nonvml && $(RUN_SELECTION) patterns --no-skips '$(CUDA_NODEVICE_TESTS)'
+	@cd build/cuda-check-nonvml && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' \
+	  $(call _selection_reports,$(CUDA_NODEVICE_TESTS))
 
 .PHONY: cuda-check
 
-# Python tools unit tests (runs from source, no build dependency)
+# Python tools unit tests (runs from source, no build dependency), with the
+# build tools' tests (tools/build/py/tests)
 # Note: Run 'cd tools/py && poetry install' first if deps are missing
 test-py:
 	$(call log,test,Running Python tools tests)
-	@cd "$(PY_TOOLS_DIR)" && poetry install --quiet && (poetry run pytest -v || test $$? -eq 5)
+	@cd "$(PY_TOOLS_DIR)" && poetry install --quiet \
+	  && (poetry run pytest -v tests ../build/py/tests || test $$? -eq 5)
 
 # Rust tools unit tests. Inherit CARGO_HOME (the dev image bakes an offline-ready
 # registry cache; locally it is ~/.cargo) so tests reuse the shared crate cache
@@ -378,7 +338,8 @@ test-rust:
 # tests, and so does make verify.
 lint-rust:
 	$(call log,lint,Running clippy over the Rust tools (warnings are errors))
-	@cd tools/rust && cargo clippy --locked --all-targets --target-dir "$(RUST_TARGET_DIR)" -- -D warnings
+	@cd tools/rust && cargo clippy --locked --all-targets --target-dir "$(RUST_TARGET_DIR)" \
+	  -- -D warnings
 
 # ------------------------------------------------------------------------------
 # Phony Declarations
