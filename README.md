@@ -30,6 +30,14 @@ and statistical analysis.
 ```cpp
 #include "Perf.hpp"
 
+// Stands in for the code you measure
+static void work() {
+  volatile int sum = 0;
+  for (int i = 0; i < 1000; ++i) {
+    sum = sum + i;
+  }
+}
+
 PERF_TEST(MyLib, Throughput) {
   PERF_GUARD(perf);
   perf.warmup([&]{ work(); });
@@ -39,6 +47,9 @@ PERF_TEST(MyLib, Throughput) {
 
 PERF_MAIN()
 ```
+
+A benchmark of your own project builds this file and links `vernier::bench`,
+as [Install as Library](#install-as-library) shows.
 
 ### Build and Run (Docker)
 
