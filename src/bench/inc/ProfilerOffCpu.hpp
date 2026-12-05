@@ -40,7 +40,10 @@
  * says so in one line, records nothing, and keeps the files. The
  * backend's own waits run under the name vernier-wait. The script records no
  * thread that carries one of the three names, which are reserved: a test's
- * own thread given one of them disturbs the capture.
+ * own thread given one of them disturbs the capture. Nor does it record the
+ * thread of measured()'s watchdog, which runs under the name vernier-watch
+ * (perf_watchdog::WATCH_THREAD) from its start; a test's own thread given
+ * that name is not recorded either.
  *
  * Privileges: bpftrace runs as the current user unless BENCH_SUDO opts in to
  * `sudo -n` (PERF_BPF_SUDO does not apply to this backend); root never uses

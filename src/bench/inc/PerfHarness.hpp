@@ -28,6 +28,9 @@
 #include <thread>
 
 #include <unistd.h> // gethostname, getpid, _exit, write
+#ifdef __linux__
+#include <pthread.h> // pthread_getname_np, pthread_setname_np: the watchdog's thread name
+#endif
 
 // The watchdog's timer engine is built on Linux with glibc 2.34 or later: its
 // C library has timer_create and SIGEV_THREAD_ID, and __libc_single_threaded
@@ -229,11 +232,16 @@ inline void clearProgress() { std::fprintf(stderr, "\r%*s\r", 80, ""); }
  * the signal is no longer the watchdog's and no other one is free, the timer
  * cannot be made, or the engine is not built) one thread per process, started
  * by the first arming that needs it and parked on a condition variable between
- * arms. One gap the thread does not have: a single-threaded benchmark that
- * blocks the watchdog's signal, or takes its disposition, inside its measured
- * loop after arming is not ended.
+ * arms; on Linux it runs under the name WATCH_THREAD from its start. One gap
+ * the thread does not have: a single-threaded benchmark that blocks the
+ * watchdog's signal, or takes its disposition, inside its measured loop after
+ * arming is not ended.
  */
 namespace perf_watchdog {
+
+/// The thread engine's thread name, which the off-CPU capture's script does
+/// not record (ProfilerOffCpu.hpp).
+inline constexpr const char* WATCH_THREAD = "vernier-watch";
 
 /// Whether a measured loop is under the watchdog: set by arm(), cleared by disarm().
 inline std::atomic<bool> g_armed{false};
@@ -321,9 +329,12 @@ inline void watch(State* state) {
   }
 }
 
-// Starts the thread for @p state with every signal blocked on it (a thread
-// takes the mask of the thread that starts it), so a signal meant for the
-// benchmark, one its own threads block among them, is never delivered to it.
+// Starts the thread for @p state with every signal blocked on it, so a signal
+// meant for the benchmark, one its own threads block among them, is never
+// delivered to it; and, on Linux, under the name WATCH_THREAD, so no switch of
+// it is ever under another. A thread takes the mask and the name of the
+// thread that starts it; the calling thread has its own back when this
+// returns or throws.
 inline void startWatching(State* state) {
   sigset_t all;
   sigset_t previous;
@@ -333,6 +344,20 @@ inline void startWatching(State* state) {
     const sigset_t& mask;
     ~Restore() { ::pthread_sigmask(SIG_SETMASK, &mask, nullptr); }
   } const RESTORE{previous};
+#ifdef __linux__
+  char own[16] = {};
+  const bool RENAMED = ::pthread_getname_np(::pthread_self(), own, sizeof(own)) == 0 &&
+                       ::pthread_setname_np(::pthread_self(), WATCH_THREAD) == 0;
+  struct RestoreName {
+    const char* name;
+    bool renamed;
+    ~RestoreName() {
+      if (renamed) {
+        (void)::pthread_setname_np(::pthread_self(), name);
+      }
+    }
+  } const RESTORE_NAME{own, RENAMED};
+#endif
   std::thread(watch, state).detach();
 }
 

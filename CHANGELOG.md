@@ -400,6 +400,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **Off-CPU captures leave out the watchdog's thread** -- under
+  `--profile offcpu` the capture's own thread makes the process threaded, so
+  a measured loop starts the watchdog's thread, and every capture counted
+  that thread's waits among the benchmark's sleeps. The thread now runs under
+  the name `vernier-watch` from its start, and the off-CPU script records no
+  thread of that name; a benchmark's own thread given it is not recorded
+  either.
 - **Off-CPU stacks of threads that exited are named** -- bpftrace 0.20 (the
   Jetson AGX Thor's, and Ubuntu 24.04's) names a user stack only while the
   thread that recorded it exists, so every frame of a thread that had exited

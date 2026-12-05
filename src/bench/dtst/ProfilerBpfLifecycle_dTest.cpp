@@ -4597,8 +4597,9 @@ TEST_F(OffCpuCaptureTest, CallingThreadKeepsItsName) {
  * arm thread the capture started, by its id and name, disarms on one by the
  * thread that started the capture, by its id under the name vernier-stop,
  * forgetting every start, records only while armed and no thread carrying
- * one of the three reserved names, and prints both lines with the ids. The
- * fake cannot evaluate a predicate; this reads the program the run launched.
+ * one of the three reserved names or the watchdog's, vernier-watch, and
+ * prints both lines with the ids. The fake cannot evaluate a predicate; this
+ * reads the program the run launched.
  */
 TEST_F(OffCpuCaptureTest, ArmsOnAWorkerThreadAndDisarmsAtTheStop) {
   const Captured C = capture(decided(), "OffCpu.Script");
@@ -4624,8 +4625,9 @@ TEST_F(OffCpuCaptureTest, ArmsOnAWorkerThreadAndDisarmsAtTheStop) {
             std::string::npos)
       << P;
   EXPECT_NE(AT("} else if (@armed == 1 && comm != \"vernier-arm\" && comm != \"vernier-wait\" "
-               "&&\n               comm != \"vernier-stop\") {\n      @start[args->prev_pid] = "
-               "nsecs;\n      @offcpu_blocks[ustack, comm] = count();\n      @recorded++;"),
+               "&&\n               comm != \"vernier-stop\" && comm != \"vernier-watch\") {\n"
+               "      @start[args->prev_pid] = nsecs;\n      @offcpu_blocks[ustack, comm] = "
+               "count();\n      @recorded++;"),
             std::string::npos)
       << P;
   EXPECT_NE(AT("if (@armed == 1 && @start[args->next_pid]) {\n    @offcpu_ns[args->next_pid] = "

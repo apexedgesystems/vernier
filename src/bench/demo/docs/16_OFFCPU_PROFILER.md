@@ -79,7 +79,10 @@ for a capture checked from start to stop in which nothing slept; or a line
 saying what failed, with the files kept, and the run then fails with status 4
 once its tests pass. The thread names `vernier-arm`, `vernier-wait` (the
 capture's own waits, which are not recorded) and `vernier-stop` are reserved: a
-test's own thread given one of them disturbs the capture.
+test's own thread given one of them disturbs the capture. Nor does the script
+record the thread of the watchdog that a measured loop under `--profile`
+starts, which runs under the name `vernier-watch`; a test's own thread given
+that name is not recorded either.
 
 **Needs:** bpftrace, from the rig document's
 [package list](../../docs/rigs/RIG_PI4.md#2-one-time-setup), and tracefs,

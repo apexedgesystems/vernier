@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "src/bench/inc/PerfHarness.hpp" // perf_watchdog::WATCH_THREAD
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
@@ -51,16 +52,17 @@ namespace {
 // closes through threads of its own, bound by id and name as the shared
 // capture window binds them (bpftrace_tool::captureWindowProgram()), so that
 // the tracer's acknowledgements show it saw this process from the start of
-// the measured region to its end. offCpuScript() fills in the two thread ids
-// and the window's three reserved names:
+// the measured region to its end. offCpuScript() fills in the two thread ids,
+// the window's three reserved names and the name of the measured() watchdog's
+// thread (perf_watchdog::WATCH_THREAD):
 //  - a sleeping switch-out of the arm thread, the backend's own, while it
 //    carries the arm name, arms it and prints "offcpu armed <pid> <tid>";
 //  - one of the thread that runs the measured repeats, once they are over
 //    and it carries the stop name, disarms it, forgets the start of every
 //    thread still asleep (counted once, with no time) and prints
 //    "offcpu disarmed <pid> <tid> <n>", n the switch-outs it recorded;
-//  - no thread that carries one of the three names, the capture's own waits
-//    among them, is recorded.
+//  - no thread that carries one of the four names, the capture's own waits
+//    and the harness's watchdog among them, is recorded.
 // Ids of 0 make a script that never arms (a readiness probe's). @recorded
 // counts with ++ because printf takes no count() map; increments racing on
 // two CPUs can only make n smaller than the dump's counts. @armed stays 2
@@ -94,7 +96,7 @@ tracepoint:sched:sched_switch {
         printf("offcpu disarmed %d %d %d\n", pid, tid, @recorded);
       }
     } else if (@armed == 1 && comm != "{{ARM_NAME}}" && comm != "{{WAIT_NAME}}" &&
-               comm != "{{STOP_NAME}}") {
+               comm != "{{STOP_NAME}}" && comm != "{{WATCH_NAME}}") {
       @start[args->prev_pid] = nsecs;
       @offcpu_blocks[ustack, comm] = count();
       @recorded++;
@@ -136,7 +138,8 @@ std::string filled(std::string text, const std::string& token, const std::string
 /**
  * @brief The off-CPU script, armed by thread @p armTid and stopped by thread
  * @p stopTid of the process $1 names, under the capture window's reserved
- * thread names; ids of 0 make a script that never arms.
+ * thread names, the watchdog's thread left out; ids of 0 make a script that
+ * never arms.
  */
 std::string offCpuScript(long armTid, long stopTid) {
   std::string script = OFFCPU_SCRIPT;
@@ -144,7 +147,8 @@ std::string offCpuScript(long armTid, long stopTid) {
   script = filled(std::move(script), "{{STOP_TID}}", std::to_string(stopTid));
   script = filled(std::move(script), "{{ARM_NAME}}", bpftrace_tool::ARM_THREAD);
   script = filled(std::move(script), "{{WAIT_NAME}}", bpftrace_tool::WAIT_THREAD);
-  return filled(std::move(script), "{{STOP_NAME}}", bpftrace_tool::STOP_THREAD);
+  script = filled(std::move(script), "{{STOP_NAME}}", bpftrace_tool::STOP_THREAD);
+  return filled(std::move(script), "{{WATCH_NAME}}", perf_watchdog::WATCH_THREAD);
 }
 
 /**
