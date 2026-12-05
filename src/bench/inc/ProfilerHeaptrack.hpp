@@ -54,6 +54,11 @@ struct HeaptrackPlan final : ReadinessPlan {
 
 /* ----------------------------- HeaptrackProfiler ----------------------------- */
 
+/**
+ * @brief Names where heaptrack's trace goes, and says at the window's start
+ * what heaptrack cannot see. heaptrack records the whole process and writes
+ * its trace at process exit, so the hook after the window has nothing to do.
+ */
 class HeaptrackProfiler final : public Profiler {
 public:
   /**
@@ -72,7 +77,6 @@ public:
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
-  void afterMeasure(const Stats& s) override;
 
 private:
   std::string artifactDir_;

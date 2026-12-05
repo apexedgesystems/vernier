@@ -142,15 +142,6 @@ RocprofProfiler::RocprofProfiler(const PerfConfig& cfg, std::string /*testName*/
 RocprofProfiler::RocprofProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
                                  std::shared_ptr<const RocprofPlan> /*plan*/) {}
 
-void RocprofProfiler::beforeMeasure() {
-  // rocprof records the whole process when its injection is present.
-}
-
-void RocprofProfiler::afterMeasure(const Stats& /*s*/) {
-  // rocprof writes its reports at process exit when wrapping; nothing to do
-  // per-measure on the in-process side.
-}
-
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeRocprofProfiler(const PerfConfig& cfg, const std::string& testName) {

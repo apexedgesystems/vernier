@@ -463,10 +463,6 @@ void HeaptrackProfiler::beforeMeasure() {
   }
 }
 
-void HeaptrackProfiler::afterMeasure(const Stats& /*s*/) {
-  // heaptrack writes its trace at process exit; nothing to do per-measure.
-}
-
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeHeaptrackProfiler(const PerfConfig& cfg,

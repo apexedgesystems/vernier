@@ -77,14 +77,6 @@ MemcheckProfiler::MemcheckProfiler(const PerfConfig& /*cfg*/, std::string /*test
                                    std::shared_ptr<const valgrind_tool::ValgrindPlan> /*plan*/)
     : artifactDir_(profiler_env::wholeProcessArtifactDir("memcheck")) {}
 
-void MemcheckProfiler::beforeMeasure() {
-  // Memcheck runs continuously; nothing to toggle. Logs at process exit.
-}
-
-void MemcheckProfiler::afterMeasure(const Stats& /*s*/) {
-  // Memcheck writes its log at process exit when running under valgrind.
-}
-
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeMemcheckProfiler(const PerfConfig& cfg, const std::string& testName) {

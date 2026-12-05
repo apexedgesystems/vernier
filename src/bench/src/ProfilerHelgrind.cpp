@@ -72,14 +72,6 @@ HelgrindProfiler::HelgrindProfiler(const PerfConfig& /*cfg*/, std::string /*test
                                    std::shared_ptr<const valgrind_tool::ValgrindPlan> /*plan*/)
     : artifactDir_(profiler_env::wholeProcessArtifactDir("helgrind")) {}
 
-void HelgrindProfiler::beforeMeasure() {
-  // Helgrind/DRD instrument continuously; nothing to toggle. Logs at exit.
-}
-
-void HelgrindProfiler::afterMeasure(const Stats& /*s*/) {
-  // Valgrind writes its log at process exit when running under the tool.
-}
-
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeHelgrindProfiler(const PerfConfig& cfg, const std::string& testName) {

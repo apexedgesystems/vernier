@@ -52,7 +52,8 @@ struct RocprofPlan final : ReadinessPlan {
 /**
  * @brief rocprof's profiler. rocprof records the whole process and writes its
  * reports where its -o option points, which this process cannot see: the
- * profiler names no folder (artifactDir() is empty) and creates none.
+ * profiler names no folder (artifactDir() is empty) and creates none, and the
+ * measurement hooks have nothing to do.
  */
 class RocprofProfiler final : public Profiler {
 public:
@@ -70,9 +71,6 @@ public:
 
   std::string toolName() const noexcept override { return "rocprof"; }
   std::string artifactDir() const noexcept override { return artifactDir_; }
-
-  void beforeMeasure() override;
-  void afterMeasure(const Stats& s) override;
 
 private:
   std::string artifactDir_;
