@@ -128,16 +128,18 @@ LANE_REPORT := python3 "$(BUILD_TOOLS)/py/bin/lane-report.py"
 # Runs GoogleTest programs on named selections, or CTest entries by name
 RUN_SELECTION := python3 "$(BUILD_TOOLS)/py/bin/run-selection.py"
 
-# Log section header (outputs to stdout, caller handles tee)
+# A lane log's header and footer (outputs to stdout, caller handles tee)
 # Usage: $(call _test_header,title)
+#        $(call _test_footer,summary,logfile)
+_test_rule_top    := ============================================================
+_test_rule_bottom := ------------------------------------------------------------
+
 define _test_header
-printf '%s\nctest: %s\ndir: %s\n%s\n' "============================================================" "$(1)" "$$PWD" "------------------------------------------------------------"
+printf '%s\nctest: %s\ndir: %s\n%s\n' "$(_test_rule_top)" "$(1)" "$$PWD" "$(_test_rule_bottom)"
 endef
 
-# Log section footer (outputs to stdout, caller handles tee)
-# Usage: $(call _test_footer,summary,logfile)
 define _test_footer
-printf '%s\ndone: %s\nlog: %s\n%s\n' "------------------------------------------------------------" "$(1)" "$(2)" "============================================================"
+printf '%s\ndone: %s\nlog: %s\n%s\n' "$(_test_rule_bottom)" "$(1)" "$(2)" "$(_test_rule_top)"
 endef
 
 # Space-separated gtest patterns as one filter field.
@@ -162,7 +164,8 @@ _selection_reports = $(foreach t,$(1),$(notdir $(firstword $(subst =, ,$(t)))).j
 test: debug
 	$(call log,test,Running the unit tests (serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT (serial) - excluding: $(UNIT_EXCLUDE)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT (serial) - excluding: $(UNIT_EXCLUDE)) \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_SERIAL)) 2>&1 | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
 	  | tee -a "$(TEST_LOG)"
@@ -175,14 +178,18 @@ testp: debug
 	$(call log,test,Running the unit tests (parallel + timing serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(LANE_REPORT) require-tests "$(TEST_LOG)" -- $(CTEST_UNIT_LIST)
-	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT NON-TIMING (parallel -j$(NUM_JOBS))) | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_PARALLEL)) 2>&1 | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT NON-TIMING (parallel -j$(NUM_JOBS))) \
+	  | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_PARALLEL)) 2>&1 \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && printf '\n' | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT TIMING (serial)) | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_TIMING_SERIAL)) 2>&1 | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_TIMING_SERIAL)) 2>&1 \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
 	  | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_footer,unit parallel + timing,$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_footer,unit parallel + timing,$(TEST_LOG)) \
+	  | tee -a "$(TEST_LOG)"
 
 # Component tests (parallel) - excludes the rig and Coverage labels; ends with
 # the slowest. The nightly workflow runs them on main (mk/checks.mk); no pull
@@ -190,11 +197,13 @@ testp: debug
 test-component: debug
 	$(call log,test,Running the component tests (parallel))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_header,COMPONENT (parallel -j$(NUM_JOBS)) - excluding: $(RIG_LABEL)|$(COVERAGE_LABEL)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_header,COMPONENT (parallel -j$(NUM_JOBS)) - excluding: \
+	  $(RIG_LABEL)|$(COVERAGE_LABEL)) | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_COMPONENT)) 2>&1 | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
 	  | tee -a "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_footer,component (parallel),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_footer,component (parallel),$(TEST_LOG)) \
+	  | tee -a "$(TEST_LOG)"
 
 # Rig tests (serial) - the tests labelled rig, of either class, which need
 # hardware, privileges or a device a hosted runner lacks; where it is missing
@@ -202,7 +211,8 @@ test-component: debug
 test-rig: debug
 	$(call log,test,Running the rig tests (serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(call _test_header,RIG (serial) - excluding: $(COVERAGE_LABEL)) | tee -a "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(call _test_header,RIG (serial) - excluding: $(COVERAGE_LABEL)) \
+	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_RIG)) 2>&1 | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' --ctest-log "$(TEST_LOG)" \
 	  | tee -a "$(TEST_LOG)"
@@ -274,12 +284,15 @@ CUDA_NODEVICE_TESTS ?= TestBenchNsight=* TestBenchNsightRange=NsightRangeTest.*
 _cuda_check_needs_nvcc = cuda-check needs the CUDA toolkit (nvcc), which this environment \
   lacks: run it in the CUDA build image, docker compose -f docker-compose.yml -f \
   docker-compose.ci-cache.yml run --rm -T ci-build-cuda make cuda-check
+_cuda_check_no_cupti = cuda-check: CuptiCollector.cu was not compiled with CUPTI
+_cuda_check_no_nvml  = cuda-check: PerfGpuHarness.cu was not compiled with NVML
 
 cuda-check:
 	@$(call _require_list,CUDA_TARGETS,$(CUDA_TARGETS))
 	@$(call _require_list,CUDA_NODEVICE_TARGETS,$(CUDA_NODEVICE_TARGETS))
 	@$(call _require_list,CUDA_NODEVICE_TESTS,$(CUDA_NODEVICE_TESTS))
-	@command -v nvcc >/dev/null 2>&1 || { printf '%s\n' '$(_cuda_check_needs_nvcc)' >&2; exit 1; }
+	@command -v nvcc >/dev/null 2>&1 \
+	  || { printf '%s\n' '$(_cuda_check_needs_nvcc)' >&2; exit 1; }
 	$(call log,cuda,Configuring build/cuda-check in the shipped configuration)
 	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check --fresh $(CMAKE_VERBOSE_FLAG) \
 	  -DVERNIER_BUILD_TOOLS=OFF -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
@@ -287,13 +300,14 @@ cuda-check:
 	@cmake --build build/cuda-check -j$(NUM_JOBS) --target $(CUDA_TARGETS)
 	@grep -qE '"command": .*-DCOMPAT_CUPTI_AVAILABLE=1 .*CuptiCollector\.cu' \
 	  build/cuda-check/compile_commands.json \
-	  || { printf '%s\n' 'cuda-check: CuptiCollector.cu was not compiled with CUPTI' >&2; exit 1; }
+	  || { printf '%s\n' '$(_cuda_check_no_cupti)' >&2; exit 1; }
 	@grep -qE '"command": .*-DCOMPAT_NVML_AVAILABLE=1 .*PerfGpuHarness\.cu' \
 	  build/cuda-check/compile_commands.json \
-	  || { printf '%s\n' 'cuda-check: PerfGpuHarness.cu was not compiled with NVML' >&2; exit 1; }
+	  || { printf '%s\n' '$(_cuda_check_no_nvml)' >&2; exit 1; }
 	$(call log,cuda,Configuring build/cuda-check-nonvml without NVML)
-	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check-nonvml --fresh $(CMAKE_VERBOSE_FLAG) \
-	  -DVERNIER_BUILD_TOOLS=OFF -DVERNIER_USE_NVML=OFF -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check-nonvml --fresh \
+	  $(CMAKE_VERBOSE_FLAG) -DVERNIER_BUILD_TOOLS=OFF -DVERNIER_USE_NVML=OFF \
+	  -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
 	@cmake --build build/cuda-check-nonvml -j$(NUM_JOBS) --target $(CUDA_NODEVICE_TARGETS)
 	$(call log,cuda,Running the unit cases that need no device)
 	@cd build/cuda-check-nonvml && $(RUN_SELECTION) patterns --no-skips '$(CUDA_NODEVICE_TESTS)'
@@ -324,7 +338,8 @@ test-rust:
 # tests, and so does make verify.
 lint-rust:
 	$(call log,lint,Running clippy over the Rust tools (warnings are errors))
-	@cd tools/rust && cargo clippy --locked --all-targets --target-dir "$(RUST_TARGET_DIR)" -- -D warnings
+	@cd tools/rust && cargo clippy --locked --all-targets --target-dir "$(RUST_TARGET_DIR)" \
+	  -- -D warnings
 
 # ------------------------------------------------------------------------------
 # Phony Declarations

@@ -112,7 +112,8 @@ help:
 	@printf '\n'
 	@printf '%s\n' "Install (release + cmake --install):"
 	@printf '  %-28s %s\n' "make install" "Build + install native (libs only)"
-	@printf '  %-28s %s\n' "make install-tools" "Build + install CLI tools (Rust + Python wheel)"
+	@printf '  %-28s %s\n' "make install-tools" \
+	  "Build + install CLI tools (Rust + Python wheel)"
 	@printf '  %-28s %s\n' "make install-jetson" "Build + install Jetson (libs only)"
 	@printf '  %-28s %s\n' "make install-rpi" "Build + install RPi (libs only)"
 	@printf '  %-28s %s\n' "make install-riscv" "Build + install RISC-V (libs only)"
@@ -131,10 +132,12 @@ help:
 	@printf '  %-28s %s\n' "make test-component" "Run the component tests (parallel)"
 	@printf '  %-28s %s\n' "make test-rig" "Run the rig tests (serial, on a rig host)"
 	@printf '  %-28s %s\n' "make test-heap" "Run allocator-dependent unit tests (tcmalloc tree)"
-	@printf '  %-28s %s\n' "make test-heap-component" "Run allocator-dependent component tests (nightly)"
+	@printf '  %-28s %s\n' "make test-heap-component" \
+	  "Run allocator-dependent component tests (nightly)"
 	@printf '  %-28s %s\n' "make test-py" "Run Python tools tests"
 	@printf '  %-28s %s\n' "make test-rust" "Run Rust tools tests"
-	@printf '  %-28s %s\n' "make cuda-check" "Build every CUDA target; run the device-free unit cases"
+	@printf '  %-28s %s\n' "make cuda-check" \
+	  "Build every CUDA target; run the device-free unit cases"
 	@printf '\n'
 	@printf '%s\n' "Test classes (every CTest entry is labelled unit or component):"
 	@printf '  %-28s %s\n' "unit" "One unit in isolation, with stand-ins it controls;"
@@ -142,7 +145,8 @@ help:
 	@printf '  %-28s %s\n' "component" "A component through its real protocol, or an"
 	@printf '  %-28s %s\n' "" "integration (real tools, consumer builds, a benchmark"
 	@printf '  %-28s %s\n' "" "end to end); about 10 s a test"
-	@printf '  %-28s %s\n' "rig (beside a class)" "Needs hardware, privileges or a device a hosted"
+	@printf '  %-28s %s\n' "rig (beside a class)" \
+	  "Needs hardware, privileges or a device a hosted"
 	@printf '  %-28s %s\n' "" "runner lacks; no lane but make test-rig runs it"
 	@printf '  %s\n' "The times are guidance, never enforced: each lane ends by listing its"
 	@printf '  %s\n' "slowest tests. Pull-request CI and make verify run the unit tests;"
@@ -151,19 +155,25 @@ help:
 	@printf '%s\n' "Nightly (.github/workflows/nightly.yml, on main and on demand):"
 	@printf '  %-28s %s\n' "make checks-nightly" "Run every nightly check (mk/checks.mk)"
 	@printf '  %-28s %s\n' "make list-checks" "List the nightly checks"
-	@printf '  %-28s %s\n' "make print-nightly-checks" "The nightly checks as the workflow's JSON"
+	@printf '  %-28s %s\n' "make print-nightly-checks" \
+	  "The nightly checks as the workflow's JSON"
 	@printf '\n'
 	@printf '%s\n' "Quality:"
 	@printf '  %-28s %s\n' "make format" "Auto-fix formatting issues"
 	@printf '  %-28s %s\n' "make format-check" "Check formatting (no fixes)"
-	@printf '  %-28s %s\n' "make lint-rust" "Lint the Rust tools with clippy (warnings are errors)"
-	@printf '  %-28s %s\n' "make verify" "Run a pull request's CI lanes locally, no GPU (pre-PR gate)"
+	@printf '  %-28s %s\n' "make lint-rust" \
+	  "Lint the Rust tools with clippy (warnings are errors)"
+	@printf '  %-28s %s\n' "make verify" \
+	  "Run a pull request's CI lanes locally, no GPU (pre-PR gate)"
 	@printf '  %-28s %s\n' "make coverage" "Generate code coverage report"
 	@printf '  %-28s %s\n' "make static" "Run static analysis (scan-build)"
 	@printf '  %-28s %s\n' "make asan" "AddressSanitizer: unit selection in build/asan (CPU)"
-	@printf '  %-28s %s\n' "make asan-component" "AddressSanitizer: component selection (CPU, nightly)"
-	@printf '  %-28s %s\n' "make tsan" "ThreadSanitizer: unit selection in build/tsan (CPU, nightly)"
-	@printf '  %-28s %s\n' "make ubsan" "UBSanitizer: unit selection in build/ubsan (CPU, nightly)"
+	@printf '  %-28s %s\n' "make asan-component" \
+	  "AddressSanitizer: component selection (CPU, nightly)"
+	@printf '  %-28s %s\n' "make tsan" \
+	  "ThreadSanitizer: unit selection in build/tsan (CPU, nightly)"
+	@printf '  %-28s %s\n' "make ubsan" \
+	  "UBSanitizer: unit selection in build/ubsan (CPU, nightly)"
 	@printf '\n'
 	@printf '%s\n' "Tools:"
 	@printf '  %-28s %s\n' "make tools" "Build all tools (C++, Python, Rust)"

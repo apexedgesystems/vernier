@@ -215,7 +215,8 @@ docker-clean-deep:
 
 docker-prune:
 	$(call log,docker,Removing vernier project images)
-	@docker images --format '{{.Repository}}:{{.Tag}}' | grep '^vernier\.' | xargs -r docker rmi -f 2>/dev/null || true
+	@docker images --format '{{.Repository}}:{{.Tag}}' | grep '^vernier\.' \
+	  | xargs -r docker rmi -f 2>/dev/null || true
 	@docker image prune -f
 
 docker-disk-usage:
@@ -223,7 +224,8 @@ docker-disk-usage:
 	@docker system df
 	@echo ""
 	@echo "Vernier Image Sizes:"
-	@docker images --format "  {{.Repository}}:{{.Tag}} => {{.Size}}" | { grep vernier || true; } | sort
+	@docker images --format "  {{.Repository}}:{{.Tag}} => {{.Size}}" \
+	  | { grep vernier || true; } | sort
 
 # ------------------------------------------------------------------------------
 # Validation

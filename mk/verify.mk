@@ -77,7 +77,8 @@ verify:
 	$(call log,verify,Format lane [dev])
 	@$(_CI_COMPOSE) run --rm -T dev make format-check
 	$(call log,verify,C++ lane: debug build + testp + test-heap [dev with GPU off])
-	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"
+	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev \
+	  make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"
 	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make testp
 	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make test-heap
 	$(call log,verify,Rust lane: tests and clippy [ci-build])
@@ -89,7 +90,8 @@ verify:
 	@$(_CI_COMPOSE) run --rm -T dev make tools-check
 	$(call log,verify,ASan lane: the unit selection in build/asan [dev])
 	@$(_CI_COMPOSE) run --rm -T dev make asan
-	$(call log,verify,CUDA lane: every CUDA target and the device-free unit cases [ci-build-cuda])
+	$(call log,verify,CUDA lane: every CUDA target and the device-free unit cases \
+	  [ci-build-cuda])
 	@$(_CI_COMPOSE) run --rm -T ci-build-cuda make cuda-check
 	$(call log,verify,Every pull-request lane green locally)
 
