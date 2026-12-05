@@ -414,6 +414,15 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **The perf and RAPL profiler samples check their captures** --
+  `Profilers.PerfIntegration` (`BenchmarkCPU_PTEST`) passed a run whose perf
+  capture failed, and `Profilers.RAPLIntegration` measured on under a refused
+  RAPL request. Once their measured repeats are over, both fail when the
+  registry recorded a failure of the case's capture or its report (perf's
+  `stat.txt`, or the record modes' data file; RAPL's `energy.txt`) is missing
+  from the case's folder, and the RAPL sample skips, as the others do, where
+  its request is refused. `Profilers.HookAttachment`, which could not fail, is
+  removed.
 - **The examples' counter tests skip with the refusal's real cause** -- the
   join and filter tests that read a hardware counter skip, where the counter
   cannot open, with its reason, which blamed `kernel.perf_event_paranoid` for

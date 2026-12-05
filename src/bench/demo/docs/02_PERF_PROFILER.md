@@ -61,7 +61,9 @@ timings cover the measured calls alone, and a profiled test takes perf's
 start and stop longer than its calls. perf's report is
 written to `<Suite.Case>.perf/stat.txt` under the working directory
 (`--profile-output-dir DIR` moves the root), and that is the only file stat
-mode writes. The totals are for the whole measured window, so a per-call
+mode writes. Its counts decide whether the capture worked and go no further:
+no CSV column, summary line or `bench compare` carries them, so the steps
+below read `stat.txt` itself. The totals are for the whole measured window, so a per-call
 figure is a total divided by the number of measured calls, `--cycles` times
 `--repeats`; the steps below pass both explicitly so the division is in plain
 sight. Two flags change what runs: `--profile-args "record -g"` runs `perf
