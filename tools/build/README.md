@@ -3,9 +3,9 @@
 The programs vernier's own build and CI run: what a Make lane does beyond
 configuring, building and calling CTest. Each runs in place from the source
 tree, called by its path; nothing builds or installs them. The Python tools
-need Python 3.10 or later and its standard library only. The command-line
-tools a user runs are elsewhere: `bench` in `tools/rust`, `bench-plot` in
-`tools/py`.
+need Python 3.10 or later and its standard library only, the shell tools
+bash. The command-line tools a user runs are elsewhere: `bench` in
+`tools/rust`, `bench-plot` in `tools/py`.
 
 ---
 
@@ -17,6 +17,7 @@ tools a user runs are elsewhere: `bench` in `tools/rust`, `bench-plot` in
 | `py/bin/run-selection.py`         | Runs GoogleTest programs on named selections, each pattern required to select a test; runs CTest entries by name     | `make test-heap`, `test-heap-component`, `cuda-check`                                                                     |
 | `py/bin/run-selection.py` (class) | Runs a program on its cases of one class, as the tree's CTest inventory labels them; fails on a case no class covers | `sanitizer-lane.py`                                                                                                       |
 | `py/bin/sanitizer-lane.py`        | Runs a selection under a sanitizer with the runtimes' failure policy; fails on any report in the run's log           | `make asan`, `asan-component`, `tsan`, `ubsan`                                                                            |
+| `sh/check-tools-built.sh`         | Checks that a build made the command-line tools, naming each one missing                                             | `make tools-check`                                                                                                        |
 
 Each tool's `--help` says what it does and what it exits with.
 
@@ -25,7 +26,8 @@ Each tool's `--help` says what it does and what it exits with.
 ## Layout
 
 ```
-py/bin/             the tools, one file each, named as the Make files call them
+py/bin/             the Python tools, one file each, named as the Make files call them
+sh/                 the shell tools, the same way
 py/tests/           their tests, one test_<tool>.py a tool
 py/tests/stand_ins/ programs the tests run in place of a GoogleTest program and ctest
 fixtures/<tool>/    what the tests read: logs, reports, and the output expected
@@ -39,5 +41,5 @@ keeps the slashes the program escapes, as the lanes read them.
 ## Tests
 
 `make test-py` runs `py/tests` beside the command-line tools' Python tests,
-and so do CI's Python job and `make verify`. A rule a tool holds has a test
-that fails when the rule is changed.
+and so do CI's Python job and `make verify`; a shell tool's tests run it with
+bash. A rule a tool holds has a test that fails when the rule is changed.

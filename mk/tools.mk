@@ -52,14 +52,8 @@ TOOLS_CHECK_DIR   ?= $(HOST_DEBUG_DIR)
 TOOLS_CHECK_FILES ?= bin/tools/rust/bench bin/tools/py/bench-plot
 
 tools-check:
-	@$(call _require_lists,TOOLS_CHECK_FILES)
-	@missing=0; for f in $(TOOLS_CHECK_FILES); do \
-	  if [ ! -f "$(TOOLS_CHECK_DIR)/$$f" ]; then \
-	    printf 'tools-check: %s is missing\n' "$(TOOLS_CHECK_DIR)/$$f" >&2; missing=1; \
-	  fi; \
-	done; \
-	if [ "$$missing" -ne 0 ]; then exit 1; fi; \
-	printf '[tools] Every tool is built under %s\n' '$(TOOLS_CHECK_DIR)'
+	@$(call _require_list,TOOLS_CHECK_FILES,$(TOOLS_CHECK_FILES))
+	@bash "$(BUILD_TOOLS)/sh/check-tools-built.sh" "$(TOOLS_CHECK_DIR)" $(TOOLS_CHECK_FILES)
 
 .PHONY: tools-check
 

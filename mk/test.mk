@@ -145,10 +145,6 @@ _gtest_join = $(subst $(_space),:,$(strip $(1)))
 
 # Fail, naming the variable, when a selection list is empty: a target would
 # otherwise run nothing from it and pass. Checked before anything is built.
-# Usage: $(call _require_lists,VAR...)
-_require_lists = $(foreach v,$(1),$(if $(strip $($(v))),,printf '%s is empty: the selection names nothing\n' '$(v)' >&2; exit 1;)) true
-
-# The same for one list, given its name for the message and its value.
 # Usage: $(call _require_list,VAR,$(VAR))
 _require_list = $(if $(strip $(2)),true,\
   printf '%s is empty: the selection names nothing\n' '$(1)' >&2; exit 1)

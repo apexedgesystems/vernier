@@ -11,6 +11,7 @@ import pytest
 
 BUILD_TOOLS = pathlib.Path(__file__).resolve().parents[2]
 BIN = BUILD_TOOLS / "py" / "bin"
+SH = BUILD_TOOLS / "sh"
 STAND_INS = pathlib.Path(__file__).resolve().parent / "stand_ins"
 
 
@@ -52,6 +53,22 @@ def run_tool():
             cwd=cwd,
             env=env,
             input=stdin,
+            capture_output=True,
+            check=False,
+        )
+
+    return run
+
+
+@pytest.fixture(scope="session")
+def run_script():
+    """Run a shell tool of sh/ with bash and arguments; return the finished process, bytes."""
+
+    def run(name, *args, cwd=None, env=None):
+        return subprocess.run(
+            ["bash", str(SH / ("%s.sh" % name)), *map(str, args)],
+            cwd=cwd,
+            env=env,
             capture_output=True,
             check=False,
         )
