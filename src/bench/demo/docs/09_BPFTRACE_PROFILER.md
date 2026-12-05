@@ -564,8 +564,10 @@ What the latency is: 1,501 of the 1,523 wakeups in the lock's capture took 4 to
 That spans the wakeup's trip to the CPU the woken thread runs on and the switch
 to it there. It is not how long the thread waited for the lock, which started
 when the thread went to sleep, well before another thread asked for it to be
-woken. Tracing cost little here: the lock's calls took 22.1 us traced against
-20.2 untraced in step 1. The no-sharing test's traced median, 6.9 us, came
+woken. The lock's calls took 22.1 us traced, against 20.2 untraced in step 1.
+The two runs made different numbers of calls, 200 a thread in each of three
+repeats here and 1,658 in each of ten in step 1, so the difference does not
+measure what tracing costs. The no-sharing test's traced median, 6.9 us, came
 with a CV of 74.9%: one of its three repeats ran several times slower (its
 `p90` is 25.2 us), and the harness marks it `[UNSTABLE]`.
 

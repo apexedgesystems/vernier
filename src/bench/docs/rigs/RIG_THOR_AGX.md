@@ -113,14 +113,16 @@ same script. The clocks are locked only after their state has been saved.
 on, so the script records the mode first and turns it back off afterwards only
 if it was off. Each restoration is attempted even when the other fails, each
 failure is reported, and the saved state file stays for a restore by hand. The
-script exits with the measurement's own status when the measurement failed,
-and otherwise fails if any restoration did:
+state is saved in a folder of the run's own, removed once both are restored,
+so a run never removes or reuses another run's saved state. The script exits
+with the measurement's own status when the measurement failed, and otherwise
+fails if any restoration did:
 
 ```bash
 set -euo pipefail
-STATE=/tmp/jetson_clocks.state
+STATE_DIR=$(mktemp -d)                    # this run's own folder
+STATE=$STATE_DIR/jetson_clocks.state
 PERSISTENCE=$(nvidia-smi --query-gpu=persistence_mode --format=csv,noheader | head -1)
-sudo rm -f "$STATE"                       # --store prompts if the file exists
 sudo jetson_clocks --store "$STATE"       # no snapshot, no lock: set -e stops here
 restore() {
   local status=$? failed=0                # status: how the script was ending
@@ -132,6 +134,7 @@ restore() {
     echo "persistence mode restore FAILED: run 'sudo nvidia-smi -pm 0'" >&2
     failed=1
   fi
+  [ "$failed" -ne 0 ] || rm -rf -- "$STATE_DIR"   # restored: the snapshot goes
   if [ "$status" -ne 0 ]; then
     exit "$status"                        # the measurement's failure comes first
   fi

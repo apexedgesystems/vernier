@@ -464,9 +464,11 @@ Another run of unchanged code can land outside every range on this page.
   Error: the benchmark exited with status 1
   ```
 
-  Remove root's folder (`sudo rm -rf /tmp/nvidia`), or set `TMPDIR` to a folder
-  of your own before `bench run`. The check below skips in this case and quotes
-  what `nsys` printed.
+  Set `TMPDIR` to a folder of your own before `bench run`
+  (`export TMPDIR=$(mktemp -d)`). Root's folder holds the working files of any
+  Nsight tool running as root, so remove it (`sudo rm -rf -- /tmp/nvidia`) only
+  when none is running. The check below skips in this case and quotes what
+  `nsys` printed.
 
 - **`nsys stats` refuses the report.** After `bench run` has summarized a
   report, `nsys stats` without `--force-export=true` can stop at the SQLite
@@ -553,9 +555,12 @@ label (the check also under `demo`), so a GPU build's test run includes them:
 ctest --test-dir build -L nsight
 ```
 
-On this rig it selects 32 tests, and all 32 pass: the check, the seven cases of
-`TestBenchNsightRange`, and 24 entries for `NsysCsvTest`, `NsysReportTest`,
-`NvtxTraceTest` and `NsysCaptureTest`.
+On this rig, with `TMPDIR` set to a folder of your own
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L nsight`), it selects 32 tests,
+and all 32 pass: the check, the seven cases of `TestBenchNsightRange`, and 24
+entries for `NsysCsvTest`, `NsysReportTest`, `NvtxTraceTest` and
+`NsysCaptureTest`. Without that `TMPDIR`, while `/tmp/nvidia` is root's, the
+check skips instead ([If It Does Not Match](#if-it-does-not-match)).
 
 The demo's two timing tests are not registered: what they measure belongs to
 the machine they run on.

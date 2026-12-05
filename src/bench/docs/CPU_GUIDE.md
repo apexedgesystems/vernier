@@ -1417,8 +1417,8 @@ ls -la results.csv
 **Profiler not starting:**
 
 ```bash
-# perf requires kernel support
-sudo sysctl -w kernel.perf_event_paranoid=-1
+# perf: above 2, perf_event_paranoid refuses a user's counters
+sudo sysctl -w kernel.perf_event_paranoid=2
 
 # RAPL needs read access to /dev/cpu/0/msr; the doctor names what is missing
 bench doctor ./MyComponent_PTEST --profile rapl

@@ -65,8 +65,10 @@ bench run ./MyComponent_PTEST --taskset 2-9
 # Check CPU usage
 top
 
-# Stop heavy services temporarily
-sudo systemctl stop docker mysqld
+# Stop a service that top shows using the CPU for the run, then start it again
+sudo systemctl stop <service>
+./MyComponent_PTEST --csv results.csv
+sudo systemctl start <service>
 ```
 
 **4. Check for thermal throttling**:
@@ -1216,10 +1218,11 @@ host's `kernel.perf_event_paranoid`, `CAP_PERFMON` and the container's policy
 decide. On the tested host, at `perf_event_paranoid=4`, `perf stat` in the
 privileged `dev` service works when run as root (uid 0) and is refused for the
 image's non-root user (uid 1001). For user profiling, lower the level on the
-host:
+host to 2, which lets a user count the user-space events the perf backend asks
+for ([perf Not Working](#perf-not-working)):
 
 ```bash
-sudo sysctl -w kernel.perf_event_paranoid=-1
+sudo sysctl -w kernel.perf_event_paranoid=2
 ```
 
 ---

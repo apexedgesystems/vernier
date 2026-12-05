@@ -712,8 +712,10 @@ this rig's; a discrete GPU was not checked for them.
   Error: the benchmark exited with status 1
   ```
 
-  Remove root's folder (`sudo rm -rf /tmp/nvidia`), or give `nsys` a folder of
-  your own through `TMPDIR`, as its note says.
+  Give `nsys` a folder of your own through `TMPDIR`, as its note says
+  (`export TMPDIR=$(mktemp -d)`). Root's folder holds the working files of any
+  Nsight tool running as root, so remove it (`sudo rm -rf -- /tmp/nvidia`) only
+  when none is running.
 
 - **`ncu` has no permission for the counters.** Run without `sudo`, the tests
   pass but no kernel is profiled, and `bench run` exits non-zero. The

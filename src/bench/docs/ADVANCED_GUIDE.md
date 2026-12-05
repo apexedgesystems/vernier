@@ -598,8 +598,9 @@ the doctor never installs anything.
 ### Using perf
 
 ```bash
-# Enable perf (requires root, one-time setup)
-sudo sysctl -w kernel.perf_event_paranoid=-1
+# Above 2, perf_event_paranoid refuses a user's counters; 2 is enough for
+# the backend's user-space events (requires root)
+sudo sysctl -w kernel.perf_event_paranoid=2
 
 # Run test with perf profiling, recording call stacks for a report
 ./MyComponent_PTEST --profile perf --profile-args "record -g" --target-time 250ms \

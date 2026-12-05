@@ -466,8 +466,10 @@ governor, against 0.0% for the one-thread kernel.
   Error: the benchmark exited with status 1
   ```
 
-  Remove root's folder (`sudo rm -rf /tmp/nvidia`), or run with `TMPDIR` set
-  to a folder of your own (`TMPDIR=$(mktemp -d)`).
+  Run with `TMPDIR` set to a folder of your own
+  (`export TMPDIR=$(mktemp -d)`). Root's folder holds the working files of any
+  Nsight tool running as root, so remove it (`sudo rm -rf -- /tmp/nvidia`) only
+  when none is running.
 
 ## Check Against the Reference
 
