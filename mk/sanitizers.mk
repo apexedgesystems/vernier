@@ -116,7 +116,7 @@ _ctest_gtest_filter = python3 -c 'import json, os, sys; p = os.path.realpath(sys
 # and each one listed is named. The filter reaches the program in
 # <program>.<class>.flags, kept as the record of what ran; the program writes
 # gtest's JSON report, <program>.json, removed before the run. Each failure
-# exits explicitly, as in _gtest_selection.
+# exits explicitly: errexit does not hold where a caller tests the run's status.
 # Usage: $(call _sanitizer_class_run,program,class)
 _sanitizer_unclassed = has no class label in the CTest inventory, so no selection runs it
 define _sanitizer_class_run

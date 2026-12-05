@@ -125,6 +125,9 @@ CTEST_RIG := ctest \
 # passes select no test
 LANE_REPORT := python3 "$(BUILD_TOOLS)/py/bin/lane-report.py"
 
+# Runs GoogleTest programs on named selections, or CTest entries by name
+RUN_SELECTION := python3 "$(BUILD_TOOLS)/py/bin/run-selection.py"
+
 # Log section header (outputs to stdout, caller handles tee)
 # Usage: $(call _test_header,title)
 define _test_header
@@ -145,45 +148,16 @@ _gtest_join = $(subst $(_space),:,$(strip $(1)))
 # Usage: $(call _require_lists,VAR...)
 _require_lists = $(foreach v,$(1),$(if $(strip $($(v))),,printf '%s is empty: the selection names nothing\n' '$(v)' >&2; exit 1;)) true
 
-# Run a GoogleTest program on a named selection, from inside its build tree.
-# Each pattern must select a test, so a renamed suite fails the run instead of
-# leaving it; the program then runs once on the whole selection. No pattern at
-# all fails too: gtest runs no test for an empty filter. Each failure exits
-# explicitly, since errexit does not hold where a caller tests the run's status
-# (a teed run followed by ||). The program writes gtest's JSON report,
-# <program>.json, removed before the run: the parent's own, which no child's
-# output can fake. The lane's slowest-tests listing reads it, and with a third
-# argument, no-skips, a skipped test it records fails the run too.
-# Usage: $(call _gtest_selection,program,patterns[,no-skips])
-define _gtest_selection
-$(if $(strip $(2)),,printf '%s: the selection names no pattern\n' '$(notdir $(1))' >&2; exit 1;) \
-for p in $(foreach p,$(2),'$(p)'); do \
-  listed=$$($(call with_lib_path,$(1)) --gtest_list_tests --gtest_filter="$$p") || exit $$?; \
-  if [ "$$(printf '%s\n' "$$listed" | grep -c '^  ' || true)" -eq 0 ]; then \
-    printf '%s: %s selects no test\n' '$(notdir $(1))' "$$p" >&2; \
-    exit 1; \
-  fi; \
-done; \
-rm -f $(notdir $(1)).json; $(call with_lib_path,$(1)) \
-  --gtest_filter='$(call _gtest_join,$(2))' \
-  --gtest_output=json:$(notdir $(1)).json || exit $$?$(if $(3),$(call _gtest_refuse_skips,$(notdir $(1))))
-endef
+# The same for one list, given its name for the message and its value.
+# Usage: $(call _require_list,VAR,$(VAR))
+_require_list = $(if $(strip $(2)),true,\
+  printf '%s is empty: the selection names nothing\n' '$(1)' >&2; exit 1)
 
-# The end of a run that refuses skips, for the program named: its JSON report
-# must exist and record no skipped test.
-_gtest_refuse_skips = ; [ -s $(1).json ] || { printf '%s: gtest wrote no JSON report\n' '$(1)' >&2; exit 1; }; if grep -q '"result": "SKIPPED"' $(1).json; then printf '%s: a selected test skipped, and this selection refuses skips\n' '$(1)' >&2; exit 1; fi
-
-# Run program=pattern[:pattern...] words (a program under bin/tests, or
-# dtests/<program> for one under bin/dtests), each through _gtest_selection
-# with the same skip rule, from inside the build tree; each run ends with a
-# semicolon.
-# Usage: $(call _gtest_selections,words[,no-skips])
+# A selection word, program=pattern[:pattern...]: its program's name, the
+# program's path in the tree (bin/tests/<name>, or bin/dtests/<name> for
+# dtests/<name>), and the JSON report of each program of such words.
 _selection_name     = $(firstword $(subst =, ,$(1)))
 _selection_program  = bin/$(if $(findstring /,$(call _selection_name,$(1))),,tests/)$(call _selection_name,$(1))
-_selection_patterns = $(subst :, ,$(word 2,$(subst =, ,$(1))))
-_gtest_selections   = $(foreach t,$(1),$(call _gtest_selection,$(call \
-  _selection_program,$(t)),$(call _selection_patterns,$(t)),$(2));)
-# The JSON reports those runs write, one a program
 _selection_reports  = $(foreach t,$(1),$(notdir $(call _selection_name,$(t))).json)
 
 # ------------------------------------------------------------------------------
@@ -254,12 +228,13 @@ endef
 # above. Builds TestBench, with the helper program its watchdog cases run.
 # Every pull request runs it (ci.yml's C++ job).
 test-heap:
-	@$(call _require_lists,HEAP_TEST_FILTERS)
+	@$(call _require_list,HEAP_TEST_FILTERS,$(HEAP_TEST_FILTERS))
 	$(_heap_configure)
 	$(call log,test,Building TestBench with tcmalloc)
 	@cmake --build "$(HEAP_BUILD_DIR)" -j$(NUM_JOBS) --target TestBench
 	$(call log,test,Running the heap-profiling unit tests)
-	@cd "$(HEAP_BUILD_DIR)" && $(call _gtest_selection,bin/tests/TestBench,$(HEAP_TEST_FILTERS))
+	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) patterns \
+	  'TestBench=$(call _gtest_join,$(HEAP_TEST_FILTERS))'
 	@cd "$(HEAP_BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' TestBench.json
 
 # Allocator-dependent component tests in the same tree: the gperf and heaptrack
@@ -267,18 +242,17 @@ test-heap:
 # heap case through CTest. Builds only what they need. The nightly workflow
 # runs it (mk/checks.mk); no pull request does.
 test-heap-component:
-	@$(call _require_lists,HEAP_RUN_FILTERS HEAP_CTEST_TESTS)
+	@$(call _require_list,HEAP_RUN_FILTERS,$(HEAP_RUN_FILTERS))
+	@$(call _require_list,HEAP_CTEST_TESTS,$(HEAP_CTEST_TESTS))
 	$(_heap_configure)
 	$(call log,test,Building the readiness fixture run with tcmalloc)
 	@cmake --build "$(HEAP_BUILD_DIR)" -j$(NUM_JOBS) --target TestBenchReadinessRun \
 	  ReadinessFixtureTarget ReadinessCustomMainTarget
 	$(call log,test,Running the heap-profiling component tests)
-	@cd "$(HEAP_BUILD_DIR)" && $(call _gtest_selection,bin/tests/TestBenchReadinessRun,$(HEAP_RUN_FILTERS))
-	@cd "$(HEAP_BUILD_DIR)" && : > "$(TEST_LOG)" && \
-	  for t in $(foreach t,$(HEAP_CTEST_TESTS),'^$(subst .,\.,$(t))$$'); do \
-	  $(call with_lib_path,ctest --output-on-failure --no-tests=error -R "$$t") 2>&1 \
-	    | tee -a "$(TEST_LOG)" || exit $$?; \
-	done
+	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) patterns \
+	  'TestBenchReadinessRun=$(call _gtest_join,$(HEAP_RUN_FILTERS))'
+	@cd "$(HEAP_BUILD_DIR)" && : > "$(TEST_LOG)"
+	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) ctest --log "$(TEST_LOG)" '$(HEAP_CTEST_TESTS)'
 	@cd "$(HEAP_BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' \
 	  --ctest-log "$(TEST_LOG)" TestBenchReadinessRun.json
 
@@ -309,7 +283,9 @@ _cuda_check_needs_nvcc = cuda-check needs the CUDA toolkit (nvcc), which this en
   docker-compose.ci-cache.yml run --rm -T ci-build-cuda make cuda-check
 
 cuda-check:
-	@$(call _require_lists,CUDA_TARGETS CUDA_NODEVICE_TARGETS CUDA_NODEVICE_TESTS)
+	@$(call _require_list,CUDA_TARGETS,$(CUDA_TARGETS))
+	@$(call _require_list,CUDA_NODEVICE_TARGETS,$(CUDA_NODEVICE_TARGETS))
+	@$(call _require_list,CUDA_NODEVICE_TESTS,$(CUDA_NODEVICE_TESTS))
 	@command -v nvcc >/dev/null 2>&1 || { printf '%s\n' '$(_cuda_check_needs_nvcc)' >&2; exit 1; }
 	$(call log,cuda,Configuring build/cuda-check in the shipped configuration)
 	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check --fresh $(CMAKE_VERBOSE_FLAG) \
@@ -327,7 +303,7 @@ cuda-check:
 	  -DVERNIER_BUILD_TOOLS=OFF -DVERNIER_USE_NVML=OFF -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
 	@cmake --build build/cuda-check-nonvml -j$(NUM_JOBS) --target $(CUDA_NODEVICE_TARGETS)
 	$(call log,cuda,Running the unit cases that need no device)
-	@cd build/cuda-check-nonvml && { $(call _gtest_selections,$(CUDA_NODEVICE_TESTS),no-skips) }
+	@cd build/cuda-check-nonvml && $(RUN_SELECTION) patterns --no-skips '$(CUDA_NODEVICE_TESTS)'
 	@cd build/cuda-check-nonvml && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' \
 	  $(call _selection_reports,$(CUDA_NODEVICE_TESTS))
 

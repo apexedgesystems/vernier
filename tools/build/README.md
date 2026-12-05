@@ -11,9 +11,10 @@ tools a user runs are elsewhere: `bench` in `tools/rust`, `bench-plot` in
 
 ## Tools
 
-| Tool                    | What it does                                                                 | Invoked by                                                                                                                |
-| ----------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `py/bin/lane-report.py` | Lists a lane's slowest tests; stops a lane whose CTest passes select no test | `make test`, `testp`, `test-component`, `test-rig`, `test-heap`, `test-heap-component`, `cuda-check`, the sanitizer lanes |
+| Tool                      | What it does                                                                                                     | Invoked by                                                                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `py/bin/lane-report.py`   | Lists a lane's slowest tests; stops a lane whose CTest passes select no test                                     | `make test`, `testp`, `test-component`, `test-rig`, `test-heap`, `test-heap-component`, `cuda-check`, the sanitizer lanes |
+| `py/bin/run-selection.py` | Runs GoogleTest programs on named selections, each pattern required to select a test; runs CTest entries by name | `make test-heap`, `test-heap-component`, `cuda-check`                                                                     |
 
 Each tool's `--help` says what it does and what it exits with.
 
@@ -22,9 +23,10 @@ Each tool's `--help` says what it does and what it exits with.
 ## Layout
 
 ```
-py/bin/            the tools, one file each, named as the Make files call them
-py/tests/          their tests, one test_<tool>.py a tool
-fixtures/<tool>/   what the tests read: logs, reports, and the output expected
+py/bin/             the tools, one file each, named as the Make files call them
+py/tests/           their tests, one test_<tool>.py a tool
+py/tests/stand_ins/ programs the tests run in place of a GoogleTest program and ctest
+fixtures/<tool>/    what the tests read: logs, reports, and the output expected
 ```
 
 A fixture that a formatter would rewrite is named `.txt`: a GoogleTest report
