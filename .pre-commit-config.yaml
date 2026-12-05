@@ -198,3 +198,9 @@ repos:
         files: \.(cc|cpp|cxx|h|hh|hpp|hxx|tpp)$
         pass_filenames: false
         entry: bash -lc 'command -v iwyu_tool.py >/dev/null 2>&1 || { echo "iwyu_tool.py not found, skipping"; exit 0; }; iwyu_tool.py -p "${BUILD_DIR:-build}" --max-threads=0 --quiet'
+
+      - id: shipped-text-local
+        name: shipped pages say nothing of their making (local)
+        entry: python3 scripts/check-shipped-text.py
+        language: system
+        files: \.md$
