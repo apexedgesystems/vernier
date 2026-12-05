@@ -181,7 +181,7 @@ repos:
 
       - id: pinned-deps-local
         name: FetchContent deps pinned to immutable refs (local)
-        entry: bash scripts/check-pinned-deps.sh
+        entry: bash tools/build/sh/check-pinned-deps.sh
         language: system
         files: ^ExternalDependencies\.cmake$
         pass_filenames: false

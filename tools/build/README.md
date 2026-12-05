@@ -1,7 +1,8 @@
 # tools/build
 
-The programs vernier's own build and CI run: what a Make lane does beyond
-configuring, building and calling CTest. Each runs in place from the source
+The programs vernier's own build, CI and release run: what a Make lane does
+beyond configuring, building and calling CTest, and the checks of the
+dependency pins and the release's files. Each runs in place from the source
 tree, called by its path; nothing builds or installs them. The Python tools
 need Python 3.10 or later and its standard library only, the shell tools
 bash. The command-line tools a user runs are elsewhere: `bench` in
@@ -19,6 +20,8 @@ bash. The command-line tools a user runs are elsewhere: `bench` in
 | `py/bin/sanitizer-lane.py`        | Runs a selection under a sanitizer with the runtimes' failure policy; fails on any report in the run's log           | `make asan`, `asan-component`, `tsan`, `ubsan`                                                                            |
 | `sh/check-tools-built.sh`         | Checks that a build made the command-line tools, naming each one missing                                             | `make tools-check`                                                                                                        |
 | `sh/extract-artifacts.sh`         | Copies the release artifacts out of the final image, removing its container on every exit                            | `make artifacts`                                                                                                          |
+| `sh/check-pinned-deps.sh`         | Fails when a FetchContent `GIT_TAG` in `ExternalDependencies.cmake` is not an immutable pin                          | the `pinned-deps-local` pre-commit hook                                                                                   |
+| `sh/check-release-assets.sh`      | Resolves the files a release publishes from `sh/release-assets.txt`, and verifies each one                           | `release.yml`                                                                                                             |
 
 Each tool's `--help` says what it does and what it exits with.
 
@@ -28,7 +31,7 @@ Each tool's `--help` says what it does and what it exits with.
 
 ```
 py/bin/             the Python tools, one file each, named as the Make files call them
-sh/                 the shell tools, the same way
+sh/                 the shell tools, the same way, and release-assets.txt beside the one that reads it
 py/tests/           their tests, one test_<tool>.py a tool
 py/tests/stand_ins/ programs the tests run in place of a GoogleTest program, ctest and docker
 fixtures/<tool>/    what the tests read: logs, reports, and the output expected

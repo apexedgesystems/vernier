@@ -695,10 +695,11 @@ heaptrack` passed. It reports
   carries six assets and no Python wheel: the wheel was built under the Python
   tools' own version, the upload list named it by the project version, and an
   unmatched upload pattern is not an error by default. The published set is
-  one list, `scripts/release-assets.txt`. After the artifact build, in tag and
-  rehearsal (`workflow_dispatch`) runs alike, the release workflow resolves it
-  for the version (`scripts/check-release-assets.sh resolve`) into a step
-  output that is both the publish step's `files` input and the input of
+  one list, `tools/build/sh/release-assets.txt`. After the artifact build, in
+  tag and rehearsal (`workflow_dispatch`) runs alike, the release workflow
+  resolves it for the version
+  (`tools/build/sh/check-release-assets.sh resolve`) into a step output that
+  is both the publish step's `files` input and the input of
   `check-release-assets.sh verify`, which names every path that is missing,
   empty or not a regular file and fails the job before the publish step. The
   publish step also sets `fail_on_unmatched_files`.

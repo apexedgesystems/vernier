@@ -2,13 +2,14 @@
 # ==============================================================================
 # check-release-assets.sh - resolve and verify the files a release publishes.
 #
-# The expected set is scripts/release-assets.txt. `resolve` turns it into the
-# paths for one version; `verify` reads such a path list and fails unless every
-# entry is a regular, non-empty file. The release workflow pipes the resolved
-# list through a step output into both `verify` and the publish step, so the
-# list that is checked is the list that is uploaded. The expected set is never
-# derived from what a build happened to produce: an output that was not built,
-# or was built under another name, is reported instead of silently dropped.
+# The expected set is release-assets.txt, beside this script. `resolve` turns
+# it into the paths for one version; `verify` reads such a path list and fails
+# unless every entry is a regular, non-empty file. The release workflow pipes
+# the resolved list through a step output into both `verify` and the publish
+# step, so the list that is checked is the list that is uploaded. The expected
+# set is never derived from what a build happened to produce: an output that
+# was not built, or was built under another name, is reported instead of
+# silently dropped.
 #
 # Usage:
 #   check-release-assets.sh resolve <version> [directory]
