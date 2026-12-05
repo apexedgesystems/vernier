@@ -210,9 +210,17 @@ TEST(FrameNamesTest, NamesAFunctionOfThisProgram) {
   EXPECT_EQ(frames.name(POINT.address), NAME) << "a second look gives the same name";
 }
 
-/** @test A point inside a C library function is named from the library's symbols */
+/**
+ * @test A point inside a C library function is named from the library's
+ * symbols. The function is the library's own definition, looked up through
+ * its handle: a sanitizer runtime linked into this program defines the name
+ * too, to intercept the call, and a lookup in the default scope finds that one.
+ */
 TEST(FrameNamesTest, NamesAFunctionOfALoadedLibrary) {
-  void* const LOCK = ::dlsym(RTLD_DEFAULT, "pthread_mutex_lock");
+  void* const LIBC = ::dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
+  ASSERT_NE(LIBC, nullptr) << ::dlerror();
+  void* const LOCK = ::dlsym(LIBC, "pthread_mutex_lock");
+  ::dlclose(LIBC);
   ASSERT_NE(LOCK, nullptr) << ::dlerror();
   fn::ProcessFrames frames;
   const std::string NAME = frames.name(reinterpret_cast<std::uintptr_t>(LOCK) + 8);
