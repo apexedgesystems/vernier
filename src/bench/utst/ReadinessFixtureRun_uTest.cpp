@@ -68,6 +68,7 @@
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
+using ::testing::StartsWith;
 using vernier::bench::detail::shellQuote;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::test::noProfilingJemalloc;
@@ -810,36 +811,58 @@ TEST_F(ReadinessFixtureRun, HeaptrackRecordsTheFixture) {
 
 /* --------------------------------- perf --------------------------------- */
 
-/** @test A run whose perf starts and stops reports no failure and exits 0. */
+/**
+ * @test A run whose perf starts and stops reports no failure, launches the
+ * perf the check resolved once for each guarded case, and exits 0.
+ */
 TEST_F(ReadinessFixtureRun, ReadyPerfReportsNoFailure) {
   dir_.install("fake_perf.sh", "perf");
   const RunResult RUN = run(quick({"--profile", "perf"}));
   EXPECT_EQ(RUN.status, 0) << "run exit status";
   EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]")))
       << "run-end report or notice (a profiler was created)";
+  EXPECT_EQ(countOf(dir_.log(), "perf " + dir_.path() + PERF_STAT), 2U)
+      << "launches of the resolved perf (one per guarded case)\n"
+      << dir_.log();
   expectOwnedAndGone("run");
 }
 
-/** @test A perf that does not run fails the run before anything is launched: exit 4. */
+/**
+ * @test A perf that does not run fails the run before anything is launched,
+ * with the doctor's message and remedy as its notice: exit 4.
+ */
 TEST_F(ReadinessFixtureRun, BrokenPerfFailsTheRun) {
   dir_.install("fake_perf.sh", "perf");
   env_.emplace_back("FAKE_PERF_MODE=broken");
+  const std::string DOCTOR = doctorJson({"--profile", "perf"});
+  const std::string MESSAGE = selectedField(DOCTOR, "message");
+  EXPECT_THAT(MESSAGE, StartsWith("unusable: " + dir_.path() +
+                                  "/perf --version: exit status 2: WARNING: perf not found for "
+                                  "kernel"))
+      << "doctor message";
   const RunResult RUN = run(quick({"--profile", "perf"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
-  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': unusable: " + dir_.path() +
-                                 "/perf --version: exit status 2: WARNING: perf not found for "
-                                 "kernel"))
+  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': " + MESSAGE + "\n   " +
+                                 selectedField(DOCTOR, "hint")))
       << "run notice";
+  EXPECT_THAT(dir_.log(), Not(HasSubstr(" stat "))) << "a broken perf was asked to count";
 }
 
-/** @test A perf that may not open the counters fails the run: exit 4. */
+/**
+ * @test A perf that may not open the counters fails the run, with the
+ * doctor's message and remedy as its notice: exit 4.
+ */
 TEST_F(ReadinessFixtureRun, DeniedPerfFailsTheRun) {
   dir_.install("fake_perf.sh", "perf");
   env_.emplace_back("FAKE_PERF_MODE=denied");
+  const std::string DOCTOR = doctorJson({"--profile", "perf"});
+  const std::string MESSAGE = selectedField(DOCTOR, "message");
+  EXPECT_THAT(MESSAGE, StartsWith("denied: perf stat cannot open the counters as this user"))
+      << "doctor message";
   const RunResult RUN = run(quick({"--profile", "perf"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
-  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': denied: perf stat cannot open the "
-                                 "counters as this user"))
+  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': " + MESSAGE + "\n   " +
+                                 selectedField(DOCTOR, "hint")))
       << "run notice";
 }
 
@@ -909,16 +932,21 @@ TEST_F(ReadinessFixtureRun, MetadataBeforeTheProfiledWindow) {
 /* --------------------------------- gperf --------------------------------- */
 
 /**
- * @test Without --profile-analyze a gperf run needs no analyzer, and none is on
- * PATH: no notice, and the run exits 0.
+ * @test Without --profile-analyze a gperf request needs no analyzer, and none
+ * is on PATH: the doctor's row is ok, and the run prints no notice, writes the
+ * CPU profile and exits 0.
  */
 TEST_F(ReadinessFixtureRun, GperfWithoutAnalyzeExitsZero) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
   }
+  EXPECT_EQ(selectedField(doctorJson({"--profile", "gperf"}), "status"), "ok") << "selected status";
   const RunResult RUN = run(quick({"--profile", "gperf"}));
   EXPECT_EQ(RUN.status, 0) << "run exit status without --profile-analyze";
   EXPECT_THAT(RUN.err, Not(HasSubstr("Profiler 'gperf'"))) << "run notice";
+  std::error_code ec;
+  EXPECT_TRUE(std::filesystem::exists(work_ + "/ReadinessFixture.First.gperf/cpu.prof", ec))
+      << "cpu.prof was not written";
 }
 
 /** @test A run's CPU capture prints no warning about DWARF debug information. */
@@ -932,8 +960,10 @@ TEST_F(ReadinessFixtureRun, GperfCapturePrintsNoDwarfWarning) {
 }
 
 /**
- * @test An analyzer that runs but fails on this profile fails the run: its
- * report says how to run it by hand, and the run-end report names the case.
+ * @test An analyzer that answers --help, so the doctor's row is ok, but fails
+ * on this profile fails the run when it fails: its report keeps the raw
+ * profile and says how to run it by hand, and the run-end report names the
+ * case.
  */
 TEST_F(ReadinessFixtureRun, GperfAnalyzerFailureFailsTheRun) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
@@ -941,8 +971,19 @@ TEST_F(ReadinessFixtureRun, GperfAnalyzerFailureFailsTheRun) {
   }
   dir_.install("fake_pprof.sh", "google-pprof");
   env_.emplace_back("FAKE_PPROF_MODE=fail-on-profile");
+  EXPECT_EQ(selectedField(doctorJson({"--profile", "gperf", "--profile-analyze"}), "status"), "ok")
+      << "selected status (the analyzer answers --help)";
   const RunResult RUN = run(quick({"--profile", "gperf", "--profile-analyze"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
+  EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'gperf' (ReadinessFixture.First): analysis: "
+                                 "unusable: " +
+                                 dir_.path() +
+                                 "/google-pprof failed on the profile: exit status 1: fake pprof: "
+                                 "cannot read profile; raw profile kept at "))
+      << "analysis failure";
+  std::error_code ec;
+  EXPECT_TRUE(std::filesystem::exists(work_ + "/ReadinessFixture.First.gperf/cpu.prof", ec))
+      << "cpu.prof was not kept";
   EXPECT_THAT(RUN.err, HasSubstr("\n   Run it by hand to see why: " + dir_.path() +
                                  "/google-pprof --text --cum --lines "))
       << "analysis failure remedy";
@@ -952,7 +993,12 @@ TEST_F(ReadinessFixtureRun, GperfAnalyzerFailureFailsTheRun) {
       << "run-end report";
 }
 
-/** @test A heap request in a build without heap profiling fails the run: exit 4. */
+/**
+ * @test A heap request in a build without heap profiling: the doctor refuses
+ * it, and the run fails with the same message, gives the remedy once for its
+ * two guarded cases and exits 4. With heap profiling compiled in, the heap
+ * lane's ReadinessCli.GperfHeapWithoutSupport holds that the request is ready.
+ */
 TEST_F(ReadinessFixtureRun, GperfHeapWithoutSupportFailsTheRun) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
@@ -961,13 +1007,16 @@ TEST_F(ReadinessFixtureRun, GperfHeapWithoutSupportFailsTheRun) {
     GTEST_SKIP() << "heap profiling is compiled in (VERNIER_LINK_TCMALLOC=ON), so a heap request "
                     "is ready";
   }
-  const std::string MESSAGE =
-      selectedField(doctorJson({"--profile", "gperf", "--profile-args", "heap"}), "message");
+  const std::string DOCTOR = doctorJson({"--profile", "gperf", "--profile-args", "heap"});
+  EXPECT_EQ(selectedField(DOCTOR, "status"), "fail") << "selected status";
+  const std::string MESSAGE = selectedField(DOCTOR, "message");
   EXPECT_THAT(MESSAGE, HasSubstr("unsupported: heap profiling is not compiled in"))
       << "selected message";
   const RunResult RUN = run(quick({"--profile", "gperf", "--profile-args", "heap"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
   EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'gperf': " + MESSAGE)) << "run notice";
+  EXPECT_EQ(countOf(RUN.err, "-DVERNIER_LINK_TCMALLOC=ON"), 1U)
+      << "the remedy, once for two guarded cases";
 }
 
 /**

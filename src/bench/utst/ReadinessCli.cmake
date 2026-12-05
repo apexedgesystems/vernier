@@ -118,14 +118,9 @@ set(_readiness_cli_cases
     OffcpuRunAllowedProbeRefused
     OffcpuRefusedStopLeavesNoTracer
     OffcpuNoStacksClaimWhenKilled
-    PerfLaunchesTheResolvedPath
-    PerfBrokenNeverLaunched
-    PerfDeniedMatchesDoctor
     GperfAnalyzerFoundIsRun
     GperfAnalyzerMissingIsAnalysisError
     GperfAnalyzerBrokenIsAnalysisError
-    GperfAnalyzerFailsOnTheProfile
-    GperfWithoutAnalyzeNeedsNone
     GperfHeapWithoutSupport
 )
 

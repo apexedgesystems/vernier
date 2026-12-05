@@ -921,13 +921,14 @@ protected:
     return UB_HAS_GPERF_HEAP != 0 ? " (built: cpu, heap)" : " (built: cpu)";
   }
 
-  ReadinessResult check(bool analyze, const std::string& args = "") const {
+  ReadinessResult check(bool analyze, const std::string& args = "",
+                        std::map<std::string, std::string> extra = {}) const {
     ReadinessRequest request;
     request.backend = "gperf";
     request.profileArgs = args;
     request.analyze = analyze;
     request.scope = ReadinessScope::PREFLIGHT;
-    return ProfilerRegistry::instance().checkRequest(request, dir_.context());
+    return ProfilerRegistry::instance().checkRequest(request, dir_.context(std::move(extra)));
   }
 
   FakeToolDir dir_;
@@ -1091,44 +1092,47 @@ TEST_F(GperfCheckTest, AnalysisOffNeedsNoAnalyzer) {
                                   "; no analyzer on PATH (only --profile-analyze needs one)");
 }
 
-/** @test The same environment with --profile-analyze is an analysis error that still collects. */
-TEST_F(GperfCheckTest, AnalysisOnWithoutAnalyzerIsAnalysisError) {
-  const ReadinessResult R = check(true);
-  EXPECT_EQ(R.report.status, EnvReport::Status::Error);
-  EXPECT_EQ(R.stage, vernier::bench::ReadinessStage::ANALYSIS);
-  EXPECT_TRUE(R.collectionReady()) << "the capture still runs";
-  EXPECT_EQ(R.report.message, "analysis: missing: --profile-analyze needs google-pprof or pprof, "
-                              "and neither is on PATH; the cpu capture still runs and cpu.prof "
-                              "is kept");
-  EXPECT_EQ(R.report.hint, "Install an analyzer (google-pprof from gperftools, or Go's pprof), or "
-                           "drop --profile-analyze.");
-  const auto PLAN = std::dynamic_pointer_cast<const GperfPlan>(R.plan);
-  ASSERT_NE(PLAN, nullptr);
-  EXPECT_TRUE(PLAN->analyzer.empty());
-}
-
-/** @test The analyzer is the first of google-pprof and pprof found, whichever exists. */
-TEST_F(GperfCheckTest, EitherAnalyzerSpellingIsFound) {
-  const std::string PPROF = dir_.install("fake_pprof.sh", "pprof");
-  const ReadinessResult ONLY_PPROF = check(true);
-  EXPECT_EQ(ONLY_PPROF.report.status, EnvReport::Status::Ok) << ONLY_PPROF.report.message;
-  EXPECT_EQ(ONLY_PPROF.report.message,
-            "gperftools profiles cpu" + built() + "; --profile-analyze runs " + PPROF);
-  EXPECT_EQ(std::dynamic_pointer_cast<const GperfPlan>(ONLY_PPROF.plan)->analyzer, PPROF);
+/**
+ * @test Through the registry, the plan carries the analysis decision: the
+ * analyzer, whether the analysis runs and, when a promised one cannot, why it
+ * is skipped. Its analysis-stage Error is the request's result and the
+ * capture still runs; without the promise the request is ready
+ */
+TEST_F(GperfCheckTest, PlanCarriesTheAnalysisDecision) {
+  const auto PLAN_OF = [](const ReadinessResult& r) {
+    return std::dynamic_pointer_cast<const GperfPlan>(r.plan);
+  };
+  const ReadinessResult NONE = check(true);
+  EXPECT_EQ(NONE.report.status, EnvReport::Status::Error);
+  EXPECT_EQ(NONE.stage, vernier::bench::ReadinessStage::ANALYSIS);
+  EXPECT_EQ(NONE.cause, ReadinessCause::MISSING);
+  EXPECT_TRUE(NONE.collectionReady()) << "the capture still runs";
+  ASSERT_NE(PLAN_OF(NONE), nullptr);
+  EXPECT_EQ(PLAN_OF(NONE)->analyzer, "");
+  EXPECT_FALSE(PLAN_OF(NONE)->analysisReady);
+  EXPECT_EQ(PLAN_OF(NONE)->analysisSkipped, "no google-pprof or pprof on PATH");
 
   const std::string GOOGLE = dir_.install("fake_pprof.sh", "google-pprof");
-  const ReadinessResult BOTH = check(true);
-  EXPECT_EQ(std::dynamic_pointer_cast<const GperfPlan>(BOTH.plan)->analyzer, GOOGLE)
-      << "google-pprof is tried first";
+  const ReadinessResult READY = check(true);
+  EXPECT_EQ(READY.report.status, EnvReport::Status::Ok) << READY.report.message;
+  EXPECT_EQ(READY.report.message,
+            "gperftools profiles cpu" + built() + "; --profile-analyze runs " + GOOGLE);
+  ASSERT_NE(PLAN_OF(READY), nullptr);
+  EXPECT_EQ(PLAN_OF(READY)->analyzer, GOOGLE);
+  EXPECT_TRUE(PLAN_OF(READY)->analysisReady);
+  EXPECT_EQ(PLAN_OF(READY)->analysisSkipped, "");
 
-  FakeToolDir onlyGoogle;
-  const std::string ALONE = onlyGoogle.install("fake_pprof.sh", "google-pprof");
-  ReadinessRequest request;
-  request.backend = "gperf";
-  request.analyze = true;
-  const ReadinessResult GOOGLE_ONLY =
-      ProfilerRegistry::instance().checkRequest(request, onlyGoogle.context());
-  EXPECT_EQ(std::dynamic_pointer_cast<const GperfPlan>(GOOGLE_ONLY.plan)->analyzer, ALONE);
+  const ReadinessResult BROKEN = check(true, "", {{"FAKE_PPROF_MODE", "fail"}});
+  EXPECT_EQ(BROKEN.report.status, EnvReport::Status::Error);
+  EXPECT_EQ(BROKEN.stage, vernier::bench::ReadinessStage::ANALYSIS);
+  EXPECT_EQ(BROKEN.cause, ReadinessCause::UNUSABLE);
+  EXPECT_TRUE(BROKEN.collectionReady()) << "the capture still runs";
+  ASSERT_NE(PLAN_OF(BROKEN), nullptr);
+  EXPECT_EQ(PLAN_OF(BROKEN)->analyzer, GOOGLE);
+  EXPECT_FALSE(PLAN_OF(BROKEN)->analysisReady);
+  EXPECT_EQ(PLAN_OF(BROKEN)->analysisSkipped, GOOGLE + " does not run");
+  const ReadinessResult OFF = check(false, "", {{"FAKE_PPROF_MODE", "fail"}});
+  EXPECT_EQ(OFF.report.status, EnvReport::Status::Ok) << OFF.report.message;
 }
 
 /** @test A heap request without heap support is a collection error naming the option. */
@@ -1217,28 +1221,6 @@ TEST_F(GperfCheckTest, EmptyReportIsSaidSo) {
       << OUT;
 }
 
-/** @test Through the registry, a broken analyzer makes the promised analysis an Error, alone. */
-TEST_F(GperfCheckTest, BrokenAnalyzerRequestIsAnalysisError) {
-  const std::string GOOGLE = dir_.install("fake_pprof.sh", "google-pprof");
-  ReadinessRequest request;
-  request.backend = "gperf";
-  request.scope = ReadinessScope::PREFLIGHT;
-  const ReadinessContext CTX = dir_.context({{"FAKE_PPROF_MODE", "fail"}});
-  request.analyze = true;
-  const ReadinessResult ON = ProfilerRegistry::instance().checkRequest(request, CTX);
-  EXPECT_EQ(ON.report.status, EnvReport::Status::Error);
-  EXPECT_EQ(ON.stage, vernier::bench::ReadinessStage::ANALYSIS);
-  EXPECT_EQ(ON.cause, ReadinessCause::UNUSABLE);
-  EXPECT_TRUE(ON.collectionReady());
-  const auto PLAN = std::dynamic_pointer_cast<const GperfPlan>(ON.plan);
-  ASSERT_NE(PLAN, nullptr);
-  EXPECT_FALSE(PLAN->analysisReady);
-  EXPECT_EQ(PLAN->analysisSkipped, GOOGLE + " does not run");
-  request.analyze = false;
-  const ReadinessResult OFF = ProfilerRegistry::instance().checkRequest(request, CTX);
-  EXPECT_EQ(OFF.report.status, EnvReport::Status::Ok) << OFF.report.message;
-}
-
 /* ----------------------------- gperf analysis (every build) ----------------------------- */
 
 namespace {
@@ -1272,6 +1254,8 @@ TEST(GperfAnalysisTest, PromisedAnalysisWithoutAnalyzerIsAnalysisError) {
   EXPECT_EQ(ON.error->report.message,
             "analysis: missing: --profile-analyze needs google-pprof or pprof, and neither is on "
             "PATH; the cpu capture still runs and cpu.prof is kept");
+  EXPECT_EQ(ON.error->report.hint, "Install an analyzer (google-pprof from gperftools, or Go's "
+                                   "pprof), or drop --profile-analyze.");
   EXPECT_TRUE(ON.analyzer.empty());
 
   const GperfAnalysis OFF = analysisIn(dir, false);
