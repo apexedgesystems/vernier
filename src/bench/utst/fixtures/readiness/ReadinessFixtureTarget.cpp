@@ -8,7 +8,9 @@
  * reported and, when it can run, attached exactly as in any benchmark; two
  * cases show that one decision serves every case of a run. The third case is
  * built without the guard and creates no profiler: run alone, it shows what a
- * run reports when no case could be profiled.
+ * run reports when no case could be profiled. A fourth, disabled, measures
+ * twice; only a run that asks for it (--gtest_also_run_disabled_tests) runs
+ * it, so the other runs launch what they launch without it.
  */
 
 #include "src/bench/inc/Perf.hpp"
@@ -31,6 +33,13 @@ PERF_TEST(ReadinessFixture, Bare) {
   UB_PERF_GUARD_NOPROFILE(perf);
   volatile std::uint64_t acc = 0;
   perf.throughputLoop([&] { acc = acc + 3; });
+}
+
+PERF_TEST(ReadinessFixture, DISABLED_TwoWindows) {
+  UB_PERF_GUARD(perf);
+  volatile std::uint64_t acc = 0;
+  perf.throughputLoop([&] { acc = acc + 4; }, "first");
+  perf.throughputLoop([&] { acc = acc + 5; }, "second");
 }
 
 PERF_MAIN()

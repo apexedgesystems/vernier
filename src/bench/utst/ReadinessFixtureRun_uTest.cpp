@@ -4,7 +4,8 @@
  * request reports and how it ends.
  *
  * Each test starts ReadinessFixtureTarget (two cases built with the profiler
- * guard and one built without it), ReadinessCustomMainTarget (a benchmark
+ * guard and one built without it, and a disabled one that measures twice),
+ * ReadinessCustomMainTarget (a benchmark
  * with its own main()) or RunStatusTarget (a program linked with libbench
  * that ends as its argument says) as a user does, in a working directory of
  * its own, with PATH set to a FakeToolDir that holds only the fakes the test
@@ -796,6 +797,37 @@ TEST_F(ReadinessFixtureRun, LaunchedToolHoldsNoResultsFile) {
   EXPECT_THAT(FDS, Not(HasSubstr("results.csv"))) << FDS;
   EXPECT_THAT(readText(work_ + "/results.csv"), HasSubstr("ReadinessFixture.First"))
       << "the results file the benchmark held";
+  expectOwnedAndGone("run");
+}
+
+/**
+ * @test A case that measures twice under --profile perf --csv has a row for
+ * each window, each naming its own window's folder: the case's for the
+ * first, `<case>.perf.2/` for the second, each holding the stat.txt of its
+ * own window's launch.
+ */
+TEST_F(ReadinessFixtureRun, EachRowNamesItsWindowsFolder) {
+  const std::string PERF = dir_.install("fake_perf.sh", "perf");
+  const RunResult RUN =
+      run(quick({"--profile", "perf", "--csv", "run.csv", "--gtest_also_run_disabled_tests",
+                 "--gtest_filter=ReadinessFixture.DISABLED_TwoWindows"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  const std::vector<std::string> LAUNCHES = dir_.logLines("perf " + PERF + " stat -e ");
+  ASSERT_EQ(LAUNCHES.size(), 2U) << "one launch per window\n" << dir_.log();
+  const std::string CASE = "ReadinessFixture.DISABLED_TwoWindows";
+  const std::vector<std::pair<std::string, std::string>> EXPECTED{
+      {CASE + "/first", "./" + CASE + ".perf"}, {CASE + "/second", "./" + CASE + ".perf.2"}};
+  const auto ROWS = csvRows(work_ + "/run.csv");
+  ASSERT_EQ(ROWS.size(), EXPECTED.size()) << readText(work_ + "/run.csv");
+  for (std::size_t i = 0; i < ROWS.size(); ++i) {
+    EXPECT_EQ(ROWS[i].at("test"), EXPECTED[i].first);
+    EXPECT_EQ(ROWS[i].at("profileTool"), "perf") << EXPECTED[i].first;
+    EXPECT_EQ(ROWS[i].at("profileDir"), EXPECTED[i].second) << EXPECTED[i].first;
+    const std::string PID = LAUNCHES[i].substr(LAUNCHES[i].rfind(" pid=") + 5);
+    EXPECT_THAT(readText(work_ + "/" + EXPECTED[i].second + "/stat.txt"),
+                HasSubstr("Performance counter stats for process id '" + PID + "'"))
+        << EXPECTED[i].first << "'s folder holds another window's counts";
+  }
   expectOwnedAndGone("run");
 }
 

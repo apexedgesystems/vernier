@@ -9,6 +9,11 @@
  *  - heap: starts gperftools' heap profiler
  *  - both, or cpu and heap together: both captures
  *
+ * `<artifactDir>` is the case's folder `<Test>.gperf/` for its first measured
+ * window and `<Test>.gperf.<n>/` for its n-th, created as that window starts
+ * (profiler_env::windowArtifactDir()); artifactDir() names the folder of the
+ * window begun last.
+ *
  * Readiness (checkGperfRequest): any other word is refused as a configuration
  * error; every requested mode must be compiled in, and a request that is not
  * is a collection error. With --profile-analyze the analyzer is the first of
@@ -263,6 +268,9 @@ private:
   // drop it unchecked.
   bool cpuEnded_{false};
   bool heapEnded_{false};
+
+  /// The measured windows begun, which number the folders after the first.
+  unsigned windows_{0};
 
   std::string cpuPath_;
   std::string heapPrefix_;

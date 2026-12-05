@@ -12,6 +12,10 @@
  *    `perf mem record` and `perf c2c record`. With `--threads` among the arguments perf
  *    writes `perf.data` as a directory (a header file `data` and one stream per CPU),
  *    which perf reads back with `-i` as it reads the file.
+ *  - `<artifactDir>` is the case's folder `<Test>.perf/` for its first measured
+ *    window, and `<Test>.perf.<n>/` for its n-th, created as that window
+ *    starts (profiler_env::windowArtifactDir()); artifactDir() names the
+ *    folder of the window begun last, so each row names its own window's.
  *  - Only the measured window is profiled: perf starts in beforeMeasure() and is
  *    stopped in endMeasure(), as the last measured call returns, which returns
  *    once perf has finished writing; afterMeasure() then judges the stop and
@@ -98,8 +102,8 @@ ReadinessResult checkPerfRequest(const ReadinessRequest& request, const Readines
  * measurement ends by an exception, abortMeasure() stops perf the same way
  * where endMeasure() has not, judges nothing and sets what it wrote aside:
  * stat.txt becomes stat.aborted.txt, a data file or directory
- * <name>.aborted.data, replacing what an earlier window set aside there, and
- * one line says so.
+ * <name>.aborted.data, in the window's own folder, replacing what a previous
+ * run set aside there, and one line says so.
  */
 class PerfStatProfiler final : public Profiler {
 public:
@@ -163,6 +167,8 @@ private:
   std::string errPath_;
   /// How endMeasure() stopped perf, until afterMeasure() or abortMeasure() takes it.
   std::optional<HelperStopResult> stopped_;
+  /// The measured windows begun, which number the folders after the first.
+  unsigned windows_ = 0;
 #endif
 };
 

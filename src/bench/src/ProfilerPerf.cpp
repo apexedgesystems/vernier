@@ -778,6 +778,18 @@ void PerfStatProfiler::beforeMeasure() {
   if (!plan_) {
     return;
   }
+  // Each window after the first writes into a folder of its own, so its
+  // report replaces no other window's. One that cannot be created is the
+  // case's failure, reported once: this window then launches nothing and
+  // names no folder.
+  if (++windows_ > 1) {
+    const std::optional<std::string> DIR =
+        profiler_env::windowArtifactDir("perf", cfg_.artifactRoot, testName_, "perf", windows_);
+    artifactDir_ = DIR.value_or("");
+    if (!DIR) {
+      return;
+    }
+  }
 
   // The executable the check ran, by its absolute path, as one shell word
   // whatever it contains. --profile-args stays shell text on purpose.
@@ -979,9 +991,9 @@ void PerfStatProfiler::abortMeasure() noexcept {
     const std::filesystem::path ASIDE =
         OUTPUT.parent_path() / (OUTPUT.stem().string() + ".aborted" + OUTPUT.extension().string());
     std::error_code ec;
-    // What an earlier window set aside under that name is replaced, as a
-    // rename replaces a file; a directory (perf record --threads) cannot be
-    // renamed over another, so the earlier one goes first.
+    // What a previous run set aside under that name in the window's folder is
+    // replaced, as a rename replaces a file; a directory (perf record
+    // --threads) cannot be renamed over another, so that one goes first.
     if (std::filesystem::exists(OUTPUT, ec)) {
       std::filesystem::remove_all(ASIDE, ec);
     }

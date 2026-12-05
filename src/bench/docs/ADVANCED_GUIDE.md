@@ -488,10 +488,11 @@ call of its own.
 2. Starts it before the measured phase and stops it after, through the
    PerfCase's before/after measure hooks
 3. Records the tool and its artifact folder for the CSV's `profileTool` and
-   `profileDir` columns. A tool that records the whole process, started by
-   hand around the binary, writes where its own output option says: the
-   benchmark creates no folder for it and the `profileDir` cell is empty, or,
-   for jemalloc, names the folder of its dump prefix
+   `profileDir` columns: each measured window's, `<Test>.<tool>.<n>/` for a
+   case's n-th window after its first. A tool that records the whole
+   process, started by hand around the binary, writes where its own output
+   option says: the benchmark creates no folder for it and the `profileDir`
+   cell is empty, or, for jemalloc, names the folder of its dump prefix
 
 **Which cases get a profiler:** only the cases that create one, through
 `PERF_GUARD` (`UB_PERF_GUARD`), `makePerfCaseWithProfiler()` or

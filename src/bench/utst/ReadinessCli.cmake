@@ -2,7 +2,8 @@
 # ReadinessCli.cmake - The readiness fixture benchmarks and the tests that run them
 #
 # Included from the bench unit-test CMakeLists.txt. ReadinessFixtureTarget is a
-# benchmark with two guarded cases and one case built without the guard;
+# benchmark with two guarded cases, one case built without the guard and a
+# disabled case that measures twice;
 # ReadinessCustomMainTarget is a benchmark with its own main(); RunStatusTarget
 # is a program linked with libbench that ends as its argument says, for how
 # bench run reads a benchmark's end under heaptrack. The tests run them under a

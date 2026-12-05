@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -549,6 +550,21 @@ void GperfProfiler::applyPlan() {
 GperfProfiler::~GperfProfiler() { stopCapture(); }
 
 void GperfProfiler::beforeMeasure() {
+  // Each window after the first captures into a folder of its own, so its
+  // files replace no other window's. One that cannot be created is the case's
+  // failure, reported once: this window then captures nothing and names no
+  // folder.
+  if ((wantCpu_ || wantHeap_) && ++windows_ > 1) {
+    const std::optional<std::string> DIR =
+        profiler_env::windowArtifactDir("gperf", cfg_.artifactRoot, testName_, "gperf", windows_);
+    artifactDir_ = DIR.value_or("");
+    if (!DIR) {
+      stopCapture();
+      cpuEnded_ = false;
+      heapEnded_ = false;
+      return;
+    }
+  }
 #if UB_HAS_GPERF_CPU || UB_HAS_GPERF_HEAP
   // gperftools runs one CPU profile and one heap profile per process. A
   // capture this profiler started for an earlier window is still on when

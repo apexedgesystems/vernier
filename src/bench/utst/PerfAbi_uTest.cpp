@@ -212,7 +212,7 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   // compiled with (AbiGperfLayoutTest compiles one without gperftools'). A
   // change that moves its size fails here: raise BENCH_ABI_VERSION, then pin
   // the new size.
-  EXPECT_EQ(sizeof(GperfProfiler), 400U);
+  EXPECT_EQ(sizeof(GperfProfiler), 408U);
   EXPECT_EQ(gperfProfilerSize(), sizeof(GperfProfiler));
   // The rows libbench and libbench_cuda publish through PerfRegistry, which
   // header code builds and reads, and the Nsight backend, which a benchmark

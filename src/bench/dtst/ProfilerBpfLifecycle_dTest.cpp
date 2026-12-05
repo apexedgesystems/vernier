@@ -350,13 +350,17 @@ protected:
     return cfg;
   }
 
-  /** @brief The pids of the tracers the bpftrace windows of case @p testName launched, in order. */
+  /**
+   * @brief The pids of the tracers the bpftrace windows of case @p testName
+   * launched, in order: from its folder and its further windows' (.bpf.<n>).
+   */
   std::vector<pid_t> launchedFor(const std::string& testName) const {
+    const std::string PREFIX = "bpftrace -q -B none " + captures() + "/" + testName + ".bpf";
     std::vector<pid_t> pids;
-    for (const std::string& line :
-         dir_.logLines("bpftrace -q -B none " + captures() + "/" + testName + ".bpf/")) {
+    for (const std::string& line : dir_.logLines(PREFIX)) {
+      const char NEXT = line.size() > PREFIX.size() ? line[PREFIX.size()] : '\0';
       const auto AT = line.rfind(" pid=");
-      if (AT != std::string::npos) {
+      if ((NEXT == '/' || NEXT == '.') && AT != std::string::npos) {
         pids.push_back(static_cast<pid_t>(std::stol(line.substr(AT + 5))));
       }
     }
@@ -491,10 +495,14 @@ protected:
     return run;
   }
 
-  /** @brief The report a planned run of the script with @p stem writes for @p testName. */
-  std::string reportPath(const std::string& testName,
-                         const std::string& stem = "probe_script") const {
-    return captures() + "/" + testName + ".bpf/" + stem + ".out.text";
+  /**
+   * @brief The report a planned run of the script with @p stem writes for
+   * @p testName's @p window-th measured window.
+   */
+  std::string reportPath(const std::string& testName, const std::string& stem = "probe_script",
+                         unsigned window = 1) const {
+    return captures() + "/" + testName + ".bpf" +
+           (window > 1 ? "." + std::to_string(window) : std::string{}) + "/" + stem + ".out.text";
   }
 
   /** @brief The error output a planned run of the script with @p stem keeps for @p testName. */
@@ -1380,6 +1388,83 @@ TEST_F(BpfCheckTest, BpftraceCaptureOutcomeReadyAfterAFlushedStop) {
 }
 
 /**
+ * @test A bpftrace profiler that measures again traces each window into a
+ * folder of its own: the case's for the first, `<case>.bpf.2/` for the
+ * second, each holding the maps its own window's tracer printed (the fake's
+ * exit maps differ per window), and artifactDir() names the window begun
+ * last, so each row names its own window's folder; both captures are ready.
+ * A third window whose folder cannot be created (a file holds its name) is
+ * the case's one failure: it launches no tracer, writes nothing in the
+ * working directory and names no folder.
+ */
+TEST_F(BpfCheckTest, EachWindowKeepsItsOwnReport) {
+  ProfilerRegistry::instance().resetFailures();
+  const ReadinessResult R = check("bpftrace", ctx());
+  ASSERT_TRUE(R.collectionReady()) << R.report.message;
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "bpftrace";
+  cfg.artifactRoot = captures();
+  cfg.bpfScripts = {"probe_script"};
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  dir_.makeDirectory("captures");
+  const std::string BLOCKED = dir_.writeFile("captures/Bpf.Windows.bpf.3", "a file\n");
+  StderrCapture err;
+  std::vector<std::string> folders;
+  {
+    BpftraceProfiler profiler(cfg, "Bpf.Windows",
+                              std::dynamic_pointer_cast<const BpftracePlan>(R.plan));
+    for (int window = 1; window <= 2; ++window) {
+      const ScopedEnv MAPS("FAKE_BPFTRACE_EXIT", "@c: " + std::to_string(window));
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+      profiler.afterMeasure(vernier::bench::Stats{});
+      EXPECT_EQ(profiler.artifactDir(), folders.back()) << "the row's folder, window " << window;
+      ASSERT_TRUE(profiler.captureOutcome().has_value()) << err.text();
+      EXPECT_EQ(profiler.captureOutcome()->cause, ReadinessCause::READY)
+          << profiler.captureOutcome()->report.message;
+    }
+    // The fake logs every start, a run's launch of a script file included,
+    // wherever that file is; a window with no folder would put the run's
+    // copy and the tracer's output in the working directory.
+    const auto SCRIPT_FILES_HERE = [] {
+      std::vector<std::string> here;
+      for (const char* name :
+           {"probe_script.tmp.bt", "probe_script.out.text", "probe_script.err.txt"}) {
+        std::error_code ec;
+        if (std::filesystem::exists(name, ec)) {
+          here.emplace_back(name);
+        }
+      }
+      return here;
+    };
+    const std::size_t STARTED = dir_.logLines("bpftrace ").size();
+    const std::vector<std::string> HERE = SCRIPT_FILES_HERE();
+    profiler.beforeMeasure();
+    EXPECT_EQ(profiler.artifactDir(), "") << "a folder for the third window";
+    profiler.afterMeasure(vernier::bench::Stats{});
+    EXPECT_EQ(dir_.logLines("bpftrace ").size(), STARTED) << "a tracer for the third window\n"
+                                                          << dir_.log();
+    EXPECT_EQ(SCRIPT_FILES_HERE(), HERE) << "the third window wrote in the working directory";
+  }
+  EXPECT_EQ(folders, (std::vector<std::string>{captures() + "/Bpf.Windows.bpf",
+                                               captures() + "/Bpf.Windows.bpf.2"}));
+  for (std::size_t i = 0; i < folders.size(); ++i) {
+    const std::string OUT = fileText(folders[i] + "/probe_script.out.text");
+    EXPECT_NE(OUT.find("@c: " + std::to_string(i + 1)), std::string::npos)
+        << folders[i] << " holds another window's output:\n"
+        << OUT;
+  }
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  ProfilerRegistry::instance().resetFailures();
+  ASSERT_EQ(FAILED.size(), 1U) << err.text();
+  EXPECT_EQ(FAILED[0].test, "Bpf.Windows");
+  EXPECT_EQ(FAILED[0].result.report.message.rfind(
+                "unusable: cannot create the artifact folder " + BLOCKED + ": ", 0),
+            0U)
+      << FAILED[0].result.report.message;
+}
+
+/**
  * @test A tracer that ends by itself while the measured repeats go on is
  * reported, and its capture is incomplete.
  */
@@ -1746,9 +1831,9 @@ TEST_F(BpfCheckTest, BpftraceAbortEndsItsTracers) {
 /**
  * @test The case measures again after a window that ended by an exception:
  * while the new window measures, its own tracer is the case's only one
- * running, and its capture, its report holding the window's two
- * acknowledgements and the maps once each, is judged by itself: no failure,
- * and the row published.
+ * running, and its capture, in the case's second window's folder, its report
+ * holding the window's two acknowledgements and the maps once each, is
+ * judged by itself: no failure, and the row published.
  */
 TEST_F(BpfCheckTest, BpftraceMeasureAfterAnAbortIsItsOwnCapture) {
   const HarnessEnvironment ENV(*this);
@@ -1785,7 +1870,7 @@ TEST_F(BpfCheckTest, BpftraceMeasureAfterAnAbortIsItsOwnCapture) {
   const std::vector<ProfileFailure> FAILED = registry.failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message << "\n" << err.text();
   registry.resetFailures();
-  const std::string REPORT = fileText(reportPath("Bpf.Again"));
+  const std::string REPORT = fileText(reportPath("Bpf.Again", "probe_script", 2));
   const auto COUNT = [&REPORT](const std::string& part) {
     std::size_t n = 0;
     for (std::size_t at = REPORT.find(part); at != std::string::npos;
@@ -1810,8 +1895,9 @@ TEST_F(BpfCheckTest, BpftraceMeasureAfterAnAbortIsItsOwnCapture) {
 /**
  * @test A start over a window that ended through neither afterMeasure() nor
  * abortMeasure(), as hooks attached without the abort hook leave one, first
- * stops that window's tracer and says so: the new capture is its own
- * tracer's alone, and READY.
+ * stops that window's tracer and says so, naming that window's folder: the
+ * new capture, in the second window's folder, is its own tracer's alone, and
+ * READY.
  */
 TEST_F(BpfCheckTest, BpftraceStartOverStopsTheLeftTracerFirst) {
   const ReadinessResult R = check("bpftrace", ctx());
@@ -1839,6 +1925,11 @@ TEST_F(BpfCheckTest, BpftraceStartOverStopsTheLeftTracerFirst) {
   ASSERT_EQ(LAUNCHED.size(), 2U) << dir_.log();
   EXPECT_EQ(runningInTheSecond, std::vector<pid_t>{LAUNCHED[1]})
       << "the first window's tracer " << LAUNCHED[0] << " was still running in the second";
+  for (const char* FOLDER : {"/Bpf.Left.bpf/", "/Bpf.Left.bpf.2/"}) {
+    EXPECT_EQ(dir_.logLines("bpftrace -q -B none " + captures() + FOLDER).size(), 1U)
+        << "one window's tracer ran from " << FOLDER << "\n"
+        << dir_.log();
+  }
   ASSERT_TRUE(outcome.has_value()) << err.text();
   EXPECT_EQ(outcome->cause, ReadinessCause::READY) << outcome->report.message;
   const std::vector<ProfileFailure> FAILED = registry.failures();
@@ -3352,6 +3443,87 @@ TEST_F(OffCpuCaptureTest, WithSleepsIsWritten) {
   EXPECT_EQ(DISARMED[1], ownThreadId()) << "the thread that stops the capture disarms it";
   EXPECT_EQ(DISARMED[2], 27);
   EXPECT_TRUE(gone(lastRunTracer())) << "the tracer outlived its capture";
+}
+
+/**
+ * @test An off-CPU profiler that measures again traces each window into a
+ * folder of its own: the case's for the first, `<case>.offcpu.2/` for the
+ * second, each holding its own window's stacks (the two dumps differ in
+ * their count), and artifactDir() names the window begun last, so each row
+ * names its own window's folder; both captures are written. The first
+ * window is left running (its after hook not called) and is judged in its
+ * own folder as the second begins. A third window whose folder cannot be
+ * created (a file holds its name) is the case's one failure: it launches no
+ * tracer and names no folder.
+ */
+TEST_F(OffCpuCaptureTest, EachWindowKeepsItsOwnStacks) {
+  ProfilerRegistry::instance().resetFailures();
+  const std::string FIRST_DUMP = offCpuFixture("offcpu_dump.txt");
+  std::string second = fileText(FIRST_DUMP);
+  const std::string ONE_BLOCK = ", proto2]: 1\n";
+  ASSERT_NE(second.find(ONE_BLOCK), std::string::npos) << "the dump holds no one-block stack";
+  second.replace(second.find(ONE_BLOCK), ONE_BLOCK.size(), ", proto2]: 4\n");
+  const std::string RECORDED = "@recorded: 27\n";
+  ASSERT_NE(second.find(RECORDED), std::string::npos) << "the dump holds no @recorded line";
+  second.replace(second.find(RECORDED), RECORDED.size(), "@recorded: 30\n");
+  const std::string SECOND_DUMP = dir_.writeFile("second_dump.txt", second);
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ReadinessResult DECIDED = decided();
+  dir_.makeDirectory("captures");
+  const std::string BLOCKED = dir_.writeFile("captures/OffCpu.Windows.offcpu.3", "a file\n");
+  StderrCapture err;
+  std::vector<std::string> folders;
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.Windows",
+                            std::dynamic_pointer_cast<const OffCpuPlan>(DECIDED.plan));
+    {
+      const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", FIRST_DUMP);
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+    }
+    {
+      const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", SECOND_DUMP);
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+      profiler.afterMeasure(vernier::bench::Stats{});
+      EXPECT_EQ(profiler.artifactDir(), folders.back()) << "the row's folder";
+      ASSERT_TRUE(profiler.captureOutcome().has_value()) << err.text();
+      EXPECT_EQ(profiler.captureOutcome()->cause, ReadinessCause::READY)
+          << profiler.captureOutcome()->report.message;
+    }
+    const std::size_t LAUNCHED = runLaunches(inlineCalls(dir_, "bpftrace")).size();
+    profiler.beforeMeasure();
+    EXPECT_EQ(profiler.artifactDir(), "") << "a folder for the third window";
+    profiler.afterMeasure(vernier::bench::Stats{});
+    EXPECT_EQ(runLaunches(inlineCalls(dir_, "bpftrace")).size(), LAUNCHED)
+        << "a tracer for the third window\n"
+        << dir_.log();
+  }
+  EXPECT_EQ(folders, (std::vector<std::string>{captures() + "/OffCpu.Windows.offcpu",
+                                               captures() + "/OffCpu.Windows.offcpu.2"}));
+  EXPECT_NE(err.text().find("[offcpu] stacks written to " + folders[0] +
+                            "/offcpu.txt (27 sleeping switch-outs)"),
+            std::string::npos)
+      << "the window left running was not judged in its own folder:\n"
+      << err.text();
+  const long COUNTS[] = {27, 30};
+  for (std::size_t i = 0; i < folders.size(); ++i) {
+    const std::vector<long> DISARMED =
+        ackNumbers(fileText(folders[i] + "/offcpu.txt"), "offcpu disarmed ");
+    ASSERT_EQ(DISARMED.size(), 3U) << folders[i];
+    EXPECT_EQ(DISARMED[2], COUNTS[i]) << folders[i] << " holds another window's stacks";
+  }
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  ProfilerRegistry::instance().resetFailures();
+  ASSERT_EQ(FAILED.size(), 1U) << err.text();
+  EXPECT_EQ(FAILED[0].test, "OffCpu.Windows");
+  EXPECT_EQ(FAILED[0].result.report.message.rfind(
+                "unusable: cannot create the artifact folder " + BLOCKED + ": ", 0),
+            0U)
+      << FAILED[0].result.report.message;
 }
 
 /**

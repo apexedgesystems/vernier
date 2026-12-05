@@ -237,9 +237,14 @@ protected:
     return out;
   }
 
-  /** @brief The CPU profile of case @p test. */
-  std::string cpuProf(const std::string& test) const {
-    return dir_.path() + "/" + test + ".gperf/cpu.prof";
+  /** @brief The folder of case @p test's @p window-th measured window, as the root names it. */
+  static std::string windowFolder(const std::string& test, unsigned window) {
+    return test + ".gperf" + (window > 1 ? "." + std::to_string(window) : std::string{});
+  }
+
+  /** @brief The CPU profile of case @p test's @p window-th measured window. */
+  std::string cpuProf(const std::string& test, unsigned window = 1) const {
+    return dir_.path() + "/" + windowFolder(test, window) + "/cpu.prof";
   }
 
   /**
@@ -254,9 +259,9 @@ protected:
     return out;
   }
 
-  /** @brief True when the fake analyzer was run on case @p test's profile. */
-  bool analyzed(const std::string& test) const {
-    return dir_.log().find(test + ".gperf/cpu.prof") != std::string::npos;
+  /** @brief True when the fake analyzer was run on the profile of @p test's @p window-th window. */
+  bool analyzed(const std::string& test, unsigned window = 1) const {
+    return dir_.log().find(windowFolder(test, window) + "/cpu.prof") != std::string::npos;
   }
 
   FakeToolDir dir_;
@@ -345,8 +350,9 @@ TEST_F(GperfLifecycleTest, AnotherCaseCapturesWhileTheThrowingOneIsKept) {
 }
 
 /**
- * @test A case whose callback threw measures again: that measurement starts,
- * writes and analyzes its own capture, and nothing is on once the case ends.
+ * @test A case whose callback threw measures again: that measurement, the
+ * case's second window, starts, writes and analyzes its own capture in its
+ * own folder, and nothing is on once the case ends.
  */
 TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
   FakeAnalyzerFirst analyzer(dir_);
@@ -358,11 +364,11 @@ TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
     EXPECT_FALSE(analyzed("Gperf.Retried")) << dir_.log();
     pc.measured(work);
     EXPECT_EQ(runningCpuProfile(), "") << "a capture is still on after the measurement ended";
-    EXPECT_TRUE(analyzed("Gperf.Retried")) << "the measurement again was not captured\n"
-                                           << dir_.log();
+    EXPECT_TRUE(analyzed("Gperf.Retried", 2)) << "the measurement again was not captured\n"
+                                              << dir_.log();
   }
   EXPECT_EQ(runningCpuProfile(), "") << "a capture outlived its case";
-  EXPECT_GT(fileSize(cpuProf("Gperf.Retried")), 0);
+  EXPECT_GT(fileSize(cpuProf("Gperf.Retried", 2)), 0);
   const std::vector<std::string> FAILED = failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front();
 }
@@ -371,8 +377,9 @@ TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
  * @test A window that ended through neither afterMeasure() nor
  * abortMeasure(), as hooks attached without the abort hook leave it, leaves
  * its capture on; the profiler's next start stops that capture first, as its
- * own, and starts this window's. Nothing is refused, the profiler stops what
- * it started, and nothing is on once it is done.
+ * own, and starts this window's, in the second window's folder. Nothing is
+ * refused, the profiler stops what it started, and nothing is on once it is
+ * done.
  */
 TEST_F(GperfLifecycleTest, StartOverItsOwnCaptureStopsThatFirst) {
   StderrCapture quiet;
@@ -381,13 +388,13 @@ TEST_F(GperfLifecycleTest, StartOverItsOwnCaptureStopsThatFirst) {
     profiler.beforeMeasure();
     work();
     profiler.beforeMeasure();
-    EXPECT_EQ(runningCpuProfile(), cpuProf("Gperf.Again"));
+    EXPECT_EQ(runningCpuProfile(), cpuProf("Gperf.Again", 2));
     work();
     profiler.afterMeasure(Stats{});
     EXPECT_EQ(runningCpuProfile(), "") << "the profiler lost the capture it started";
   }
   EXPECT_EQ(runningCpuProfile(), "") << "a capture outlived its profiler";
-  EXPECT_GT(fileSize(cpuProf("Gperf.Again")), 0);
+  EXPECT_GT(fileSize(cpuProf("Gperf.Again", 2)), 0);
   const std::vector<std::string> FAILED = failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front();
 }
@@ -593,6 +600,46 @@ TEST_F(GperfLifecycleTest, EndedWindowLeftUncheckedIsNotTheNextOnes) {
   ASSERT_EQ(failures().size(), 1U);
   EXPECT_NE(failures()[0].find("did not start a CPU profile"), std::string::npos) << failures()[0];
 #endif
+}
+
+/**
+ * @test A profiler that measures again captures each window into a folder of
+ * its own: the case's for the first, `<case>.gperf.2/` for the second, each
+ * holding its own window's profile, which is analyzed there; artifactDir()
+ * names the window begun last, so each row names its own window's folder. A
+ * third window whose folder cannot be created (a file holds its name) is the
+ * case's one failure: it starts no capture and names no folder.
+ */
+TEST_F(GperfLifecycleTest, EachWindowKeepsItsOwnProfile) {
+  ScopedEnv log("FAKE_LOG", dir_.logPath());
+  StderrCapture quiet;
+  const std::string FIRST = dir_.path() + "/" + windowFolder("Gperf.Windows", 1);
+  const std::string SECOND = dir_.path() + "/" + windowFolder("Gperf.Windows", 2);
+  const std::string BLOCKED = dir_.writeFile(windowFolder("Gperf.Windows", 3), "a file\n");
+  std::vector<std::string> folders;
+  {
+    GperfProfiler profiler(config(), "Gperf.Windows", plan(true));
+    for (int window = 1; window <= 3; ++window) {
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+      EXPECT_EQ(runningCpuProfile(), window < 3 ? folders.back() + "/cpu.prof" : "")
+          << "window " << window;
+      work();
+      profiler.afterMeasure(Stats{});
+      EXPECT_EQ(profiler.artifactDir(), folders.back()) << "the row's folder, window " << window;
+    }
+  }
+  EXPECT_EQ(folders, (std::vector<std::string>{FIRST, SECOND, ""}));
+  for (unsigned window = 1; window <= 2; ++window) {
+    EXPECT_FALSE(contents(cpuProf("Gperf.Windows", window)).empty()) << "window " << window;
+    EXPECT_TRUE(analyzed("Gperf.Windows", window)) << "window " << window << ": " << dir_.log();
+  }
+  const std::vector<std::string> FAILED = failures();
+  ASSERT_EQ(FAILED.size(), 1U);
+  EXPECT_EQ(FAILED[0].rfind(
+                "Gperf.Windows: unusable: cannot create the artifact folder " + BLOCKED + ": ", 0),
+            0U)
+      << FAILED[0];
 }
 
 /**

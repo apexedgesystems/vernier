@@ -396,7 +396,8 @@ struct Built {
   std::string dir;                   ///< The profiler's artifactDir(); "" for none.
 };
 
-/// Build a profiler for @p cfg through @p make, run its hooks and end the run.
+/// Build a profiler for @p cfg through @p make, run its hooks for two
+/// windows, as a case that measures again, and end the run.
 Built build(const PerfConfig& cfg,
             const std::function<std::unique_ptr<Profiler>(const PerfConfig&)>& make) {
   ProfilerRegistry& registry = ProfilerRegistry::instance();
@@ -408,8 +409,10 @@ Built build(const PerfConfig& cfg,
   if (PROFILER) {
     out.tool = PROFILER->toolName();
     out.dir = PROFILER->artifactDir();
-    PROFILER->beforeMeasure();
-    PROFILER->afterMeasure(vernier::bench::Stats{});
+    for (int window = 0; window < 2; ++window) {
+      PROFILER->beforeMeasure();
+      PROFILER->afterMeasure(vernier::bench::Stats{});
+    }
   }
   for (const ProfileFailure& F : registry.failures()) {
     out.failures.push_back(F.backend + "|" + F.test + "|" +
@@ -665,6 +668,118 @@ TEST_F(ProfilerArtifactDirTest, ResolveSaysWhyTheFolderIsMissing) {
   EXPECT_FALSE(ec) << "the runner's folder is the runner's to create: " << ec.message();
 }
 
+/**
+ * @test Each measured window after a case's first has a folder of its own:
+ * the case's folder for the first (and for a window numbered 0), the sibling
+ * `<case>.<tool>.<n>` for the n-th, each created as it is asked for, with a
+ * parameterized name encoded as the case's is. One that cannot be created is
+ * the case's failure, as the case's folder is; under the runner's wrap every
+ * window's folder is the runner's, and none is created.
+ */
+TEST_F(ProfilerArtifactDirTest, EachWindowAfterTheFirstHasAFolderOfItsOwn) {
+  using vernier::bench::profiler_env::windowArtifactDir;
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  const std::string ROOT = root_.string();
+  EXPECT_EQ(windowArtifactDir("perf", ROOT, "Suite.Case", "perf", 1), ROOT + "/Suite.Case.perf");
+  EXPECT_EQ(windowArtifactDir("perf", ROOT, "Suite.Case", "perf", 0), ROOT + "/Suite.Case.perf");
+  EXPECT_EQ(windowArtifactDir("perf", ROOT, "Suite.Case", "perf", 2), ROOT + "/Suite.Case.perf.2");
+  EXPECT_EQ(windowArtifactDir("gperf", ROOT, "Parts/Join.V0/n1000", "gperf", 12),
+            ROOT + "/Parts+2FJoin.V0+2Fn1000.gperf.12");
+  EXPECT_EQ(entries(), (std::vector<std::string>{"Parts+2FJoin.V0+2Fn1000.gperf.12",
+                                                 "Suite.Case.perf", "Suite.Case.perf.2"}));
+  EXPECT_TRUE(registry.failures().empty());
+
+  const fs::path FILE_ROOT = root_ / "results.csv";
+  {
+    std::ofstream file(FILE_ROOT);
+    file << "a regular file\n";
+  }
+  const vernier::bench::test::StderrCapture QUIET;
+  EXPECT_FALSE(windowArtifactDir("offcpu", FILE_ROOT.string(), "Suite.Case", "offcpu", 3));
+  const std::vector<ProfileFailure> FAILURES = registry.failures();
+  ASSERT_EQ(FAILURES.size(), 1U);
+  EXPECT_EQ(FAILURES[0].backend, "offcpu");
+  EXPECT_EQ(FAILURES[0].test, "Suite.Case");
+  EXPECT_EQ(FAILURES[0].result.report.message, "unusable: cannot create the artifact folder " +
+                                                   (FILE_ROOT / "Suite.Case.offcpu.3").string() +
+                                                   ": Not a directory");
+  registry.resetFailures();
+
+  setWrap("perf", "bench-out/Binary_PTEST.perf");
+  EXPECT_EQ(windowArtifactDir("perf", ROOT, "Wrapped.Case", "perf", 2),
+            "bench-out/Binary_PTEST.perf");
+  EXPECT_EQ(entries(),
+            (std::vector<std::string>{"Parts+2FJoin.V0+2Fn1000.gperf.12", "Suite.Case.perf",
+                                      "Suite.Case.perf.2", "results.csv"}));
+}
+
+/// Runs in @p dir while it lives, then in the directory it started in.
+class ScopedCurrentPath {
+public:
+  explicit ScopedCurrentPath(const fs::path& dir) : old_(fs::current_path()) {
+    fs::current_path(dir);
+  }
+  ~ScopedCurrentPath() {
+    std::error_code ec;
+    fs::current_path(old_, ec);
+  }
+  ScopedCurrentPath(const ScopedCurrentPath&) = delete;
+  ScopedCurrentPath& operator=(const ScopedCurrentPath&) = delete;
+
+private:
+  fs::path old_;
+};
+
+/**
+ * @test bpftrace's capture folder: under the artifact root the case's own,
+ * whatever PERF_BPF_OUT says; without a root PERF_BPF_OUT's, which every case
+ * shares, created; without either the case's own in the working directory.
+ * A PERF_BPF_OUT that cannot be created is the case's failure, and the
+ * profiler names no folder.
+ */
+TEST_F(ProfilerArtifactDirTest, BpftraceFolderIsTheCasesOrPerfBpfOuts) {
+  using vernier::bench::BpftracePlan;
+  using vernier::bench::BpftraceProfiler;
+  const auto PLAN = [](const std::string& outputDir) {
+    auto plan = std::make_shared<BpftracePlan>();
+    plan->outputDir = outputDir;
+    return plan;
+  };
+  const vernier::bench::test::StderrCapture QUIET;
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  const std::string SHARED = (root_ / "shared").string();
+  EXPECT_EQ(BpftraceProfiler(configFor("bpftrace"), "Bpf.Rooted", PLAN(SHARED)).artifactDir(),
+            (root_ / "Bpf.Rooted.bpf").string());
+  PerfConfig noRoot = configFor("bpftrace");
+  noRoot.artifactRoot.clear();
+  EXPECT_EQ(BpftraceProfiler(noRoot, "Bpf.One", PLAN(SHARED)).artifactDir(), SHARED);
+  EXPECT_EQ(BpftraceProfiler(noRoot, "Bpf.Two", PLAN(SHARED)).artifactDir(), SHARED);
+  {
+    const ScopedCurrentPath HERE(root_);
+    EXPECT_EQ(BpftraceProfiler(noRoot, "Bpf.Here", PLAN("")).artifactDir(), "./Bpf.Here.bpf");
+  }
+  EXPECT_EQ(entries(), (std::vector<std::string>{"Bpf.Here.bpf", "Bpf.Rooted.bpf", "shared"}));
+  EXPECT_TRUE(registry.failures().empty());
+
+  const fs::path FILE_ROOT = root_ / "results.csv";
+  {
+    std::ofstream file(FILE_ROOT);
+    file << "a regular file\n";
+  }
+  EXPECT_EQ(
+      BpftraceProfiler(noRoot, "Bpf.Blocked", PLAN((FILE_ROOT / "out").string())).artifactDir(),
+      "");
+  const std::vector<ProfileFailure> FAILURES = registry.failures();
+  ASSERT_EQ(FAILURES.size(), 1U);
+  EXPECT_EQ(FAILURES[0].test, "Bpf.Blocked");
+  EXPECT_EQ(FAILURES[0].result.report.message, "unusable: cannot create the artifact folder " +
+                                                   (FILE_ROOT / "out").string() +
+                                                   ": Not a directory");
+  registry.resetFailures();
+}
+
 /* ----------------------------- Parameterized Case Tests ----------------------------- */
 
 // Two real parameterized suites whose full names, "A_B/C.Run/0" and
@@ -756,7 +871,7 @@ TEST_F(ProfilerArtifactDirTest, CsvProfileDirPointsAtWrapFolder) {
  * root that is a regular file: every backend that takes a per-test folder,
  * built from a decision that lets it run; gperf and a registered fixture,
  * built by the registry; perf and gperf built directly. None names a folder
- * or collects in its hooks, and the run exits 4.
+ * or collects in its hooks over two windows, and the run exits 4.
  */
 TEST_F(ProfilerArtifactDirTest, UncreatableRootIsOneCollectionFailure) {
   const fs::path FILE_ROOT = root_ / "results.csv";

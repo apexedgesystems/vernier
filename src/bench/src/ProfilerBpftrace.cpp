@@ -1656,12 +1656,44 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
 // BpftraceProfiler Implementation
 // ============================================================================
 
+namespace {
+
+/**
+ * @brief The folder the @p window-th capture (from 1) of the case @p testName
+ * goes into, created: PERF_BPF_OUT's, which every case and window shares,
+ * when it is set and no artifact root is; otherwise the window's own under
+ * the root (profiler_env::windowArtifactDir()). std::nullopt when it cannot
+ * be created, once the case's failure is reported.
+ */
+std::optional<std::string> captureFolder(const std::string& artifactRoot,
+                                         const std::string& testName, const BpftracePlan& plan,
+                                         unsigned window) {
+  if (!artifactRoot.empty() || plan.outputDir.empty()) {
+    return profiler_env::windowArtifactDir("bpftrace", artifactRoot, testName, "bpf", window);
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(plan.outputDir, ec);
+  if (ec) {
+    ProfilerRegistry::instance().reportFailure(
+        "bpftrace", testName, profiler_env::artifactFolderFailure(plan.outputDir, ec));
+    return std::nullopt;
+  }
+  return plan.outputDir;
+}
+
+} // namespace
+
 class BpftraceProfiler::Impl {
 public:
-  /// @p artifactDir is the folder the case's captures go into, already there.
+  /**
+   * @p artifactDir is the folder the case's first capture goes into, already
+   * there; every other window's comes from captureFolder() under
+   * @p artifactRoot.
+   */
   Impl(std::shared_ptr<const BpftracePlan> plan, const std::string& testName,
-       std::string artifactDir)
-      : plan_(std::move(plan)), testName_(testName), artifactDir_(std::move(artifactDir)) {}
+       std::string artifactRoot, std::string artifactDir)
+      : plan_(std::move(plan)), testName_(testName), artifactRoot_(std::move(artifactRoot)),
+        artifactDir_(std::move(artifactDir)) {}
 
   /**
    * @brief Start the capture window's arm thread, launch every script's
@@ -1676,6 +1708,18 @@ public:
     // (hooks attached without the abort hook) left its tracers: they are no
     // part of this capture.
     discardRunners("the previous measured window did not end through the profiler's hooks");
+    // Each window after the first traces into a folder of its own, so its
+    // output replaces no other window's. One that cannot be created is the
+    // case's failure, reported once: this window then starts no tracer and
+    // names no folder.
+    if (++windows_ > 1) {
+      const std::optional<std::string> DIR =
+          captureFolder(artifactRoot_, testName_, *plan_, windows_);
+      artifactDir_ = DIR.value_or("");
+      if (!DIR) {
+        return;
+      }
+    }
     const pid_t TARGET = ::getpid();
     stopTid_ = bpftrace_tool::currentThreadId();
     const bpftrace_tool::ArmThread ARM;
@@ -1808,7 +1852,9 @@ private:
 
   std::shared_ptr<const BpftracePlan> plan_;
   std::string testName_; ///< The case whose capture this is, as the run's record names it.
-  std::string artifactDir_;
+  std::string artifactRoot_;
+  std::string artifactDir_; ///< The folder of the window begun last.
+  unsigned windows_ = 0; ///< The measured windows begun, which number the folders after the first.
   std::vector<std::unique_ptr<BpfRunner>> runners_;
   long stopTid_ = -1; ///< The thread that started the capture, which the window's stop names.
   std::optional<ReadinessResult> outcome_;
@@ -1838,33 +1884,6 @@ std::shared_ptr<const BpftracePlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const BpftracePlan>(result.plan);
 }
 
-#ifdef __linux__
-/**
- * @brief The folder the case @p testName's captures go into, created: under
- * the artifact root, the case's own; without one, PERF_BPF_OUT's when it is
- * set, which every case shares, and otherwise the shared rule's. std::nullopt
- * when it cannot be created, once the case's failure is reported.
- */
-std::optional<std::string> captureFolder(const PerfConfig& cfg, const std::string& testName,
-                                         const BpftracePlan& plan) {
-  if (cfg.artifactRoot.empty() && plan.outputDir.empty()) {
-    return profiler_env::caseArtifactDir("bpftrace", "", testName, "bpf");
-  }
-  const std::string DIR =
-      cfg.artifactRoot.empty()
-          ? plan.outputDir
-          : cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
-  std::error_code ec;
-  std::filesystem::create_directories(DIR, ec);
-  if (ec) {
-    ProfilerRegistry::instance().reportFailure("bpftrace", testName,
-                                               profiler_env::artifactFolderFailure(DIR, ec));
-    return std::nullopt;
-  }
-  return DIR;
-}
-#endif
-
 } // namespace
 
 BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName)
@@ -1878,8 +1897,8 @@ BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName)
   }
   // A folder that cannot be created is the case's failure, reported once:
   // nothing then captures for it.
-  if (auto dir = captureFolder(cfg_, testName_, *plan)) {
-    impl_ = std::make_unique<Impl>(std::move(plan), testName_, std::move(*dir));
+  if (auto dir = captureFolder(cfg_.artifactRoot, testName_, *plan, 1)) {
+    impl_ = std::make_unique<Impl>(std::move(plan), testName_, cfg_.artifactRoot, std::move(*dir));
     artifactDir_ = impl_->artifactDir();
   }
 #endif
@@ -1892,8 +1911,8 @@ BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName,
   if (!plan) {
     return;
   }
-  if (auto dir = captureFolder(cfg_, testName_, *plan)) {
-    impl_ = std::make_unique<Impl>(std::move(plan), testName_, std::move(*dir));
+  if (auto dir = captureFolder(cfg_.artifactRoot, testName_, *plan, 1)) {
+    impl_ = std::make_unique<Impl>(std::move(plan), testName_, cfg_.artifactRoot, std::move(*dir));
     artifactDir_ = impl_->artifactDir();
   }
 #else
@@ -1917,6 +1936,7 @@ void BpftraceProfiler::beforeMeasure() {
 #ifdef __linux__
   if (impl_) {
     impl_->beforeMeasure();
+    artifactDir_ = impl_->artifactDir();
   }
 #endif
 }

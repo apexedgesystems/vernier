@@ -440,6 +440,33 @@ inline std::optional<std::string> caseArtifactDir(const std::string& backend,
   return std::nullopt;
 }
 
+/**
+ * @brief The folder of the @p window-th measured window of the case
+ * @p testName, counted from 1: caseArtifactDir() with @p suffix for the
+ * first, and with "<suffix>.<window>" for each one after it, the sibling
+ * `<case>.<tool>.<n>/`, created when that window starts.
+ *
+ * A case that measures once keeps its one folder; one that measures again
+ * gets a folder per window, so no window's report replaces another's and each
+ * row names its own window's folder. A case's folder name ends in the tool's
+ * name and a window's in its number, so no case's folder is another case's
+ * window's. Under the runner's wrap every window's is the runner's folder.
+ *
+ * @return As caseArtifactDir(): std::nullopt once a folder that cannot be
+ *         created has been reported as the case's failure.
+ * @note NOT RT-safe (filesystem, heap allocation, may print).
+ */
+inline std::optional<std::string> windowArtifactDir(const std::string& backend,
+                                                    const std::string& artifactRoot,
+                                                    const std::string& testName,
+                                                    std::string_view suffix, unsigned window) {
+  if (window <= 1) {
+    return caseArtifactDir(backend, artifactRoot, testName, suffix);
+  }
+  return caseArtifactDir(backend, artifactRoot, testName,
+                         std::string{suffix} + "." + std::to_string(window));
+}
+
 /* ----------------------------- cuptiDecision ----------------------------- */
 
 /** @brief What the in-process CUPTI collector does in this process, and why. */

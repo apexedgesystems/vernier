@@ -64,7 +64,9 @@
  * and route it verified (OffCpuPlan).
  *
  * Output: `<testName>.offcpu/offcpu.txt` (the tracer's acknowledgements and
- * its map dump) and `offcpu.err.txt` (bpftrace's messages). Each capture ends
+ * its map dump) and `offcpu.err.txt` (bpftrace's messages), in
+ * `<testName>.offcpu.<n>/` for the case's n-th measured window, created as
+ * that window starts (profiler_env::windowArtifactDir()). Each capture ends
  * with one outcome, printed with an `[offcpu]` prefix and kept by
  * captureOutcome(): `stacks written to <path>` for a capture the tracer
  * acknowledged from its start to its stop, that was seen to end with status
@@ -204,6 +206,8 @@ private:
   std::shared_ptr<const OffCpuPlan> plan_;
   std::unique_ptr<Capture> capture_;
   std::optional<ReadinessResult> outcome_;
+  /// The measured windows begun, which number the folders after the first.
+  unsigned windows_ = 0;
 };
 
 /* --------------------------------- API --------------------------------- */

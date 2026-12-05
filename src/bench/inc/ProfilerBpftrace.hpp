@@ -27,7 +27,10 @@
  *    returns once every tracer has acknowledged its arm, or failed, within
  *    the plan's armWaitMs. A script's copy and output go to the capture
  *    folder under its file's stem: <stem>.tmp.bt, <stem>.out.<format> and
- *    <stem>.err.txt.
+ *    <stem>.err.txt. The capture folder is the case's `<Test>.bpf/` for its
+ *    first measured window and `<Test>.bpf.<n>/` for its n-th, created as
+ *    that window starts (profiler_env::windowArtifactDir()); PERF_BPF_OUT's,
+ *    when it is set and no artifact root is, every case and window shares.
  *  - In afterMeasure(), on the thread that called beforeMeasure(), waits up
  *    to the plan's disarmWaitMs for every armed tracer to acknowledge the
  *    stop, then stops each with SIGINT, then SIGTERM, then SIGKILL through

@@ -627,9 +627,30 @@ OffCpuProfiler::OffCpuProfiler(const PerfConfig& cfg, std::string testName,
 OffCpuProfiler::~OffCpuProfiler() { stopBpftrace(); }
 
 void OffCpuProfiler::beforeMeasure() {
-  if (plan_) {
-    spawnBpftrace();
+  if (!plan_) {
+    return;
   }
+  // A capture a window left running (its after hook not called) is judged
+  // in that window's folder before this window's is chosen.
+  if (capture_) {
+    stopBpftrace();
+  }
+  // Each window after the first traces into a folder of its own, so its
+  // stacks replace no other window's. One that cannot be created is the
+  // case's failure, reported once: this window then starts no tracer and
+  // names no folder.
+  if (++windows_ > 1) {
+    const std::optional<std::string> DIR =
+        profiler_env::windowArtifactDir("offcpu", cfg_.artifactRoot, testName_, "offcpu", windows_);
+    artifactDir_ = DIR.value_or("");
+    if (!DIR) {
+      outcome_.reset();
+      return;
+    }
+    outputPath_ = artifactDir_ + "/offcpu.txt";
+    errorPath_ = artifactDir_ + "/offcpu.err.txt";
+  }
+  spawnBpftrace();
 }
 
 void OffCpuProfiler::endMeasure() noexcept {

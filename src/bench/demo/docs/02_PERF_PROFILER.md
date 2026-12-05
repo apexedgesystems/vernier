@@ -67,7 +67,9 @@ figure is a total divided by the number of measured calls, `--cycles` times
 sight. Two flags change what runs: `--profile-args "record -g"` runs `perf
 record` instead and writes `perf.data` (see [Record Mode](#record-mode)), and
 any other `--profile-args` text is appended to the `perf stat` command (see
-[Adding an Event](#adding-an-event)).
+[Adding an Event](#adding-an-event)). A test that measures more than once
+gets a folder for each measured window, `<Suite.Case>.perf.2/` for its second
+and so on, and each CSV row names its own window's.
 
 **Needs:** perf installed (`linux-perf` on Debian, in the rig's
 [one-time setup](../../docs/rigs/RIG_PI4.md#2-one-time-setup)), and permission

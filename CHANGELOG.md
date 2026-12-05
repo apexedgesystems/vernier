@@ -1176,6 +1176,16 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   collect nothing for it, and the run exits with status 4 once its tests
   pass. A backend of your own takes its folder with
   `profiler_env::caseArtifactDir()` to report it the same way.
+- A case that measures more than once keeps every measured window's data:
+  perf, gperf, bpftrace and offcpu write the first window's files into the
+  case's `<Suite.Case>.<tool>/` folder and the n-th window's into
+  `<Suite.Case>.<tool>.<n>/`, created as that window starts
+  (`profiler_env::windowArtifactDir()`), and each CSV row's `profileDir`
+  names its own window's folder. Each window wrote into the one folder, so
+  the last window's `stat.txt`, `cpu.prof` or tracer output replaced the
+  others' and every row of the case named it. **Action needed:** a script
+  that reads a case's data from `<Suite.Case>.<tool>/` alone reads each
+  row's `profileDir`.
 
 ## v1.0.3 - 2026-06-28
 

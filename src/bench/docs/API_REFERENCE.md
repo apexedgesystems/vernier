@@ -582,6 +582,9 @@ benchmark process for the measured phase only; `--profile-args` picks the mode:
 | `mem`                | `perf mem record`                                                                             | `perf.mem.data`, `mem.err.txt` |
 | `c2c`                | `perf c2c record`                                                                             | `perf.c2c.data`, `c2c.err.txt` |
 
+A case that measures more than once writes its n-th measured window's files
+in `<Test>.perf.<n>/`, and each row names its own window's folder.
+
 **Usage:**
 
 ```bash
