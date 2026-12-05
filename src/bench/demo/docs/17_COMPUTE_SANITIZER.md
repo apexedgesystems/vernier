@@ -116,8 +116,8 @@ __global__ void saxpyUnguarded(float a, const float* x, float* y) {
 It is not a version of the shared example. The example's versions are held
 to the same answers by its unit tests and are safe to run anywhere; this one
 is not, so it lives with the demo, compiled with device line information
-whatever the build type (`-lineinfo`), so the tool's report can name its
-line.
+whatever the build type (`-lineinfo`, or `-G` in a Debug build), so the
+tool's report can name its line.
 
 The demo ([`04_ComputeSanitizerProfiler_Demo.cu`](../gpu/04_ComputeSanitizerProfiler_Demo.cu))
 runs both at 1,048,575 elements, one less than 4,096 blocks of 256 cover,
@@ -556,7 +556,8 @@ carry elsewhere.
 
 - **The report names no line, only `saxpyUnguarded(...)+0x...`.** The
   build has no device line information for that source; the demo's build
-  compiles the unguarded copy with `-lineinfo` in every build type.
+  gives the unguarded copy that information in every build type: `-lineinfo`,
+  or `-G` in a Debug build.
 
 - **`Error: Target application terminated before first instrumented API
 call`, exit 255.** The program the tool started never called CUDA: a
