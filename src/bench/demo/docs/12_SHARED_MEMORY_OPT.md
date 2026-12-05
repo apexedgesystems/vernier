@@ -817,14 +817,19 @@ test it runs should pass, or skip saying why:
 ctest --test-dir build -L demo
 ```
 
-Run so on this rig as your user, it selects 177 tests: 171 pass, 5 skip and
-1 fails. The five skips are this page's check (ncu's refusal, above); the two
-jemalloc checks, because the jemalloc this rig preloads is built without
-profiling; the bpftrace write count, because this rig's kernel has no
-`syscalls:sys_enter_write` tracepoint; and the RAPL energy check, which reads
-Intel's energy registers. The failure is `OffCpu.CapturesTheLockWait`, a
-bpftrace check that fails on this rig (see the
-[rig page](../../docs/rigs/RIG_THOR_AGX.md)).
+Run so on this rig as your user, with `TMPDIR` set to a folder of your own
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), it selects 177 tests:
+171 pass, 5 skip and 1 fails. The five skips are this page's check (ncu's
+refusal, above); the two jemalloc checks, because the jemalloc this rig
+preloads is built without profiling; the bpftrace write count, because this
+rig's kernel has no `syscalls:sys_enter_write` tracepoint; and the RAPL energy
+check, which reads Intel's energy registers. The failure is
+`OffCpu.CapturesTheLockWait`, a bpftrace check that fails on this rig (see the
+[rig page](../../docs/rigs/RIG_THOR_AGX.md)). Run without that `TMPDIR` while
+`/tmp/nvidia` is root's, as a root `ncu` run such as the one above can leave
+it, `NvtxRanges.RecordedByNsightSystems` skips as well, because `nsys` cannot
+write there ([walkthrough 13](13_NVTX_ANNOTATION.md#if-it-does-not-match)):
+170 pass, 6 skip and 1 fails.
 
 The demo's timing tests are not registered: what they measure belongs to the
 machine they run on.
