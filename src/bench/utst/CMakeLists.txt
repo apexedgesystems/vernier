@@ -103,6 +103,13 @@ vernier_add_gtest(
   "^PerfCaseTimingTest\\."
 )
 
+# PerfAbi_uTest.cpp describes the layout of the profiler classes and the
+# registry, whose members are private: it alone is compiled without access
+# checking, so the descriptions can name them.
+set_source_files_properties(
+  "${CMAKE_CURRENT_SOURCE_DIR}/PerfAbi_uTest.cpp" PROPERTIES COMPILE_OPTIONS "-fno-access-control"
+)
+
 # ------------------------------------------------------------------------------
 # Host Tests of the CUPTI Collector (2)
 # ------------------------------------------------------------------------------
@@ -210,7 +217,7 @@ target_include_directories(TestBenchNvmlAbsent BEFORE PRIVATE "${PROJECT_SOURCE_
 target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 
 # ------------------------------------------------------------------------------
-# GPU Tests (4 files)
+# GPU Tests (5 files)
 # ------------------------------------------------------------------------------
 # TestBenchGpu: what the GPU harness measures and publishes. Its tests run a
 # kernel, so they need the CUDA toolkit (to build) and a device (to run; they
@@ -229,7 +236,9 @@ target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 # TestBenchNsight: the Nsight backend, and the backends the registry builds
 # for the GPU names once libbench_cuda's registrations replace libbench's;
 # they live in libbench_cuda but make no CUDA call, so they need the toolkit
-# and no device. Both exist only where libbench_cuda does.
+# and no device. It also describes the layout of the results libbench_cuda
+# hands back, declared beside the CUDA runtime's types. Both exist only where
+# libbench_cuda does.
 # ------------------------------------------------------------------------------
 
 if (TARGET bench_cuda)
@@ -266,6 +275,7 @@ if (TARGET bench_cuda)
     SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerNsight_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerGpuRegistration_uTest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PerfGpuResultLayout_uTest.cpp"
     LINK
     bench
     bench_cuda
