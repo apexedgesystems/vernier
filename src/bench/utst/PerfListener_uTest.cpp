@@ -1149,7 +1149,7 @@ TEST_F(CsvListenerDeathTest, HeaderSurvivesExit) {
 
 /**
  * @test A test's rows reach the file at the test's end: a run that ends
- *       later keeps them whole
+ *       after it keeps them whole
  */
 TEST_F(CsvListenerDeathTest, CompletedRowsSurviveExit) {
   EXPECT_EXIT(listenThenExit(rowsPathOf(::getppid()), /*endATest=*/true),
