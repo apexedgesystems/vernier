@@ -5,20 +5,22 @@
  *
  * The harness times no launch while CUPTI records kernels: its cupti* cells
  * come from an untimed batch after the timed repeats, which TestBenchGpu
- * checks by the activity kinds the collector switches, without a clock. What
+ * checks by the CUPTI steps the collector takes (its attach, the kinds it
+ * switches, its detach), without a clock. What
  * the collector can still leave on a timed launch is host time, which reaches
  * only kernels shorter than the host's interval between two launches, and
  * what a launch costs the host depends on the core the launching thread runs
  * on. These cases measure; they judge nothing:
  *
  *  - ShortKernel: a 16 x 256 store, a kernel shorter than that interval, the
- *    first measurement of its process. The collector on (the default) against
- *    VERNIER_DISABLE_CUPTI=1: what the collector's registration with CUPTI
- *    leaves on a launch.
+ *    first measurement of its process, whose timed repeats run before its
+ *    CUPTI batch attaches CUPTI. The collector on (the default) against
+ *    VERNIER_DISABLE_CUPTI=1: what the collector leaves on a launch before
+ *    its first window.
  *  - ShortKernelAfterAWindow: the same store measured twice; the figure is
- *    the second measurement, after the first one's CUPTI batch. On against
- *    off: what a stopped CUPTI window leaves on every later launch of the
- *    process.
+ *    the second measurement, after the first one's CUPTI batch, which
+ *    detached CUPTI when it stopped. On against off: what a stopped CUPTI
+ *    window leaves on a later launch of the process.
  *  - GpuBoundKernelAfterAWindow: a SAXPY over 1 Mi floats, longer than the
  *    interval, measured twice in the same way: whether that host time reaches
  *    a kernel the GPU paces.
@@ -31,8 +33,8 @@
  * collector stood down). Compare runs made the same way: each a process of
  * its own, pinned to one CPU (a figure taken on a performance core against
  * one taken on an efficiency core compares the cores), the two settings
- * alternating, over several rounds, as below; the GPU guide gives the
- * laptop's figures per core type.
+ * alternating, over several rounds, as below; the GPU guide quotes the
+ * figures with the machine and conditions of each.
  *
  * Usage:
  *   @code{.sh}

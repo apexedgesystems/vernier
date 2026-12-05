@@ -12,9 +12,9 @@
  *  - Bandwidth calculation accuracy
  *
  * Expected behavior:
- *  - All transfers complete successfully
+ *  - All transfers complete successfully, and every element each one moves
+ *    arrives (each case checks its destination after the measurement)
  *  - Bandwidth measurements are positive
- *  - D2D bandwidth > H2D/D2H bandwidth
  *  - Bandwidth values are reasonable for hardware
  *
  * Usage:
@@ -43,8 +43,11 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/helpers/TestHelpers.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::firstMismatch;
+using vernier::bench::test::indexPattern;
 
 namespace {
 
@@ -61,15 +64,15 @@ __global__ void copyKernel(const float* src, float* dst, int n) {
 /**
  * @brief Host-to-device transfer bandwidth
  *
- * Validates H2D transfer bandwidth measurement and ensures
- * it meets minimum performance expectations.
+ * Times the copy of 16 MB to the device. The callable launches nothing, so
+ * the case's kernel leg is an empty event pair and its rate is the copy's.
  *
  * @test HostToDevice
  *
  * Validates:
- *  - H2D transfers work correctly
- *  - Bandwidth is calculated
+ *  - The H2D leg is timed, with the declared bytes
  *  - Bandwidth meets minimum threshold
+ *  - The device holds the host's data afterwards, every element
  *
  * Expected performance:
  *  - H2D bandwidth >1 GB/s
@@ -81,21 +84,19 @@ PERF_GPU_TEST(GpuBandwidth, HostToDevice) {
   const size_t SIZE = N * sizeof(float);
 
   // Allocate memory
-  std::vector<float> h_data(N, 1.0f);
+  const std::vector<float> h_data = indexPattern(N);
   float* d_data;
   cudaMalloc(&d_data, SIZE);
+  ASSERT_EQ(cudaMemset(d_data, 0, SIZE), cudaSuccess);
 
-  // Simple kernel that just reads the data
-  auto kernelFn = [&](cudaStream_t s) {
-    // Minimal kernel to ensure data is used
-    (void)d_data;
-  };
+  // Copies only: the callable launches nothing
+  auto copiesOnly = [](cudaStream_t) {};
 
   // Warmup
-  perf.cudaWarmup(kernelFn);
+  perf.cudaWarmup(copiesOnly);
 
   // Measure H2D transfer
-  auto result = perf.cudaKernel(kernelFn).withHostToDevice(h_data.data(), d_data, SIZE).measure();
+  auto result = perf.cudaKernel(copiesOnly).withHostToDevice(h_data.data(), d_data, SIZE).measure();
 
   // Validate transfer metrics captured
   const auto& transfers = result.stats.transfers;
@@ -108,6 +109,13 @@ PERF_GPU_TEST(GpuBandwidth, HostToDevice) {
 
   EXPECT_EQ(transfers.h2dBytes, SIZE) << "H2D bytes should match transfer size";
 
+  // The device holds every element the leg copied
+  std::vector<float> onDevice(N, 0.0f);
+  ASSERT_EQ(cudaMemcpy(onDevice.data(), d_data, SIZE, cudaMemcpyDeviceToHost), cudaSuccess);
+  const int WRONG = firstMismatch(onDevice, h_data);
+  EXPECT_EQ(WRONG, -1) << "device element " << WRONG << " is " << onDevice[WRONG] << ", expected "
+                       << h_data[WRONG];
+
   // Cleanup
   cudaFree(d_data);
 }
@@ -115,15 +123,15 @@ PERF_GPU_TEST(GpuBandwidth, HostToDevice) {
 /**
  * @brief Device-to-host transfer bandwidth
  *
- * Validates D2H transfer bandwidth measurement and ensures
- * it meets minimum performance expectations.
+ * Times the copy of 16 MB from the device. The callable launches nothing, so
+ * the case's kernel leg is an empty event pair and its rate is the copy's.
  *
  * @test DeviceToHost
  *
  * Validates:
- *  - D2H transfers work correctly
- *  - Bandwidth is calculated
+ *  - The D2H leg is timed, with the declared bytes
  *  - Bandwidth meets minimum threshold
+ *  - The host holds the device's data afterwards, every element
  *
  * Expected performance:
  *  - D2H bandwidth >1 GB/s
@@ -139,17 +147,18 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
   float* d_data;
   cudaMalloc(&d_data, SIZE);
 
-  // Initialize device data
-  cudaMemset(d_data, 0, SIZE);
+  // The device's data
+  const std::vector<float> ON_DEVICE = indexPattern(N);
+  ASSERT_EQ(cudaMemcpy(d_data, ON_DEVICE.data(), SIZE, cudaMemcpyHostToDevice), cudaSuccess);
 
-  // Simple kernel that writes data
-  auto kernelFn = [&](cudaStream_t s) { (void)d_data; };
+  // Copies only: the callable launches nothing
+  auto copiesOnly = [](cudaStream_t) {};
 
   // Warmup
-  perf.cudaWarmup(kernelFn);
+  perf.cudaWarmup(copiesOnly);
 
   // Measure D2H transfer
-  auto result = perf.cudaKernel(kernelFn).withDeviceToHost(d_data, h_data.data(), SIZE).measure();
+  auto result = perf.cudaKernel(copiesOnly).withDeviceToHost(d_data, h_data.data(), SIZE).measure();
 
   // Validate transfer metrics captured
   const auto& transfers = result.stats.transfers;
@@ -162,6 +171,11 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
 
   EXPECT_EQ(transfers.d2hBytes, SIZE) << "D2H bytes should match transfer size";
 
+  // The host holds every element the leg copied
+  const int WRONG = firstMismatch(h_data, ON_DEVICE);
+  EXPECT_EQ(WRONG, -1) << "host element " << WRONG << " is " << h_data[WRONG] << ", expected "
+                       << ON_DEVICE[WRONG];
+
   // Cleanup
   cudaFree(d_data);
 }
@@ -169,15 +183,15 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
 /**
  * @brief Device-to-device memory bandwidth
  *
- * Validates D2D memory copy bandwidth which should be significantly
- * faster than H2D/D2H transfers.
+ * Measures a device-to-device copy kernel's bandwidth against the floor
+ * below and checks that every element arrives.
  *
  * @test DeviceToDevice
  *
  * Validates:
- *  - D2D copies work correctly
- *  - Kernel bandwidth is calculated
- *  - D2D bandwidth > H2D/D2H bandwidth
+ *  - The copy kernel's rate, from its time and the bytes it reads and writes
+ *  - Every element arrives in the destination, from the measured launches
+ *    (the destination is cleared after the warmup)
  *
  * Expected performance:
  *  - D2D bandwidth >10 GB/s (much faster than PCIe)
@@ -185,7 +199,7 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
 PERF_GPU_TEST(GpuBandwidth, DeviceToDevice) {
   UB_PERF_GPU_GUARD(perf);
 
-  const int N = 4 * 1024 * 1024; // Reduced for speed (was 16M)
+  const int N = 4 * 1024 * 1024; // 4 Mi floats, small enough for a short run
   const size_t SIZE = N * sizeof(float);
 
   // Allocate device memory
@@ -194,7 +208,8 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToDevice) {
   cudaMalloc(&d_dst, SIZE);
 
   // Initialize source
-  cudaMemset(d_src, 1, SIZE);
+  const std::vector<float> SOURCE = indexPattern(N);
+  ASSERT_EQ(cudaMemcpy(d_src, SOURCE.data(), SIZE, cudaMemcpyHostToDevice), cudaSuccess);
 
   // Launch configuration
   const int threadsPerBlock = 256;
@@ -204,6 +219,8 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToDevice) {
 
   // Warmup
   perf.cudaWarmup([&](cudaStream_t s) { copyKernel<<<grid, block, 0, s>>>(d_src, d_dst, N); });
+  // The copy the measured launches make, not the warmup's, is what is checked
+  ASSERT_EQ(cudaMemset(d_dst, 0, SIZE), cudaSuccess);
 
   // Measure D2D copy
   auto result =
@@ -220,22 +237,31 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToDevice) {
   // D2D should be much faster than PCIe transfers
   EXPECT_GT(expectedBandwidth, 10.0) << "D2D bandwidth too low: " << expectedBandwidth << " GB/s";
 
+  // Every element the measured launches copied
+  std::vector<float> copied(N, 0.0f);
+  ASSERT_EQ(cudaMemcpy(copied.data(), d_dst, SIZE, cudaMemcpyDeviceToHost), cudaSuccess);
+  const int WRONG = firstMismatch(copied, SOURCE);
+  EXPECT_EQ(WRONG, -1) << "dst[" << WRONG << "] = " << copied[WRONG] << ", expected "
+                       << SOURCE[WRONG];
+
   // Cleanup
   cudaFree(d_src);
   cudaFree(d_dst);
 }
 
 /**
- * @brief Bidirectional transfer bandwidth
+ * @brief Transfer bandwidth both ways
  *
- * Validates simultaneous H2D and D2H transfers and total bandwidth.
+ * Times both legs of a round trip, one after the other, as the harness times
+ * every transfer: the H2D copy, an in-place copy kernel, then the D2H copy.
+ * The combined rate is both legs' bytes over both legs' times.
  *
  * @test BidirectionalTransfer
  *
  * Validates:
- *  - Concurrent H2D and D2H work
- *  - Total bandwidth calculated correctly
- *  - Combined transfers are efficient
+ *  - Both legs are timed
+ *  - The combined rate meets its minimum
+ *  - The data comes back as it went, every element
  *
  * Expected performance:
  *  - Combined bandwidth >1.5 GB/s
@@ -247,7 +273,7 @@ PERF_GPU_TEST(GpuBandwidth, BidirectionalTransfer) {
   const size_t SIZE = N * sizeof(float);
 
   // Allocate memory
-  std::vector<float> h_input(N, 1.0f);
+  const std::vector<float> h_input = indexPattern(N);
   std::vector<float> h_output(N, 0.0f);
   float* d_data;
   cudaMalloc(&d_data, SIZE);
@@ -285,6 +311,11 @@ PERF_GPU_TEST(GpuBandwidth, BidirectionalTransfer) {
 
   EXPECT_GT(combinedBandwidthGBs, 1.5)
       << "Combined bandwidth too low: " << combinedBandwidthGBs << " GB/s";
+
+  // The data came back as it went
+  const int WRONG = firstMismatch(h_output, h_input);
+  EXPECT_EQ(WRONG, -1) << "output[" << WRONG << "] = " << h_output[WRONG] << ", expected "
+                       << h_input[WRONG];
 
   // Cleanup
   cudaFree(d_data);

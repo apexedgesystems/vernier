@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <exception>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -89,20 +90,28 @@ void requireNoErrorWaiting(const std::string& test, const std::string& what) {
 // Occupancy calculation helper
 // ============================================================================
 // The harness's occupancy estimate, not a measurement: the warps the launch
-// shape can keep resident on an SM, limited by the SM's thread and block
-// limits and by the shared memory the launch configuration declares, over the
-// SM's maximum warps. Registers and static shared memory are not counted.
-// Nsight Compute measures the occupancy a kernel achieves.
+// shape can keep resident on an SM, over the SM's maximum warps. A block takes
+// whole warps, so its threads are rounded up to a warp; the SM's warps, its
+// block limit and the dynamic shared memory the launch configuration declares
+// each bound the resident blocks. That memory is taken in 128-byte units, with
+// the runtime's reservedSharedMemPerBlock more for each block, as the
+// runtime's own calculator counts it. Registers and static shared memory are
+// not counted. Nsight Compute measures the occupancy a kernel achieves.
 // ============================================================================
 
-void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sharedMemBytes,
+namespace {
+
+/// The unit an SM gives a block's dynamic shared memory in; no cudaDeviceProp
+/// field holds it.
+constexpr size_t SHARED_MEMORY_UNIT = 128;
+
+void calculateOccupancy(OccupancyMetrics& occ, dim3 block, size_t sharedMemBytes,
                         const cudaDeviceProp& prop) {
   occ.blockSize = block.x * block.y * block.z;
-  occ.gridSize = grid.x * grid.y * grid.z;
   occ.maxWarpsPerSM = prop.maxThreadsPerMultiProcessor / 32;
 
   const int WARPS_PER_BLOCK = (occ.blockSize + 31) / 32;
-  int blocksPerSM = prop.maxThreadsPerMultiProcessor / occ.blockSize;
+  int blocksPerSM = occ.maxWarpsPerSM / WARPS_PER_BLOCK;
 
   const int MAX_BLOCKS_PER_SM = prop.maxBlocksPerMultiProcessor;
   if (blocksPerSM > MAX_BLOCKS_PER_SM) {
@@ -110,31 +119,22 @@ void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sha
   }
 
   if (sharedMemBytes > 0) {
-    const int SHMEM_BLOCKS_PER_SM = prop.sharedMemPerMultiprocessor / sharedMemBytes;
-    if (blocksPerSM > SHMEM_BLOCKS_PER_SM) {
-      blocksPerSM = SHMEM_BLOCKS_PER_SM;
+    const size_t PER_BLOCK =
+        (sharedMemBytes + SHARED_MEMORY_UNIT - 1) / SHARED_MEMORY_UNIT * SHARED_MEMORY_UNIT +
+        prop.reservedSharedMemPerBlock;
+    const int SHARED_MEMORY_BLOCKS_PER_SM =
+        static_cast<int>(prop.sharedMemPerMultiprocessor / PER_BLOCK);
+    if (blocksPerSM > SHARED_MEMORY_BLOCKS_PER_SM) {
+      blocksPerSM = SHARED_MEMORY_BLOCKS_PER_SM;
     }
   }
 
   occ.activeWarpsPerSM = WARPS_PER_BLOCK * blocksPerSM;
   occ.achievedOccupancy =
       static_cast<double>(occ.activeWarpsPerSM) / static_cast<double>(occ.maxWarpsPerSM);
-
-  if (occ.achievedOccupancy > 1.0) {
-    occ.achievedOccupancy = 1.0;
-  }
-
-  if (occ.blockSize < 64) {
-    occ.limitingFactor = OccupancyMetrics::LimitingFactor::BlockSize;
-  } else if (sharedMemBytes > 0 &&
-             (prop.sharedMemPerMultiprocessor / sharedMemBytes) < MAX_BLOCKS_PER_SM) {
-    occ.limitingFactor = OccupancyMetrics::LimitingFactor::SharedMemory;
-  } else if (occ.achievedOccupancy < 0.5) {
-    occ.limitingFactor = OccupancyMetrics::LimitingFactor::Warps;
-  } else {
-    occ.limitingFactor = OccupancyMetrics::LimitingFactor::Unknown;
-  }
 }
+
+} // namespace
 
 // ============================================================================
 // Suite-wide CPU baseline
@@ -227,12 +227,12 @@ double sharedSuiteBaselineUs(const std::string& testName) {
 
 // ============================================================================
 // A GPU cell a run cannot measure is left empty, and the run says why. What
-// holds for the whole run (this build has no CUPTI, a provider refused, the
-// run asked for unified-memory counters CUPTI cannot record here, which also
-// fails the run) is said once per process, at the first measurement it
-// empties cells of; what went wrong in one measured window is said for that
-// window, naming the test (for requested unified-memory counters, that also
-// fails the run).
+// holds for the whole run (the collector stood down for an Nsight session or
+// VERNIER_DISABLE_CUPTI, this build has no CUPTI, a provider refused, the run
+// asked for unified-memory counters CUPTI cannot record here, which also fails
+// the run) is said once per process, at the first measurement it empties cells
+// of; what went wrong in one measured window is said for that window, naming
+// the test (for requested unified-memory counters, that also fails the run).
 // ============================================================================
 
 namespace {
@@ -328,8 +328,7 @@ bool stateUnifiedMemoryRequest(const PerfGpuConfig& cfg, const CuptiCollector& c
 
 /**
  * @brief The five um* cells from a window's counters; all empty when it has
- *        none. umThrashing is 1 when CUPTI recorded thrashing in the window, not
- *        UnifiedMemoryProfile::isThrashing()'s ratio.
+ *        none. umThrashing is 1 when CUPTI recorded thrashing in the window.
  */
 void fillUnifiedMemoryCells(PerfRow& row, const std::optional<UnifiedMemoryProfile>& um) {
   if (!um.has_value()) {
@@ -404,6 +403,9 @@ private:
 /**
  * @brief Stops a CUPTI collector's window when the scope ends, by return or by
  *        exception; stopping a stopped or unavailable collector does nothing.
+ *        The stop waits for the current device's work before CUPTI detaches
+ *        (CuptiCollector::stop()): launches an exception cut short may still
+ *        be running.
  */
 class CuptiWindowCloser {
 public:
@@ -513,6 +515,15 @@ private:
   void* memory_ = nullptr;
 };
 
+/** @brief What a GPU row says of the device whose properties are @p prop. */
+GpuDeviceInfo deviceInfoOf(const cudaDeviceProp& prop) {
+  GpuDeviceInfo info;
+  info.name = prop.name;
+  info.computeCapability[0] = prop.major;
+  info.computeCapability[1] = prop.minor;
+  return info;
+}
+
 /** @brief Throws std::invalid_argument unless @p deviceId is a CUDA device of this process. */
 void requireDevice(int deviceId) {
   int count = 0;
@@ -521,6 +532,22 @@ void requireDevice(int deviceId) {
     throw std::invalid_argument("withDeviceId(" + std::to_string(deviceId) +
                                 ") names no CUDA device: this process sees " +
                                 std::to_string(count) + ", ids 0 to " + std::to_string(count - 1));
+  }
+}
+
+/**
+ * @brief Throws std::invalid_argument unless @p deviceCount is from 1 to the
+ *        CUDA devices of this process: a multi-GPU measurement runs on ids 0
+ *        to deviceCount - 1.
+ */
+void requireDeviceCount(int deviceCount) {
+  int count = 0;
+  CUDA_CHECK(cudaGetDeviceCount(&count));
+  if (deviceCount < 1 || deviceCount > count) {
+    throw std::invalid_argument("cudaKernelMultiGpu(" + std::to_string(deviceCount) +
+                                ") asks for " + std::to_string(deviceCount) +
+                                " devices: this process sees " + std::to_string(count) +
+                                ", so a multi-GPU measurement takes 1 to " + std::to_string(count));
   }
 }
 
@@ -620,8 +647,8 @@ public:
 
   PerfGpuResult measureKernel(std::function<void(cudaStream_t)> kernel,
                               const std::vector<CudaKernelBuilder::Transfer>& h2d,
-                              const std::vector<CudaKernelBuilder::Transfer>& d2h, dim3 grid,
-                              dim3 block, size_t sharedMemBytes, bool hasLaunchConfig, int deviceId,
+                              const std::vector<CudaKernelBuilder::Transfer>& d2h, dim3 block,
+                              size_t sharedMemBytes, bool hasLaunchConfig, int deviceId,
                               std::string label) {
     // A device named with withDeviceId() is checked, made current and given
     // its resources before anything below runs, and the caller's device is
@@ -665,9 +692,9 @@ public:
     // come from an untimed batch after the repeats (below).
     const bool cuptiEnabled = !cuptiYields_;
     if (!cuptiEnabled) {
-      std::fprintf(stderr, "[gpu] in-process CUPTI collection disabled for this run "
-                           "(external Nsight session or VERNIER_DISABLE_CUPTI); "
-                           "CUPTI CSV columns will be empty.\n");
+      stateOnce("[gpu] in-process CUPTI collection disabled for this run "
+                "(external Nsight session or VERNIER_DISABLE_CUPTI); "
+                "CUPTI CSV columns will be empty.");
     }
     const bool UM_WINDOW = cuptiEnabled && gpuCfg_.captureUnifiedMemory;
     if (UM_WINDOW) {
@@ -805,7 +832,9 @@ public:
     result.transferTimeUs = h2dStats.median + d2hStats.median;
     result.totalTimeUs = totalStats.median;
     result.callsPerSecond = (totalStats.median > 0.0) ? 1e6 / totalStats.median : 0.0;
-    result.deviceId = deviceId;
+    // The device the launches ran on: the one withDeviceId() named, else the
+    // case's, which is current for a plain measurement.
+    result.deviceId = (deviceId >= 0) ? deviceId : gpuCfg_.deviceId;
 
     const double BASELINE_US = baselineUs();
     if (BASELINE_US > 0.0 && totalStats.median > 0.0) {
@@ -830,12 +859,8 @@ public:
     result.stats.transfers.h2dTimeUs = h2dStats.median;
     result.stats.transfers.d2hTimeUs = d2hStats.median;
 
-    result.stats.kernelTimeMedianUs = kernelStats.median;
-    result.stats.transferTimeMedianUs = result.transferTimeUs;
-    result.stats.totalTimeMedianUs = totalStats.median;
-
     if (hasLaunchConfig) {
-      calculateOccupancy(result.stats.occupancy, grid, block, sharedMemBytes, dev.prop);
+      calculateOccupancy(result.stats.occupancy, block, sharedMemBytes, dev.prop);
     }
 
     const double CV_THRESHOLD = recommendedCVThreshold(cpuCfg_);
@@ -875,9 +900,11 @@ public:
   }
 
   MultiGpuResult measureMultiGpu(int deviceCount, std::function<void(int, cudaStream_t)> kernel,
-                                 dim3 grid, dim3 block, size_t sharedMemBytes, bool hasLaunchConfig,
+                                 dim3 block, size_t sharedMemBytes, bool hasLaunchConfig,
                                  bool enableP2P, int p2pSrcDevice, int p2pDstDevice,
                                  size_t p2pTestBytes, std::string label) {
+    // A count outside this process's devices is refused before anything runs.
+    requireDeviceCount(deviceCount);
     if (beforeHook_) {
       beforeHook_(*owner_);
     }
@@ -934,11 +961,16 @@ public:
       for (int dev = 0; dev < deviceCount; ++dev) {
         threads.emplace_back([&, dev]() {
           try {
-            cudaSetDevice(dev);
-            // The switch is not checked (an id past the device count is
-            // measured on device 0); its answer is read here, so the check
-            // after the launches reports theirs alone.
-            static_cast<void>(cudaGetLastError());
+            // A device this thread cannot make current ends its measurement:
+            // the thread would otherwise launch on the device it started on.
+            const cudaError_t SWITCHED = cudaSetDevice(dev);
+            if (SWITCHED != cudaSuccess) {
+              static_cast<void>(cudaGetLastError());
+              throw std::runtime_error(
+                  testName_ + ": device " + std::to_string(dev) +
+                  " could not be made current in its thread: " + cudaGetErrorName(SWITCHED) + " (" +
+                  cudaGetErrorString(SWITCHED) + ")");
+            }
 
             // Owned, so a worker that throws releases them on its device.
             const OwnedStream devStream(/*highPriority=*/false);
@@ -978,10 +1010,13 @@ public:
               devResult.speedupVsCpu = BASELINE_US / stats.median;
             }
 
+            // The device's own description, for the row, and its limits, for
+            // the occupancy estimate, read after its measured repeats.
+            cudaDeviceProp prop;
+            CUDA_CHECK(cudaGetDeviceProperties(&prop, dev));
+            devResult.stats.deviceInfo = deviceInfoOf(prop);
             if (hasLaunchConfig) {
-              cudaDeviceProp prop;
-              cudaGetDeviceProperties(&prop, dev);
-              calculateOccupancy(devResult.stats.occupancy, grid, block, sharedMemBytes, prop);
+              calculateOccupancy(devResult.stats.occupancy, block, sharedMemBytes, prop);
             }
 
             deviceResults[dev] = devResult;
@@ -1026,11 +1061,10 @@ public:
 
     // No scaling efficiency: it needs one device's time on the whole job,
     // which this measurement does not take, and a sum of CPU speedups over the
-    // device count is not one. MultiGpuMetrics::scalingEfficiency stays 0.
+    // device count is not one.
     MultiGpuMetrics mgpu;
     mgpu.deviceCount = deviceCount;
     mgpu.loadImbalance = (minTime > 0.0) ? (maxTime / minTime) : 1.0;
-    mgpu.p2pEnabled = enableP2P;
     if (result.aggregatedStats.p2pProfile.has_value()) {
       mgpu.p2pBandwidthGBs = result.aggregatedStats.p2pProfile->bandwidthGBs();
     }
@@ -1155,7 +1189,8 @@ private:
 
       queryDeviceInfo();
 
-      nvml.emplace(captureClockSpeeds, nvml_telemetry::uuidText(prop.uuid.bytes));
+      nvml = nvml_telemetry::processSession(captureClockSpeeds,
+                                            nvml_telemetry::uuidText(prop.uuid.bytes));
 
       stream = madeStream.release();
       eventStart = madeStart.release();
@@ -1181,28 +1216,7 @@ private:
 
     void queryDeviceInfo() {
       CUDA_CHECK(cudaGetDeviceProperties(&prop, deviceId));
-
-      info.name = prop.name;
-      info.computeCapability[0] = prop.major;
-      info.computeCapability[1] = prop.minor;
-      info.totalMemoryMB = prop.totalGlobalMem / (1024 * 1024);
-      info.smCount = prop.multiProcessorCount;
-      info.maxThreadsPerSM = prop.maxThreadsPerMultiProcessor;
-
-#if CUDART_VERSION >= 13000
-      int clockKHz = 0, memClockKHz = 0;
-      cudaDeviceGetAttribute(&clockKHz, cudaDevAttrClockRate, deviceId);
-      cudaDeviceGetAttribute(&memClockKHz, cudaDevAttrMemoryClockRate, deviceId);
-      info.clockRateMHz = clockKHz / 1000;
-      info.memoryClockRateMHz = memClockKHz / 1000;
-      int busWidth = 0;
-      cudaDeviceGetAttribute(&busWidth, cudaDevAttrGlobalMemoryBusWidth, deviceId);
-      info.memoryBusWidthBits = busWidth;
-#else
-      info.clockRateMHz = prop.clockRate / 1000;
-      info.memoryClockRateMHz = prop.memoryClockRate / 1000;
-      info.memoryBusWidthBits = prop.memoryBusWidth;
-#endif
+      info = deviceInfoOf(prop);
     }
 
     const int deviceId;
@@ -1211,9 +1225,9 @@ private:
     cudaEvent_t eventStop = nullptr;
     cudaDeviceProp prop{};
     GpuDeviceInfo info{};
-    // NVML opened for this device, found by its UUID (or the reason it
-    // samples nothing); set once the device's properties are read.
-    std::optional<nvml_telemetry::Session> nvml;
+    // The process's NVML session for this device, found by its UUID (or the
+    // reason it samples nothing); set once the device's properties are read.
+    std::shared_ptr<const nvml_telemetry::Session> nvml;
   };
 
   /** @brief @p deviceId's resources, made at its first measurement; it must be current. */
@@ -1383,7 +1397,8 @@ private:
     // The um* cells, from the window over all the devices' launches.
     fillUnifiedMemoryCells(row, result.aggregatedStats.unifiedMemory);
 
-    row.deviceId = -1;
+    // No one device is the row's: its deviceId cell stays empty and
+    // deviceCount says how many devices it ran on.
     row.deviceCount = result.aggregatedStats.multiGpu->deviceCount;
     // multiGpuEfficiency stays empty: no scaling efficiency is measured.
     // A rate needs a timed copy: without a peer to copy to, the cell stays
@@ -1418,9 +1433,10 @@ private:
 
   // Whether this case's CUPTI collection stands down (profiler_env::
   // cuptiMustYield(): an nsys/ncu session, or the explicit override). Decided
-  // once, before the collector below is built, because registering the
-  // collector already keeps an nsys session from recording kernels; the
-  // collector, the measurement and its diagnostic all follow this value. An
+  // once, before the collector below is built, which takes it as its
+  // decision: a collector that stands down registers with CUPTI at no window,
+  // and a registration already keeps an nsys session from recording kernels;
+  // the collector, the measurement and its diagnostic all follow this value. An
   // invalid VERNIER_DISABLE_CUPTI throws here, a configuration error, before
   // the collector registers and before the constructor touches the device.
   const bool cuptiYields_ = profiler_env::cuptiMustYield();
@@ -1436,7 +1452,7 @@ private:
 // ============================================================================
 
 PerfGpuResult CudaKernelBuilder::measure() {
-  return impl_->measureKernel(kernel_, h2d_, d2h_, grid_, block_, sharedMemBytes_, hasLaunchConfig_,
+  return impl_->measureKernel(kernel_, h2d_, d2h_, block_, sharedMemBytes_, hasLaunchConfig_,
                               deviceId_, label_);
 }
 
@@ -1445,9 +1461,8 @@ PerfGpuResult CudaKernelBuilder::measure() {
 // ============================================================================
 
 MultiGpuResult MultiGpuKernelBuilder::measure() {
-  return impl_->measureMultiGpu(deviceCount_, kernel_, grid_, block_, sharedMemBytes_,
-                                hasLaunchConfig_, enableP2P_, p2pSrcDevice_, p2pDstDevice_,
-                                p2pTestBytes_, label_);
+  return impl_->measureMultiGpu(deviceCount_, kernel_, block_, sharedMemBytes_, hasLaunchConfig_,
+                                enableP2P_, p2pSrcDevice_, p2pDstDevice_, p2pTestBytes_, label_);
 }
 
 // ============================================================================

@@ -122,7 +122,7 @@ struct PerfRow {
   std::optional<std::uint32_t> cuptiDynamicSmemBytes;
 
   // Multi-GPU fields
-  std::optional<int> deviceId;              ///< Which GPU (0-N), -1 = single-GPU test
+  std::optional<int> deviceId;              ///< The CUDA device; empty on a multi-GPU row
   std::optional<int> deviceCount;           ///< Total GPUs used in this test
   std::optional<double> multiGpuEfficiency; ///< Not measured: always empty
   std::optional<double> p2pBandwidthGBs;    ///< Peer-to-peer bandwidth

@@ -3,13 +3,14 @@
 /**
  * @file NvtxRangeRecorder.hpp
  * @brief Test helper: a stand-in NVTX tool that records the ranges a process
- *        pushes and pops.
+ *        pushes and pops, and the marks it emits.
  *
  * nvtx3 hands each module's NVTX calls to the library the
  * NVTX_INJECTION64_PATH variable names, the way Nsight Systems receives them.
  * NvtxRangeRecorder is such a library. A test that links it and sets that
  * variable to the library's path before anything calls NVTX sees, here, every
- * range the process pushes and pops, libbench_cuda's included.
+ * range the process pushes and pops and every mark it emits with a name,
+ * libbench_cuda's and the test's own included.
  *
  * Test support for ProfilerNsightRange_uTest.cu; not part of the benchmark
  * library.
@@ -27,20 +28,28 @@ namespace test {
 
 /* ----------------------------- NvtxRangeEvent ----------------------------- */
 
-/** @brief One push or pop, as NVTX delivered it. */
+/** @brief What one NVTX call delivered. */
+enum class NvtxEventKind {
+  PUSH, ///< nvtxRangePushA: a range opened on its thread
+  POP,  ///< nvtxRangePop: the thread's innermost range closed
+  MARK, ///< nvtxMarkA: an instant, with a name
+};
+
+/** @brief One push, pop or mark, as NVTX delivered it. */
 struct NvtxRangeEvent {
-  bool push = false;     ///< True for a push, false for a pop.
-  std::string name;      ///< The pushed range's name; empty for a pop.
-  std::thread::id where; ///< The thread that pushed or popped.
+  NvtxEventKind kind = NvtxEventKind::POP; ///< Which call it was.
+  std::string name;                        ///< The range's or the mark's name; empty for a pop.
+  std::thread::id where;                   ///< The thread that made the call.
 };
 
 /* --------------------------------- API --------------------------------- */
 
-/** @brief Every push and pop since the last clearNvtxRangeEvents(), in call order. */
+/** @brief Every push, pop and mark since the last clearNvtxRangeEvents(), in call order. */
 std::vector<NvtxRangeEvent> nvtxRangeEvents();
 
 /**
- * @brief How many pushes and pops have been recorded since the last clear.
+ * @brief How many pushes, pops and marks have been recorded since the last
+ *        clear.
  * @note Safe to call from any thread, a kernel launch's included.
  */
 std::size_t nvtxRangeEventCount();

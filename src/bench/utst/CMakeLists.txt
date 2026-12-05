@@ -107,9 +107,10 @@ vernier_add_gtest(
 # ------------------------------------------------------------------------------
 # The real CuptiCollector.cu, compiled into each test, so every configuration,
 # CPU-only included, checks it. TestBenchCuptiDecision builds it with CUPTI,
-# against a counting stand-in for the CUPTI calls it makes (fake_cupti/): the
-# collector applies the CUPTI decision before it registers, and a setting that
-# stands it down, or one that is rejected, registers nothing.
+# against a counting stand-in for the CUPTI calls it makes and the CUDA runtime
+# calls around a detach (fake_cupti/): the collector applies the CUPTI
+# decision before it registers, and a setting that stands it down, or one that
+# is rejected, registers nothing.
 # TestBenchCuptiAbsent builds it as a GPU build without CUPTI does
 # (COMPAT_CUPTI_AVAILABLE=0): it compiles, never collects and takes the same
 # decision. Both link bench, which defines what the decision is built from:
@@ -201,8 +202,9 @@ target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 # worker's start, except under the address or the thread sanitizer, whose
 # runtime intercepts pthread_create itself: WORKER_START_SANITIZER names the
 # build's sanitizer there, the program defines none and that test skips. It
-# defines cuptiActivityEnable and cuptiActivityDisable the same way, to note
-# which CUPTI activity kinds the collector switches, and when.
+# defines cuptiActivityRegisterCallbacks, cuptiActivityEnable,
+# cuptiActivityDisable and cuptiFinalize the same way, to note when the
+# collector attaches CUPTI, switches its activity kinds and detaches it.
 # TestBenchNsight: the Nsight backend, and the backends the registry builds
 # for the GPU names once libbench_cuda's registrations replace libbench's;
 # they live in libbench_cuda but make no CUDA call, so they need the toolkit
@@ -210,7 +212,7 @@ target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 # ------------------------------------------------------------------------------
 
 if (TARGET bench_cuda)
-  # Its two CUPTI definitions are exported by name: linked with gold or lld,
+  # Its four CUPTI definitions are exported by name: linked with gold or lld,
   # the program leaves them out of its dynamic symbols (mold and bfd export
   # them), and libbench_cuda's calls then reach libcupti's, unobserved.
   vernier_add_gtest(
@@ -224,8 +226,10 @@ if (TARGET bench_cuda)
     bench_cuda
     ${CMAKE_DL_LIBS}
     EXPORT_SYMBOLS
+    cuptiActivityRegisterCallbacks
     cuptiActivityEnable
     cuptiActivityDisable
+    cuptiFinalize
     LABELS
     benchmarking
     gpu
@@ -275,12 +279,15 @@ vernier_add_gtest(
 # Nsight Range Test (1)
 # ------------------------------------------------------------------------------
 # TestBenchNsightRange: the Nsight backend's NVTX range opens and closes with
-# each measurement the guard makes, kernel, baseline, multi-GPU and CPU alike.
-# It records the ranges through NvtxRangeRecorder, a stand-in NVTX tool built as
-# a shared library of its own, which the test names in NVTX_INJECTION64_PATH
-# before anything calls NVTX, as Nsight Systems names its own. Built where
+# each measurement the guard makes, kernel, baseline, multi-GPU and CPU alike,
+# and the NVTX macros a benchmark annotates itself with (BENCH_NVTX_SCOPE,
+# BENCH_NVTX_MARK) push, pop and mark what they name. It records the ranges and
+# marks through NvtxRangeRecorder, a stand-in NVTX tool built as a shared
+# library of its own, which the test names in NVTX_INJECTION64_PATH before
+# anything calls NVTX, as Nsight Systems names its own. Built where
 # libbench_cuda and the toolkit's nvtx3 headers are: without the headers the
-# backend's push and pop compile to nothing, and there is no range to record.
+# backend's push and pop and the macros compile to nothing, and there is
+# nothing to record.
 # Its GPU cases skip without a device: component tests, labelled rig.
 # ------------------------------------------------------------------------------
 

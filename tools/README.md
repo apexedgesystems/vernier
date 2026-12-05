@@ -352,10 +352,11 @@ heaptrack's trace kept. After the benchmark exits 0, the file must exist and
 hold something: the run prints `[bench] <tool> wrote <file> (<n> bytes)`, and
 otherwise fails with `completion: <file> was not written` (or `is empty`).
 When the run under ncu named metrics (a replay, or `--metrics`), `bench run`
-then reads the report back with the summary `bench nsight-parse` reads,
-`ncu --import <report> --csv --print-summary per-kernel`, and names each
-metric asked for that the report holds nothing for, one line each, whether
-the GPU does not report that metric or ncu does not know the name:
+then reads the report back with ncu's per-kernel summary in ncu's own units,
+`ncu --import <report> --csv --print-summary per-kernel` (the summary
+`bench nsight-parse` reads in base units), and names each metric asked for
+that the report holds nothing for, one line each, whether the GPU does not
+report that metric or ncu does not know the name:
 
 ```text
 [bench] the report holds nothing for dram__throughput.avg.pct_of_peak_sustained_elapsed: ncu reported nothing for it on this GPU
@@ -365,9 +366,18 @@ A report that cannot be read back that way, or within 300 s, gets one line
 saying that the metrics were not checked, and why. Neither changes the run's
 exit status.
 For nsight, a `nsys stats` summary that fails, or still runs after 300 s,
-fails the run as `analysis:`, and the report is kept. With
-`--profile-analyze` (given to `bench run`, or forwarded after `--`), a
-callgrind run's profile is annotated after valgrind has written it:
+fails the run as `analysis:`, and the report is kept. A summary for which
+nsys prints a `SKIPPED:` line in place of its rows, as it does for a capture
+that holds no CUDA data of that kind, is one warning naming the summary,
+the line and the troubleshooting step; the run's exit status does not
+change:
+
+```text
+[nsight] warning: cuda_gpu_kern_sum has no rows for bench-out/<binary-stem>.nsight/profile.nsys-rep: SKIPPED: bench-out/<binary-stem>.nsight/profile.sqlite does not contain CUDA kernel data.; see "nsys runs but the report has no GPU activity" in TROUBLESHOOTING.md
+```
+
+With `--profile-analyze` (given to `bench run`, or forwarded after `--`),
+a callgrind run's profile is annotated after valgrind has written it:
 `callgrind_annotate --auto=yes <profile>`, its first 40 lines printed; a
 missing or failing `callgrind_annotate`, or one still running after 120 s,
 fails the run as `analysis:`, and the profile is kept. Each `nsys stats` and
@@ -566,35 +576,46 @@ then every `.ncu-rep`, each sorted by path.
   `bench run --profile nsight` leaves there is neither used nor changed (a
   plain `nsys stats` on such a report can refuse it: "Existing SQLite export
   found ... older than input file").
-- `.ncu-rep`: `ncu --import <report> --csv --print-summary per-kernel`.
+- `.ncu-rep`:
+  `ncu --import <report> --csv --print-summary per-kernel --print-units base`,
+  in the C numeric locale (`LC_NUMERIC=C`, `LC_ALL` removed): every metric in
+  its base unit (`ns`, `hz`, `byte`), so that all of a metric's rows share one
+  unit, and every value a plain number. In its own units ncu writes each value
+  in the unit that suits its size, and in a locale that groups thousands, as
+  `en_US` does, it writes `1,383,129,116.01` for `1383129116.01`.
 
 `bench run --profile nsight` writes the same four summaries as text beside the
-report it made, for reading; this command reads saved reports into one CSV,
-for other tools.
+report it made, for reading, from one SQLite export it leaves there,
+`profile.sqlite`: the first `nsys stats` exports the report anew
+(`--force-export=true`) and the other three read that export itself, since
+given the report nsys refuses an export made in the second the report was
+written. This command reads saved reports into one CSV, for other tools.
 
 **What it writes.** For an `.nsys-rep`, one row per row of the four summaries:
 one per kernel name, one per CUDA call name, one per kind of copy, not one per
-launch. The columns are `source` (`nsys`), `report` (the summary), `kernel` (its
-`Name`; empty for the copy summaries, which name the row in `Operation`),
+launch. The columns are `source` (`nsys`), `report` (the summary), `file` (the
+report, as the command was given it or found it under a directory), `kernel`
+(its `Name`; empty for the copy summaries, which name the row in `Operation`),
 `instances` (`Instances` or `Num Calls`; empty for the copy summaries, which
 count in `Count`), `time_total_ns`, `time_avg_ns`, `time_pct`, then every other
 column the summaries print, under their own names (`Med (ns)`, `Min (ns)`,
 `Max (ns)`, `StdDev (ns)`, `Count`, `Total (MB)` and so on), in alphabetical
-order. For a report of walkthrough 11's `G0` test, 13 rows:
+order. For a report of walkthrough 11's `G0` test (an RTX 5000 Ada laptop GPU,
+nsys 2026.3.1), 13 rows:
 
 ```
-source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
-nsys,cuda_gpu_kern_sum,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,178481856,2925932.1,100.0,,,,3774688,,2890848.0,,2852032,,,149253.5,
-nsys,cuda_api_sum,cudaMemcpy,183,199253613,1088817.6,58.5,,,,3841722,,131481.0,,46630,,,1397635.5,
+source,report,file,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
+nsys,cuda_gpu_kern_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,41109779,673930.8,100.0,,,,674479,,673904.0,,673807,,,101.0,
+nsys,cuda_api_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,cudaMemcpy,183,164996026,901617.6,56.1,,,,1658775,,689716.0,,418601,,,438086.2,
 ...
 ```
 
 For an `.ncu-rep`, one row per launch shape, section and metric (88 for
 walkthrough 11's two kernel shapes): `source` (`ncu`), `report` (`per_kernel`),
-`kernel`, then ncu's own columns in snake case (`block_size`, `grid_size`,
-`invocations`, `section_name`, `metric_name`, `metric_unit`, `minimum`,
-`maximum`, `average` and the process columns). Lines end in CRLF. A CSV built
-from several reports has no column naming the report a row came from.
+`file`, `kernel`, then ncu's own columns in snake case (`block_size`,
+`grid_size`, `invocations`, `section_name`, `metric_name`, `metric_unit`,
+`minimum`, `maximum`, `average` and the process columns), each metric's values
+in its base unit, which `metric_unit` names. Lines end in CRLF.
 
 It is not a benchmark CSV: `bench summary`, `bench compare` and `bench-plot`
 need `test`, `wallMedian`, `wallCV` and `callsPerSecond` columns and refuse it

@@ -261,8 +261,9 @@ therefore land a few percent outside any range stated here.
 | copies / kernel in one round trip  | 6.59 (6.52 to 6.82, clocks locked)                                                                       | the copies dominate: 294 to 305 over PCIe on the discrete GPU in Step 3                            |
 | absolute times                     | 187.3 / 156.7 / 20.6 us                                                                                  | will differ                                                                                        |
 
-The demo fails if the copies stop costing 2.5 times the kernel or the kernel
-stops beating the loop by 3x.
+The demo fails if the copies stop costing 2.5 times the kernel, if the kernel
+stops beating the loop by 3x, or if the `y` a GPU test computes is not
+`a*x + y` applied once per call.
 
 ## If It Does Not Match
 

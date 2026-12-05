@@ -1123,12 +1123,12 @@ calls, at most 1000 (the example's test ran 10000 cycles). See
 
 #### Multi-GPU Columns
 
-| Column               | Type   | Description            | Present When    |
-| -------------------- | ------ | ---------------------- | --------------- |
-| `deviceId`           | int    | Primary device ID      | Multi-GPU tests |
-| `deviceCount`        | int    | Number of GPUs used    | Multi-GPU tests |
-| `multiGpuEfficiency` | double | Not measured           | Never           |
-| `p2pBandwidthGBs`    | double | Peer-to-peer bandwidth | Peer copy timed |
+| Column               | Type   | Description                   | Present When                                     |
+| -------------------- | ------ | ----------------------------- | ------------------------------------------------ |
+| `deviceId`           | int    | Device the measurement ran on | Single-device kernel rows                        |
+| `deviceCount`        | int    | Number of GPUs used           | Single-device kernel rows (1) and multi-GPU rows |
+| `multiGpuEfficiency` | double | Not measured                  | Never                                            |
+| `p2pBandwidthGBs`    | double | Peer-to-peer bandwidth        | Peer copy timed                                  |
 
 #### Unified Memory Columns
 

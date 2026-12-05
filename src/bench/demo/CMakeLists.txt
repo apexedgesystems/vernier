@@ -105,8 +105,13 @@ if (TARGET bench_cuda)
 
   # Demo 03's kernels are a source of their own, so the tests beside the demo
   # compile the kernels the demo launches (the sections at the end of this
-  # file).
+  # file). nvcc keeps their device code optimized in every configuration
+  # (-dopt=on, which a Debug build's -G otherwise turns off), so the tiles'
+  # accesses stay the shared loads and stores ncu's shared-load counter counts.
   target_sources(BenchDemo_Gpu_03_SharedMemoryOpt PRIVATE gpu/03_SharedMemoryOpt_Transpose.cu)
+  set_source_files_properties(
+    gpu/03_SharedMemoryOpt_Transpose.cu PROPERTIES COMPILE_OPTIONS "-dopt=on"
+  )
 endif ()
 
 # ------------------------------------------------------------------------------

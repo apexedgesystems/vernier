@@ -2105,14 +2105,22 @@ pub(super) use super::owned_run;
 const NSYS_STATS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Extract the four `nsys stats` summaries beside the report of a wrapped
-/// nsight run, one `<report>.txt` each. The report exists (checked before
-/// this runs). An `nsys stats` that fails, or still runs after
+/// nsight run, one `<report>.txt` each, from one SQLite export: the first
+/// `nsys stats` exports the report anew (`--force-export=true`) beside it,
+/// and the other three read that export itself. Given the report, nsys
+/// refuses an export it does not judge newer than the report, as it does an
+/// export made in the second the report was written. The report exists
+/// (checked before this runs). An `nsys stats` that fails, or still runs after
 /// `NSYS_STATS_TIMEOUT`, is an analysis failure naming the summary, its
-/// status and the end of its error output; the report is kept. Each summary
-/// is an owned run (`run_owned`), as the callgrind annotation is.
+/// status and the end of its error output; the report is kept. A summary
+/// for which nsys printed a `SKIPPED:` line in place of its rows, as it does
+/// for a capture holding no CUDA data of that kind, is one warning naming
+/// the summary, the line and the troubleshooting step; the run goes on. Each
+/// summary is an owned run (`run_owned`), as the callgrind annotation is.
 fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
     let rep = dir.join("profile.nsys-rep");
-    for report in super::nsight_report::NSYS_SUMMARIES {
+    let export = dir.join("profile.sqlite");
+    for (index, report) in super::nsight_report::NSYS_SUMMARIES.into_iter().enumerate() {
         let out_path = dir.join(format!("{report}.txt"));
         let cannot_write = |e: std::io::Error| {
             Error::Io(std::io::Error::new(
@@ -2122,9 +2130,13 @@ fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
         };
         fs::File::create(&out_path).map_err(cannot_write)?;
         let mut command = Command::new("nsys");
-        command
-            .args(["stats", "--force-export=true", "--report", report])
-            .arg(&rep);
+        if index == 0 {
+            command
+                .args(["stats", "--force-export=true", "--report", report])
+                .arg(&rep);
+        } else {
+            command.args(["stats", "--report", report]).arg(&export);
+        }
         let name = format!("nsys stats --report {report}");
         let (status, out, err) = match run_owned(&mut command, &name, NSYS_STATS_TIMEOUT) {
             Ok(OwnedEnd::Exited(status, out, err)) => (status, out, err),
@@ -2148,7 +2160,7 @@ fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
             }
             Err(OwnedError::Wait(e)) => return Err(Error::Io(e)),
         };
-        fs::write(&out_path, out).map_err(cannot_write)?;
+        fs::write(&out_path, &out).map_err(cannot_write)?;
         if !status.success() {
             let tail = err
                 .lines()
@@ -2168,6 +2180,13 @@ fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
                 ),
             ));
         }
+        if let Some(skipped) = super::nsight_report::nsys_summary_skipped(&out) {
+            println!(
+                "[nsight] warning: {report} has no rows for {}: {skipped}; see \"nsys runs but \
+                 the report has no GPU activity\" in TROUBLESHOOTING.md",
+                rep.display()
+            );
+        }
     }
     println!(
         "[nsight] wrote the nsys stats summaries into {}",
@@ -2183,7 +2202,8 @@ const METRIC_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// this run wrote, holds nothing for, one line each; nothing when it holds
 /// them all. ncu says nothing of such a metric, whether the GPU does not
 /// report it or ncu does not know the name, so the report is read back with
-/// the per-kernel summary `bench nsight-parse` reads, as an owned run
+/// ncu's per-kernel summary in ncu's own units (`ncu_summary_args`; `bench
+/// nsight-parse` reads the same summary in base units), as an owned run
 /// (`run_owned`) bounded by `METRIC_CHECK_TIMEOUT`, after the benchmark has
 /// exited. A report that cannot be read back is one line saying that the
 /// metrics were not checked, and why. Either way the run ends as it would

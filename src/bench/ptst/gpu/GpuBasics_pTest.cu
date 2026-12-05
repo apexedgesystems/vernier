@@ -45,8 +45,10 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/helpers/TestHelpers.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::firstMismatch;
 
 namespace {
 
@@ -212,20 +214,23 @@ PERF_GPU_TEST(GpuBasics, OccupancyTracking) {
 }
 
 /**
- * @brief Transfer overhead measurement
+ * @brief Transfer overhead of a memory-bound round trip
  *
- * Validates that transfer overhead percentage is calculated correctly
- * and is reasonable for the workload.
+ * A vector add copies its two inputs to the device and the sum back, 12 bytes
+ * per element across the bus, for one add per element: the copies take most
+ * of the round trip. Walkthrough 10's SAXPY, the same kind of work, spends
+ * more than 2.5 times its kernel time on its copies, an overhead above 70%.
  *
  * @test TransferOverhead
  *
  * Validates:
- *  - Transfer times are measured
- *  - Overhead percentage calculated correctly
- *  - Overhead is within reasonable bounds
+ *  - Both transfer legs are timed
+ *  - The copies take more than half of the round trip
+ *  - The sum the D2H leg brings back is a + b, every element, from the
+ *    measured launches (the output is cleared after the warmup)
  *
  * Expected performance:
- *  - Transfer overhead <50% for compute-bound kernels
+ *  - Transfer overhead above 50%
  */
 PERF_GPU_TEST(GpuBasics, TransferOverhead) {
   UB_PERF_GPU_GUARD(perf);
@@ -252,6 +257,8 @@ PERF_GPU_TEST(GpuBasics, TransferOverhead) {
   // Warmup
   perf.cudaWarmup(
       [&](cudaStream_t s) { vectorAddKernel<<<grid, block, 0, s>>>(d_a, d_b, d_c, N); });
+  // The sum the measured launches write, not the warmup's, is what comes back
+  ASSERT_EQ(cudaMemset(d_c, 0, SIZE), cudaSuccess);
 
   // Measure
   auto result = perf.cudaKernel([&](cudaStream_t s) {
@@ -270,12 +277,17 @@ PERF_GPU_TEST(GpuBasics, TransferOverhead) {
   EXPECT_GT(transfers.h2dTimeUs, 0.0) << "H2D time should be positive";
   EXPECT_GT(transfers.d2hTimeUs, 0.0) << "D2H time should be positive";
 
-  // Validate overhead percentage
+  // The copies' share of the round trip: most of it for a vector add
   const double overhead = transfers.transferOverheadPct(result.kernelTimeUs);
-  EXPECT_GE(overhead, 0.0) << "Overhead should be non-negative";
+  std::printf("[GpuBasics.TransferOverhead] copies %.1f us, kernel %.1f us: overhead %.1f%%\n",
+              transfers.h2dTimeUs + transfers.d2hTimeUs, result.kernelTimeUs, overhead);
+  EXPECT_GT(overhead, 50.0) << "the copies take " << overhead
+                            << "% of the round trip, not most of it";
 
-  // For simple compute kernels, overhead should be reasonable
-  EXPECT_LT(overhead, 100.0) << "Transfer overhead too high: " << overhead << "%";
+  // Every element of the sum the D2H leg brought back
+  const std::vector<float> SUM(N, 3.0f);
+  const int WRONG = firstMismatch(h_c, SUM);
+  EXPECT_EQ(WRONG, -1) << "c[" << WRONG << "] = " << h_c[WRONG] << ", expected 3";
 
   // Cleanup
   cudaFree(d_a);

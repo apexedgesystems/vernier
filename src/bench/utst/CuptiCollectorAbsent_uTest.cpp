@@ -74,7 +74,6 @@ TEST_F(CuptiCollectorAbsent, CollectsNothing) {
   EXPECT_EQ(collector.stats().registersMax, 0U);
   EXPECT_EQ(collector.stats().staticSmemBytes, 0U);
   EXPECT_EQ(collector.stats().dynamicSmemBytes, 0U);
-  EXPECT_TRUE(collector.stats().firstKernelName.empty());
   EXPECT_TRUE(collector.windowProblem().empty()) << collector.windowProblem();
   EXPECT_FALSE(collector.unifiedMemory().has_value());
   EXPECT_TRUE(collector.unifiedMemoryRefusal().empty())

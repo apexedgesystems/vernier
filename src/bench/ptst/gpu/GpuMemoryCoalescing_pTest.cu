@@ -15,7 +15,8 @@
  *  - Coalesced access shows maximum bandwidth
  *  - Larger strides reduce bandwidth significantly
  *  - Bandwidth decreases as stride increases
- *  - Results demonstrate coalescing importance
+ *  - Every output a measured launch writes is its input element (each case
+ *    clears its output after the warmup and checks it after the measurement)
  *
  * Usage:
  *   @code{.sh}
@@ -31,21 +32,26 @@
  * Performance expectations:
  *  - Runtime: ~8 seconds total
  *  - Pass rate: 100% with CUDA GPU
- *  - Coalesced: >100 GB/s (modern GPUs)
- *  - Stride=32: <50 GB/s
+ *  - Coalesced: >50 GB/s
+ *  - Stride=32: below half of the coalesced effective bandwidth
  *
  * @see PerfGpuCase
  * @see MemoryTransferProfile
  */
 
 #include <gtest/gtest.h>
+#include <cstddef>
+#include <cstdio>
+#include <string>
 #include <vector>
 #include <cuda_runtime.h>
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/helpers/TestHelpers.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::indexPattern;
 
 namespace {
 
@@ -68,67 +74,101 @@ double calculateBandwidth(int n, int stride, double kernelTimeUs) {
   return static_cast<double>(bytesAccessed) / timeS / 1e9;
 }
 
+/**
+ * @brief The first of the @p count outputs stridedReadKernel wrote to
+ *        @p d_output that is not input[offset + i * stride]: its index, -1
+ *        when every one is, -2 (and a failure of the test) when they cannot be
+ *        copied back.
+ */
+int firstWrongOutput(const float* d_output, int count, const std::vector<float>& input, int stride,
+                     int offset = 0) {
+  std::vector<float> got(count);
+  if (cudaMemcpy(got.data(), d_output, count * sizeof(float), cudaMemcpyDeviceToHost) !=
+      cudaSuccess) {
+    ADD_FAILURE() << "the output could not be copied back";
+    return -2;
+  }
+  for (int i = 0; i < count; ++i) {
+    if (got[i] != input[offset + static_cast<std::size_t>(i) * stride]) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * @brief Measures stridedReadKernel over @p n elements of @p d_input at
+ *        @p stride in @p perf, labelled "stride_<stride>", with its output
+ *        cleared after the warmup (a failure of the test when it cannot be);
+ *        returns the effective bandwidth (GB/s) and sets @p wrongOutput to
+ *        firstWrongOutput() of what it wrote.
+ */
+double measureStride(ub::PerfGpuCase& perf, const float* d_input, float* d_output,
+                     const std::vector<float>& input, int n, int stride, int& wrongOutput) {
+  const int threadsPerBlock = 256;
+  const int blocksPerGrid = ((n / stride) + threadsPerBlock - 1) / threadsPerBlock;
+  const dim3 grid(blocksPerGrid);
+  const dim3 block(threadsPerBlock);
+  const auto LAUNCH = [&](cudaStream_t s) {
+    stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, n, stride);
+  };
+
+  perf.cudaWarmup(LAUNCH);
+  if (cudaMemset(d_output, 0, (n / stride) * sizeof(float)) != cudaSuccess) {
+    ADD_FAILURE() << "stride " << stride << ": the output could not be cleared after the warmup";
+  }
+  const auto RESULT = perf.cudaKernel(LAUNCH, "stride_" + std::to_string(stride))
+                          .withLaunchConfig(grid, block)
+                          .measure();
+
+  wrongOutput = firstWrongOutput(d_output, n / stride, input, stride);
+  return calculateBandwidth(n, stride, RESULT.kernelTimeUs);
+}
+
 } // anonymous namespace
 
 /**
  * @brief Coalesced memory access performance
  *
- * Validates that fully coalesced memory access (stride=1) achieves
- * maximum memory bandwidth.
+ * Measures fully coalesced memory access (stride=1) against the bandwidth
+ * floor below and checks every output.
  *
  * @test CoalescedAccess
  *
  * Validates:
  *  - Stride=1 access pattern
- *  - Maximum bandwidth achieved
- *  - Sequential access optimization
+ *  - Bandwidth above the minimum
+ *  - Every output is its input element, written by the measured launches
  *
  * Expected performance:
- *  - Bandwidth >100 GB/s for modern GPUs
- *  - Near peak memory bandwidth
+ *  - Bandwidth >50 GB/s
  */
 PERF_GPU_TEST(GpuMemoryCoalescing, CoalescedAccess) {
   UB_PERF_GPU_GUARD(perf);
 
-  const int N = 4 * 1024 * 1024; // Reduced for speed (was 16M)
+  const int N = 4 * 1024 * 1024; // 4 Mi floats, small enough for a short run
   const size_t SIZE = N * sizeof(float);
   const int STRIDE = 1; // Fully coalesced
 
   // Allocate memory
-  std::vector<float> h_input(N, 1.0f);
-  std::vector<float> h_output(N / STRIDE, 0.0f);
+  const std::vector<float> h_input = indexPattern(N);
 
   float *d_input, *d_output;
   cudaMalloc(&d_input, SIZE);
   cudaMalloc(&d_output, SIZE);
 
-  cudaMemcpy(d_input, h_input.data(), SIZE, cudaMemcpyHostToDevice);
+  ASSERT_EQ(cudaMemcpy(d_input, h_input.data(), SIZE, cudaMemcpyHostToDevice), cudaSuccess);
 
-  // Launch configuration
-  const int threadsPerBlock = 256;
-  const int blocksPerGrid = ((N / STRIDE) + threadsPerBlock - 1) / threadsPerBlock;
-  dim3 grid(blocksPerGrid);
-  dim3 block(threadsPerBlock);
-
-  // Warmup
-  perf.cudaWarmup([&](cudaStream_t s) {
-    stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, STRIDE);
-  });
-
-  // Measure coalesced access
-  auto result = perf.cudaKernel([&](cudaStream_t s) {
-                      stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, STRIDE);
-                    })
-                    .withLaunchConfig(grid, block)
-                    .measure();
-
-  // Calculate bandwidth
-  const double bandwidth = calculateBandwidth(N, STRIDE, result.kernelTimeUs);
+  // Measure coalesced access: the output the measured launches write, not
+  // the warmup's, is what is checked
+  int wrong = 0;
+  const double bandwidth = measureStride(perf, d_input, d_output, h_input, N, STRIDE, wrong);
 
   // Coalesced access should achieve high bandwidth
   EXPECT_GT(bandwidth, 50.0) << "Coalesced access bandwidth too low: " << bandwidth << " GB/s";
 
-  EXPECT_GT(result.callsPerSecond, 0.0) << "Kernel should execute successfully";
+  // Every output is its input element
+  EXPECT_EQ(wrong, -1) << "output " << wrong << " is not input element " << wrong;
 
   // Cleanup
   cudaFree(d_input);
@@ -138,63 +178,51 @@ PERF_GPU_TEST(GpuMemoryCoalescing, CoalescedAccess) {
 /**
  * @brief Non-coalesced memory access performance
  *
- * Validates that non-coalesced access (large stride) shows significantly
- * reduced bandwidth compared to coalesced access.
+ * Reads every 32nd element of a buffer, against reading every element of the
+ * same buffer: at stride 32 each 4-byte read pulls a 32-byte sector of its
+ * own, so its effective bandwidth falls well below the coalesced read's.
  *
  * @test StridedAccess
  *
  * Validates:
- *  - Stride=32 access pattern
- *  - Bandwidth reduction due to non-coalescing
- *  - Performance impact measurement
+ *  - Stride=32 and stride=1 reads of one buffer, each output checked
+ *  - Stride 32's effective bandwidth below half of stride 1's
  *
  * Expected performance:
- *  - Bandwidth significantly lower than coalesced
- *  - Demonstrates coalescing importance
+ *  - Stride 32 below half of the coalesced effective bandwidth
  */
 PERF_GPU_TEST(GpuMemoryCoalescing, StridedAccess) {
   UB_PERF_GPU_GUARD(perf);
 
   const int N = 4 * 1024 * 1024; // Reduced for speed
   const size_t SIZE = N * sizeof(float);
-  const int STRIDE = 32; // Non-coalesced
 
   // Allocate memory
-  std::vector<float> h_input(N, 2.0f);
-  std::vector<float> h_output(N / STRIDE, 0.0f);
+  const std::vector<float> h_input = indexPattern(N);
 
   float *d_input, *d_output;
   cudaMalloc(&d_input, SIZE);
-  cudaMalloc(&d_output, (N / STRIDE) * sizeof(float));
+  cudaMalloc(&d_output, SIZE);
 
-  cudaMemcpy(d_input, h_input.data(), SIZE, cudaMemcpyHostToDevice);
+  ASSERT_EQ(cudaMemcpy(d_input, h_input.data(), SIZE, cudaMemcpyHostToDevice), cudaSuccess);
 
-  // Launch configuration
-  const int threadsPerBlock = 256;
-  const int blocksPerGrid = ((N / STRIDE) + threadsPerBlock - 1) / threadsPerBlock;
-  dim3 grid(blocksPerGrid);
-  dim3 block(threadsPerBlock);
+  // Measure both reads of the buffer
+  int wrongCoalesced = 0;
+  int wrongStrided = 0;
+  const double COALESCED = measureStride(perf, d_input, d_output, h_input, N, 1, wrongCoalesced);
+  const double STRIDED = measureStride(perf, d_input, d_output, h_input, N, 32, wrongStrided);
+  std::printf("[GpuMemoryCoalescing.StridedAccess] stride 1: %.1f GB/s, stride 32: %.1f GB/s "
+              "(%.1fx)\n",
+              COALESCED, STRIDED, COALESCED / STRIDED);
 
-  // Warmup
-  perf.cudaWarmup([&](cudaStream_t s) {
-    stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, STRIDE);
-  });
+  EXPECT_EQ(wrongCoalesced, -1) << "stride-1 output " << wrongCoalesced
+                                << " is not its input element";
+  EXPECT_EQ(wrongStrided, -1) << "stride-32 output " << wrongStrided << " is not its input element";
 
-  // Measure strided access
-  auto result = perf.cudaKernel([&](cudaStream_t s) {
-                      stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, STRIDE);
-                    })
-                    .withLaunchConfig(grid, block)
-                    .measure();
-
-  // Calculate bandwidth
-  const double bandwidth = calculateBandwidth(N, STRIDE, result.kernelTimeUs);
-
-  // Strided access should show lower bandwidth
-  EXPECT_GT(bandwidth, 1.0) << "Bandwidth should be positive: " << bandwidth << " GB/s";
-
-  // Should still complete successfully
-  EXPECT_GT(result.callsPerSecond, 0.0) << "Kernel should execute successfully";
+  // Strided access shows a far lower effective bandwidth
+  EXPECT_LT(STRIDED * 2.0, COALESCED)
+      << "stride 32 reads at " << STRIDED << " GB/s, not below half of stride 1's " << COALESCED
+      << " GB/s";
 
   // Cleanup
   cudaFree(d_input);
@@ -204,15 +232,16 @@ PERF_GPU_TEST(GpuMemoryCoalescing, StridedAccess) {
 /**
  * @brief Memory access stride comparison
  *
- * Validates that bandwidth decreases as stride increases, demonstrating
- * the impact of memory coalescing on performance.
+ * Validates that bandwidth decreases as stride increases. Each stride reads
+ * n/stride elements, so the effective bandwidth falls both because each read
+ * uses less of the sector it pulls and because the launch does less work for
+ * its fixed cost.
  *
  * @test StrideComparison
  *
  * Validates:
- *  - Multiple stride values (1, 2, 4, 8, 16, 32)
- *  - Bandwidth degradation with stride
- *  - Coalescing impact measurement
+ *  - Multiple stride values (1, 2, 4, 8, 16, 32), each output checked
+ *  - Bandwidth falls at every step
  *
  * Expected performance:
  *  - Bandwidth(stride=1) > Bandwidth(stride=2) > ... > Bandwidth(stride=32)
@@ -220,63 +249,43 @@ PERF_GPU_TEST(GpuMemoryCoalescing, StridedAccess) {
 PERF_GPU_TEST(GpuMemoryCoalescing, StrideComparison) {
   UB_PERF_GPU_GUARD(perf);
 
-  const int N = 2 * 1024 * 1024; // Reduced for speed (was 8M)
+  const int N = 2 * 1024 * 1024; // 2 Mi floats, small enough for a short run
   const size_t SIZE = N * sizeof(float);
 
   // Allocate memory
-  std::vector<float> h_input(N, 1.0f);
+  const std::vector<float> h_input = indexPattern(N);
   float *d_input, *d_output;
   cudaMalloc(&d_input, SIZE);
   cudaMalloc(&d_output, SIZE);
 
-  cudaMemcpy(d_input, h_input.data(), SIZE, cudaMemcpyHostToDevice);
+  ASSERT_EQ(cudaMemcpy(d_input, h_input.data(), SIZE, cudaMemcpyHostToDevice), cudaSuccess);
 
   // Test different strides
   std::vector<int> strides = {1, 2, 4, 8, 16, 32};
   std::vector<double> bandwidths;
 
   for (int stride : strides) {
-    const int threadsPerBlock = 256;
-    const int blocksPerGrid = ((N / stride) + threadsPerBlock - 1) / threadsPerBlock;
-    dim3 grid(blocksPerGrid);
-    dim3 block(threadsPerBlock);
-
-    // Warmup for this stride
-    perf.cudaWarmup([&](cudaStream_t s) {
-      stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, stride);
-    });
-
-    // Measure
-    auto result = perf.cudaKernel(
-                          [&](cudaStream_t s) {
-                            stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, stride);
-                          },
-                          "stride_" + std::to_string(stride))
-                      .withLaunchConfig(grid, block)
-                      .measure();
-
-    const double bw = calculateBandwidth(N, stride, result.kernelTimeUs);
-    bandwidths.push_back(bw);
+    int wrong = 0;
+    bandwidths.push_back(measureStride(perf, d_input, d_output, h_input, N, stride, wrong));
+    EXPECT_EQ(wrong, -1) << "stride " << stride << ": output " << wrong
+                         << " is not its input element";
   }
 
-  // Validate that bandwidth generally decreases with stride
+  std::printf("[GpuMemoryCoalescing.StrideComparison] GB/s by stride:");
+  for (size_t i = 0; i < bandwidths.size(); ++i) {
+    std::printf(" %d: %.1f", strides[i], bandwidths[i]);
+  }
+  std::printf("\n");
+
   EXPECT_GT(bandwidths[0], 10.0) << "Stride=1 bandwidth should be high: " << bandwidths[0]
                                  << " GB/s";
 
-  // Stride=1 should be best (or at least good)
-  bool coalescedIsBest = true;
+  // Each step down the list reads at a lower effective bandwidth
   for (size_t i = 1; i < bandwidths.size(); ++i) {
-    // Allow some tolerance - stride=2 might be close to stride=1
-    if (i > 1 && bandwidths[i] > bandwidths[0] * 1.5) {
-      coalescedIsBest = false;
-    }
+    EXPECT_LT(bandwidths[i], bandwidths[i - 1])
+        << "stride " << strides[i] << " reads at " << bandwidths[i] << " GB/s, not below stride "
+        << strides[i - 1] << "'s " << bandwidths[i - 1] << " GB/s";
   }
-
-  EXPECT_TRUE(coalescedIsBest) << "Coalesced access should generally perform best";
-
-  // Later strides should show lower bandwidth
-  EXPECT_LT(bandwidths.back(), bandwidths[0] * 1.2)
-      << "Large stride should show lower bandwidth than coalesced";
 
   // Cleanup
   cudaFree(d_input);
@@ -286,19 +295,19 @@ PERF_GPU_TEST(GpuMemoryCoalescing, StrideComparison) {
 /**
  * @brief Alignment impact on coalescing
  *
- * Validates that memory alignment affects coalescing efficiency and
- * that unaligned access shows reduced performance.
+ * Reads a buffer from its start and from one element past it. The offset
+ * makes each warp's 128-byte read span two lines, one 32-byte sector more
+ * than the aligned read's four, which current GPUs serve at close to the
+ * aligned rate.
  *
  * @test AlignmentImpact
  *
  * Validates:
- *  - Aligned vs unaligned access
- *  - Coalescing requirements
- *  - Alignment optimization importance
+ *  - Aligned and offset reads, each output checked against its input elements
+ *  - The two effective bandwidths within a factor of 1.5 of each other
  *
  * Expected performance:
- *  - Aligned access performs better
- *  - Misalignment reduces bandwidth
+ *  - Aligned and offset reads within a factor of 1.5
  */
 PERF_GPU_TEST(GpuMemoryCoalescing, AlignmentImpact) {
   UB_PERF_GPU_GUARD(perf);
@@ -306,10 +315,12 @@ PERF_GPU_TEST(GpuMemoryCoalescing, AlignmentImpact) {
   const int N = 2 * 1024 * 1024; // Reduced for speed
   const size_t SIZE = N * sizeof(float);
 
-  // Allocate aligned memory
+  // Allocate aligned memory, with extra space for the offset read
+  const std::vector<float> h_input = indexPattern(N + 32);
   float *d_input, *d_output;
-  cudaMalloc(&d_input, SIZE + 128); // Extra space for misalignment
+  cudaMalloc(&d_input, SIZE + 128);
   cudaMalloc(&d_output, SIZE);
+  ASSERT_EQ(cudaMemcpy(d_input, h_input.data(), SIZE + 128, cudaMemcpyHostToDevice), cudaSuccess);
 
   const int threadsPerBlock = 256;
   const int blocksPerGrid = (N + threadsPerBlock - 1) / threadsPerBlock;
@@ -319,6 +330,7 @@ PERF_GPU_TEST(GpuMemoryCoalescing, AlignmentImpact) {
   // Test 1: Aligned access
   perf.cudaWarmup(
       [&](cudaStream_t s) { stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, 1); });
+  ASSERT_EQ(cudaMemset(d_output, 0, SIZE), cudaSuccess);
 
   auto alignedResult = perf.cudaKernel(
                                [&](cudaStream_t s) {
@@ -329,6 +341,7 @@ PERF_GPU_TEST(GpuMemoryCoalescing, AlignmentImpact) {
                            .measure();
 
   const double alignedBW = calculateBandwidth(N, 1, alignedResult.kernelTimeUs);
+  const int WRONG_ALIGNED = firstWrongOutput(d_output, N, h_input, 1, 0);
 
   // Test 2: Slightly misaligned (offset by 1 float)
   float* d_input_misaligned = d_input + 1;
@@ -336,6 +349,7 @@ PERF_GPU_TEST(GpuMemoryCoalescing, AlignmentImpact) {
   perf.cudaWarmup([&](cudaStream_t s) {
     stridedReadKernel<<<grid, block, 0, s>>>(d_input_misaligned, d_output, N, 1);
   });
+  ASSERT_EQ(cudaMemset(d_output, 0, SIZE), cudaSuccess);
 
   auto misalignedResult =
       perf.cudaKernel(
@@ -347,16 +361,26 @@ PERF_GPU_TEST(GpuMemoryCoalescing, AlignmentImpact) {
           .measure();
 
   const double misalignedBW = calculateBandwidth(N, 1, misalignedResult.kernelTimeUs);
+  const int WRONG_MISALIGNED = firstWrongOutput(d_output, N, h_input, 1, 1);
+  std::printf("[GpuMemoryCoalescing.AlignmentImpact] aligned %.1f GB/s, offset %.1f GB/s\n",
+              alignedBW, misalignedBW);
 
-  // Both should work, but aligned may be faster
+  // Each read's output is its input elements
+  EXPECT_EQ(WRONG_ALIGNED, -1) << "aligned output " << WRONG_ALIGNED << " is not input element "
+                               << WRONG_ALIGNED;
+  EXPECT_EQ(WRONG_MISALIGNED, -1) << "offset output " << WRONG_MISALIGNED
+                                  << " is not input element " << WRONG_MISALIGNED + 1;
+
+  // Both reach a usable rate
   EXPECT_GT(alignedBW, 10.0) << "Aligned bandwidth should be reasonable: " << alignedBW << " GB/s";
 
   EXPECT_GT(misalignedBW, 1.0) << "Misaligned should still work: " << misalignedBW << " GB/s";
 
-  // Aligned should generally be >= misaligned (within tolerance)
-  // Note: Modern GPUs handle misalignment well, so don't make this too strict
-  EXPECT_GE(alignedBW * 1.5, misalignedBW)
-      << "Aligned should not be significantly worse than misaligned";
+  // The offset costs one sector in five per warp: the rates stay close
+  EXPECT_LT(misalignedBW, alignedBW * 1.5)
+      << "the offset read is more than 1.5 times faster than the aligned one";
+  EXPECT_LT(alignedBW, misalignedBW * 1.5)
+      << "the offset read is more than 1.5 times slower than the aligned one";
 
   // Cleanup
   cudaFree(d_input);

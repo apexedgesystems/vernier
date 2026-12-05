@@ -2445,7 +2445,8 @@ fn run_and_doctor_started_with_sigchld_ignored_read_the_status() {
 /// shell reads the inverse of its status). The rig's PATH also holds `bash`.
 /// A wrapper writes the output file its arguments name, as the tool would
 /// (`FAKE_WRITE=none` writes nothing, `FAKE_WRITE=empty` an empty file), and
-/// `nsys stats` prints a summary line (`FAKE_NSYS_STATS=fail` fails instead),
+/// `nsys stats` prints a summary line (`FAKE_NSYS_STATS=fail` fails instead,
+/// `no-kernels` prints what nsys printed for a report without kernels),
 /// and `callgrind_annotate` one line naming its profile (`FAKE_ANNOTATE=fail`
 /// fails instead). `FAKE_NSYS_STATS=leave`: each `nsys stats` also leaves a
 /// process holding its output, its pid added to `nsys_left.pids`;
@@ -2534,6 +2535,15 @@ case "${FAKE_SANITIZER:-clean}" in
 esac
 "#;
 
+/// What nsys 2025.3.2 printed for `nsys stats --report cuda_gpu_kern_sum
+/// --format csv` on the export of a report without kernels
+/// (fixtures/nsight/README.md): the stand-in nsys replays it for every summary
+/// under `FAKE_NSYS_STATS=no-kernels`.
+const NO_KERNELS_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/nsight/nsys_stats_no_kernels.out"
+);
+
 fn route_rig(programs: &[&str]) -> RouteRig {
     let dir = tempfile::tempdir().expect("tempdir");
     let tools = dir.path().join("tools");
@@ -2545,6 +2555,7 @@ fn route_rig(programs: &[&str]) -> RouteRig {
 echo "{name} wrap=$VERNIER_EXTERNAL_WRAP $*" >> '{log}'
 if [ "{name}" = nsys ] && [ "$1" = stats ]; then
   if [ "$FAKE_NSYS_STATS" = fail ]; then echo "fake nsys: cannot export the report" >&2; exit 1; fi
+  if [ "$FAKE_NSYS_STATS" = no-kernels ]; then /bin/cat '{no_kernels}'; exit 0; fi
   if [ "$FAKE_NSYS_STATS" = leave ]; then /bin/sleep 60 & echo $! >> nsys_left.pids; fi
   if [ "$FAKE_NSYS_STATS" = wait ]; then
     /bin/sleep 60 &
@@ -2672,7 +2683,8 @@ if [ "{name}" = heaptrack ] && [ "$1" = -o ]; then
   exit "$status"
 fi
 "#,
-            log = log.display()
+            log = log.display(),
+            no_kernels = NO_KERNELS_FIXTURE
         );
         write_executable(path, &script);
     };
@@ -2740,17 +2752,42 @@ fn run_nsys_alias_wraps_like_nsight() {
             ),
             "{spelling}"
         );
-        // Then the four summaries, from the report of this run.
+        // Then the four summaries, from this run's report and its export.
         let stats: Vec<&str> = lines.collect();
         assert_eq!(stats.len(), 4, "{spelling}: {log}");
         assert!(
-            stats
-                .iter()
-                .all(|l| l.starts_with("nsys wrap= stats --force-export=true")
-                    && l.ends_with(" bench-out/fake_bench.nsight/profile.nsys-rep")),
+            stats.iter().all(|l| l.starts_with("nsys wrap= stats ")
+                && l.contains(" bench-out/fake_bench.nsight/profile.")),
             "{spelling}: {log}"
         );
     }
+}
+
+/// @test The four summaries come from one SQLite export: the first nsys
+/// stats exports the report anew, the other three read that export itself.
+#[test]
+fn run_nsight_exports_once() {
+    let rig = route_rig(&["nsys"]);
+    let (code, err, log) = run_rig(&rig, &["--profile", "nsight"]);
+    assert_eq!(code, 0, "{err}");
+    let stats: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("nsys wrap= stats "))
+        .collect();
+    let folder = "bench-out/fake_bench.nsight";
+    assert_eq!(
+        stats,
+        vec![
+            format!(
+                "nsys wrap= stats --force-export=true --report cuda_gpu_kern_sum \
+                 {folder}/profile.nsys-rep"
+            ),
+            format!("nsys wrap= stats --report cuda_api_sum {folder}/profile.sqlite"),
+            format!("nsys wrap= stats --report cuda_gpu_mem_size_sum {folder}/profile.sqlite"),
+            format!("nsys wrap= stats --report cuda_gpu_mem_time_sum {folder}/profile.sqlite"),
+        ],
+        "{log}"
+    );
 }
 
 /// @test An explicit --profile-test-timeout 0 reaches the benchmark as 0 (the
@@ -3848,6 +3885,60 @@ fn run_nsight_stats_failure_is_reported() {
         .path()
         .join("bench-out/fake_bench.nsight/profile.nsys-rep")
         .is_file());
+}
+
+/// @test A capture whose summaries hold no CUDA data, as nsys says of a
+/// report without kernels, warns once per summary, naming it, nsys's
+/// `SKIPPED:` line and the troubleshooting step; the run still exits 0 and
+/// writes every summary.
+#[test]
+fn run_nsight_capture_without_cuda_data_warns() {
+    let rig = route_rig(&["nsys"]);
+    let (rc, out, err, _) = run_rig_env(
+        &rig,
+        &["--profile", "nsight"],
+        &[("FAKE_NSYS_STATS", "no-kernels")],
+    );
+    assert_eq!(rc, 0, "{err}");
+    let warnings: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with("[nsight] warning:"))
+        .collect();
+    let expected: Vec<String> = [
+        "cuda_gpu_kern_sum",
+        "cuda_api_sum",
+        "cuda_gpu_mem_size_sum",
+        "cuda_gpu_mem_time_sum",
+    ]
+    .iter()
+    .map(|report| {
+        format!(
+            "[nsight] warning: {report} has no rows for \
+             bench-out/fake_bench.nsight/profile.nsys-rep: SKIPPED: \
+             /tmp/nsight_fixture/export/no_kernels.sqlite does not contain CUDA kernel data.; \
+             see \"nsys runs but the report has no GPU activity\" in TROUBLESHOOTING.md"
+        )
+    })
+    .collect();
+    assert_eq!(warnings, expected, "{out}");
+    let folder = rig.dir.path().join("bench-out/fake_bench.nsight");
+    for report in [
+        "cuda_gpu_kern_sum",
+        "cuda_api_sum",
+        "cuda_gpu_mem_size_sum",
+        "cuda_gpu_mem_time_sum",
+    ] {
+        assert!(
+            std::fs::read_to_string(folder.join(format!("{report}.txt")))
+                .unwrap_or_default()
+                .contains("SKIPPED:"),
+            "{report}"
+        );
+    }
+    assert!(
+        out.contains("[nsight] wrote the nsys stats summaries into"),
+        "{out}"
+    );
 }
 
 /// @test An `nsys stats` that leaves a process holding its output and exits:
