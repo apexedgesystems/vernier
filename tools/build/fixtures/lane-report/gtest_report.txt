@@ -18,7 +18,7 @@
       "testsuite": [
         {
           "name": "AMissingDirectoryStopsTheRun",
-          "file": "\/home\/kalex\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
+          "file": "\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
           "line": 1009,
           "status": "RUN",
           "result": "COMPLETED",
@@ -28,7 +28,7 @@
         },
         {
           "name": "ADirectoryAsThePathStopsTheRun",
-          "file": "\/home\/kalex\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
+          "file": "\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
           "line": 1021,
           "status": "RUN",
           "result": "COMPLETED",
@@ -38,7 +38,7 @@
         },
         {
           "name": "DISABLED_KeepsItsTime",
-          "file": "\/home\/kalex\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
+          "file": "\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
           "line": 1040,
           "status": "NOTRUN",
           "result": "SUPPRESSED",
@@ -59,7 +59,7 @@
       "testsuite": [
         {
           "name": "SkipsWithoutTheAnalyzer",
-          "file": "\/home\/kalex\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
+          "file": "\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
           "line": 210,
           "status": "RUN",
           "result": "SKIPPED",
@@ -69,7 +69,7 @@
         },
         {
           "name": "FailsOnPurpose",
-          "file": "\/home\/kalex\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
+          "file": "\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
           "line": 230,
           "status": "RUN",
           "result": "COMPLETED",
@@ -85,7 +85,7 @@
         },
         {
           "name": "TakesTwoMilliseconds",
-          "file": "\/home\/kalex\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
+          "file": "\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
           "line": 250,
           "status": "RUN",
           "result": "COMPLETED",
@@ -106,7 +106,7 @@
       "testsuite": [
         {
           "name": "GperfHeapCapture",
-          "file": "\/home\/kalex\/workspace\/src\/bench\/utst\/ReadinessFixtureRun_uTest.cpp",
+          "file": "\/workspace\/src\/bench\/utst\/ReadinessFixtureRun_uTest.cpp",
           "line": 88,
           "status": "RUN",
           "result": "COMPLETED",
@@ -128,7 +128,7 @@
         {
           "name": "FitsTheBuffer\/0",
           "value_param": "4",
-          "file": "\/home\/kalex\/workspace\/src\/bench\/utst\/PerfStats_uTest.cpp",
+          "file": "\/workspace\/src\/bench\/utst\/PerfStats_uTest.cpp",
           "line": 300,
           "status": "RUN",
           "result": "COMPLETED",

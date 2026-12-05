@@ -1,8 +1,8 @@
 ============================================================
 ctest: UNIT NON-TIMING (parallel -j4)
-dir: /home/kalex/workspace/build/native-linux-debug
+dir: /workspace/build/native-linux-debug
 ------------------------------------------------------------
-Test project /home/kalex/workspace/build/native-linux-debug
+Test project /workspace/build/native-linux-debug
         Start    1: PerfStatsTest.EmptyVectorReturnsZeroStats
         Start    2: PerfCsvTest.HeaderEndsWithNewline
         Start    3: PerfCsvTest.RowEndsWithNewline
@@ -46,9 +46,9 @@ The following tests FAILED:
 
 ============================================================
 ctest: UNIT TIMING (serial)
-dir: /home/kalex/workspace/build/native-linux-debug
+dir: /workspace/build/native-linux-debug
 ------------------------------------------------------------
-Test project /home/kalex/workspace/build/native-linux-debug
+Test project /workspace/build/native-linux-debug
     Start 11: PerfCaseTargetTimeTest.FastOperationRoundNearTarget
   1/2 Test  #11: PerfCaseTargetTimeTest.FastOperationRoundNearTarget ...      Passed   0.30 sec
     Start 12: ZombieCount.ChildStillReleasingAfterTheGraceCounts
