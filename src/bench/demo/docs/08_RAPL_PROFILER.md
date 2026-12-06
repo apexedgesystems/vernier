@@ -4,17 +4,17 @@
 has one ([Reference Rigs](../../docs/rigs/README.md)).
 **Machine:** an x86-64 laptop with an Intel Core Ultra 7 165H, Ubuntu
 22.04.5, Linux 6.8.0, `intel_pstate` with governor `powersave`, energy
-preference `balance_performance` and power profile `balanced`, on AC power;
+preference `performance` and power profile `performance`, on AC power;
 timing pinned to CPU 10, one of its performance cores. It is a laptop shared
-with other work, not a reference: steps 1 and 2 with other work running, at a
-load average of about 25; steps 3 and 4 with no build or test running, at
-6.05 to 7.51 ([Validate the Energy Steps](#validate-the-energy-steps)).
+with other work, not a reference: steps 1 to 4 ran one after another with no
+build or test running, at a one-minute load average of 8.90 before them and
+5.49 after ([Validate the Energy Steps](#validate-the-energy-steps)).
 **Build:** Release, on the laptop itself ([Prerequisites](#prerequisites)).
 **Example:** [`join`](../examples/join/inc/Join.hpp) (see [Shared Workloads](../README.md#5-shared-workloads))
 
 **The energy steps run as root on this laptop's Intel Core Ultra 7 165H,
 which is not a reference rig.** Over five runs of step 3's command, JoinV0's
-estimated energy per call was 27.2 to 33.5 times JoinV1's, 32.6 times in the
+estimated energy per call was 33.4 to 36.1 times JoinV1's, 36.1 times in the
 run step 3 shows. JoinV1 does less work
 ([The Example](#the-example)), so its calls are shorter, and the ratio of the
 estimates is the two versions' time ratio multiplied by the ratio of the
@@ -121,7 +121,7 @@ PERF_THROUGHPUT(RaplProfiler, JoinV0) {
 `RaplProfiler.JoinV1` is the same with `joinV1`. A window of about two
 seconds a case (`--target-time 100ms --repeats 20`) holds some 1,700 of the
 counter's updates: on this laptop the counter changed 429 times in
-half a second, four times that in two seconds, a median 1.143 ms apart, close
+half a second, four times that in two seconds, a median 1.131 ms apart, close
 to the once a millisecond Intel documents
 ([Validate the Energy Steps](#validate-the-energy-steps)).
 
@@ -139,34 +139,33 @@ Captured output (the harness's progress line, which it overwrites, left out):
 [----------] Global test environment set-up.
 [----------] 2 tests from RaplProfiler
 [ RUN      ] RaplProfiler.JoinV0
-[target-time] 100.000 ms -> cycles=903 (calibrated 110.6875 us/call, batch of 16)
-[RaplProfiler.JoinV0]  122.659 us/call  CV=3.5%  ~8.2K calls/s  (p10=120.165 p90=128.841 sd=4.337)
-[       OK ] RaplProfiler.JoinV0 (2249 ms)
+[target-time] 100.000 ms -> cycles=894 (calibrated 111.7923 us/call, batch of 16)
+[RaplProfiler.JoinV0]  114.921 us/call  CV=1.0%  ~8.7K calls/s  (p10=114.293 p90=116.385 sd=1.094)
+[       OK ] RaplProfiler.JoinV0 (2080 ms)
 [ RUN      ] RaplProfiler.JoinV1
-[target-time] 100.000 ms -> cycles=24450 (calibrated 4.0898 us/call, batch of 256)
-[RaplProfiler.JoinV1]  4.023 us/call  CV=2.8%  ~248.5K calls/s  (p10=3.904 p90=4.202 sd=0.111)
-[       OK ] RaplProfiler.JoinV1 (1970 ms)
-[----------] 2 tests from RaplProfiler (4219 ms total)
+[target-time] 100.000 ms -> cycles=26285 (calibrated 3.8044 us/call, batch of 512)
+[RaplProfiler.JoinV1]  3.840 us/call  CV=0.7%  ~260.4K calls/s  (p10=3.825 p90=3.886 sd=0.027)
+[       OK ] RaplProfiler.JoinV1 (2026 ms)
+[----------] 2 tests from RaplProfiler (4107 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (4219 ms total)
+[==========] 2 tests from 1 test suite ran. (4107 ms total)
 [  PASSED  ] 2 tests.
 
 =====================================================================
 Test                  Median (us)     CV%     Calls/s  Status
 ---------------------------------------------------------------------
-RaplProfiler.JoinV0       122.659    3.5%        8.2K  OK
-RaplProfiler.JoinV1         4.023    2.8%      248.5K  OK
+RaplProfiler.JoinV0       114.921    1.0%        8.7K  OK
+RaplProfiler.JoinV1         3.840    0.7%      260.4K  OK
 ---------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-JoinV0 takes 122.7 us a call and JoinV1 4.0 us, 30 times less, each with a
-spread of a few percent with other work running (a load average of about 25).
-Each window is about two
-seconds (903 and 24,450 calls a repeat, 20 repeats). That ratio is what the
-estimates of energy per call in step 3 should follow, unless the package
-draws very different power for the two.
+JoinV0 takes 114.9 us a call and JoinV1 3.8 us, 30 times less
+(114.921 / 3.840), each with a spread of about one percent (CV 1.0% and
+0.7%). Each window is about two seconds (894 and 26,285 calls a repeat, 20
+repeats). That ratio is what the estimates of energy per call in step 3
+should follow, unless the package draws very different power for the two.
 
 ## Step 2: Check Access
 
@@ -208,17 +207,17 @@ Running: taskset -c 10 ./build/bin/ptests/BenchDemo_08_RaplProfiler --target-tim
    RAPL needs access set up beforehand, and Vernier does not raise its privileges: run as root, or give the process CAP_SYS_RAWIO (the msr driver checks it) and read access to /dev/cpu/0/msr (the capability does not grant it).
    Nothing is collected for this request; the run will fail (exit status 4 if the tests pass).
 
-[target-time] 100.000 ms -> cycles=636 (calibrated 157.0000 us/call, batch of 8)
-[RaplProfiler.JoinV0]  127.331 us/call  CV=8.0%  ~7.9K calls/s  (p10=123.780 p90=137.766 sd=10.513)
-[       OK ] RaplProfiler.JoinV0 (1672 ms)
+[target-time] 100.000 ms -> cycles=900 (calibrated 111.1069 us/call, batch of 16)
+[RaplProfiler.JoinV0]  113.452 us/call  CV=0.9%  ~8.8K calls/s  (p10=112.814 p90=115.124 sd=1.051)
+[       OK ] RaplProfiler.JoinV0 (2068 ms)
 [ RUN      ] RaplProfiler.JoinV1
-[target-time] 100.000 ms -> cycles=22614 (calibrated 4.4219 us/call, batch of 256)
-[RaplProfiler.JoinV1]  4.038 us/call  CV=2.4%  ~247.7K calls/s  (p10=3.965 p90=4.226 sd=0.096)
-[       OK ] RaplProfiler.JoinV1 (1842 ms)
-[----------] 2 tests from RaplProfiler (3515 ms total)
+[target-time] 100.000 ms -> cycles=32019 (calibrated 3.1231 us/call, batch of 256)
+[RaplProfiler.JoinV1]  3.656 us/call  CV=9.9%  ~273.5K calls/s  (p10=3.545 p90=3.874 sd=0.373)
+[       OK ] RaplProfiler.JoinV1 (2416 ms)
+[----------] 2 tests from RaplProfiler (4484 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (3515 ms total)
+[==========] 2 tests from 1 test suite ran. (4484 ms total)
 [  PASSED  ] 2 tests.
 
 [profile] --profile rapl failed; the run exits with status 4:
@@ -252,44 +251,44 @@ Running: taskset -c 10 ./build/bin/ptests/BenchDemo_08_RaplProfiler --csv rapl.c
 [----------] Global test environment set-up.
 [----------] 2 tests from RaplProfiler
 [ RUN      ] RaplProfiler.JoinV0
-[target-time] 100.000 ms -> cycles=892 (calibrated 112.0000 us/call, batch of 16)
-[RaplProfiler.JoinV0]  110.459 us/call  CV=0.3%  ~9.1K calls/s  (p10=110.235 p90=110.625 sd=0.301)
+[target-time] 100.000 ms -> cycles=902 (calibrated 110.8381 us/call, batch of 16)
+[RaplProfiler.JoinV0]  114.019 us/call  CV=1.7%  ~8.8K calls/s  (p10=113.182 p90=116.609 sd=1.912)
 
 === Energy Measurement (RAPL, package 0) ===
 Window:              1
-Energy consumed:     76.222 Joules
-Average power:       38.67 Watts
-Energy per op:       4.272 mJ/call (average power x median call time)
-Duration:            1.971 seconds
+Energy consumed:     72.579 Joules
+Average power:       35.11 Watts
+Energy per op:       4.004 mJ/call (average power x median call time)
+Duration:            2.067 seconds
 Scope:               package 0, every core included; nothing outside it
 Report:              ./RaplProfiler.JoinV0.rapl/energy.txt
 
-[       OK ] RaplProfiler.JoinV0 (1985 ms)
+[       OK ] RaplProfiler.JoinV0 (2080 ms)
 [ RUN      ] RaplProfiler.JoinV1
-[target-time] 100.000 ms -> cycles=26975 (calibrated 3.7070 us/call, batch of 512)
-[RaplProfiler.JoinV1]  3.558 us/call  CV=0.3%  ~281.1K calls/s  (p10=3.546 p90=3.571 sd=0.011)
+[target-time] 100.000 ms -> cycles=28290 (calibrated 3.5348 us/call, batch of 512)
+[RaplProfiler.JoinV1]  3.555 us/call  CV=1.2%  ~281.3K calls/s  (p10=3.519 p90=3.630 sd=0.041)
 
 === Energy Measurement (RAPL, package 0) ===
 Window:              1
-Energy consumed:     70.528 Joules
-Average power:       36.73 Watts
-Energy per op:       0.131 mJ/call (average power x median call time)
-Duration:            1.920 seconds
+Energy consumed:     62.894 Joules
+Average power:       31.19 Watts
+Energy per op:       0.111 mJ/call (average power x median call time)
+Duration:            2.017 seconds
 Scope:               package 0, every core included; nothing outside it
 Report:              ./RaplProfiler.JoinV1.rapl/energy.txt
 
-[       OK ] RaplProfiler.JoinV1 (1924 ms)
-[----------] 2 tests from RaplProfiler (3909 ms total)
+[       OK ] RaplProfiler.JoinV1 (2020 ms)
+[----------] 2 tests from RaplProfiler (4101 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (3909 ms total)
+[==========] 2 tests from 1 test suite ran. (4101 ms total)
 [  PASSED  ] 2 tests.
 
 =====================================================================
 Test                  Median (us)     CV%     Calls/s  Status
 ---------------------------------------------------------------------
-RaplProfiler.JoinV0       110.459    0.3%        9.1K  OK
-RaplProfiler.JoinV1         3.558    0.3%      281.1K  OK
+RaplProfiler.JoinV0       114.019    1.7%        8.8K  OK
+RaplProfiler.JoinV1         3.555    1.2%      281.3K  OK
 ---------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
@@ -299,23 +298,24 @@ the last, printed its summary, and wrote `RaplProfiler.JoinV0.rapl/energy.txt`
 and `RaplProfiler.JoinV1.rapl/energy.txt` in the working directory. Run with
 `sudo`, the folders and the CSV belong to root. The window spans the measured
 repeats and the harness's summary and row for the case, which end before the
-second reading: JoinV0's window is 1.971 seconds of the test's 1985 ms.
+second reading: JoinV0's window is 2.067 seconds of the test's 2080 ms.
 
 The report's energy per call is an estimate for a call of median duration at
 the window's average package power: that power times the median time per
-call. JoinV0's is 4.272 mJ and JoinV1's 0.131 mJ, 32.6 times less
-(4.272 / 0.131). The median time per call fell 31.0 times
-(110.459 / 3.558); the rest is the package's power, 38.67 W over JoinV0's
-window against 36.73 W over JoinV1's, 1.053 times as much
-(31.0 x 1.053 = 32.6). Both windows drew more than the 32.176 and 29.315 W
-the package drew with no test running, before and after the five runs
-([Validate the Energy Steps](#validate-the-energy-steps)): the estimates
-include that background draw, and neither is what the calls alone added. Nor
-is an estimate an equal share of the window's energy: the calls' mean time
-can differ from their median, and the window also holds work that is not a
-measured call, so the window's energy divided by its calls can give another
-figure, as it does in the fourth run listed under
-[Validate the Energy Steps](#validate-the-energy-steps).
+call. JoinV0's is 4.004 mJ and JoinV1's 0.111 mJ, 36.1 times less
+(4.004 / 0.111). The median time per call fell 32.1 times
+(114.019 / 3.555); the rest is the package's power, 35.11 W over JoinV0's
+window against 31.19 W over JoinV1's, 1.126 times as much
+(32.1 x 1.126 = 36.1). With no test running, the package drew 28.655 W
+before the five runs and 33.495 W after them
+([Validate the Energy Steps](#validate-the-energy-steps)): JoinV0's window
+drew more than both, JoinV1's more than the first and less than the second.
+The estimates include whatever else the package drew, which is not constant,
+and neither is what the calls alone added. Nor is an estimate an equal share
+of the window's energy: the calls' mean time can differ from their median,
+and the window also holds work that is not a measured call. In this run the
+two nearly agree: JoinV0's 72.579 J over its 18,040 calls (902 a repeat, 20
+repeats) is 4.023 mJ a call, 0.5% more than its estimate.
 
 ## Step 4: Read the Report
 
@@ -331,15 +331,15 @@ Counter: 32 bits, wrapping after 262144.000 J at this unit; a window's delta is 
 Energy per operation: the window's average package power x its median time per call
 
 --- Window 1 ---
-Energy consumed: 76.222107 J
-Duration: 1.970944 s
-Average power: 38.672893 W
-Energy per operation: 4.271751 mJ/call
-Median time per call: 110.459 us
+Energy consumed: 72.578735 J
+Duration: 2.066943 s
+Average power: 35.114048 W
+Energy per operation: 4.003659 mJ/call
+Median time per call: 114.019 us
 Energy unit: 61.0352 uJ
-Start counter: 1358076129
-End counter: 1359324952
-Delta counter: 1248823
+Start counter: 4170440369
+End counter: 4171629499
+Delta counter: 1189130
 ```
 
 It holds a header, then one numbered section per measured window, in the
@@ -357,9 +357,9 @@ order of the case's CSV rows:
 | `Energy unit`                                   | one count, in microjoules (from MSR 0x606)                               |
 | `Start counter`, `End counter`, `Delta counter` | the counter's low 32 bits at each end, and their difference              |
 
-The section's numbers follow from one another: 1,248,823 counts of
-61.0352 uJ are 76.222 J; over 1.970944 s that is 38.673 W; and 38.672893 W
-for a median call of 110.459 us is 4.2718 mJ, the report's 4.271751 rounded.
+The section's numbers follow from one another: 1,189,130 counts of
+61.0352 uJ are 72.579 J; over 2.066943 s that is 35.114 W; and 35.114048 W
+for a median call of 114.019 us is 4.0037 mJ, the report's 4.003659 rounded.
 A window over which the counter did not advance says so in its section. Read
 the estimated energy per call against time per call: JoinV1's is a fraction
 of JoinV0's, by about the time ratio unless the package's power differs much
@@ -370,10 +370,10 @@ step 3 shows.
 
 | Reading                                   | On this laptop                                                                                                                      | Elsewhere                                                                                                              |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| JoinV0 / JoinV1 time per call             | 30x (122.7 / 4.0 us), step 1                                                                                                        | same direction; size depends on CPU and allocator                                                                      |
+| JoinV0 / JoinV1 time per call             | 30x (114.9 / 3.8 us), step 1                                                                                                        | same direction; size depends on CPU and allocator                                                                      |
 | the refusal without access                | `denied`, exit status 4, no folder (step 2)                                                                                         | the cause of that machine: denied, missing, unsupported                                                                |
-| JoinV0 / JoinV1 estimated energy per call | 32.6x (4.272 / 0.131 mJ), step 3; 27.2x to 33.5x over five runs                                                                     | measure both versions' time and power there: the estimates' ratio is their time ratio times their windows' power ratio |
-| joules and watts                          | JoinV0's estimate 4.272 to 4.979 mJ a call, JoinV1's 0.131 to 0.164, at 36.73 to 45.28 W; with no test running, 32.176 and 29.315 W | depend on the machine, its state and other load on the package                                                         |
+| JoinV0 / JoinV1 estimated energy per call | 36.1x (4.004 / 0.111 mJ), step 3; 33.4x to 36.1x over five runs                                                                     | measure both versions' time and power there: the estimates' ratio is their time ratio times their windows' power ratio |
+| joules and watts                          | JoinV0's estimate 3.893 to 4.004 mJ a call, JoinV1's 0.111 to 0.117, at 31.19 to 35.25 W; with no test running, 28.655 and 33.495 W | depend on the machine, its state and other load on the package                                                         |
 
 The ranges are five runs of step 3's command, one after
 another ([Validate the Energy Steps](#validate-the-energy-steps)). They
@@ -402,14 +402,14 @@ describe those runs, not a bound another run has to meet.
 
 ## Validate the Energy Steps
 
-Steps 3 and 4 run with access, as root, on this laptop with no build or test
-running; the one-minute load average read 7.51 before the runs and 6.05 after
-them:
+Steps 1 to 4 ran one after another on this laptop with no build or test
+running, steps 3 and 4 with access, as root; the one-minute load average read
+8.90 before them and 5.49 after:
 
 ```
-load average: 7.51 6.42 8.89 5/3902 570853
+load average: 8.90 9.20 7.96 7/3217 3333265
 ...
-load average: 6.05 6.15 8.65 4/3916 596581
+load average: 5.49 8.18 7.68 3/3190 3340256
 ```
 
 Read outside Vernier, over ten seconds with no test running, before and after
@@ -417,9 +417,9 @@ the runs: the energy register and the kernel's powercap counter side by side;
 then the register's unit, and the times between the counter's updates:
 
 ```
-window: 10.009 s
-register 0x611: 1346110702 -> 1351387315: 5276613 counts, 322.058899 J, 32.176 W
-powercap package-0 energy_uj: 82159866696 -> 82481924771: 322.058075 J, 32.176 W
+window: 10.010 s
+register 0x611: 4159217942 -> 4163917483: 4699541 counts, 286.837219 J, 28.655 W
+powercap package-0 energy_uj: 253857867089 -> 254144703574: 286.836485 J, 28.655 W
 register / powercap: 1.000003
 ...
 register 0x606: energy-status unit 14
@@ -428,106 +428,104 @@ powercap max_energy_range_uj: 262143328850
 powercap range / 2^32: 61.034999986 uJ
 register unit / powercap unit: 1.000002560
 ...
-reads: 168365 in 0.500 s; the counter changed 429 times
-ms between changes: min 0.696, median 1.143, max 1.851
+reads: 233993 in 0.500 s; the counter changed 429 times
+ms between changes: min 0.931, median 1.131, max 1.953
 ...
 window: 10.010 s
-register 0x611: 1374668466 -> 1379476199: 4807733 counts, 293.440735 J, 29.315 W
-powercap package-0 energy_uj: 83902889822 -> 84196329805: 293.439983 J, 29.315 W
+register 0x611: 4184564449 -> 4190057530: 5493081 counts, 335.271057 J, 33.495 W
+powercap package-0 energy_uj: 255404891144 -> 255740161343: 335.270199 J, 33.495 W
 register / powercap: 1.000003
 ```
 
 The register and powercap agree on the energy and on the unit to within 3
 parts in a million (1.000003 and 1.000002560). With no test running, the
-package drew 32.176 W before the runs and 29.315 W after them; that draw is
-in every window below.
+package drew 28.655 W before the runs and 33.495 W after them: what it draws
+besides a test is in every window below, and it is not constant.
 
 Step 3's command ran five times in a row. Each run's two cases, in order (the
 first run is step 3's; the harness's progress line, which it overwrites, left
 out):
 
 ```
-[RaplProfiler.JoinV0]  110.459 us/call  CV=0.3%  ~9.1K calls/s  (p10=110.235 p90=110.625 sd=0.301)
-Average power:       38.67 Watts
-Energy per op:       4.272 mJ/call (average power x median call time)
-[RaplProfiler.JoinV1]  3.558 us/call  CV=0.3%  ~281.1K calls/s  (p10=3.546 p90=3.571 sd=0.011)
-Average power:       36.73 Watts
-Energy per op:       0.131 mJ/call (average power x median call time)
+[RaplProfiler.JoinV0]  114.019 us/call  CV=1.7%  ~8.8K calls/s  (p10=113.182 p90=116.609 sd=1.912)
+Average power:       35.11 Watts
+Energy per op:       4.004 mJ/call (average power x median call time)
+[RaplProfiler.JoinV1]  3.555 us/call  CV=1.2%  ~281.3K calls/s  (p10=3.519 p90=3.630 sd=0.041)
+Average power:       31.19 Watts
+Energy per op:       0.111 mJ/call (average power x median call time)
 
-[RaplProfiler.JoinV0]  110.540 us/call  CV=0.2%  ~9.0K calls/s  (p10=110.350 p90=110.852 sd=0.169)
-Average power:       38.88 Watts
-Energy per op:       4.298 mJ/call (average power x median call time)
-[RaplProfiler.JoinV1]  3.565 us/call  CV=6.7%  ~280.5K calls/s  (p10=3.542 p90=3.607 sd=0.242)
-Average power:       40.57 Watts
-Energy per op:       0.145 mJ/call (average power x median call time)
+[RaplProfiler.JoinV0]  112.533 us/call  CV=1.3%  ~8.9K calls/s  (p10=111.340 p90=115.208 sd=1.471)
+Average power:       34.59 Watts
+Energy per op:       3.893 mJ/call (average power x median call time)
+[RaplProfiler.JoinV1]  3.583 us/call  CV=2.1%  ~279.1K calls/s  (p10=3.520 p90=3.665 sd=0.076)
+Average power:       31.54 Watts
+Energy per op:       0.113 mJ/call (average power x median call time)
 
-[RaplProfiler.JoinV0]  111.254 us/call  CV=0.3%  ~9.0K calls/s  (p10=111.041 p90=111.548 sd=0.313)
-Average power:       40.02 Watts
-Energy per op:       4.453 mJ/call (average power x median call time)
-[RaplProfiler.JoinV1]  3.614 us/call  CV=2.5%  ~276.7K calls/s  (p10=3.547 p90=3.724 sd=0.091)
-Average power:       45.28 Watts
-Energy per op:       0.164 mJ/call (average power x median call time)
+[RaplProfiler.JoinV0]  112.775 us/call  CV=1.3%  ~8.9K calls/s  (p10=111.926 p90=114.540 sd=1.471)
+Average power:       35.25 Watts
+Energy per op:       3.975 mJ/call (average power x median call time)
+[RaplProfiler.JoinV1]  3.608 us/call  CV=4.0%  ~277.2K calls/s  (p10=3.534 p90=3.943 sd=0.147)
+Average power:       31.48 Watts
+Energy per op:       0.114 mJ/call (average power x median call time)
 
-[RaplProfiler.JoinV0]  110.552 us/call  CV=15.2%  ~9.0K calls/s  (p10=110.025 p90=118.082 sd=17.640) [UNSTABLE]
-Average power:       45.04 Watts
-Energy per op:       4.979 mJ/call (average power x median call time)
-[RaplProfiler.JoinV1]  3.614 us/call  CV=0.6%  ~276.7K calls/s  (p10=3.593 p90=3.641 sd=0.021)
-Average power:       41.72 Watts
-Energy per op:       0.151 mJ/call (average power x median call time)
+[RaplProfiler.JoinV0]  113.109 us/call  CV=0.9%  ~8.8K calls/s  (p10=112.262 p90=114.692 sd=1.026)
+Average power:       34.70 Watts
+Energy per op:       3.925 mJ/call (average power x median call time)
+[RaplProfiler.JoinV1]  3.583 us/call  CV=3.8%  ~279.1K calls/s  (p10=3.526 p90=3.876 sd=0.138)
+Average power:       31.91 Watts
+Energy per op:       0.114 mJ/call (average power x median call time)
 
-[RaplProfiler.JoinV0]  110.372 us/call  CV=3.2%  ~9.1K calls/s  (p10=109.979 p90=111.691 sd=3.602)
-Average power:       42.20 Watts
-Energy per op:       4.658 mJ/call (average power x median call time)
-[RaplProfiler.JoinV1]  3.581 us/call  CV=0.4%  ~279.3K calls/s  (p10=3.562 p90=3.598 sd=0.015)
-Average power:       38.94 Watts
-Energy per op:       0.139 mJ/call (average power x median call time)
+[RaplProfiler.JoinV0]  112.323 us/call  CV=1.3%  ~8.9K calls/s  (p10=110.867 p90=114.430 sd=1.414)
+Average power:       34.79 Watts
+Energy per op:       3.908 mJ/call (average power x median call time)
+[RaplProfiler.JoinV1]  3.570 us/call  CV=2.1%  ~280.1K calls/s  (p10=3.517 p90=3.668 sd=0.074)
+Average power:       32.77 Watts
+Energy per op:       0.117 mJ/call (average power x median call time)
 ```
 
-The time per call barely moved: 110.372 to 111.254 us for JoinV0, 3.558 to
-3.614 us for JoinV1. The package's power moved more, from 36.73 to 45.28 W,
-and the estimates of energy per call with it, each the power times a median
-that barely moved: 4.272 to 4.979 mJ for JoinV0, 0.131 to 0.164 mJ for
-JoinV1. JoinV0's estimate over JoinV1's, run by run, is 32.6, 29.6, 27.2,
-33.0 and 33.5 times (4.272 / 0.131, 4.298 / 0.145, 4.453 / 0.164,
-4.979 / 0.151 and 4.658 / 0.139). Where the ratio fell furthest, in the third
-run, JoinV1's window drew 45.28 W against JoinV0's 40.02 W while their times
-kept a ratio of 30.8 (111.254 / 3.614): the package's power moved it, not the
-version's work. The fourth run's JoinV0 window was unstable (CV 15.2%) and
-drew the most, 45.04 W, at the same median time as the others. From its
-report and CSV, which this page does not show, the window's energy divided by
-its calls is 94.276 J over 18,000 calls (900 a repeat, 20 repeats), 5.238 mJ
-a call: 5% more than the estimate's 4.979 mJ, as its mean call, 116.292 us,
-was 5% longer than its median.
+The time per call moved little: 112.323 to 114.019 us for JoinV0, 3.555 to
+3.608 us for JoinV1. The package's power moved more over JoinV1's windows,
+31.19 to 32.77 W, than over JoinV0's, 34.59 to 35.25 W, and the estimates of
+energy per call, each the power times the median, moved with both: 3.893 to
+4.004 mJ for JoinV0, 0.111 to 0.117 mJ for JoinV1. JoinV0's estimate over
+JoinV1's, run by run, is 36.1, 34.5, 34.9, 34.4 and 33.4 times
+(4.004 / 0.111, 3.893 / 0.113, 3.975 / 0.114, 3.925 / 0.114 and
+3.908 / 0.117). Where the ratio fell furthest, in the fifth run, JoinV1's
+window drew 32.77 W, the most of its five: against step 3's run, the time
+ratio fell from 32.1 to 31.5 (112.323 / 3.570) and the power ratio from 1.126
+to 1.062 (34.79 / 32.77). The package's power moved the ratio more than the
+versions' times did.
 
 The same case over two window lengths, JoinV0 alone with 50 ms and 200 ms a
 repeat (the progress line left out):
 
 ```
-[target-time] 50.000 ms -> cycles=446 (calibrated 111.9375 us/call, batch of 16)
-[RaplProfiler.JoinV0]  110.822 us/call  CV=0.3%  ~9.0K calls/s  (p10=110.689 p90=111.100 sd=0.302)
-Energy consumed:     18.182 Joules
-Average power:       36.76 Watts
-Energy per op:       4.074 mJ/call (average power x median call time)
-Duration:            0.495 seconds
+[target-time] 50.000 ms -> cycles=453 (calibrated 110.3094 us/call, batch of 16)
+[RaplProfiler.JoinV0]  111.662 us/call  CV=0.9%  ~9.0K calls/s  (p10=110.949 p90=113.003 sd=1.062)
+Energy consumed:     17.833 Joules
+Average power:       35.17 Watts
+Energy per op:       3.927 mJ/call (average power x median call time)
+Duration:            0.507 seconds
 ...
-[target-time] 200.000 ms -> cycles=1807 (calibrated 110.6250 us/call, batch of 16)
-[RaplProfiler.JoinV0]  110.881 us/call  CV=5.0%  ~9.0K calls/s  (p10=110.769 p90=124.134 sd=5.740)
-Energy consumed:     83.631 Joules
-Average power:       40.41 Watts
-Energy per op:       4.481 mJ/call (average power x median call time)
-Duration:            2.069 seconds
+[target-time] 200.000 ms -> cycles=1808 (calibrated 110.5805 us/call, batch of 16)
+[RaplProfiler.JoinV0]  115.055 us/call  CV=1.0%  ~8.7K calls/s  (p10=113.343 p90=116.182 sd=1.111)
+Energy consumed:     89.969 Joules
+Average power:       43.32 Watts
+Energy per op:       4.984 mJ/call (average power x median call time)
+Duration:            2.077 seconds
 ```
 
-The energy follows the window: 83.631 J against 18.182 J is 4.6 times as
-much, for 2.069 s against 0.495 s, 4.18 times as long, the rest the power
-(40.41 W against 36.76 W, 1.099 times as much). The estimated energy per
-call, 4.481 and 4.074 mJ, differs by the same 10% as the power.
+The energy follows the window: 89.969 J against 17.833 J is 5.05 times as
+much, for 2.077 s against 0.507 s, 4.10 times as long, the rest the power
+(43.32 W against 35.17 W, 1.232 times as much). The estimated energy per
+call, 4.984 mJ against 3.927 mJ, is 1.269 times as much: the power's 1.232
+times the median's 1.030 (115.055 / 111.662).
 
 `TestDemoRapl`, run as root, passed its eight tests; its effect test put
-JoinV0's estimate at 31.4 times JoinV1's:
+JoinV0's estimate at 31.9 times JoinV1's:
 
 ```
-[Rapl.EnergyPerCall]  JoinV0 4.279301 mJ/call, JoinV1 0.136410 mJ/call (31.4x)
+[Rapl.EnergyPerCall]  JoinV0 4.971785 mJ/call, JoinV1 0.155980 mJ/call (31.9x)
 ...
 [  PASSED  ] 8 tests.
 ```
@@ -537,14 +535,14 @@ that JoinV1's estimate is at most a third of JoinV0's; with the demo as
 shipped, it passes:
 
 ```
-[Rapl.EnergyPerCall]  JoinV0 5.048026 mJ/call, JoinV1 5.517446 mJ/call (0.9x)
+[Rapl.EnergyPerCall]  JoinV0 5.181690 mJ/call, JoinV1 5.552855 mJ/call (0.9x)
 ...
-Expected: (3.0 * V1) <= (V0), actual: 16.552337999999999 vs 5.0480260000000001
+Expected: (3.0 * V1) <= (V0), actual: 16.658564999999999 vs 5.18169
 JoinV1's energy per call is not at most a third of JoinV0's
 ...
 [  FAILED  ] 1 test, listed below:
 ...
-[Rapl.EnergyPerCall]  JoinV0 4.265530 mJ/call, JoinV1 0.141699 mJ/call (30.1x)
+[Rapl.EnergyPerCall]  JoinV0 5.154655 mJ/call, JoinV1 0.173698 mJ/call (29.7x)
 ...
 [  PASSED  ] 1 test.
 ```
@@ -553,16 +551,16 @@ The performance sample `Profilers.RAPLIntegration` measured with access, and,
 run as the ordinary user, was refused and exited with status 4:
 
 ```
-[Profilers.RAPLIntegration]  0.455 us/call  CV=24.8%  ~2.2M calls/s  (p10=0.452 p90=0.761 sd=0.138) [UNSTABLE]
+[Profilers.RAPLIntegration]  0.451 us/call  CV=5.6%  ~2.2M calls/s  (p10=0.444 p90=0.466 sd=0.026)
 ...
-Energy consumed:     1.865 Joules
-Average power:       33.58 Watts
-Energy per op:       0.015 mJ/call (average power x median call time)
+Energy consumed:     1.894 Joules
+Average power:       41.27 Watts
+Energy per op:       0.019 mJ/call (average power x median call time)
 ...
 [  PASSED  ] 1 test.
 ...
 [FAIL] Profiler 'rapl': denied: cannot open /dev/cpu/0/msr: Permission denied
-[Profilers.RAPLIntegration]  0.482 us/call  CV=0.2%  ~2.1M calls/s  (p10=0.481 p90=0.483 sd=0.001)
+[Profilers.RAPLIntegration]  0.482 us/call  CV=7.4%  ~2.1M calls/s  (p10=0.481 p90=0.510 sd=0.037)
 [  PASSED  ] 1 test.
 [profile] --profile rapl failed; the run exits with status 4:
 ```
