@@ -62,8 +62,11 @@ struct PerfGpuConfig {
   /// (PerfGpuCase::cudaKernel() says what is not).
   bool useHighPriorityStream = true;
 
-  // ---- Validation thresholds ----
+  // ---- Carried, compared by nothing ----
+  /// Set by --min-speedup and carried in the configuration; nothing in
+  /// Vernier compares a result with it.
   double minSpeedupVsCpu = 1.0;
+  /// No option sets it, and nothing in Vernier reads it.
   double maxTransferOverhead = 50.0;
 
   /**

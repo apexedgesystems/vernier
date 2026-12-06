@@ -90,6 +90,17 @@ cmake --build build
 ./build/MyComponent_PTEST --profile perf --gtest_filter="*BasicThroughput"
 ```
 
+### The Examples in This Guide
+
+[Your First Benchmark](#your-first-benchmark) and
+[A Slow Call in the Repeat Averages](#a-slow-call-in-the-repeat-averages) are
+whole files. The other C++ blocks are fragments. A test goes in a file laid
+out like those two: `#include "Perf.hpp"` and the standard headers for the
+names it uses, `namespace ub = vernier::bench;`, and `PERF_MAIN()` at the end.
+A block of statements goes in a test's body, after `PERF_GUARD(perf);`. A
+name a block uses without defining it, such as `MyComponent`, `processData()`
+or `doWork()`, stands for your own code.
+
 ---
 
 ## Understanding the Basics
@@ -106,28 +117,37 @@ auto result = perf.throughputLoop([&] {
 }, "work");
 ```
 
-**Key metrics collected:**
+Each repeat gives one sample: its wall time divided by its calls, the average
+time per call over that repeat. The statistics are of those samples, ten by
+default (`--repeats`), not of single calls:
 
-- **Median latency** (us) - Middle value, robust to outliers
-- **p10/p90 percentiles** - Best and worst typical performance
-- **Standard deviation** - Measure of jitter/variance
-- **Coefficient of variation (CV%)** - Normalized variance (stddev/mean)
-- **Throughput** - Operations per second (1e6 / median_us)
+- **Median** (us per call) - the middle repeat average, robust to an outlying
+  repeat
+- **p10/p90 percentiles** - interpolated between the repeat averages; with ten
+  repeats, p90 lies between the two slowest repeats' averages
+- **Standard deviation** - the spread of the repeat averages
+- **Coefficient of variation (CV%)** - that spread over their mean
+  (stddev/mean)
+- **Throughput** - calls per second (1e6 / median_us)
 
 ### Why These Metrics Matter
 
 **Median vs Mean:**
 
-- **Median** is better for performance work - not skewed by outliers
-- A few slow runs don't artificially inflate "typical" performance
+- **Median** is better for performance work - not skewed by an outlying
+  repeat
+- A slow repeat does not inflate the typical reading
 - More stable across repeated test runs
 
 **Percentiles (p10, p90):**
 
-- **p10** = best 10% of runs (optimistic case)
-- **p90** = worst 10% excluded (realistic worst case)
-- Useful for understanding performance distribution
-- Important for latency-sensitive applications
+- **p10** and **p90** describe how the repeat averages spread: the fastest and
+  slowest repeats, interpolated
+- They are not the percentiles of single calls. A call that is rare and slow
+  moves the average of the repeat it falls in by its share of that repeat's
+  calls, so the repeat percentiles stay near the median; a tail of single
+  calls needs each call timed
+  ([A Slow Call in the Repeat Averages](#a-slow-call-in-the-repeat-averages))
 
 **Coefficient of Variation (CV%):**
 
@@ -154,7 +174,7 @@ Use when:
 
 - Measuring cost of a single operation
 - Operation is very fast (<1us)
-- Want per-call latency breakdown
+- Want the average time per call
 
 **measured - Batch measurement:**
 
@@ -202,7 +222,7 @@ PERF_TEST(MyComponent, Throughput) {
   // Measure: Framework times each call
   volatile int sink = 0;
   auto result = perf.throughputLoop([&] {
-    sink += component.processData(data);
+    sink = component.processData(data);
   }, "throughput");
 
   // Results printed automatically, but available:
@@ -215,9 +235,12 @@ PERF_TEST(MyComponent, Throughput) {
 }
 ```
 
-### Latency Distribution Test
+### The Spread of Repeat Averages
 
-Focus on latency percentiles for latency-sensitive code:
+`stats.p10`, `stats.median` and `stats.p90` are statistics of the repeat
+averages ([What Gets Measured](#what-gets-measured)): they show how steady the
+time per call is from one repeat to the next, not the latency of single
+requests.
 
 ```cpp
 PERF_LATENCY(Network, RequestLatency) {
@@ -237,19 +260,121 @@ PERF_LATENCY(Network, RequestLatency) {
     (void)response;
   }, "request");
 
-  // Focus on latency distribution
-  std::printf("\nLatency Distribution:\n");
-  std::printf("  p10: %.3f us (best case)\n", result.stats.p10);
-  std::printf("  p50: %.3f us (median)\n", result.stats.median);
-  std::printf("  p90: %.3f us (worst case)\n", result.stats.p90);
+  // The spread of the repeat averages
+  std::printf("\nRepeat averages, us per call:\n");
+  std::printf("  p10: %.3f (fastest repeats)\n", result.stats.p10);
+  std::printf("  p50: %.3f (median)\n", result.stats.median);
+  std::printf("  p90: %.3f (slowest repeats)\n", result.stats.p90);
   std::printf("  p90/p50 ratio: %.2f\n", result.stats.p90 / result.stats.median);
 
-  // Validate latency requirements
-  EXPECT_LT(result.stats.median, 100.0) << "Median latency > 100us";
-  EXPECT_LT(result.stats.p90, 200.0) << "p90 latency > 200us";
-  EXPECT_LT(result.stats.cv, 0.15) << "High latency jitter";
+  // Hold the per-call time and its steadiness from repeat to repeat
+  EXPECT_LT(result.stats.median, 100.0) << "Median repeat average > 100us a call";
+  EXPECT_LT(result.stats.p90, 200.0) << "Slowest repeats average > 200us a call";
+  EXPECT_LT(result.stats.cv, 0.15) << "Repeat averages vary";
 }
 ```
+
+A rare slow request barely moves these numbers: it raises the average of the
+one repeat it falls in by its share of that repeat's calls. To see a tail of
+single requests, time each request yourself, a `std::chrono::steady_clock`
+pair around the call, and take the percentiles of those times.
+
+### A Slow Call in the Repeat Averages
+
+The program below makes one set of calls and summarizes it two ways: as the
+harness does, one sample per repeat, and by timing each call. `call()` stands
+in for the code under test: it spins on the clock for 10 us, and on every 500th
+call for 200 us.
+
+```cpp
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdio>
+#include <vector>
+
+#include "Perf.hpp"
+
+namespace ub = vernier::bench;
+using Clock = std::chrono::steady_clock;
+
+// Stands in for the code under test: spins on the clock for 10 us, and on
+// every 500th call for 200 us.
+static void call(long n) {
+  const auto END = Clock::now() + std::chrono::microseconds(n % 500 == 0 ? 200 : 10);
+  while (Clock::now() < END) {
+  }
+}
+
+static double usSince(Clock::time_point t0) {
+  return std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+}
+
+PERF_TEST(SlowCall, RepeatsAndCalls) {
+  PERF_GUARD(perf);
+
+  // The same calls, summarized two ways: by the harness, one sample per
+  // repeat, and here, one time per call.
+  std::vector<double> callUs;
+  callUs.reserve(static_cast<std::size_t>(perf.cycles()) * perf.repeats());
+  long n = 0;
+  auto result = perf.throughputLoop([&] {
+    const auto T0 = Clock::now();
+    call(++n);
+    callUs.push_back(usSince(T0));
+  }, "calls");
+
+  // The timer alone: what it measures around no call at all.
+  std::vector<double> timerUs(callUs.size());
+  for (double& us : timerUs) {
+    us = usSince(Clock::now());
+  }
+
+  const ub::Stats CALLS = ub::summarize(callUs);
+  const ub::Stats TIMER = ub::summarize(timerUs);
+  std::printf("repeat averages: p10=%.3f median=%.3f p90=%.3f max=%.3f us\n",
+              result.stats.p10, result.stats.median, result.stats.p90, result.stats.max);
+  std::printf("single calls:    median=%.3f p99=%.3f p99.9=%.3f max=%.3f us\n",
+              CALLS.median, CALLS.p99, CALLS.p999, CALLS.max);
+  std::printf("timer alone:     median=%.3f us\n", TIMER.median);
+}
+
+PERF_MAIN()
+```
+
+Built as `SlowCall_PTEST`, the way [Build and Run](#build-and-run) builds
+`MyComponent_PTEST`, and run with the default ten repeats of 10,000 calls:
+
+```
+$ ./build/SlowCall_PTEST
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from SlowCall
+[ RUN      ] SlowCall.RepeatsAndCalls
+[SlowCall.RepeatsAndCalls]  10.447 us/call  CV=0.5%  ~95.7K calls/s  (p10=10.444 p90=10.498 sd=0.053)
+repeat averages: p10=10.444 median=10.447 p90=10.498 max=10.627 us
+single calls:    median=10.039 p99=10.076 p99.9=200.041 max=382.160 us
+timer alone:     median=0.012 us
+[       OK ] SlowCall.RepeatsAndCalls (1069 ms)
+[----------] 1 test from SlowCall (1069 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (1069 ms total)
+[  PASSED  ] 1 test.
+```
+
+Each slow call adds 190 us to its repeat, 0.019 us to that repeat's average
+over 10,000 calls, and every repeat holds twenty of them: every repeat average
+carries the same 0.38 us, on top of the 10 us call and the timing around it.
+p10, the median and p90 of the repeats lie within 0.1 us of one another, and
+none of the repeat figures comes near 200 us. Timed one by one, the calls show
+the slow ones: their median and p99 are the 10 us call, their p99.9 the 200 us
+one.
+
+Each single time includes the timer's own cost. Around no call at all, the
+timer measures under 0.1 us in this run, under 1% of the 10 us call. A call
+not much longer than that is better measured as a repeat average: the harness
+reads the clock twice per repeat, not twice per call.
 
 ### Preventing Compiler Optimizations
 
@@ -273,10 +398,11 @@ for (int i = 0; i < N; ++i) {
 volatile int result = sum;  // Tells compiler: "sum must be computed"
 (void)result;  // Suppresses unused variable warning
 
-// ALSO GOOD: Accumulate into volatile variable
+// ALSO GOOD: Store each call's result in a volatile sink. The store stays
+// observable; the compiler may still fold or reuse the computation
 volatile int sink = 0;
 auto result = perf.throughputLoop([&] {
-  sink += computeValue();
+  sink = computeValue();
 }, "compute");
 ```
 
@@ -290,11 +416,13 @@ auto result = perf.throughputLoop([&] {
   (void)_sink;
 }
 
-// Pattern 2: Accumulation (preferred for throughput tests)
+// Pattern 2: In a throughput loop, store each call's result in a volatile
+// sink. The store stays observable; the compiler may still fold or reuse
+// the computation
 {
   volatile int sink = 0;
   auto result = perf.throughputLoop([&] {
-    sink += computeValue();
+    sink = computeValue();
   }, "compute");
 }
 
@@ -321,21 +449,20 @@ Measure contention and scalability with multiple threads:
 PERF_CONTENTION(SharedCounter, Increment) {
   PERF_GUARD(perf);
 
-  std::atomic<int64_t> counter{0};
+  std::atomic<std::int64_t> counter{0};
 
-  // Warmup (single-threaded)
+  // Warmup (single-threaded, untimed)
   perf.warmup([&] {
     for (int i = 0; i < perf.cycles(); ++i) {
       counter.fetch_add(1, std::memory_order_relaxed);
     }
   });
+  const std::int64_t AFTER_WARMUP = counter.load();
 
-  // Measure with N threads (from --threads flag)
+  // One operation per call: contentionRun() calls the worker --cycles times
+  // on each of --threads threads, every repeat
   auto result = perf.contentionRun([&] {
-    // Each thread independently runs this code
-    for (int i = 0; i < perf.cycles(); ++i) {
-      counter.fetch_add(1, std::memory_order_relaxed);
-    }
+    counter.fetch_add(1, std::memory_order_relaxed);
   }, "contention");
 
   std::printf("\nScalability Results:\n");
@@ -344,9 +471,10 @@ PERF_CONTENTION(SharedCounter, Increment) {
   std::printf("  Per-thread throughput: %.0f ops/sec\n",
               result.callsPerSecond / perf.threads());
 
-  // Validate
-  EXPECT_EQ(counter.load(),
-            perf.cycles() * perf.threads() * perf.repeats());
+  // Every thread made --cycles calls in every repeat (with a fixed --cycles:
+  // under --target-time the calibration also calls the worker, on this thread)
+  EXPECT_EQ(counter.load() - AFTER_WARMUP,
+            static_cast<std::int64_t>(perf.cycles()) * perf.threads() * perf.repeats());
 }
 ```
 
@@ -452,7 +580,7 @@ PERF_TEST(Algorithm, CompareVersions) {
 
   volatile int sink = 0;
   auto baseline = perf.throughputLoop([&] {
-    sink += algorithmV1(data);
+    sink = algorithmV1(data);
   }, "v1-baseline");
 
   std::printf("\nBaseline (v1):\n");
@@ -468,7 +596,7 @@ PERF_TEST(Algorithm, CompareVersions) {
   });
 
   auto optimized = perf.throughputLoop([&] {
-    sink += algorithmV2(data);
+    sink = algorithmV2(data);
   }, "v2-optimized");
 
   std::printf("\nOptimized (v2):\n");
@@ -619,13 +747,17 @@ it.
 
 ### Heap Profiling with gperftools
 
-Identify memory allocation bottlenecks:
+Identify memory allocation bottlenecks. Heap mode (`heap`, or `both`) needs a
+build configured with `-DVERNIER_LINK_TCMALLOC=ON`: tcmalloc replaces the
+process's allocator, so it is opt-in, and without it a heap request is refused.
+CPU mode needs nothing extra.
 
 ```bash
 # CPU profiling (default) -> MyComponent.Throughput.gperf/cpu.prof
 ./MyComponent_PTEST --profile gperf --gtest_filter="*Throughput"
 
 # Heap profiling -> MyComponent.Throughput.gperf/heap.<N>.heap
+# (a -DVERNIER_LINK_TCMALLOC=ON build)
 ./MyComponent_PTEST --profile gperf --profile-args heap
 
 # Both CPU and heap
@@ -639,9 +771,10 @@ google-pprof --pdf ./MyComponent_PTEST MyComponent.Throughput.gperf/cpu.prof > p
 google-pprof --text ./MyComponent_PTEST MyComponent.Throughput.gperf/heap.0001.heap
 ```
 
-### System-wide Tracing with bpftrace
+### Kernel Tracing of the Benchmark with bpftrace
 
-Trace syscalls and kernel interactions:
+Trace the system calls and kernel events of the benchmark's own process: the
+bundled scripts filter on its PID, which the backend fills in.
 
 ```bash
 # bpftrace runs only as root: run the benchmark as root, or set BENCH_SUDO=1
@@ -656,10 +789,36 @@ BENCH_SUDO=1 ./MyComponent_PTEST --profile bpftrace \
   --bpf /path/to/custom_trace.bt
 ```
 
+**The bundled `fsync_latency.bt`** (`src/bench/bpf/`, its comments left out):
+
+```bpftrace
+tracepoint:syscalls:sys_enter_fsync /pid == {{PID}}/ {
+  @start[tid] = nsecs;
+}
+
+tracepoint:syscalls:sys_exit_fsync /@start[tid]/ {
+  @fsync_latency_us = hist((nsecs - @start[tid]) / 1000);
+  delete(@start[tid]);
+}
+
+tracepoint:sched:sched_process_exit /tid == {{PID}}/ {
+  exit();
+}
+```
+
+The backend puts the benchmark's PID where the script says `{{PID}}`, so only
+its calls are traced, and the last probe ends the trace when its main thread
+exits. The syscalls tracepoint family requires CONFIG_FTRACE_SYSCALLS; some
+vendor kernels (NVIDIA L4T among them) compile it out along with kprobes. The
+shipped sched-family samples (`wakeup_latency`, `cpu_migrations`) run on every
+kernel.
+
 ### Heap Profilers (Massif, Heaptrack, jemalloc prof)
 
-Three heap profilers ship with the harness; pick by your overhead budget.
-Massif and heaptrack record a process only when they start it:
+Three heap profilers ship with the harness, and none costs less for every
+program: massif runs every instruction under valgrind, so its cost follows the
+instructions, while heaptrack's grows with the allocation rate. Massif and
+heaptrack record a process only when they start it:
 `bench run <binary> --profile massif` (or `heaptrack`) starts the binary under
 the tool, or start it yourself as below. A run started without the tool fails
 with exit status 4 and prints that command. jemalloc samples allocations
@@ -670,15 +829,18 @@ with exit status 4 and prints the command. The
 [jemalloc walkthrough](../demo/docs/22_JEMALLOC_PROFILER.md) shows a run.
 
 ```bash
-# Full timeline, lab use (~20x overhead); --fair-sched=try, as bench run
-# passes it, lets a benchmark's threads take turns under valgrind
-valgrind --tool=massif --fair-sched=try --massif-out-file=run.massif \
+# Full timeline, time counted in bytes allocated and freed; the join
+# example's two versions took 2.1 and 6.2 times as long (walkthrough 14, Pi 4).
+# --fair-sched=try, as bench run passes it, lets a benchmark's threads take
+# turns under valgrind
+valgrind --tool=massif --fair-sched=try --time-unit=B --massif-out-file=run.massif \
     ./MyComponent_PTEST --profile massif --cycles 1
 ms_print run.massif | head -40
 
-# Lower-overhead alternative (~1.5x)
+# Allocation sites; the same two versions took 4.2 and 1.5 times as long
+# (walkthrough 21's steps, Pi 4). heaptrack writes run.heaptrack.zst or .gz
 heaptrack -o run.heaptrack ./MyComponent_PTEST --profile heaptrack
-heaptrack_print run.heaptrack.zst | head -40
+heaptrack_print run.heaptrack.* | head -40
 
 # Sampled allocations, inside the allocator: a jemalloc built with profiling
 # (configure --enable-prof), its folder first on LD_LIBRARY_PATH unless it is
@@ -698,8 +860,16 @@ uninit reads introduced by the change.
 valgrind --tool=memcheck --fair-sched=try --leak-check=full --error-exitcode=1 \
     --log-file=run.memcheck \
     ./MyComponent_PTEST --profile memcheck --cycles 1
-grep -A2 "LEAK SUMMARY" run.memcheck
+grep "ERROR SUMMARY" run.memcheck
 ```
+
+Every run ends with the `ERROR SUMMARY` line, which counts the errors and,
+with `--leak-check=full`, the leaks; a run that freed every block prints no
+`LEAK SUMMARY` at all ([walkthrough 15](../demo/docs/15_MEMCHECK_PROFILER.md)).
+Where gperftools' profiler library loads libunwind (an x86-64 build, for one),
+memcheck also reports one error from that library's start-up probe, before
+`main`, so `--error-exitcode=1` fails a clean run; walkthrough 15 gives the
+suppression that removes it.
 
 ### Thread-Safety with Helgrind / DRD
 
@@ -707,7 +877,10 @@ Detect data races and lock-order violations in multi-threaded code. Run after
 a concurrency change or when a contention test shows non-deterministic results.
 `--profile helgrind` uses valgrind's helgrind tool; pass `--profile-args drd` to
 switch to DRD, which reports the same race classes with a smaller memory
-footprint. Like the other valgrind tools, run a single cycle (~20x overhead).
+footprint. Run one test with a single cycle: helgrind's slowdown is large,
+hundreds of times in [walkthrough 20](../demo/docs/20_HELGRIND_PROFILER.md)
+with valgrind's fair scheduler, which `bench run` asks for, and thousands of
+times without it, from 89.4 to 383.4 ms a call over eight runs.
 
 ```bash
 valgrind --tool=helgrind --fair-sched=try --log-file=run.helgrind \
@@ -732,28 +905,6 @@ BENCH_SUDO=1 ./MyComponent_PTEST --profile offcpu \
     --gtest_filter="*Concurrency"
 cat MyComponent.Concurrency.offcpu/offcpu.txt
 ```
-
-**Example bpftrace script (fsync_latency.bt):**
-
-```bpftrace
-#!/usr/bin/env bpftrace
-
-// Track fsync() latency
-tracepoint:syscalls:sys_enter_fsync {
-  @start[tid] = nsecs;
-}
-
-tracepoint:syscalls:sys_exit_fsync {
-  $delta = nsecs - @start[tid];
-  @latency_us = hist($delta / 1000);
-  delete(@start[tid]);
-}
-```
-
-The syscalls tracepoint family requires CONFIG_FTRACE_SYSCALLS; some
-vendor kernels (NVIDIA L4T among them) compile it out along with kprobes.
-The shipped sched-family samples (`wakeup_latency`, `cpu_migrations`) run
-on every kernel.
 
 ### Energy Measurement with RAPL
 
@@ -883,7 +1034,7 @@ PERF_TEST(BranchPrediction, PredictableVsRandom) {
 
   volatile int sink = 0;
   auto predictable = perf.throughputLoop([&] {
-    int sum = 0;
+    volatile int sum = 0;
     for (int val : sortedData) {
       if (val < N/2) {
         sum += val;
@@ -906,7 +1057,7 @@ PERF_TEST(BranchPrediction, PredictableVsRandom) {
   });
 
   auto random = perf.throughputLoop([&] {
-    int sum = 0;
+    volatile int sum = 0;
     for (int val : randomData) {
       if (val < N/2) {
         sum += val;
@@ -922,12 +1073,17 @@ PERF_TEST(BranchPrediction, PredictableVsRandom) {
   std::printf("  Random: %.3f us\n", random.stats.median);
   std::printf("  Misprediction penalty: %.1f%%\n", penalty);
 
-  // Typical penalty: 20-50% for random branches
   EXPECT_GT(penalty, 10.0) << "Expected misprediction penalty";
 
   (void)sink;
 }
 ```
+
+The sums are `volatile` so that the branch stays a branch: the compiler may
+not make a volatile add unconditional. With a plain `int`, an optimized build
+can replace the branch with a select or a vector compare, and then the two
+orders take about the same time, which says nothing about the branch
+predictor.
 
 ### Allocation Overhead Testing
 
@@ -1030,10 +1186,12 @@ int result = compute();
 volatile int _sink = result;
 (void)_sink;
 
-// BEST: Accumulate in benchmark loop
+// BEST: In the benchmark loop, store each call's result in a volatile sink.
+// The store stays observable; the compiler may still fold or reuse the
+// computation, so check for your build that the work runs each call
 volatile int sink = 0;
 auto result = perf.throughputLoop([&] {
-  sink += compute();
+  sink = compute();
 }, "compute");
 ```
 
@@ -1141,7 +1299,7 @@ PERF_TEST(MyComponent, Throughput) {
       << "Requirement: Must handle 10k ops/sec minimum";
 
   EXPECT_LT(result.stats.p90, 100.0)
-      << "SLA: 90th percentile latency < 100us";
+      << "Requirement: the slowest repeats average under 100us a call";
 }
 ```
 
@@ -1178,10 +1336,10 @@ PERF_TEST(MyComponent, Throughput) {
    ```bash
    # Monitor CPU temperature
    watch -n 1 sensors
-
-   # Add cooling time between tests
-   ./MyComponent_PTEST --warmup 10
    ```
+
+   Let the machine cool between runs: `--warmup N` adds no pause, it runs a
+   test's warmup body N times before measuring.
 
 4. **Too few samples:**
 
@@ -1204,7 +1362,7 @@ PERF_TEST(MyComponent, Throughput) {
    // Add volatile to force computation
    volatile int sink = 0;
    auto result = perf.throughputLoop([&] {
-     sink += compute();
+     sink = compute();
    }, "compute");
    ```
 
@@ -1264,8 +1422,8 @@ ls -la results.csv
 **Profiler not starting:**
 
 ```bash
-# perf requires kernel support
-sudo sysctl -w kernel.perf_event_paranoid=-1
+# perf: above 2, perf_event_paranoid refuses a user's counters
+sudo sysctl -w kernel.perf_event_paranoid=2
 
 # RAPL needs read access to /dev/cpu/0/msr; the doctor names what is missing
 bench doctor ./MyComponent_PTEST --profile rapl
