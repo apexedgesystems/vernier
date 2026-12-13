@@ -324,8 +324,7 @@ TEST_F(GperfLifecycleTest, ThrowingCaseKeptStopsItsCaptureAtOnce) {
       << "the capture was not stopped (an unstopped gperftools profile has written nothing)";
   EXPECT_FALSE(analyzed("Gperf.ThrowsKept")) << "an unfinished measurement was analyzed\n"
                                              << dir_.log();
-  const std::vector<std::string> FAILED = failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+  EXPECT_TRUE(failures().empty()) << failures().front();
 }
 
 /**
@@ -345,8 +344,7 @@ TEST_F(GperfLifecycleTest, AnotherCaseCapturesWhileTheThrowingOneIsKept) {
   EXPECT_EQ(runningCpuProfile(), "");
   EXPECT_GT(fileSize(cpuProf("Gperf.Other")), 0) << "the other case's capture did not start";
   EXPECT_TRUE(analyzed("Gperf.Other")) << dir_.log();
-  const std::vector<std::string> FAILED = failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+  EXPECT_TRUE(failures().empty()) << failures().front();
 }
 
 /**
@@ -369,8 +367,7 @@ TEST_F(GperfLifecycleTest, ThrowingCaseMeasuresAgainAndCaptures) {
   }
   EXPECT_EQ(runningCpuProfile(), "") << "a capture outlived its case";
   EXPECT_GT(fileSize(cpuProf("Gperf.Retried", 2)), 0);
-  const std::vector<std::string> FAILED = failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+  EXPECT_TRUE(failures().empty()) << failures().front();
 }
 
 /**
@@ -395,8 +392,7 @@ TEST_F(GperfLifecycleTest, StartOverItsOwnCaptureStopsThatFirst) {
   }
   EXPECT_EQ(runningCpuProfile(), "") << "a capture outlived its profiler";
   EXPECT_GT(fileSize(cpuProf("Gperf.Again", 2)), 0);
-  const std::vector<std::string> FAILED = failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+  EXPECT_TRUE(failures().empty()) << failures().front();
 }
 
 /**
@@ -663,8 +659,7 @@ TEST_F(GperfLifecycleTest, PreviousCaptureIsReplaced) {
   EXPECT_FALSE(NOW.empty());
   EXPECT_NE(NOW, "a previous run's profile\n") << "the previous run's profile is still there";
   EXPECT_TRUE(analyzed("Gperf.Reused")) << dir_.log();
-  const std::vector<std::string> FAILED = failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+  EXPECT_TRUE(failures().empty()) << failures().front();
 }
 
 /**
@@ -735,8 +730,7 @@ TEST_F(GperfLifecycleTest, PreviousHeapDumpThatCannotBeRemovedFailsTheStart) {
   ASSERT_EQ(SECOND.size(), 1U) << "the second run did not replace the first's dump";
   ASSERT_GT(fileSize(SECOND[0]), 0);
   {
-    const std::vector<std::string> FAILED = failures();
-    ASSERT_TRUE(FAILED.empty()) << FAILED.front();
+    ASSERT_TRUE(failures().empty()) << failures().front();
   }
   {
     const ReadOnlyFolder LOCKED(CASE_DIR);
@@ -1020,8 +1014,7 @@ TEST_F(GperfLifecycleTest, CombinedCaptureEndsBeforeItsProfileIsRead) {
   EXPECT_EQ(runningCpuProfile(), "");
   EXPECT_FALSE(heapProfileRuns());
   EXPECT_TRUE(heapDumped(dir_.path() + "/Gperf.Both.gperf")) << "no final heap dump";
-  const std::vector<std::string> FAILED = failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+  EXPECT_TRUE(failures().empty()) << failures().front();
 }
 
 /**
@@ -1057,10 +1050,7 @@ TEST_F(GperfLifecycleTest, CombinedCaptureWhoseReadFailsLeavesNoCaptureOn) {
   EXPECT_TRUE(heapDumped(dir_.path() + "/Gperf.BothFails.gperf")) << "no final heap dump";
   EXPECT_EQ(fileSize(cpuProf("Gperf.BothFails")), static_cast<long long>(PROFILE_BYTES))
       << "the raw profile was not kept";
-  {
-    const std::vector<std::string> FAILED = failures();
-    EXPECT_TRUE(FAILED.empty()) << FAILED.front();
-  }
+  EXPECT_TRUE(failures().empty()) << failures().front();
   {
     GperfProfiler next(config(false), "Gperf.BothNext", bothPlan());
     next.beforeMeasure();
@@ -1072,8 +1062,7 @@ TEST_F(GperfLifecycleTest, CombinedCaptureWhoseReadFailsLeavesNoCaptureOn) {
       << "another case's heap capture did not start";
   EXPECT_EQ(runningCpuProfile(), "");
   EXPECT_FALSE(heapProfileRuns());
-  const std::vector<std::string> FAILED = failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+  EXPECT_TRUE(failures().empty()) << failures().front();
 }
 
 /* ------------------------------ Sampling Rate ------------------------------ */
@@ -1148,8 +1137,7 @@ TEST_F(GperfLifecycleTest, CaptureRecordsTheDecisionsPeriod) {
   }
   const std::string ERR = capture.text();
   EXPECT_EQ(recordedPeriodUs(cpuProf("Gperf.Decided")), *PERIOD);
-  const std::vector<std::string> FAILED = failures();
-  EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+  EXPECT_TRUE(failures().empty()) << failures().front();
   const bool INHERITED = std::getenv(vernier::bench::SAMPLING_RATE_VARIABLE) != nullptr;
   EXPECT_EQ(ERR.find("[gperf] Gperf.Decided: cpu.prof records a period of ") != std::string::npos,
             INHERITED)
@@ -1233,8 +1221,7 @@ TEST_F(GperfLifecycleTest, RateLineOnlyForARequestedOrInheritedRate) {
           "[0-9]+ samples?\n");
       EXPECT_TRUE(std::regex_search(ERR, LINE)) << ERR;
     }
-    const std::vector<std::string> FAILED = failures();
-    EXPECT_TRUE(FAILED.empty()) << FAILED.front();
+    EXPECT_TRUE(failures().empty()) << failures().front();
   }
 }
 

@@ -118,6 +118,43 @@ protected:
     std::sort(names.begin(), names.end());
     return names;
   }
+
+  /**
+   * @brief In a process of its own (a death test), so this program's
+   * registrations stay: with a check that decides @p decision registered in
+   * place of @p tool's, the profiler @p make builds names @p dir and creates
+   * no folder.
+   */
+  void expectBuiltDirectlyNames(
+      const std::string& tool, const vernier::bench::ReadinessResult& decision,
+      const std::function<std::unique_ptr<Profiler>(const PerfConfig&, const std::string&)>& make,
+      const std::string& dir) const {
+    const std::string SAVED = GTEST_FLAG_GET(death_test_style);
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(
+        {
+          ProfilerRegistry::instance().registerReadinessBackend(
+              tool,
+              [decision](const vernier::bench::ReadinessRequest&,
+                         const vernier::bench::ReadinessContext&) { return decision; },
+              [](const PerfConfig&, const std::string&, const vernier::bench::ReadinessResult&) {
+                return std::unique_ptr<Profiler>();
+              },
+              "");
+          std::string named;
+          {
+            const vernier::bench::test::StderrCapture QUIET;
+            named = make(configFor(tool), "Suite.Case")->artifactDir();
+          }
+          const bool CREATED = !entries().empty();
+          std::fprintf(stderr, "%s named '%s'%s\n", tool.c_str(), named.c_str(),
+                       CREATED ? " and created a folder" : "");
+          std::exit(named == dir && !CREATED ? 0 : 1);
+        },
+        ::testing::ExitedWithCode(0), "")
+        << tool;
+    GTEST_FLAG_SET(death_test_style, SAVED);
+  }
 };
 
 /// Backends `bench run` wraps, with the suffix of their per-test folder,
@@ -326,6 +363,14 @@ template <typename T> DirectBackend constructed(const std::string& name) {
   return {name + " (constructor)", [](const PerfConfig& cfg, const std::string& test) {
             return std::unique_ptr<Profiler>(new T(cfg, test));
           }};
+}
+
+/// T's planned constructor with @p plan, for the case Suite.Case.
+template <typename T, typename Plan>
+std::function<std::unique_ptr<Profiler>(const PerfConfig&)> planned(std::shared_ptr<Plan> plan) {
+  return [plan](const PerfConfig& cfg) {
+    return std::unique_ptr<Profiler>(new T(cfg, "Suite.Case", plan));
+  };
 }
 
 /// Every backend's own factory and constructor: each decides its request.
@@ -984,13 +1029,7 @@ TEST_F(ProfilerArtifactDirTest, HandStartedWrapCreatesNoFolder) {
   const auto JEMALLOC = [&](const std::string& prefix) {
     auto plan = BY_HAND(std::make_shared<vernier::bench::JemallocPlan>());
     plan->prefix = prefix;
-    return [plan](const PerfConfig& c) {
-      return std::unique_ptr<Profiler>(new vernier::bench::JemallocProfiler(c, "Suite.Case", plan));
-    };
-  };
-  const auto VALGRIND = [&](const auto& construct) {
-    const auto PLAN = BY_HAND(std::make_shared<ValgrindPlan>());
-    return [PLAN, construct](const PerfConfig& c) { return construct(c, PLAN); };
+    return planned<vernier::bench::JemallocProfiler>(plan);
   };
   struct Row {
     std::string tool; ///< The --profile value, and the profiler's tool name.
@@ -1007,32 +1046,20 @@ TEST_F(ProfilerArtifactDirTest, HandStartedWrapCreatesNoFolder) {
       return registry.make(name, c, "Suite.Case", CTX);
     };
   };
+  const auto VALGRIND = [&] { return BY_HAND(std::make_shared<ValgrindPlan>()); };
   const std::vector<Row> ROWS{
-      {"callgrind", "", VALGRIND([](const PerfConfig& c, std::shared_ptr<const ValgrindPlan> p) {
-         return std::unique_ptr<Profiler>(
-             new vernier::bench::CallgrindProfiler(c, "Suite.Case", p));
-       })},
-      {"massif", "", VALGRIND([](const PerfConfig& c, std::shared_ptr<const ValgrindPlan> p) {
-         return std::unique_ptr<Profiler>(new vernier::bench::MassifProfiler(c, "Suite.Case", p));
-       })},
-      {"memcheck", "", VALGRIND([](const PerfConfig& c, std::shared_ptr<const ValgrindPlan> p) {
-         return std::unique_ptr<Profiler>(new vernier::bench::MemcheckProfiler(c, "Suite.Case", p));
-       })},
-      {"helgrind", "", VALGRIND([](const PerfConfig& c, std::shared_ptr<const ValgrindPlan> p) {
-         return std::unique_ptr<Profiler>(new vernier::bench::HelgrindProfiler(c, "Suite.Case", p));
-       })},
+      {"callgrind", "", planned<vernier::bench::CallgrindProfiler>(VALGRIND())},
+      {"massif", "", planned<vernier::bench::MassifProfiler>(VALGRIND())},
+      {"memcheck", "", planned<vernier::bench::MemcheckProfiler>(VALGRIND())},
+      {"helgrind", "", planned<vernier::bench::HelgrindProfiler>(VALGRIND())},
       {"heaptrack", "",
-       [&](const PerfConfig& c) {
-         return std::unique_ptr<Profiler>(new vernier::bench::HeaptrackProfiler(
-             c, "Suite.Case", BY_HAND(std::make_shared<vernier::bench::HeaptrackPlan>())));
-       }},
+       planned<vernier::bench::HeaptrackProfiler>(
+           BY_HAND(std::make_shared<vernier::bench::HeaptrackPlan>()))},
       {"jemalloc", (root_ / "heap").string(), JEMALLOC((root_ / "heap" / "jeprof").string())},
       {"jemalloc", ".", JEMALLOC("jeprof")},
       {"rocprof", "",
-       [](const PerfConfig& c) {
-         return std::unique_ptr<Profiler>(new vernier::bench::RocprofProfiler(
-             c, "Suite.Case", std::make_shared<const vernier::bench::RocprofPlan>()));
-       }},
+       planned<vernier::bench::RocprofProfiler>(
+           std::make_shared<const vernier::bench::RocprofPlan>())},
       {"nsight", "", IN_SESSION("nsight", "NSYS_PROFILING_SESSION_ID")},
       {"nsys", "", IN_SESSION("nsys", "NSYS_PROFILING_SESSION_ID")},
       {"ncu", "", IN_SESSION("ncu", "NV_NSIGHT_INJECTION_PORT_BASE")},
@@ -1098,40 +1125,12 @@ TEST_F(ProfilerArtifactDirTest, BuiltDirectlyUnderAHandStartedWrapCreatesNoFolde
                                constructed<vernier::bench::JemallocProfiler>("jemalloc").make},
                               {"rocprof", "", std::make_shared<const vernier::bench::RocprofPlan>(),
                                constructed<vernier::bench::RocprofProfiler>("rocprof").make}};
-  const std::string SAVED = GTEST_FLAG_GET(death_test_style);
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
   for (const Row& ROW : ROWS) {
-    EXPECT_EXIT(
-        {
-          const std::shared_ptr<const ReadinessPlan> PLAN = ROW.plan;
-          ProfilerRegistry::instance().registerReadinessBackend(
-              ROW.tool,
-              [PLAN](const vernier::bench::ReadinessRequest&,
-                     const vernier::bench::ReadinessContext&) {
-                vernier::bench::ReadinessResult ready = vernier::bench::readinessResult(
-                    vernier::bench::ReadinessCause::READY, "ready", "");
-                ready.plan = PLAN;
-                return ready;
-              },
-              [](const PerfConfig&, const std::string&, const vernier::bench::ReadinessResult&) {
-                return std::unique_ptr<Profiler>();
-              },
-              "");
-          std::string dir;
-          {
-            const vernier::bench::test::StderrCapture QUIET;
-            dir = ROW.make(configFor(ROW.tool), "Suite.Case")->artifactDir();
-          }
-          const std::string DIR = dir;
-          const bool CREATED = !entries().empty();
-          std::fprintf(stderr, "%s named '%s'%s\n", ROW.tool.c_str(), DIR.c_str(),
-                       CREATED ? " and created a folder" : "");
-          std::exit(DIR == ROW.dir && !CREATED ? 0 : 1);
-        },
-        ::testing::ExitedWithCode(0), "")
-        << ROW.tool;
+    vernier::bench::ReadinessResult ready =
+        vernier::bench::readinessResult(vernier::bench::ReadinessCause::READY, "ready", "");
+    ready.plan = ROW.plan;
+    expectBuiltDirectlyNames(ROW.tool, ready, ROW.make, ROW.dir);
   }
-  GTEST_FLAG_SET(death_test_style, SAVED);
 }
 
 /**
@@ -1153,39 +1152,12 @@ TEST_F(ProfilerArtifactDirTest, BuiltDirectlyAndRefusedUnderTheRunnersWrapNamesN
       {"memcheck", constructed<vernier::bench::MemcheckProfiler>("memcheck")},
       {"helgrind", constructed<vernier::bench::HelgrindProfiler>("helgrind")},
       {"heaptrack", constructed<vernier::bench::HeaptrackProfiler>("heaptrack")}};
-  const std::string WRAP_DIR = (root_ / "Binary_PTEST.wrap").string();
-  const std::string SAVED = GTEST_FLAG_GET(death_test_style);
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const vernier::bench::ReadinessResult REFUSED =
+      vernier::bench::readinessResult(vernier::bench::ReadinessCause::MISSING, "refused", "");
   for (const Row& ROW : ROWS) {
-    EXPECT_EXIT(
-        {
-          ::setenv("VERNIER_EXTERNAL_WRAP", ROW.tool.c_str(), 1);
-          ::setenv("VERNIER_EXTERNAL_WRAP_DIR", WRAP_DIR.c_str(), 1);
-          ProfilerRegistry::instance().registerReadinessBackend(
-              ROW.tool,
-              [](const vernier::bench::ReadinessRequest&, const vernier::bench::ReadinessContext&) {
-                return vernier::bench::readinessResult(vernier::bench::ReadinessCause::MISSING,
-                                                       "refused", "");
-              },
-              [](const PerfConfig&, const std::string&, const vernier::bench::ReadinessResult&) {
-                return std::unique_ptr<Profiler>();
-              },
-              "");
-          std::string dir;
-          {
-            const vernier::bench::test::StderrCapture QUIET;
-            dir = ROW.backend.make(configFor(ROW.tool), "Suite.Case")->artifactDir();
-          }
-          const std::string DIR = dir;
-          const bool CREATED = !entries().empty();
-          std::fprintf(stderr, "%s named '%s'%s\n", ROW.tool.c_str(), DIR.c_str(),
-                       CREATED ? " and created a folder" : "");
-          std::exit(DIR.empty() && !CREATED ? 0 : 1);
-        },
-        ::testing::ExitedWithCode(0), "")
-        << ROW.tool;
+    setWrap(ROW.tool, (root_ / "Binary_PTEST.wrap").string());
+    expectBuiltDirectlyNames(ROW.tool, REFUSED, ROW.backend.make, "");
   }
-  GTEST_FLAG_SET(death_test_style, SAVED);
 }
 
 static void captureAndCheckSibling(const std::string& siblingName) {
