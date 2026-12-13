@@ -258,7 +258,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
     compute-sanitizer's log is named whole in the working directory.
     Default roots are unchanged: the working directory for in-process backends,
     `bench-out/` for wrapped ones.
-    ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+    ([#31](https://github.com/apexedgesystems/vernier/pull/31),
+    [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **Unknown long options produce a warning** -- a test binary given a `--option`
   that neither vernier nor GoogleTest recognizes prints one stderr line naming
   it (`[WARN] unknown option '--target-tmie': ...`); the argument is still
@@ -307,7 +308,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   drops a `--profile-frequency` for a backend other than gperf, and one that
   builds a Compute Sanitizer or Nsight profiler starts under that tool or
   through `bench run --profile compute-sanitizer`, `nsight` or `ncu`.
-  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+  ([#63](https://github.com/apexedgesystems/vernier/pull/63),
+  [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **`--profile-check` also checks one selected request** -- given
   `--profile <name>` and that request's options, it adds a `Selected request`
   row with the report a run of the request prints, `--profile-check-json` adds
@@ -599,7 +601,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   containing `/` is a path from the working directory, and an installed library
   whose source tree is gone needs
   [`--bpf-scripts`](src/bench/docs/BPF_SCRIPTS.md#scripts).
-  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+  ([#64](https://github.com/apexedgesystems/vernier/pull/64),
+  [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **bpftrace and offcpu trust only a tracer seen to exit cleanly** -- a capture
   is complete only when its tracer is seen to exit with status 0 after the stop;
   otherwise the run says how the tracer ended or why that could not be observed,
@@ -1074,7 +1077,8 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   `bench compare --fail-on-regression` reports its single old row missing,
   read each row's files from its `profileDir`, and rebuild benchmarks against
   these headers (`BENCH_ABI_VERSION` is 9).
-  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+  ([#58](https://github.com/apexedgesystems/vernier/pull/58),
+  [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **The end-of-run table counts rows and tests apart** -- when a test published
   more than one row the footer reads like
   `17 rows from 8 tests | 15 stable | 2 unstable`, the stable and unstable
