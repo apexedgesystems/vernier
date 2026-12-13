@@ -327,22 +327,12 @@ ReadinessResult checkRaplRequest(const ReadinessRequest& request, const Readines
 
 /* ----------------------------- RAPLProfiler ----------------------------- */
 
+// Decided as the registry decides the request, once for the run, then built
+// from that decision's plan. An empty folder is not capture evidence: a
+// request that cannot collect creates none.
 RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName)
-    : testName_(std::move(testName)) {
-  // Decided as the registry decides the request, once for the run. An empty
-  // folder is not capture evidence: a request that cannot collect creates none.
-  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("rapl", cfg));
-  if (!plan_) {
-    return;
-  }
-  // A folder that cannot be created is the case's failure, reported once:
-  // the profiler then reads nothing.
-  if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.artifactRoot, testName_, "rapl")) {
-    artifactDir_ = *DIR;
-  } else {
-    plan_.reset();
-  }
-}
+    : RAPLProfiler(cfg, std::move(testName),
+                   readyPlan(ProfilerRegistry::instance().decideFor("rapl", cfg))) {}
 
 RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName,
                            std::shared_ptr<const RaplPlan> plan)
@@ -350,6 +340,8 @@ RAPLProfiler::RAPLProfiler(const PerfConfig& cfg, std::string testName,
   if (!plan_) {
     return;
   }
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then reads nothing.
   if (const auto DIR = profiler_env::caseArtifactDir("rapl", cfg.artifactRoot, testName_, "rapl")) {
     artifactDir_ = *DIR;
   } else {

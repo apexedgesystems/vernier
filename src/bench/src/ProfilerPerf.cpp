@@ -398,25 +398,11 @@ std::shared_ptr<const PerfPlan> readyPlan(const ReadinessResult& result) {
 
 } // namespace
 
+// Decided as the registry decides the request, once for the run, then built
+// from that decision's plan; a rejected request leaves no folder behind.
 PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
-  // Decided as the registry decides the request, once for the run; a
-  // rejected request leaves no folder behind.
-  plan_ = readyPlan(ProfilerRegistry::instance().decideFor("perf", cfg_));
-  if (!plan_) {
-    return;
-  }
-#ifdef __linux__
-  // A folder that cannot be created is the case's failure, reported once:
-  // the profiler then launches nothing.
-  if (const auto DIR =
-          profiler_env::caseArtifactDir("perf", cfg_.artifactRoot, testName_, "perf")) {
-    artifactDir_ = *DIR;
-  } else {
-    plan_.reset();
-  }
-#endif
-}
+    : PerfStatProfiler(cfg, std::move(testName),
+                       readyPlan(ProfilerRegistry::instance().decideFor("perf", cfg))) {}
 
 PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName,
                                    std::shared_ptr<const PerfPlan> plan)
@@ -425,6 +411,8 @@ PerfStatProfiler::PerfStatProfiler(const PerfConfig& cfg, std::string testName,
   if (!plan_) {
     return;
   }
+  // A folder that cannot be created is the case's failure, reported once:
+  // the profiler then launches nothing.
   if (const auto DIR =
           profiler_env::caseArtifactDir("perf", cfg_.artifactRoot, testName_, "perf")) {
     artifactDir_ = *DIR;
