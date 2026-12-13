@@ -9,6 +9,26 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
+  headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- **Breaking:** `--profile bpftrace` refuses `PERF_BPF_OUT` and a
+  `PERF_BPF_FMT` other than `text` or `json`. Pass
+  `--profile-output-dir <dir>` instead of `PERF_BPF_OUT`, and set
+  `PERF_BPF_FMT` to `text` or `json` or unset it.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- **Breaking:** `--profile offcpu` and `--profile bpftrace` refuse
+  `--profile-args`, which neither reads. Drop it; bpftrace's scripts are
+  chosen with `--bpf`.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- **Breaking:** `--profile perf` refuses the `perf stat` options whose report
+  it does not read, stat text that does more than count the benchmark, and
+  stat text `perf stat` itself rejects. Drop that text, and write long
+  options by their whole names.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- **Breaking:** `--profile gperf --profile-analyze` with a heap capture alone
+  fails its analysis stage. Drop `--profile-analyze` for a heap capture, or
+  ask for `--profile-args both`.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -296,6 +316,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   old text header needs the new one,
   `=== Profiler Backend Doctor (default mode of each backend) ===`, and a
   backend registered without a check reports `unverified` instead of OK.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **bpftrace and offcpu run as the current user unless `BENCH_SUDO=1`** --
   **Action needed:** a setup that relied on bpftrace's implicit `sudo -n` sets
   `BENCH_SUDO=1` (or `true`, `yes`, `on`). `PERF_BPF_SUDO` remains through
@@ -310,13 +331,16 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   not run is an error and is never launched; vernier does not elevate perf.
   `record`, `mem` and `c2c` are checked only for that counting access and
   reported `unverified`.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **gperf checks the requested mode and runs the analyzer it finds** -- a mode
   word other than `cpu`, `heap` and `both`, a mode the build lacks and a
   capture that cannot first remove the previous run's profile, that
   gperftools does not start or that writes no profile fail the run, and
   `--profile-analyze` runs the first of `google-pprof` and `pprof` on `PATH`,
   whose absence or failure fails the run and keeps the capture.
-  **Action needed:** give gperf's `--profile-args` its modes alone.
+  **Action needed:** give gperf's `--profile-args` its modes alone, and unset
+  `CPUPROFILE` and `HEAPPROFILE`.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **jemalloc profiling now checks allocator support and validates the
   benchmark's own exit heap dump** -- metadata helpers run without the
   profiler environment. Use a jemalloc built with profiling; `jeprof` is
@@ -361,6 +385,19 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- `--profile offcpu` names the frames of threads that exited before the stop
+  where bpftrace printed them as addresses.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- `--profile perf` takes its mode from the whole first word of
+  `--profile-args` and gives perf the text after `mem` or `c2c`, as it gives
+  the text after `record`.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- `--profile gperf` prints no DWARF v5 warning, and its `--profile-analyze`
+  view lists the measured code instead of the harness's frames.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- `--profile heaptrack` no longer takes a benchmark whose path holds
+  `libheaptrack_` for one running under heaptrack.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **The CSV schema is described once, with the columns the file has** -- in
   the API reference, in the writer's order with `wallP99` and `wallP999`, the
   row names and when a cell is empty.
@@ -569,6 +606,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   [requirements](src/bench/docs/BPF_SCRIPTS.md#requirements)).
   **Action needed:** while either runs, leave SIGCHLD at its default action,
   without `SA_NOCLDWAIT`, and wait only for the benchmark's own children.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **`--profile compute-sanitizer` tells the tool apart from the binary's
   name, and its printed wrap command keeps its log** -- the backend decides
   it is running under the tool from what the tool exports to the process and
@@ -639,6 +677,7 @@ heaptrack` passed. It reports
   `zstd` program is installed, and as `run.gz` otherwise. The
   backend's header says heaptrack's cost grows with the allocation rate, where
   it gave a flat 1.5x; walkthrough 21 shows it measured.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **The Python tools wheel follows its inputs** -- the rule that builds the
   wheel declared no dependencies, so in an existing build directory the wheel
   and the `lib/python` tree it installs kept what the first build produced:
@@ -1095,7 +1134,8 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   wraps request fair scheduling where supported; see
   [troubleshooting](src/bench/docs/TROUBLESHOOTING.md#test-hangs--never-completes)
   for the signal, fallback and timing limits.
-  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - A callgrind wrap started by hand records only the measured windows, with or
   without `--instr-atstart=no` or valgrind's gdbserver, also with a libbench
   built where valgrind is not installed, as the release packages are.

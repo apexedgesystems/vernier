@@ -313,7 +313,7 @@ TEST(ReadinessContextTest, ProbeEnvironmentDropsInjectionVariables) {
   const ReadinessContext CTX = contextWith({{"PATH", "/p"},
                                             {"LD_PRELOAD", "/x.so"},
                                             {"MALLOC_CONF", "prof:true"},
-                                            {"HEAPTRACK_OUTPUT", "/h"},
+                                            {"DUMP_HEAPTRACK_OUTPUT", "/h"},
                                             {"CUDA_INJECTION64_PATH", "/c.so"},
                                             {"ROCP_TOOL_LIB", "/r.so"},
                                             {"ROCPROFILER_LIBRARY", "/r2.so"},
@@ -331,8 +331,8 @@ TEST(ReadinessContextTest, ProbeEnvironmentDropsInjectionVariables) {
   EXPECT_FALSE(HAS("LC_ALL=de_DE.UTF-8"));
   for (const std::string& entry : ENV) {
     for (const char* DROPPED :
-         {"LD_PRELOAD=", "MALLOC_CONF=", "HEAPTRACK_", "CUDA_INJECTION64_PATH=", "ROCP_TOOL_LIB=",
-          "ROCPROFILER_LIBRARY=", "VERNIER_EXTERNAL_WRAP"}) {
+         {"LD_PRELOAD=", "MALLOC_CONF=", "DUMP_HEAPTRACK_OUTPUT=", "CUDA_INJECTION64_PATH=",
+          "ROCP_TOOL_LIB=", "ROCPROFILER_LIBRARY=", "VERNIER_EXTERNAL_WRAP"}) {
       EXPECT_NE(entry.rfind(DROPPED, 0), 0U) << entry;
     }
   }

@@ -25,7 +25,6 @@
 #include <fstream>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -34,6 +33,8 @@
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
+#include "src/bench/src/ProcMaps.hpp"
+#include "src/bench/src/TextLines.hpp"
 
 namespace vernier {
 namespace bench {
@@ -97,49 +98,9 @@ std::string probeByHand() {
          ",prof_prefix:/tmp/jeprof " + PROBE_PROGRAM + " " + PROBE_ARGUMENT;
 }
 
-/** @brief The memory map of process @p pid, or "" when it cannot be read. */
-std::string mapsOf(pid_t pid) {
-  std::ifstream maps("/proc/" + std::to_string(static_cast<long>(pid)) + "/maps");
-  std::stringstream text;
-  text << maps.rdbuf();
-  return text.str();
-}
-
-/**
- * @brief The path of the first libjemalloc a memory map holds, "" when it
- * holds none. A map line's path starts at its first '/': the address, flags,
- * offset, device and inode fields before it hold none.
- */
+/** @brief The path of the first libjemalloc a memory map holds, "" when it holds none. */
 std::string mappedJemalloc(const std::string& mapsText) {
-  std::istringstream lines(mapsText);
-  std::string line;
-  while (std::getline(lines, line)) {
-    const std::size_t SLASH = line.find('/');
-    if (SLASH == std::string::npos) {
-      continue;
-    }
-    const std::string PATH = line.substr(SLASH);
-    const std::size_t NAME = PATH.rfind('/') + 1;
-    if (PATH.compare(NAME, 11, "libjemalloc") == 0) {
-      return PATH;
-    }
-  }
-  return {};
-}
-
-/** @brief The first line of @p text that contains @p needle, trimmed; "" when none does. */
-std::string lineWith(const std::string& text, const std::string& needle) {
-  std::istringstream lines(text);
-  std::string line;
-  while (std::getline(lines, line)) {
-    if (line.find(needle) != std::string::npos) {
-      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
-        line.pop_back();
-      }
-      return line;
-    }
-  }
-  return {};
+  return proc_maps::firstFileNamed(mapsText, "libjemalloc");
 }
 
 /** @brief True for a final dump's name: jeprof.<pid>.<n>.f.heap. */
@@ -209,7 +170,7 @@ ReadinessResult probeVerdict(const JemallocProbeFacts& probe, const ReadinessCon
     return readinessResult(ReadinessCause::UNUSABLE, ENDED, CHILD_STATUS_REMEDY);
   }
   // The loader's refusal: ld.so says why and runs the program without it.
-  const std::string REFUSAL = lineWith(RUN.errorOutput, "cannot be preloaded");
+  const std::string REFUSAL = text_lines::lineWith(RUN.errorOutput, "cannot be preloaded");
   if (!REFUSAL.empty()) {
     const std::size_t OPEN = REFUSAL.find(PRELOAD_REFUSED);
     const std::size_t FROM = OPEN == std::string::npos ? OPEN : OPEN + PRELOAD_REFUSED.size();
@@ -223,7 +184,7 @@ ReadinessResult probeVerdict(const JemallocProbeFacts& probe, const ReadinessCon
                            PROFILING_REMEDY);
   }
   plan.library = mappedJemalloc(RUN.output);
-  const std::string REJECTION = lineWith(RUN.errorOutput, PROFILING_REJECTED);
+  const std::string REJECTION = text_lines::lineWith(RUN.errorOutput, PROFILING_REJECTED);
   if (!REJECTION.empty()) {
     return readinessResult(ReadinessCause::MISSING,
                            libraryOrLoader(plan.library) +
@@ -236,7 +197,7 @@ ReadinessResult probeVerdict(const JemallocProbeFacts& probe, const ReadinessCon
     return readinessResult(ReadinessCause::UNUSABLE, ENDED,
                            "Run the probe by hand to see why: " + probeByHand());
   }
-  const std::string COMPLAINT = lineWith(RUN.errorOutput, "<jemalloc>:");
+  const std::string COMPLAINT = text_lines::lineWith(RUN.errorOutput, "<jemalloc>:");
   if (!COMPLAINT.empty()) {
     return readinessResult(ReadinessCause::UNUSABLE,
                            libraryOrLoader(plan.library) +
@@ -544,7 +505,7 @@ JemallocRuntimeFacts jemallocRuntimeFacts() {
   facts.sanitizer = ::dlsym(RTLD_DEFAULT, "__asan_init") != nullptr ||
                     ::dlsym(RTLD_DEFAULT, "__tsan_init") != nullptr;
   facts.ubsanLinkedIn = ubsanInTheProgram();
-  facts.library = mappedJemalloc(mapsOf(::getpid()));
+  facts.library = mappedJemalloc(proc_maps::mapsOf(::getpid()));
   void* const SYMBOL = ::dlsym(RTLD_DEFAULT, "mallctl");
   if (SYMBOL == nullptr) {
     return facts;

@@ -61,11 +61,11 @@ written to `<Suite.Case>.perf/stat.txt` under the working directory
 mode leaves. The totals are for the whole measured window, so a per-call
 figure is a total divided by the number of measured calls, `--cycles` times
 `--repeats`; the steps below pass both explicitly so the division is in plain
-sight. `--profile-args` changes what runs: text that starts with `record` runs
-`perf record` instead and writes `perf.data` (see [Record Mode](#record-mode)),
-`mem` and `c2c` select `perf mem record` and `perf c2c record`, and any other
-text is appended to the `perf stat` command (see
-[Adding an Event](#adding-an-event)).
+sight. `--profile-args` changes what runs: text whose first word is `record`
+runs `perf record` instead and writes `perf.data` (see
+[Record Mode](#record-mode)), `mem` and `c2c` select `perf mem record` and
+`perf c2c record`, and any other text is appended to the `perf stat` command
+(see [Adding an Event](#adding-an-event)).
 
 **Needs:** perf installed (`linux-perf` on Debian, in the rig's
 [one-time setup](../../docs/rigs/RIG_PI4.md#2-one-time-setup)), and permission
@@ -511,10 +511,25 @@ and exited with status 0, so its own status does not tell you either.
 
 ## Adding an Event
 
-`--profile-args` text that starts with none of `record`, `mem` and `c2c` keeps
-stat mode and is appended to the `perf stat` command, so `-e <event>` adds an
-event to the five. `bench run` takes the value attached with `=`, as below, or
-after a space:
+`--profile-args` text whose first word is none of `record`, `mem` and `c2c`
+keeps stat mode and is appended to the `perf stat` command, so `-e <event>`
+adds an event to the five. The backend reads perf's report from its standard
+error in the default layout, so an option that prints another layout or writes
+the report elsewhere is refused before anything runs: `-x`, `-I`,
+`--interval-count`, `--interval-clear`, `--per-thread`, `-j`, `--metric-only`,
+`-A`, `--no-merge`, `--per-core`, `--per-socket`, `--per-die`, `--per-node`,
+`--per-cache`, `--quiet`, `-r`, `-o`, `--append` and `--log-fd`. So is text
+that would make perf do more than count the benchmark in the measured window:
+a command (a word that is neither an option nor an option's value, or anything
+after `--`), `--pre`, `--post`, `-p`, `-t`, `-a`, `-C`, `-G`,
+`--for-each-cgroup`, `--iostat`, `--smi-cost`, `-S`, `--control` and
+`--timeout`; the `--no-` form of any option refused here (`--no-pid` leaves
+perf counting the whole system); and an option perf stat has no letter or
+whole name for, since perf takes a shortened name such as `--per-thr` for the
+option it begins. The text that remains is given to one more short `perf stat`
+of the checking process, so an event perf does not know fails `bench doctor` as
+it would fail the run. `bench run` takes the value attached with `=`, as below,
+or after a space:
 
 ```bash
 bench run ./build/bin/ptests/BenchDemo_02_PerfProfiler --taskset 3 --profile perf \
@@ -694,7 +709,7 @@ join example's other tests, so an ordinary test run includes them:
 ctest --test-dir build -L demo
 ```
 
-On this rig the label selects 161 tests, and none fails. The three counting
+On this rig the label selects 168 tests, and none fails. The three counting
 tests pass. Four others skip, each saying why: the two jemalloc tests, because
 the system's jemalloc is built without profiling; RAPL's energy test, because
 RAPL reads Intel's energy registers; and a test that runs a probe under

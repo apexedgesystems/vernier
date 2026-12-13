@@ -277,6 +277,15 @@ TEST(PerfModeTest, ParsesTheSelectedMode) {
   EXPECT_EQ(parsePerfMode("  record"), PerfMode::RECORD);
   EXPECT_EQ(parsePerfMode("mem"), PerfMode::MEM);
   EXPECT_EQ(parsePerfMode("c2c"), PerfMode::C2C);
+  EXPECT_EQ(parsePerfMode("\trecord\t-g"), PerfMode::RECORD);
+  EXPECT_EQ(parsePerfMode(" mem --ldlat 30"), PerfMode::MEM);
+  EXPECT_EQ(parsePerfMode("\tc2c -e ldlat-loads"), PerfMode::C2C);
+  // The mode is a whole word: a longer word is stat's text.
+  EXPECT_EQ(parsePerfMode("recordx -g"), PerfMode::STAT);
+  EXPECT_EQ(parsePerfMode("memory"), PerfMode::STAT);
+  EXPECT_EQ(parsePerfMode("c2cx"), PerfMode::STAT);
+  EXPECT_EQ(parsePerfMode("-e record"), PerfMode::STAT);
+  EXPECT_EQ(parsePerfMode(" \t "), PerfMode::STAT);
 }
 
 /** @test Counting access is probed with the resolved perf, which the plan keeps. */
@@ -297,20 +306,34 @@ TEST_F(PerfCheckTest, CountsWithTheResolvedTool) {
                 .size(),
             1U)
       << dir_.log();
+  EXPECT_EQ(dir_.logLines("perf " + perf_ + " stat").size(), 1U)
+      << "without --profile-args no other perf stat runs:\n"
+      << dir_.log();
 }
 
-/** @test A perf whose --version fails is unusable, and is never asked to count. */
+/**
+ * @test A perf whose --version fails is unusable, quoting the line in which
+ * Ubuntu's launcher names the kernel it has no perf for, and is never asked to
+ * count
+ */
 TEST_F(PerfCheckTest, BrokenPerfIsNeverRun) {
   const ReadinessResult R = check({{"FAKE_PERF_MODE", "broken"}});
   EXPECT_EQ(R.cause, ReadinessCause::UNUSABLE);
-  EXPECT_EQ(R.report.message.rfind("unusable: " + perf_ +
-                                       " --version: exit status 2: WARNING: "
-                                       "perf not found for kernel 6.8.0-138",
-                                   0),
-            0U)
-      << R.report.message;
+  EXPECT_EQ(R.report.message, "unusable: " + perf_ +
+                                  " --version: exit status 2: WARNING: perf not found for kernel "
+                                  "6.8.0-138")
+      << "the launcher's line that names the kernel, not its package advice";
   EXPECT_NE(R.report.hint.find("linux-tools-$(uname -r)"), std::string::npos);
   EXPECT_TRUE(dir_.logLines("perf " + perf_ + " stat").empty()) << dir_.log();
+}
+
+/** @test A --version that fails without naming a kernel is quoted by its last three lines */
+TEST_F(PerfCheckTest, OtherVersionFailureQuotesItsLastLines) {
+  const ReadinessResult R = check({{"FAKE_PERF_MODE", "version-fails"}});
+  EXPECT_EQ(R.cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(R.report.message, "unusable: " + perf_ +
+                                  " --version: exit status 1: first reason | second reason | "
+                                  "third reason");
 }
 
 /**
@@ -372,6 +395,17 @@ TEST_F(PerfCheckTest, DeniedAccessNamesTheRemedy) {
                            "does not elevate perf.");
 }
 
+/**
+ * @test perf's own words when the kernel refuses the counters are quoted: perf
+ * 6.8.12 names the event it could not enable, not the paranoid setting
+ */
+TEST_F(PerfCheckTest, KernelRefusalQuotesPerf) {
+  const ReadinessResult R = check({{"FAKE_PERF_MODE", "refused"}}, "", 1000);
+  EXPECT_EQ(R.cause, ReadinessCause::DENIED);
+  EXPECT_EQ(R.report.message, "denied: perf stat cannot open the counters as this user: Error: | "
+                              "No permission to enable cpu-cycles event.");
+}
+
 /** @test An event the PMU lacks is a caveat, not a failure. */
 TEST_F(PerfCheckTest, UnsupportedEventIsCaveat) {
   const ReadinessResult R = check({{"FAKE_PERF_MODE", "unsupported"}});
@@ -390,6 +424,9 @@ TEST_F(PerfCheckTest, OtherModesUnverifiedBeyondAccess) {
   const auto PLAN = std::dynamic_pointer_cast<const PerfPlan>(RECORD.plan);
   ASSERT_NE(PLAN, nullptr);
   EXPECT_EQ(PLAN->mode, PerfMode::RECORD);
+  EXPECT_EQ(dir_.logLines("perf " + perf_ + " stat").size(), 1U)
+      << "record's text is not given to perf stat:\n"
+      << dir_.log();
   const ReadinessResult DENIED = check({{"FAKE_PERF_MODE", "denied"}}, "c2c", 1000);
   EXPECT_EQ(DENIED.cause, ReadinessCause::DENIED) << "known unavailability is not unverified";
 }
@@ -487,6 +524,384 @@ TEST_F(PerfCheckTest, LaunchKeepsPunctuationInPaths) {
   EXPECT_TRUE(std::filesystem::exists(ROOT + "/Perf.Record.perf/record.err.txt"));
 }
 
+/**
+ * @test The text after record, mem or c2c reaches perf whole, whatever blanks
+ * come before the mode word and between it and the rest; text that names no
+ * mode is stat's, appended to its command whole
+ */
+TEST_F(PerfCheckTest, LaunchKeepsTheTextAfterTheModeWord) {
+  ReadinessRequest request;
+  request.backend = "perf";
+  request.scope = ReadinessScope::PREFLIGHT;
+  const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+      request, dir_.context({{"FAKE_LOG", dir_.logPath()}}));
+  ASSERT_EQ(R.report.status, EnvReport::Status::Ok) << R.report.message;
+  const auto CHECKED = std::dynamic_pointer_cast<const PerfPlan>(R.plan);
+  ASSERT_NE(CHECKED, nullptr);
+  const std::string ROOT = dir_.makeDirectory("art");
+  const std::string PID = std::to_string(::getpid());
+  const std::string STAT =
+      "stat -e cpu-cycles,instructions,branches,branch-misses,cache-misses -p ";
+  // Each case: the text, its mode, and perf's words up to the pid and after it
+  // (a record case's own data file follows). The fake logs the words one space
+  // apart, as the shell split them.
+  struct Case {
+    std::string args;
+    PerfMode mode;
+    std::string before;
+    std::string after;
+  };
+  const std::vector<Case> CASES = {
+      {"  record -g", PerfMode::RECORD, "record -g -p ", " -o "},
+      {"\trecord -g", PerfMode::RECORD, "record -g -p ", " -o "},
+      {"record\t-g", PerfMode::RECORD, "record -g -p ", " -o "},
+      {" record", PerfMode::RECORD, "record -p ", " -o "},
+      {"record  -g  --call-graph dwarf", PerfMode::RECORD, "record -g --call-graph dwarf -p ",
+       " -o "},
+      {"-e L1-dcache-load-misses", PerfMode::STAT, STAT, " -e L1-dcache-load-misses "},
+      {"recordx -g", PerfMode::STAT, STAT, " recordx -g "},
+      {"mem --ldlat 30", PerfMode::MEM, "mem record --ldlat 30 -p ", " -o "},
+      {" c2c -e ldlat-loads", PerfMode::C2C, "c2c record -e ldlat-loads -p ", " -o "},
+  };
+  for (std::size_t i = 0; i < CASES.size(); ++i) {
+    const Case& C = CASES[i];
+    auto plan = std::make_shared<PerfPlan>(*CHECKED);
+    plan->mode = parsePerfMode(C.args);
+    ASSERT_EQ(plan->mode, C.mode) << C.args;
+    vernier::bench::PerfConfig cfg;
+    cfg.profileTool = "perf";
+    cfg.profileArgs = C.args;
+    cfg.artifactRoot = ROOT;
+    const std::string NAME = "Perf.Words" + std::to_string(i);
+    ScopedEnv log("FAKE_LOG", dir_.logPath());
+    {
+      vernier::bench::PerfStatProfiler profiler(cfg, NAME, plan);
+      profiler.beforeMeasure();
+      profiler.afterMeasure(vernier::bench::Stats{});
+    }
+    const std::map<PerfMode, std::string> DATA_FILE = {{PerfMode::RECORD, "perf.data"},
+                                                       {PerfMode::MEM, "perf.mem.data"},
+                                                       {PerfMode::C2C, "perf.c2c.data"}};
+    const std::string DATA =
+        C.mode == PerfMode::STAT ? "" : ROOT + "/" + NAME + ".perf/" + DATA_FILE.at(C.mode);
+    EXPECT_EQ(dir_.logLines("perf " + perf_ + " " + C.before + PID + C.after + DATA).size(), 1U)
+        << "--profile-args '" << C.args << "':\n"
+        << dir_.log();
+  }
+}
+
+/**
+ * @test Each perf stat option whose report the backend cannot read, in each
+ * spelling perf takes, is refused as configuration before perf is run; the
+ * option is named as perf's manual names it
+ */
+TEST_F(PerfCheckTest, StatLayoutOptionsAreRefused) {
+  const std::string LAYOUT = " in --profile-args makes perf stat print its report in a layout "
+                             "the backend does not read";
+  const std::string ELSEWHERE = " in --profile-args makes perf stat write its report where the "
+                                "backend does not read it";
+  const std::vector<std::pair<std::string, std::string>> CASES = {
+      {"-x,", "-x" + LAYOUT},
+      {"-x ;", "-x" + LAYOUT},
+      {"--field-separator=,", "--field-separator" + LAYOUT},
+      {"-I 100", "-I" + LAYOUT},
+      {"-I100", "-I" + LAYOUT},
+      {"--interval-print=100", "--interval-print" + LAYOUT},
+      {"--interval-count 3", "--interval-count" + LAYOUT},
+      {"--interval-clear", "--interval-clear" + LAYOUT},
+      {"--per-thread", "--per-thread" + LAYOUT},
+      {"-j", "-j" + LAYOUT},
+      {"--json-output", "--json-output" + LAYOUT},
+      {"--metric-only", "--metric-only" + LAYOUT},
+      {"-A", "-A" + LAYOUT},
+      {"--no-aggr", "--no-aggr" + LAYOUT},
+      {"--no-merge", "--no-merge" + LAYOUT},
+      {"--per-core", "--per-core" + LAYOUT},
+      {"--per-socket", "--per-socket" + LAYOUT},
+      {"--per-die", "--per-die" + LAYOUT},
+      {"--per-node", "--per-node" + LAYOUT},
+      {"--per-cache=L2", "--per-cache" + LAYOUT},
+      {"--quiet", "--quiet" + LAYOUT},
+      // perf repeats its count after the window has ended, and reports
+      // every event of the repeats as not counted.
+      {"-r 2", "-r" + LAYOUT},
+      {"--repeat=3", "--repeat" + LAYOUT},
+      {"-o counts.txt", "-o" + ELSEWHERE},
+      {"-ocounts.txt", "-o" + ELSEWHERE},
+      {"--output=counts.txt", "--output" + ELSEWHERE},
+      {"--append", "--append" + ELSEWHERE},
+      {"--log-fd 3", "--log-fd" + ELSEWHERE},
+      // Grouped letters, a value attached or in the next word, and a value
+      // given with '=' that leaves the next word an option.
+      {"-Bj", "-j" + LAYOUT},
+      {"-ecycles -x,", "-x" + LAYOUT},
+      {"-e cycles --per-thread", "--per-thread" + LAYOUT},
+      {"--event=cycles --quiet", "--quiet" + LAYOUT},
+  };
+  for (const auto& [ARGS, MESSAGE] : CASES) {
+    const ReadinessResult R = check({{"FAKE_LOG", dir_.logPath()}}, ARGS);
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << ARGS << ": " << R.report.message;
+    EXPECT_EQ(R.report.message, "configuration: " + MESSAGE) << ARGS;
+    const std::string OPTION = MESSAGE.substr(0, MESSAGE.find(' '));
+    EXPECT_EQ(R.report.hint, "Drop " + OPTION +
+                                 ": the backend reads perf stat's default report from its "
+                                 "standard error; run perf stat by hand for another layout or "
+                                 "destination.")
+        << ARGS;
+  }
+  EXPECT_EQ(dir_.log(), "") << "perf ran for a refused request";
+}
+
+/**
+ * @test Text that would make perf stat do more than count the benchmark's
+ * process in the measured window is refused before perf runs: a command,
+ * another target, the whole system, its own timing; so is an option perf
+ * stat has no letter or whole name for, a shortened long name among them,
+ * which perf takes for the option it begins. Each is named as written, a
+ * command's word in quotes, with the remedy for its kind
+ */
+TEST_F(PerfCheckTest, StatTextBeyondCountingIsRefused) {
+  const std::string COMMAND = " in --profile-args makes perf stat run a command";
+  const std::string TARGET = " in --profile-args sets what perf stat counts, which the backend "
+                             "sets to the benchmark's process";
+  const std::string SYSTEM = " in --profile-args makes perf stat measure or change the whole "
+                             "system";
+  const std::string WINDOW = " in --profile-args sets when perf stat counts, which the backend "
+                             "sets to the measured window";
+  const std::string NEGATION = " in --profile-args undoes an option the backend refuses or sets "
+                               "itself";
+  const std::string UNKNOWN = " in --profile-args is not a perf stat option the backend knows";
+  const auto COUNT_ONLY = [](const std::string& name) {
+    return "Drop " + name +
+           ": the backend has perf stat count the benchmark's process and do nothing else; run "
+           "perf stat by hand for more.";
+  };
+  const auto TIMED = [](const std::string& name) {
+    return "Drop " + name +
+           ": the backend starts and stops perf stat's count with the measured "
+           "window.";
+  };
+  const std::string SPELL = "Write perf stat's options as perf stat -h lists them, a long one by "
+                            "its whole name: perf stat takes a shortened name for the option it "
+                            "begins.";
+  struct Case {
+    std::string args;
+    std::string name;
+    std::string message;
+    std::string hint;
+  };
+  const std::vector<Case> CASES = {
+      // A word that is neither an option nor an option's value is the
+      // command perf runs, as is everything after "--".
+      {"touch made-by-perf", "'touch'", COMMAND, COUNT_ONLY("'touch'")},
+      {"-e cycles touch made-by-perf", "'touch'", COMMAND, COUNT_ONLY("'touch'")},
+      {"-B ajax", "'ajax'", COMMAND, COUNT_ONLY("'ajax'")},
+      {"-", "'-'", COMMAND, COUNT_ONLY("'-'")},
+      {"-- touch made-by-perf", "--", COMMAND, COUNT_ONLY("--")},
+      {"-- -x,", "--", COMMAND, COUNT_ONLY("--")},
+      {"--no-event cycles", "'cycles'", COMMAND, COUNT_ONLY("'cycles'")},
+      {"--pre=true", "--pre", COMMAND, COUNT_ONLY("--pre")},
+      {"--post true", "--post", COMMAND, COUNT_ONLY("--post")},
+      {"-p 1", "-p", TARGET, COUNT_ONLY("-p")},
+      {"--pid=1", "--pid", TARGET, COUNT_ONLY("--pid")},
+      {"-t 1", "-t", TARGET, COUNT_ONLY("-t")},
+      {"--tid 1", "--tid", TARGET, COUNT_ONLY("--tid")},
+      {"-a", "-a", TARGET, COUNT_ONLY("-a")},
+      {"--all-cpus", "--all-cpus", TARGET, COUNT_ONLY("--all-cpus")},
+      {"-Ba", "-a", TARGET, COUNT_ONLY("-a")},
+      {"-C 0", "-C", TARGET, COUNT_ONLY("-C")},
+      {"--cpu=0", "--cpu", TARGET, COUNT_ONLY("--cpu")},
+      {"-G user.slice", "-G", TARGET, COUNT_ONLY("-G")},
+      {"--cgroup user.slice", "--cgroup", TARGET, COUNT_ONLY("--cgroup")},
+      {"--for-each-cgroup user.slice", "--for-each-cgroup", TARGET,
+       COUNT_ONLY("--for-each-cgroup")},
+      {"--iostat", "--iostat", SYSTEM, COUNT_ONLY("--iostat")},
+      {"--iostat=default", "--iostat", SYSTEM, COUNT_ONLY("--iostat")},
+      {"--smi-cost", "--smi-cost", SYSTEM, COUNT_ONLY("--smi-cost")},
+      {"-S", "-S", SYSTEM, COUNT_ONLY("-S")},
+      {"--sync", "--sync", SYSTEM, COUNT_ONLY("--sync")},
+      {"--control fd:0", "--control", WINDOW, TIMED("--control")},
+      {"--control=fifo:ctl,ack", "--control", WINDOW, TIMED("--control")},
+      {"--timeout 3000", "--timeout", WINDOW, TIMED("--timeout")},
+      {"--timeout=10", "--timeout", WINDOW, TIMED("--timeout")},
+      // Undone, the pid leaves perf counting the whole system, and the count
+      // of repeats leaves it repeating without end.
+      {"--no-pid", "--no-pid", NEGATION, COUNT_ONLY("--no-pid")},
+      {"--no-repeat", "--no-repeat", NEGATION, COUNT_ONLY("--no-repeat")},
+      {"--no-pre", "--no-pre", NEGATION, COUNT_ONLY("--no-pre")},
+      {"--no-sync", "--no-sync", NEGATION, COUNT_ONLY("--no-sync")},
+      {"--aggr", "--aggr", NEGATION, COUNT_ONLY("--aggr")},
+      {"--pos=touch", "--pos", UNKNOWN, SPELL},
+      {"--per-thr", "--per-thr", UNKNOWN, SPELL},
+      {"--metric-o", "--metric-o", UNKNOWN, SPELL},
+      {"--sy", "--sy", UNKNOWN, SPELL},
+      {"--no-such-option", "--no-such-option", UNKNOWN, SPELL},
+      {"-z", "-z", UNKNOWN, SPELL},
+      {"-Bz", "-z", UNKNOWN, SPELL},
+  };
+  for (const Case& C : CASES) {
+    const ReadinessResult R = check({}, C.args);
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << C.args << ": " << R.report.message;
+    EXPECT_EQ(R.report.message, "configuration: " + C.name + C.message) << C.args;
+    EXPECT_EQ(R.report.hint, C.hint) << C.args;
+  }
+  EXPECT_EQ(dir_.log(), "") << "perf ran for a refused request";
+}
+
+/**
+ * @test Options whose report the backend reads are not refused: an added
+ * event, big numbers, user-space counting, a delay; a word that is an
+ * option's value, attached or the next word, is not read as an option or a
+ * command; the negation of an option the check takes is taken, and takes no
+ * value; record's own options are record's
+ */
+TEST_F(PerfCheckTest, StatOptionsTheBackendReadsAreNotRefused) {
+  for (const std::string ARGS : {"-e L1-dcache-load-misses", "-B", "--all-user", "-D 10", "-vv",
+                                 "-e --per-thread", "--event --quiet", "-einstructions",
+                                 "--td-level 1", "--no-big-num -B", "--inherit", "record -j any"}) {
+    const ReadinessResult R = check({}, ARGS);
+    EXPECT_NE(R.cause, ReadinessCause::CONFIGURATION) << ARGS << ": " << R.report.message;
+  }
+}
+
+/**
+ * @test stat's text, once cleared, is given to one more bounded perf stat on
+ * this process as the run gives it to perf: its words after the pid, in the
+ * run's layout, as argv through no shell. Text perf refuses there is
+ * configuration, quoting perf's first line; the probe follows the access
+ * probe, whose answer a denied perf keeps
+ */
+TEST_F(PerfCheckTest, StatTextIsProbedAsTheRunGivesIt) {
+  const std::string PROBE = "perf " + perf_ +
+                            " stat -e cpu-cycles,instructions,branches,branch-misses,cache-misses "
+                            "-p " +
+                            std::to_string(::getpid()) + " --timeout 100 ";
+  const ReadinessResult REFUSED = check({}, "-e  no-such-event");
+  EXPECT_EQ(REFUSED.cause, ReadinessCause::CONFIGURATION) << REFUSED.report.message;
+  EXPECT_EQ(REFUSED.report.message,
+            "configuration: perf stat refused --profile-args '-e no-such-event' (exit status "
+            "129): event syntax error: 'no-such-event'");
+  EXPECT_EQ(REFUSED.report.hint, "Correct or drop --profile-args: the run appends it to perf stat "
+                                 "-e cpu-cycles,instructions,branches,branch-misses,cache-misses "
+                                 "-p <the benchmark's pid>.");
+  EXPECT_EQ(dir_.logLines(PROBE + "-e no-such-event pid=").size(), 1U) << dir_.log();
+
+  // perf's first line, without the spaces perf starts it with.
+  const ReadinessResult UNAVAILABLE = check({}, "--no-event");
+  EXPECT_EQ(UNAVAILABLE.report.message,
+            "configuration: perf stat refused --profile-args '--no-event' (exit status 129): "
+            "Error: option `no-event' isn't available");
+
+  // -B is refused beside the access probe's -x, and taken in the run's layout.
+  const ReadinessResult TAKEN = check({}, "-B");
+  EXPECT_EQ(TAKEN.cause, ReadinessCause::READY) << TAKEN.report.message;
+  EXPECT_EQ(dir_.logLines(PROBE + "-B pid=").size(), 1U) << dir_.log();
+
+  // The words reach perf as they are: a shell would take the quotes away.
+  const ReadinessResult QUOTED = check({}, "-e '$HOME'");
+  EXPECT_EQ(QUOTED.cause, ReadinessCause::READY) << QUOTED.report.message;
+  EXPECT_EQ(dir_.logLines(PROBE + "-e '$HOME' pid=").size(), 1U) << dir_.log();
+
+  const ReadinessResult DENIED =
+      check({{"FAKE_PERF_MODE", "denied"}}, "-e L1-dcache-load-misses", 1000);
+  EXPECT_EQ(DENIED.cause, ReadinessCause::DENIED) << DENIED.report.message;
+}
+
+/* ----------------------------- bpftrace and off-CPU ----------------------------- */
+
+/**
+ * @test bpftrace and offcpu take no mode: a word in --profile-args is refused
+ * as configuration, with the tracer on PATH, before any probe of it runs
+ */
+TEST(TracerModeWordTest, BpftraceAndOffCpuRefuseAModeWord) {
+  for (const std::string BACKEND : {"offcpu", "bpftrace"}) {
+    FakeToolDir dir;
+    ASSERT_TRUE(dir.ok());
+    dir.install("fake_bpftrace.sh", "bpftrace");
+    ReadinessRequest request;
+    request.backend = BACKEND;
+    request.profileArgs = "stacks";
+    request.scope = ReadinessScope::PREFLIGHT;
+    const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+        request, dir.context({{"FAKE_LOG", dir.logPath()}}));
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << BACKEND << ": " << R.report.message;
+    EXPECT_EQ(R.report.message,
+              "configuration: 'stacks' is not a mode of " + BACKEND + ", which takes none");
+    EXPECT_EQ(R.report.hint, "Drop --profile-args: " + BACKEND + " takes no mode.");
+    EXPECT_EQ(dir.log(), "") << BACKEND << ": the tracer was started";
+  }
+}
+
+/**
+ * @test PERF_BPF_FMT is text or json in any case, and an empty value is text:
+ * any other value is refused as configuration, naming it, with bpftrace on
+ * PATH and before anything runs; the values taken go on to look for
+ * bpftrace (here not on PATH)
+ */
+TEST(BpftraceSettingsTest, FormatIsTextOrJson) {
+  ReadinessRequest request;
+  request.backend = "bpftrace";
+  request.scope = ReadinessScope::PREFLIGHT;
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  dir.install("fake_bpftrace.sh", "bpftrace");
+  for (const std::string VALUE : {"yaml", "YAML", "jsonl", " json", "text "}) {
+    const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+        request, dir.context({{"FAKE_LOG", dir.logPath()}, {"PERF_BPF_FMT", VALUE}}));
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << VALUE << ": " << R.report.message;
+    EXPECT_EQ(R.report.message,
+              "configuration: PERF_BPF_FMT='" + VALUE + "' is not an output format");
+    EXPECT_EQ(R.report.hint,
+              "Set PERF_BPF_FMT to text or json, in any case, or leave it unset or empty for "
+              "text.");
+  }
+  EXPECT_EQ(dir.log(), "") << "the tracer was started";
+  FakeToolDir withoutBpftrace;
+  ASSERT_TRUE(withoutBpftrace.ok());
+  for (const std::string VALUE : {"", "text", "TEXT", "json", "Json", "JSON"}) {
+    const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+        request, withoutBpftrace.context({{"PERF_BPF_FMT", VALUE}}));
+    EXPECT_EQ(R.cause, ReadinessCause::MISSING) << "'" << VALUE << "': " << R.report.message;
+  }
+}
+
+/**
+ * @test A PERF_BPF_OUT that is set and not empty is refused as configuration,
+ * naming --profile-output-dir, with bpftrace on PATH and before anything
+ * runs, whatever PERF_BPF says; an empty one goes on (here to look for
+ * bpftrace, not on PATH)
+ */
+TEST(BpftraceSettingsTest, OutputFolderVariableIsRefused) {
+  ReadinessRequest request;
+  request.backend = "bpftrace";
+  request.scope = ReadinessScope::PREFLIGHT;
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  dir.install("fake_bpftrace.sh", "bpftrace");
+  for (const std::map<std::string, std::string>& settings :
+       {std::map<std::string, std::string>{{"PERF_BPF_OUT", "/tmp/bpf-out"}},
+        std::map<std::string, std::string>{{"PERF_BPF_OUT", "/tmp/bpf-out"}, {"PERF_BPF", "1"}},
+        std::map<std::string, std::string>{{"PERF_BPF_OUT", "out"}, {"PERF_BPF", "0"}}}) {
+    std::map<std::string, std::string> extra = settings;
+    extra["FAKE_LOG"] = dir.logPath();
+    const ReadinessResult R =
+        ProfilerRegistry::instance().checkRequest(request, dir.context(extra));
+    const std::string VALUE = settings.at("PERF_BPF_OUT");
+    EXPECT_EQ(R.cause, ReadinessCause::CONFIGURATION) << VALUE << ": " << R.report.message;
+    EXPECT_EQ(R.report.message, "configuration: PERF_BPF_OUT='" + VALUE +
+                                    "' would put every case's capture in one folder, each case "
+                                    "overwriting the last's files");
+    EXPECT_EQ(R.report.hint, "Unset PERF_BPF_OUT, and pass --profile-output-dir <dir> to put each "
+                             "case's capture folder, <Suite.Case>.bpf, under <dir>.");
+  }
+  EXPECT_EQ(dir.log(), "") << "the tracer was started";
+  FakeToolDir withoutBpftrace;
+  ASSERT_TRUE(withoutBpftrace.ok());
+  const ReadinessResult EMPTY = ProfilerRegistry::instance().checkRequest(
+      request, withoutBpftrace.context({{"PERF_BPF_OUT", ""}}));
+  EXPECT_EQ(EMPTY.cause, ReadinessCause::MISSING) << EMPTY.report.message;
+}
+
 /* ----------------------------- gperf ----------------------------- */
 
 namespace {
@@ -506,19 +921,88 @@ protected:
     return UB_HAS_GPERF_HEAP != 0 ? " (built: cpu, heap)" : " (built: cpu)";
   }
 
-  ReadinessResult check(bool analyze, const std::string& args = "") const {
+  ReadinessResult check(bool analyze, const std::string& args = "",
+                        std::map<std::string, std::string> extra = {}) const {
     ReadinessRequest request;
     request.backend = "gperf";
     request.profileArgs = args;
     request.analyze = analyze;
     request.scope = ReadinessScope::PREFLIGHT;
-    return ProfilerRegistry::instance().checkRequest(request, dir_.context());
+    return ProfilerRegistry::instance().checkRequest(request, dir_.context(std::move(extra)));
   }
 
   FakeToolDir dir_;
 };
 
 } // namespace
+
+/**
+ * @test A start-up profile variable naming a file refuses the requests of its
+ * kind only, an empty one refuses nothing, and each value is decided on its own
+ */
+TEST_F(GperfCheckTest, StartupProfileVariableIsRefused) {
+  ReadinessRequest request;
+  request.backend = "gperf";
+  request.scope = ReadinessScope::PREFLIGHT;
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  const std::string FILE = dir_.path() + "/whole.prof";
+  const ReadinessResult CPU = registry.checkRequest(request, dir_.context({{"CPUPROFILE", FILE}}));
+  EXPECT_EQ(CPU.cause, ReadinessCause::CONFIGURATION);
+  EXPECT_EQ(CPU.report.message, "configuration: CPUPROFILE is set in the environment: gperftools "
+                                "then profiles the whole process from its start, and no case's own "
+                                "CPU profile can start beside that one");
+  EXPECT_EQ(CPU.report.hint, "Unset CPUPROFILE: --profile gperf profiles each case on its own.");
+  EXPECT_EQ(registry.checkRequest(request, dir_.context({{"CPUPROFILE", ""}})).cause,
+            ReadinessCause::READY)
+      << "an empty CPUPROFILE starts no profile";
+  EXPECT_EQ(registry.checkRequest(request, dir_.context()).cause, ReadinessCause::READY);
+  EXPECT_EQ(registry.checkRequest(request, dir_.context({{"HEAPPROFILE", FILE}})).cause,
+            ReadinessCause::READY)
+      << "HEAPPROFILE starts a heap profile, which a CPU request does not take";
+  request.profileArgs = "heap";
+  const ReadinessResult HEAP =
+      registry.checkRequest(request, dir_.context({{"HEAPPROFILE", FILE}}));
+  if (UB_HAS_GPERF_HEAP != 0) {
+    EXPECT_EQ(HEAP.cause, ReadinessCause::CONFIGURATION);
+    EXPECT_EQ(HEAP.report.message, "configuration: HEAPPROFILE is set in the environment: "
+                                   "gperftools then profiles the whole process from its start, and "
+                                   "no case's own heap profile can start beside that one");
+    EXPECT_EQ(registry.checkRequest(request, dir_.context({{"CPUPROFILE", FILE}})).cause,
+              ReadinessCause::READY)
+        << "CPUPROFILE starts a CPU profile, which a heap request does not take";
+  } else {
+    EXPECT_EQ(HEAP.cause, ReadinessCause::UNSUPPORTED) << "heap profiling is not built here";
+  }
+}
+
+/**
+ * @test A run decides again when a start-up profile variable changes: the
+ * registry keeps one decision per request and context, and both variables are
+ * the decision's inputs
+ */
+TEST_F(GperfCheckTest, StartupProfileVariableChangeIsANewDecision) {
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "gperf";
+  cfg.artifactRoot = dir_.path();
+  const StderrCapture QUIET;
+  for (const auto& [VARIABLE, ARGS] :
+       {std::pair{"CPUPROFILE", ""}, std::pair{"HEAPPROFILE", "heap"}}) {
+    if (std::string{ARGS} == "heap" && UB_HAS_GPERF_HEAP == 0) {
+      continue; // a heap request is unsupported in this build, whatever is set
+    }
+    cfg.profileArgs = ARGS;
+    EXPECT_EQ(
+        registry
+            .make("gperf", cfg, "Gperf.Decided", dir_.context({{VARIABLE, dir_.path() + "/whole"}}))
+            ->artifactDir(),
+        "")
+        << VARIABLE << " set: the request is refused";
+    EXPECT_NE(registry.make("gperf", cfg, "Gperf.Decided", dir_.context())->artifactDir(), "")
+        << VARIABLE << " unset: the request is decided again";
+  }
+  registry.resetReadiness();
+}
 
 namespace {
 
@@ -608,44 +1092,47 @@ TEST_F(GperfCheckTest, AnalysisOffNeedsNoAnalyzer) {
                                   "; no analyzer on PATH (only --profile-analyze needs one)");
 }
 
-/** @test The same environment with --profile-analyze is an analysis error that still collects. */
-TEST_F(GperfCheckTest, AnalysisOnWithoutAnalyzerIsAnalysisError) {
-  const ReadinessResult R = check(true);
-  EXPECT_EQ(R.report.status, EnvReport::Status::Error);
-  EXPECT_EQ(R.stage, vernier::bench::ReadinessStage::ANALYSIS);
-  EXPECT_TRUE(R.collectionReady()) << "the capture still runs";
-  EXPECT_EQ(R.report.message, "analysis: missing: --profile-analyze needs google-pprof or pprof, "
-                              "and neither is on PATH; the cpu capture still runs and cpu.prof "
-                              "is kept");
-  EXPECT_EQ(R.report.hint, "Install an analyzer (google-pprof from gperftools, or Go's pprof), or "
-                           "drop --profile-analyze.");
-  const auto PLAN = std::dynamic_pointer_cast<const GperfPlan>(R.plan);
-  ASSERT_NE(PLAN, nullptr);
-  EXPECT_TRUE(PLAN->analyzer.empty());
-}
-
-/** @test The analyzer is the first of google-pprof and pprof found, whichever exists. */
-TEST_F(GperfCheckTest, EitherAnalyzerSpellingIsFound) {
-  const std::string PPROF = dir_.install("fake_pprof.sh", "pprof");
-  const ReadinessResult ONLY_PPROF = check(true);
-  EXPECT_EQ(ONLY_PPROF.report.status, EnvReport::Status::Ok) << ONLY_PPROF.report.message;
-  EXPECT_EQ(ONLY_PPROF.report.message,
-            "gperftools profiles cpu" + built() + "; --profile-analyze runs " + PPROF);
-  EXPECT_EQ(std::dynamic_pointer_cast<const GperfPlan>(ONLY_PPROF.plan)->analyzer, PPROF);
+/**
+ * @test Through the registry, the plan carries the analysis decision: the
+ * analyzer, whether the analysis runs and, when a promised one cannot, why it
+ * is skipped. Its analysis-stage Error is the request's result and the
+ * capture still runs; without the promise the request is ready
+ */
+TEST_F(GperfCheckTest, PlanCarriesTheAnalysisDecision) {
+  const auto PLAN_OF = [](const ReadinessResult& r) {
+    return std::dynamic_pointer_cast<const GperfPlan>(r.plan);
+  };
+  const ReadinessResult NONE = check(true);
+  EXPECT_EQ(NONE.report.status, EnvReport::Status::Error);
+  EXPECT_EQ(NONE.stage, vernier::bench::ReadinessStage::ANALYSIS);
+  EXPECT_EQ(NONE.cause, ReadinessCause::MISSING);
+  EXPECT_TRUE(NONE.collectionReady()) << "the capture still runs";
+  ASSERT_NE(PLAN_OF(NONE), nullptr);
+  EXPECT_EQ(PLAN_OF(NONE)->analyzer, "");
+  EXPECT_FALSE(PLAN_OF(NONE)->analysisReady);
+  EXPECT_EQ(PLAN_OF(NONE)->analysisSkipped, "no google-pprof or pprof on PATH");
 
   const std::string GOOGLE = dir_.install("fake_pprof.sh", "google-pprof");
-  const ReadinessResult BOTH = check(true);
-  EXPECT_EQ(std::dynamic_pointer_cast<const GperfPlan>(BOTH.plan)->analyzer, GOOGLE)
-      << "google-pprof is tried first";
+  const ReadinessResult READY = check(true);
+  EXPECT_EQ(READY.report.status, EnvReport::Status::Ok) << READY.report.message;
+  EXPECT_EQ(READY.report.message,
+            "gperftools profiles cpu" + built() + "; --profile-analyze runs " + GOOGLE);
+  ASSERT_NE(PLAN_OF(READY), nullptr);
+  EXPECT_EQ(PLAN_OF(READY)->analyzer, GOOGLE);
+  EXPECT_TRUE(PLAN_OF(READY)->analysisReady);
+  EXPECT_EQ(PLAN_OF(READY)->analysisSkipped, "");
 
-  FakeToolDir onlyGoogle;
-  const std::string ALONE = onlyGoogle.install("fake_pprof.sh", "google-pprof");
-  ReadinessRequest request;
-  request.backend = "gperf";
-  request.analyze = true;
-  const ReadinessResult GOOGLE_ONLY =
-      ProfilerRegistry::instance().checkRequest(request, onlyGoogle.context());
-  EXPECT_EQ(std::dynamic_pointer_cast<const GperfPlan>(GOOGLE_ONLY.plan)->analyzer, ALONE);
+  const ReadinessResult BROKEN = check(true, "", {{"FAKE_PPROF_MODE", "fail"}});
+  EXPECT_EQ(BROKEN.report.status, EnvReport::Status::Error);
+  EXPECT_EQ(BROKEN.stage, vernier::bench::ReadinessStage::ANALYSIS);
+  EXPECT_EQ(BROKEN.cause, ReadinessCause::UNUSABLE);
+  EXPECT_TRUE(BROKEN.collectionReady()) << "the capture still runs";
+  ASSERT_NE(PLAN_OF(BROKEN), nullptr);
+  EXPECT_EQ(PLAN_OF(BROKEN)->analyzer, GOOGLE);
+  EXPECT_FALSE(PLAN_OF(BROKEN)->analysisReady);
+  EXPECT_EQ(PLAN_OF(BROKEN)->analysisSkipped, GOOGLE + " does not run");
+  const ReadinessResult OFF = check(false, "", {{"FAKE_PPROF_MODE", "fail"}});
+  EXPECT_EQ(OFF.report.status, EnvReport::Status::Ok) << OFF.report.message;
 }
 
 /** @test A heap request without heap support is a collection error naming the option. */
@@ -734,28 +1221,6 @@ TEST_F(GperfCheckTest, EmptyReportIsSaidSo) {
       << OUT;
 }
 
-/** @test Through the registry, a broken analyzer makes the promised analysis an Error, alone. */
-TEST_F(GperfCheckTest, BrokenAnalyzerRequestIsAnalysisError) {
-  const std::string GOOGLE = dir_.install("fake_pprof.sh", "google-pprof");
-  ReadinessRequest request;
-  request.backend = "gperf";
-  request.scope = ReadinessScope::PREFLIGHT;
-  const ReadinessContext CTX = dir_.context({{"FAKE_PPROF_MODE", "fail"}});
-  request.analyze = true;
-  const ReadinessResult ON = ProfilerRegistry::instance().checkRequest(request, CTX);
-  EXPECT_EQ(ON.report.status, EnvReport::Status::Error);
-  EXPECT_EQ(ON.stage, vernier::bench::ReadinessStage::ANALYSIS);
-  EXPECT_EQ(ON.cause, ReadinessCause::UNUSABLE);
-  EXPECT_TRUE(ON.collectionReady());
-  const auto PLAN = std::dynamic_pointer_cast<const GperfPlan>(ON.plan);
-  ASSERT_NE(PLAN, nullptr);
-  EXPECT_FALSE(PLAN->analysisReady);
-  EXPECT_EQ(PLAN->analysisSkipped, GOOGLE + " does not run");
-  request.analyze = false;
-  const ReadinessResult OFF = ProfilerRegistry::instance().checkRequest(request, CTX);
-  EXPECT_EQ(OFF.report.status, EnvReport::Status::Ok) << OFF.report.message;
-}
-
 /* ----------------------------- gperf analysis (every build) ----------------------------- */
 
 namespace {
@@ -789,6 +1254,8 @@ TEST(GperfAnalysisTest, PromisedAnalysisWithoutAnalyzerIsAnalysisError) {
   EXPECT_EQ(ON.error->report.message,
             "analysis: missing: --profile-analyze needs google-pprof or pprof, and neither is on "
             "PATH; the cpu capture still runs and cpu.prof is kept");
+  EXPECT_EQ(ON.error->report.hint, "Install an analyzer (google-pprof from gperftools, or Go's "
+                                   "pprof), or drop --profile-analyze.");
   EXPECT_TRUE(ON.analyzer.empty());
 
   const GperfAnalysis OFF = analysisIn(dir, false);
@@ -865,10 +1332,38 @@ TEST(GperfAnalysisTest, EitherSpellingOnlyTheSelectedRuns) {
   EXPECT_EQ(dir.logLines("pprof " + PPROF + " --help").size(), 1U) << "pprof was probed again";
 }
 
-/** @test A request without a CPU capture has nothing to analyze and needs no analyzer. */
-TEST(GperfAnalysisTest, NoCpuCaptureNeedsNoAnalyzer) {
+/**
+ * @test A promised analysis of a heap capture alone, which the analysis cannot
+ * read, is an analysis-stage Error naming the command that reads the dumps by
+ * hand, with the analyzer found or google-pprof when none is; nothing is run
+ * for it, the capture still runs, and without the promise there is no Error
+ */
+TEST(GperfAnalysisTest, HeapOnlyAnalysisFailsItsStage) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
-  const GperfAnalysis HEAP = decideGperfAnalysis(GperfModes{false, true}, true, dir.context());
-  EXPECT_FALSE(HEAP.error.has_value());
+  const GperfModes HEAP{false, true};
+  const std::string MESSAGE = "analysis: unsupported: --profile-analyze reads a CPU profile, and "
+                              "this request captures the heap only; the heap capture still runs "
+                              "and its dumps are kept";
+  const auto HINT = [](const std::string& analyzer) {
+    return "Read the dumps by hand: " + analyzer +
+           " --text <this program> <Case>.gperf/heap.NNNN.heap; or ask for --profile-args both, "
+           "or drop --profile-analyze.";
+  };
+  const GperfAnalysis NONE = decideGperfAnalysis(HEAP, true, dir.context());
+  ASSERT_TRUE(NONE.error.has_value()) << "a heap capture's promised analysis must not be ready";
+  EXPECT_EQ(NONE.error->stage, vernier::bench::ReadinessStage::ANALYSIS);
+  EXPECT_EQ(NONE.error->cause, ReadinessCause::UNSUPPORTED);
+  EXPECT_TRUE(NONE.error->collectionReady()) << "the capture still runs";
+  EXPECT_EQ(NONE.error->report.message, MESSAGE);
+  EXPECT_EQ(NONE.error->report.hint, HINT("google-pprof"));
+
+  const std::string PPROF = dir.install("fake_pprof.sh", "pprof");
+  const GperfAnalysis FOUND = decideGperfAnalysis(HEAP, true, dir.context());
+  ASSERT_TRUE(FOUND.error.has_value());
+  EXPECT_EQ(FOUND.error->report.message, MESSAGE);
+  EXPECT_EQ(FOUND.error->report.hint, HINT(PPROF));
+  EXPECT_TRUE(dir.logLines("pprof ").empty()) << "the analyzer was run for a heap capture";
+
+  EXPECT_FALSE(decideGperfAnalysis(HEAP, false, dir.context()).error.has_value());
 }

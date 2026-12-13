@@ -1,0 +1,10 @@
+{"counter-value" : "43352423.000000", "unit" : "", "event" : "cpu_atom/cpu-cycles/", "event-runtime" : 13354082, "pcnt-running" : 85.00, "metric-value" : "0.000000", "metric-unit" : "GHz"}
+{"counter-value" : "61826942.000000", "unit" : "", "event" : "cpu_core/cpu-cycles/", "event-runtime" : 2189978, "pcnt-running" : 14.00, "metric-value" : "0.000000", "metric-unit" : "GHz"}
+{"counter-value" : "164592323.000000", "unit" : "", "event" : "cpu_atom/instructions/", "event-runtime" : 13354082, "pcnt-running" : 85.00, "metric-value" : "3.796612", "metric-unit" : "insn per cycle"}
+{"counter-value" : "276942703.000000", "unit" : "", "event" : "cpu_core/instructions/", "event-runtime" : 2189978, "pcnt-running" : 14.00, "metric-value" : "4.479321", "metric-unit" : "insn per cycle"}
+{"counter-value" : "36556037.000000", "unit" : "", "event" : "cpu_atom/branches/", "event-runtime" : 13354082, "pcnt-running" : 85.00, "metric-value" : "0.000000", "metric-unit" : "(null)"}
+{"counter-value" : "61504353.000000", "unit" : "", "event" : "cpu_core/branches/", "event-runtime" : 2189978, "pcnt-running" : 14.00, "metric-value" : "0.000000", "metric-unit" : "(null)"}
+{"counter-value" : "3289.000000", "unit" : "", "event" : "cpu_atom/branch-misses/", "event-runtime" : 13354082, "pcnt-running" : 85.00, "metric-value" : "0.008997", "metric-unit" : "of all branches"}
+{"counter-value" : "5089.000000", "unit" : "", "event" : "cpu_core/branch-misses/", "event-runtime" : 2189978, "pcnt-running" : 14.00, "metric-value" : "0.008274", "metric-unit" : "of all branches"}
+{"counter-value" : "6803.000000", "unit" : "", "event" : "cpu_atom/cache-misses/", "event-runtime" : 13354082, "pcnt-running" : 85.00, "metric-value" : "0.000000", "metric-unit" : "of all cache refs"}
+{"counter-value" : "35524.000000", "unit" : "", "event" : "cpu_core/cache-misses/", "event-runtime" : 2189978, "pcnt-running" : 14.00, "metric-value" : "0.000000", "metric-unit" : "of all cache refs"}

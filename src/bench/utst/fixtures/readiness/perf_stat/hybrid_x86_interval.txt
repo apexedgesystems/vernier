@@ -1,0 +1,11 @@
+#           time             counts unit events
+     0.019106529           52472982      cpu_atom/cpu-cycles/
+     0.019106529      <not counted>      cpu_core/cpu-cycles/                                                    (0.00%)
+     0.019106529          180406494      cpu_atom/instructions/           #    3.44  insn per cycle
+     0.019106529      <not counted>      cpu_core/instructions/                                                  (0.00%)
+     0.019106529           40070223      cpu_atom/branches/
+     0.019106529      <not counted>      cpu_core/branches/                                                      (0.00%)
+     0.019106529               3107      cpu_atom/branch-misses/          #    0.01% of all branches
+     0.019106529      <not counted>      cpu_core/branch-misses/                                                 (0.00%)
+     0.019106529               9285      cpu_atom/cache-misses/
+     0.019106529      <not counted>      cpu_core/cache-misses/                                                  (0.00%)

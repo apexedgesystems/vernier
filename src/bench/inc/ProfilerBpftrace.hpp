@@ -228,23 +228,35 @@ std::string grantRemedy(const BpftraceRoute& route, const ReadinessContext& ctx)
  * ended after: bpftrace exits with status 0 once it has printed its maps, on
  * SIGINT or SIGTERM. A tracer seen to end so, at the stop or before it, is
  * complete, whatever its stderr holds (warnings included). Any other end is
- * not, and is printed: one still running, killed, gone without a status this
- * process could read (HelperStopResult::statusObtained false: it ignores
- * SIGCHLD, sets SA_NOCLDWAIT, or another wait took it; said with
- * describeStatusLoss(), and the files kept named), ended by a signal it did
- * not handle, or exited with another status, each with the line of its error
- * output at @p errorPath ("" when none is kept) that says why, or with
- * "nothing on its stderr". @p outputPath, when given, is named with it among
- * the files kept. Each refused delivery is printed too, and a tracer that
- * ended only on SIGTERM.
+ * not, and is printed: one still running, killed (still printing after
+ * SIGINT when stillPrintingWhenKilled() says so; otherwise as one that
+ * ignored SIGINT and SIGTERM), gone without a status this process could
+ * read (HelperStopResult::statusObtained false: it ignores SIGCHLD, sets
+ * SA_NOCLDWAIT, or another wait took it; said with describeStatusLoss(), and
+ * the files kept named), ended by a signal it did not handle, or exited with
+ * another status, each with the line of its error output at @p errorPath (""
+ * when none is kept) that says why, or with "nothing on its stderr".
+ * @p outputPath, when given, is named with it among the files kept. Each
+ * refused delivery is printed too, and a tracer that ended only on SIGTERM.
  * @return nullopt when the tracer was seen to end with status 0; otherwise
  *         the Error (UNUSABLE) whose message, after its cause word, is the
  *         line printed.
  */
-std::optional<ReadinessResult> reportStop(const char* tag, const std::string& what,
-                                          const HelperStopResult& stop, const BpftraceRoute& route,
-                                          const std::string& errorPath = {},
-                                          const std::string& outputPath = {});
+std::optional<ReadinessResult>
+reportStop(const char* tag, const std::string& what, const HelperStopResult& stop,
+           const BpftraceRoute& route, const std::string& errorPath = {},
+           const std::string& outputPath = {},
+           std::optional<std::uintmax_t> outputSizeAtStop = std::nullopt);
+
+/**
+ * @brief Whether a tracer the stop killed was still printing its maps: its
+ * output at @p outputPath holds more than @p outputSizeAtStop, the size it had
+ * when the stop began, so it took SIGINT and was printing when the stop's
+ * bounds ran out. False for a tracer @p stop did not kill, and when either
+ * size is not known.
+ */
+bool stillPrintingWhenKilled(const HelperStopResult& stop, const std::string& outputPath,
+                             std::optional<std::uintmax_t> outputSizeAtStop);
 
 /* ----------------------------- The capture window ----------------------------- */
 
@@ -289,6 +301,13 @@ inline constexpr const char* WINDOW_MAP_PREFIX = "@vernier_";
 /// Default bounds of the waits for the arm and the stop acknowledgements.
 inline constexpr int ARM_WAIT_MS = 5000;
 inline constexpr int DISARM_WAIT_MS = 3000;
+
+/// The bounds of a capture's stop, both backends': how long the tracer is
+/// given to end after SIGINT, on which bpftrace prints its maps, then after
+/// SIGTERM, which it answers the same way, then after SIGKILL.
+inline constexpr int STOP_INTERRUPT_WAIT_MS = 4000;
+inline constexpr int STOP_TERMINATE_WAIT_MS = 2000;
+inline constexpr int STOP_KILL_WAIT_MS = 2000;
 
 /// The nap of every wait, and of the arm thread.
 inline constexpr int WINDOW_NAP_MS = 5;
@@ -462,8 +481,7 @@ struct BpftracePlan final : ReadinessPlan {
   BpftraceRoute route;
   std::vector<std::string> scripts;     ///< Script names as requested.
   std::vector<std::string> scriptPaths; ///< Their resolved files, same order.
-  std::string format = "text";          ///< Output format (PERF_BPF_FMT).
-  std::string outputDir;                ///< PERF_BPF_OUT, or empty.
+  std::string format = "text";          ///< Output format, text or json (PERF_BPF_FMT).
   bool envEnabled = false;              ///< PERF_BPF asked for bpftrace.
   std::shared_ptr<const ReadinessContext> context;
   int armWaitMs = bpftrace_tool::ARM_WAIT_MS;       ///< Bound of the wait for every arm.
@@ -477,7 +495,11 @@ struct BpftracePlan final : ReadinessPlan {
  * @brief The bpftrace backend's readiness decision for @p request in @p ctx.
  *
  * Reads BENCH_SUDO, PERF_BPF_SUDO, PERF_BPF_SCRIPTS, PERF_BPF_FMT, PERF_BPF and
- * PERF_BPF_OUT from the snapshot. A script name without a '/' is looked up as
+ * PERF_BPF_OUT from the snapshot. PERF_BPF_FMT is text or json in any case,
+ * text when unset or empty; any other value is a CONFIGURATION error before
+ * anything runs, as is a PERF_BPF_OUT that is set and not empty: each case's
+ * capture has a folder of its own, under --profile-output-dir when it is
+ * given. A script name without a '/' is looked up as
  * <name>.bt in PERF_BPF_SCRIPTS, or, when that is unset or empty, in the bpf/
  * directory of the source tree this library was built from, by absolute path;
  * a name with a '/' is a path to the script file, absolute or from the working

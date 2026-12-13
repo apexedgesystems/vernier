@@ -687,7 +687,8 @@ inline void runProfileCheckJson(const PerfConfig& cfg) {
 
   first = true;
   int backendFails = 0;
-  for (const auto& [NAME, REPORT] : ProfilerRegistry::instance().runAllChecks()) {
+  const ProfilerRegistry::DoctorReports DOCTOR = ProfilerRegistry::instance().doctorReports(cfg);
+  for (const auto& [NAME, REPORT] : DOCTOR.rows) {
     if (!first) {
       out += ",";
     }
@@ -701,10 +702,8 @@ inline void runProfileCheckJson(const PerfConfig& cfg) {
            detail::jsonEscape(REPORT.hint) + "\"}";
   }
   out += "\n  ],\n  \"backendFailures\": " + std::to_string(backendFails);
-  if (!cfg.profileTool.empty()) {
-    const ReadinessContext CTX = ReadinessContext::capture();
-    const ReadinessRequest REQUEST = readinessRequestFor(cfg, ReadinessScope::PREFLIGHT, CTX);
-    const EnvReport SELECTED = ProfilerRegistry::instance().checkRequest(REQUEST, CTX).report;
+  if (DOCTOR.selected) {
+    const auto& [REQUEST, SELECTED] = *DOCTOR.selected;
     const char* status = SELECTED.status == EnvReport::Status::Ok
                              ? "ok"
                              : (SELECTED.status == EnvReport::Status::Warning ? "warn" : "fail");

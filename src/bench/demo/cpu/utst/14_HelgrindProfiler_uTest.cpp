@@ -22,7 +22,6 @@
 #include "src/bench/inc/HelgrindRequests.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 
-#include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +29,7 @@
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -103,9 +103,10 @@ fs::path scratchDir() {
  * linked), and where valgrind cannot read the demo binary's symbols: valgrind
  * says so for that binary, and a frame of the report, in the binary, is
  * unnamed. Each frame is read on its own: only an unnamed frame goes
- * unchecked, a readable wrong frame or one elsewhere fails, and the skip comes
- * last, once everything else has passed. The last three skips quote valgrind's
- * lines.
+ * unchecked, a readable wrong frame or one elsewhere fails, a race with an
+ * unnamed frame must be on thread #1's stack, where the total is, and the
+ * skip comes last, once everything else has passed. The last three skips
+ * quote valgrind's lines.
  */
 TEST(Helgrind, FindsTheRace) {
   if constexpr (demo::BUILT_WITH_ASAN_OR_TSAN) {
@@ -160,26 +161,19 @@ TEST(Helgrind, FindsTheRace) {
 
   // Each access's frame is read on its own. One that valgrind left unnamed in
   // the demo binary, where its log says it could not read that binary's
-  // symbols, is not looked for, and the test skips at its end on valgrind's
-  // lines; any other frame must name the racy statement.
+  // symbols, is not looked for, the race's address must then be the total's,
+  // and the test skips at its end on valgrind's lines; any other frame must
+  // name the racy statement (check::raceProblems()).
   const std::string SYMBOLS_UNREADABLE = vg::symbolsUnreadable(RUN.log, DEMO);
   bool namesUnreadable = false;
   for (const check::RaceReport& report : RACES) {
-    const std::string SHOWN = report.race.kind + " of size " + std::to_string(report.race.size) +
-                              ", " + report.race.frame;
-    EXPECT_TRUE(report.race.kind == "read" || report.race.kind == "write") << SHOWN;
-    EXPECT_EQ(report.race.size, static_cast<long>(sizeof(std::size_t)))
-        << "a race on something other than the total: " << SHOWN;
-    EXPECT_EQ(report.race.locksHeld, "none") << SHOWN;
-    EXPECT_FALSE(report.conflict.kind.empty()) << "no earlier access is shown for " << SHOWN;
-    EXPECT_EQ(report.conflict.locksHeld, "none") << SHOWN;
     const check::RaceFrames FRAMES = check::readRaceFrames(report, RACY_FUNCTION, RACY_LOCATION,
                                                            DEMO, !SYMBOLS_UNREADABLE.empty());
-    EXPECT_NE(FRAMES.race, check::FrameReading::WRONG)
-        << "the race is not reported at " << RACY_LOCATION << " in " << RACY_FUNCTION << ": "
-        << SHOWN;
-    EXPECT_NE(FRAMES.earlier, check::FrameReading::WRONG)
-        << "the earlier access is not at " << RACY_LOCATION << ": " << report.conflict.frame;
+    for (const std::string& PROBLEM :
+         check::raceProblems(report, FRAMES, static_cast<long>(sizeof(std::size_t)), RACY_FUNCTION,
+                             RACY_LOCATION)) {
+      ADD_FAILURE() << PROBLEM;
+    }
     namesUnreadable = namesUnreadable || FRAMES.race == check::FrameReading::UNNAMED_IN_BINARY ||
                       FRAMES.earlier == check::FrameReading::UNNAMED_IN_BINARY;
   }
@@ -306,10 +300,17 @@ namespace {
 /// The demo binary as the report reading tests name it.
 constexpr const char* TEST_BINARY = "/b/bin/ptests/BenchDemo_14_HelgrindProfiler";
 
+/// What helgrind 3.22 said of the address of a coverage counter's race in a
+/// clang 21 program built with coverage counters, that program's path given as
+/// these tests name the demo binary.
+constexpr const char* COUNTER_ADDRESS =
+    "is in a rw- mapped file /b/bin/ptests/BenchDemo_14_HelgrindProfiler segment";
+
 /// One race report whose racing access is at @p raceFrame and whose earlier
-/// access is at @p earlierFrame; an empty frame leaves that access's frame
-/// line out, as a report that shows no frame for it would.
-std::string twoFrameSnippet(const std::string& raceFrame, const std::string& earlierFrame) {
+/// access is at @p earlierFrame, its address described as @p address; an empty
+/// frame or address leaves that line out, as a report that shows none would.
+std::string twoFrameSnippet(const std::string& raceFrame, const std::string& earlierFrame,
+                            const std::string& address = "is on thread #1's stack") {
   std::string text = "==7== Possible data race during read of size 8 at 0x1FFEFFEE08 by thread #3\n"
                      "==7== Locks held: none\n";
   if (!raceFrame.empty()) {
@@ -322,8 +323,10 @@ std::string twoFrameSnippet(const std::string& raceFrame, const std::string& ear
   if (!earlierFrame.empty()) {
     text += "==7==    " + earlierFrame + "\n";
   }
-  text += "==7==  Address 0x1ffeffee08 is on thread #1's stack\n"
-          "==7== \n"
+  if (!address.empty()) {
+    text += "==7==  Address 0x1ffeffee08 " + address + "\n";
+  }
+  text += "==7== \n"
           "==7== ----------------------------------------------------------------\n";
   return text;
 }
@@ -411,15 +414,6 @@ TEST(HelgrindReportTest, LocksHeldAreReadAsPrinted) {
   EXPECT_EQ(REPORTS[0].race.locksHeld, "1, at address 0x1FFEFFEE10");
 }
 
-/** @test A frame at another line, or in another function, is not the racy line */
-TEST(HelgrindReportTest, FrameAtNeedsTheFunctionAndTheLine) {
-  EXPECT_TRUE(check::frameAt(racyFrame(21), RACY_FUNCTION, "14_HelgrindProfiler_Racy.cpp:21"));
-  EXPECT_FALSE(check::frameAt(racyFrame(20), RACY_FUNCTION, "14_HelgrindProfiler_Racy.cpp:21"));
-  EXPECT_FALSE(check::frameAt(racyFrame(21), RACY_FUNCTION, "14_HelgrindProfiler_Racy.cpp:2"));
-  EXPECT_FALSE(
-      check::frameAt(racyFrame(21), "helgrind_demo::addTotal", "14_HelgrindProfiler_Racy.cpp:21"));
-}
-
 /** @test A directory before the file is the same place; a longer file name is not */
 TEST(HelgrindReportTest, FrameAtAcceptsTheFilesDirectory) {
   // As valgrind 3.22 printed it for a clang 21 Debug build
@@ -435,27 +429,11 @@ TEST(HelgrindReportTest, FrameAtAcceptsTheFilesDirectory) {
   EXPECT_FALSE(check::frameAt(OTHER_FILE, RACY_FUNCTION, "14_HelgrindProfiler_Racy.cpp:21"));
 }
 
-/** @test An unnamed frame in the binary is unnamed there, not in a library */
-TEST(HelgrindReportTest, FrameUnnamedOnlyInTheBinary) {
-  const std::string BINARY = "/b/bin/ptests/BenchDemo_14_HelgrindProfiler";
-
-  EXPECT_TRUE(check::frameUnnamedIn("at 0x1223D0: ??? (in " + BINARY + ")", BINARY));
-  EXPECT_FALSE(check::frameUnnamedIn("at 0x4A1D252: ??? (in /usr/lib/libstdc++.so.6)", BINARY));
-  EXPECT_FALSE(check::frameUnnamedIn(racyFrame(21), BINARY));
-}
-
 /** @test A log without a race report reads as none */
 TEST(HelgrindReportTest, NoRaceReadsAsNone) {
   EXPECT_TRUE(check::raceReports("==7== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 30 "
                                  "from 7)\n")
                   .empty());
-}
-
-/** @test The racy statement's line is found once, or not at all */
-TEST(HelgrindReportTest, LineOfFindsTheStatementOnce) {
-  EXPECT_EQ(check::lineOf("a\n  total += x;\nb\n", "total += x;"), 2u);
-  EXPECT_EQ(check::lineOf("total += x;\ntotal += x;\n", "total += x;"), 0u);
-  EXPECT_EQ(check::lineOf("a\nb\n", "total += x;"), 0u);
 }
 
 /** @test Frames at the racy statement read so, whether or not valgrind read the symbols */
@@ -499,72 +477,104 @@ TEST(HelgrindReportTest, UnnamedEarlierAccessDoesNotExcuseTheRace) {
   }
 }
 
-/* ----------------------------- Start-Up Log Tests ----------------------------- */
-
-// What decides the two checks' skip where valgrind stopped before the demo
-// binary started, on the logs valgrind 3.18.1 left for each check's run of a
-// GCC 11.4 Debug build linked by mold (the program wrote nothing, valgrind was
-// killed by SIGSEGV), with a short binary path and process id. The race
-// report before the line in the second half of each test is shaped as
-// helgrind prints one; no run printed it there.
-
 namespace {
 
-/// valgrind's log of a run of the demo binary with @p arguments that its
-/// reader's assertion stopped, with @p beforeTheLine between valgrind's
-/// opening lines and the assertion's line: nothing, as the log was left, or
-/// something of the run.
-std::string stoppedLogBefore(const std::string& arguments, const std::string& beforeTheLine) {
-  return "==7== Helgrind, a thread error detector\n"
-         "==7== Copyright (C) 2007-2017, and GNU GPL'd, by OpenWorks LLP et al.\n"
-         "==7== Using Valgrind-3.18.1 and LibVEX; rerun with -h for copyright info\n"
-         "==7== Command: /b/bin/ptests/BenchDemo_14_HelgrindProfiler " +
-         arguments +
-         "\n"
-         "==7== Parent PID: 6\n"
-         "==7== \n" +
-         beforeTheLine +
-         "\n"
-         "valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
-         "'di->bss_svma + di->bss_size == svma' failed.\n";
+/// What FindsTheRace finds wrong with the one report in @p log, its frames
+/// read as FindsTheRace reads them.
+std::vector<std::string> problemsOf(const std::string& log, bool symbolsUnreadable) {
+  const std::vector<check::RaceReport> REPORTS = check::raceReports(log);
+  EXPECT_EQ(REPORTS.size(), 1u) << log;
+  return REPORTS.empty() ? std::vector<std::string>{"no report"}
+                         : check::raceProblems(REPORTS[0], framesOf(log, symbolsUnreadable), 8,
+                                               "helgrind_demo::addJoinedLength",
+                                               "14_HelgrindProfiler_Racy.cpp:21");
 }
-
-/// The line itself, as the skip quotes it.
-constexpr const char* READER_ASSERTION =
-    "valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
-    "'di->bss_svma + di->bss_size == svma' failed.";
-
-/// A race report's opening, as helgrind prints one once the program has run.
-constexpr const char* RACE_REPORTED =
-    "==7== Possible data race during read of size 8 at 0x1FFEFFEE08 by thread #3\n"
-    "==7== Locks held: none\n"
-    "==7== \n";
-
-/// How those runs ended: valgrind killed by SIGSEGV.
-constexpr vg::ChildExit KILLED_BY_SIGSEGV{vg::ChildExit::How::Signaled, SIGSEGV};
 
 } // namespace
 
-/** @test FindsTheRace's run, stopped by valgrind's reader before it started, is that skip */
-TEST(HelgrindLogTest, RacyRunStoppedBeforeItStarted) {
-  const std::string ARGUMENTS = "--gtest_filter=Helgrind.RacyTotal --gtest_print_time=0";
+/** @test What helgrind says of the address is read after the address */
+TEST(HelgrindReportTest, AddressIsRead) {
+  const std::vector<check::RaceReport> ON_STACK =
+      check::raceReports(twoFrameSnippet(racyFrame(21), racyFrame(21)));
+  const std::vector<check::RaceReport> COUNTER =
+      check::raceReports(twoFrameSnippet(racyFrame(21), racyFrame(21), COUNTER_ADDRESS));
+  const std::vector<check::RaceReport> NONE =
+      check::raceReports(twoFrameSnippet(racyFrame(21), racyFrame(21), ""));
 
-  EXPECT_EQ(vg::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", stoppedLogBefore(ARGUMENTS, "")),
-            READER_ASSERTION);
-  EXPECT_TRUE(vg::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "",
-                                             stoppedLogBefore(ARGUMENTS, RACE_REPORTED))
-                  .empty());
+  ASSERT_EQ(ON_STACK.size(), 1u);
+  EXPECT_EQ(ON_STACK[0].address, "is on thread #1's stack");
+  ASSERT_EQ(COUNTER.size(), 1u);
+  EXPECT_EQ(COUNTER[0].address, COUNTER_ADDRESS);
+  ASSERT_EQ(NONE.size(), 1u);
+  EXPECT_EQ(NONE[0].address, "");
 }
 
-/** @test LockedTotalReportsNothing's run, stopped by valgrind's reader before it started, is that
- * skip */
-TEST(HelgrindLogTest, LockedRunStoppedBeforeItStarted) {
-  const std::string ARGUMENTS = "--gtest_filter=Helgrind.LockedTotal --gtest_print_time=0 "
-                                "--threads 4 --cycles 2 --repeats 1";
+/** @test The total's race at the racy statement has nothing wrong, wherever its address is */
+TEST(HelgrindReportTest, RaceAtTheStatementPasses) {
+  for (const char* address : {"is on thread #1's stack", COUNTER_ADDRESS, ""}) {
+    EXPECT_EQ(problemsOf(twoFrameSnippet(racyFrame(21), racyFrame(21), address), false),
+              std::vector<std::string>{})
+        << address;
+  }
+}
 
-  EXPECT_EQ(vg::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", stoppedLogBefore(ARGUMENTS, "")),
-            READER_ASSERTION);
-  EXPECT_TRUE(vg::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "",
-                                             stoppedLogBefore(ARGUMENTS, RACE_REPORTED))
-                  .empty());
+/**
+ * @test A race with a frame unnamed in the binary passes only on thread #1's
+ * stack: a coverage counter's race, or one whose address is not described,
+ * has the same size and holds no lock, and is not the total's
+ */
+TEST(HelgrindReportTest, UnnamedRaceMustBeOnTheMainThreadsStack) {
+  const std::vector<std::pair<std::string, std::string>> UNNAMED = {
+      {unnamedInBinary(), unnamedInBinary()},
+      {unnamedInBinary(), racyFrame(21)},
+      {racyFrame(21), unnamedInBinary()}};
+  for (const auto& [race, earlier] : UNNAMED) {
+    EXPECT_EQ(problemsOf(twoFrameSnippet(race, earlier), true), std::vector<std::string>{})
+        << race << " | " << earlier;
+    for (const char* address : {COUNTER_ADDRESS, ""}) {
+      const std::vector<std::string> PROBLEMS =
+          problemsOf(twoFrameSnippet(race, earlier, address), true);
+      ASSERT_EQ(PROBLEMS.size(), 1u) << race << " | " << earlier << " | " << address;
+      EXPECT_NE(PROBLEMS[0].find("a frame of the race is unnamed, and the address is not the "
+                                 "total's, on thread #1's stack (helgrind: \"" +
+                                 std::string{address} + "\")"),
+                std::string::npos)
+          << PROBLEMS[0];
+    }
+  }
+}
+
+/**
+ * @test Every other way a report can fail to be the total's race is a problem
+ * of its own; no earlier access shown is two, as it has no frame either
+ */
+TEST(HelgrindReportTest, EachOtherMismatchIsAProblem) {
+  const std::string AT = racyFrame(21);
+  const std::string RACE_LINE = "during read of size 8";
+  const auto ONE = [&](const std::string& log, const std::string& words) {
+    const std::vector<std::string> PROBLEMS = problemsOf(log, false);
+    ASSERT_EQ(PROBLEMS.size(), 1u) << log;
+    EXPECT_NE(PROBLEMS[0].find(words), std::string::npos) << PROBLEMS[0];
+  };
+  std::string log = twoFrameSnippet(AT, AT);
+  ONE(log.replace(log.find(RACE_LINE), RACE_LINE.size(), "during free of size 8"),
+      "neither a read nor a write");
+  log = twoFrameSnippet(AT, AT);
+  ONE(log.replace(log.find(RACE_LINE), RACE_LINE.size(), "during read of size 4"),
+      "a race on something other than the total");
+  log = twoFrameSnippet(AT, AT);
+  ONE(log.replace(log.find("Locks held: none"), 16, "Locks held: 1, at address 0x1FFEFFEE10"),
+      "a lock held by the racing access");
+  log = twoFrameSnippet(AT, AT);
+  ONE(log.replace(log.rfind("Locks held: none"), 16, "Locks held: 1, at address 0x1FFEFFEE10"),
+      "a lock held by the earlier access");
+  log = twoFrameSnippet(AT, AT);
+  const std::size_t CONFLICT = log.find("==7== This conflicts");
+  const std::vector<std::string> NO_EARLIER =
+      problemsOf(log.erase(CONFLICT, log.find("==7==  Address") - CONFLICT), false);
+  ASSERT_EQ(NO_EARLIER.size(), 2u) << log;
+  EXPECT_NE(NO_EARLIER[0].find("no earlier access is shown"), std::string::npos) << NO_EARLIER[0];
+  EXPECT_NE(NO_EARLIER[1].find("the earlier access is not at"), std::string::npos) << NO_EARLIER[1];
+  ONE(twoFrameSnippet(racyFrame(20), AT), "the race is not reported at");
+  ONE(twoFrameSnippet(AT, racyFrame(20)), "the earlier access is not at");
 }

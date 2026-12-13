@@ -149,10 +149,10 @@ public:
    * @brief Environment for a probe child: the snapshot without the variables
    * that inject a tool into a process, and with LC_ALL=C.
    *
-   * Removed: LD_PRELOAD, MALLOC_CONF, HEAPTRACK_*, CUDA_INJECTION64_PATH,
-   * ROCP_TOOL_LIB, ROCPROFILER_LIBRARY and VERNIER_EXTERNAL_WRAP*. A probe so
-   * never runs under the benchmark's own wrap, and tool messages are in the
-   * C locale, stable to classify.
+   * Removed: LD_PRELOAD, MALLOC_CONF, DUMP_HEAPTRACK_OUTPUT,
+   * CUDA_INJECTION64_PATH, ROCP_TOOL_LIB, ROCPROFILER_LIBRARY and
+   * VERNIER_EXTERNAL_WRAP*. A probe so never runs under the benchmark's own
+   * wrap, and tool messages are in the C locale, stable to classify.
    */
   [[nodiscard]] std::vector<std::string> probeEnvironment() const;
 

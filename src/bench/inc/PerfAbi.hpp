@@ -65,9 +65,10 @@ namespace bench {
 /// Version of the layout shared with the bench libraries. Raise it for every
 /// change to the members of PerfConfig, Stats, PerfGpuConfig, of a struct the
 /// libraries hand back (GpuStats, PerfGpuResult, MultiGpuResult, PerfRow), of
-/// the PerfRegistry both sides publish rows through, or of a profiler class
+/// the PerfRegistry both sides publish rows through, of a profiler class
 /// these headers declare (a benchmark may construct one itself, in storage of
-/// the size its headers give, through a constructor libbench runs): added
+/// the size its headers give, through a constructor libbench runs), or of a
+/// readiness plan such a profiler takes (BpftracePlan, OffCpuPlan): added
 /// (also at the end), removed, reordered or retyped; and for every change to
 /// Profiler's virtual functions, which no compared size shows.
 /// 3: Profiler::abortMeasure(). 4: JemallocProfiler's members;
@@ -77,7 +78,8 @@ namespace bench {
 /// 7: PerfRow::timed and PerfSummaryEntry::timed; NsightProfiler's members
 /// (the replay metric list is one constant, REPLAY_METRICS).
 /// 8: GperfProfiler's members, the same whatever headers a benchmark sees.
-inline constexpr std::uint32_t BENCH_ABI_VERSION = 8;
+/// 9: BpftracePlan without outputDir; OffCpuPlan's PID namespace reader.
+inline constexpr std::uint32_t BENCH_ABI_VERSION = 9;
 
 /// Exit status of a process ended by a failed check.
 inline constexpr int BENCH_ABI_MISMATCH_EXIT_CODE = 3;

@@ -10,8 +10,11 @@
  * (jemallocWrapEnvironment()) and the wrap's variables, then reads the folder
  * the run left: the one exit dump, of the demo, which jeprof reads.
  * Walkthrough 15's check support starts the child and reads its output
- * (12_MemcheckProfiler_Check.hpp), as demo 14's check uses it. ctest runs it
- * under the demo and jemalloc labels.
+ * (12_MemcheckProfiler_Check.hpp), as demo 14's check uses it. Whether a
+ * jemalloc with profiling can be preloaded here is the readiness tests' check
+ * (JemallocProfilingCheck.hpp), and jeprof's total is read with the jemalloc
+ * backend's line reader (TextLines.hpp). ctest runs it under the demo and
+ * jemalloc labels.
  *
  * Usage:
  *   @code{.sh}
@@ -25,6 +28,8 @@
 #include "src/bench/demo/helpers/SkipUnlessUnderValgrind.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerJemalloc.hpp"
+#include "src/bench/src/TextLines.hpp"
+#include "src/bench/utst/JemallocProfilingCheck.hpp"
 
 #include <unistd.h>
 
@@ -103,18 +108,6 @@ std::string demoPath() {
 fs::path scratchDir() {
   std::string dirTemplate = (fs::temp_directory_path() / "vernier-demo16-XXXXXX").string();
   return ::mkdtemp(dirTemplate.data()) != nullptr ? fs::path(dirTemplate) : fs::path();
-}
-
-/// The first line of @p text that holds @p needle, or "".
-std::string lineWith(const std::string& text, const std::string& needle) {
-  std::istringstream in(text);
-  std::string line;
-  while (std::getline(in, line)) {
-    if (line.find(needle) != std::string::npos) {
-      return line;
-    }
-  }
-  return {};
 }
 
 /* ----------------------------- Runs ----------------------------- */
@@ -211,7 +204,7 @@ JeprofView readWithJeprof(const std::string& demo, const fs::path& dump) {
   view.end =
       vg::runLogged({"jeprof", "--text", "--alloc_space", "--cum", demo, dump.string()}, OUTPUT);
   view.text = vg::readText(OUTPUT);
-  const std::string TOTAL = lineWith(view.text, "Total: ");
+  const std::string TOTAL = vernier::bench::text_lines::lineWith(view.text, "Total: ");
   if (!TOTAL.empty()) {
     view.totalMb = std::strtod(TOTAL.c_str() + TOTAL.find("Total: ") + 7, nullptr);
   }
@@ -219,10 +212,12 @@ JeprofView readWithJeprof(const std::string& demo, const fs::path& dump) {
 }
 
 /**
- * @brief Why this check cannot run here; empty when it can. Its own probe of
- *        the profiling jemalloc, apart from the backend's: preloaded into
- *        /bin/true with profiling and a dump at exit, jemalloc must leave
- *        that dump in @p dir.
+ * @brief Why this check cannot run here; empty when it can: the demo is built
+ *        with a sanitizer jemalloc does not profile under, no jemalloc with
+ *        profiling can be preloaded here (noProfilingJemalloc(), the tests'
+ *        own check apart from the backend's, which leaves its files in
+ *        @p dir), or jeprof or the binutils it names functions with are not
+ *        on PATH.
  */
 std::string cannotRun(const fs::path& dir) {
   if constexpr (demo::BUILT_WITH_ASAN_OR_TSAN) {
@@ -237,27 +232,9 @@ std::string cannotRun(const fs::path& dir) {
   const fs::path PROBE = dir / "probe";
   std::error_code ec;
   fs::create_directories(PROBE, ec);
-  const fs::path OUTPUT = dir / "probe.txt";
-  const vg::ChildExit END = vg::runLogged(
-      {"env", std::string{"LD_PRELOAD="} + vernier::bench::JEMALLOC_PRELOAD,
-       "MALLOC_CONF=prof:true,prof_final:true,prof_prefix:" + (PROBE / "check").string(),
-       "/bin/true"},
-      OUTPUT);
-  const std::string SAID = vg::readText(OUTPUT);
-  if (const std::string REFUSED = lineWith(SAID, "cannot be preloaded"); !REFUSED.empty()) {
-    return "no jemalloc can be preloaded here. The loader said:\n" + REFUSED;
-  }
-  if (const std::string REJECTED = lineWith(SAID, "Invalid conf pair: prof:true");
-      !REJECTED.empty()) {
-    return "the jemalloc preloaded here is built without profiling. It said:\n" + REJECTED;
-  }
-  bool wrote = false;
-  for (const auto& entry : fs::directory_iterator(PROBE, ec)) {
-    wrote = wrote || entry.path().filename().string().find(".f.heap") != std::string::npos;
-  }
-  if (!wrote) {
-    return "jemalloc preloaded into /bin/true with profiling wrote no exit dump (env " +
-           vg::describe(END) + "):\n" + vg::lastLines(SAID);
+  if (const std::string WHY = vernier::bench::test::noProfilingJemalloc(PROBE.string());
+      !WHY.empty()) {
+    return WHY;
   }
   if (!vernier::bench::profiler_env::isOnPath("jeprof")) {
     return "jeprof is not on PATH; this check reads the demo's dump with it";

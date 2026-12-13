@@ -2,25 +2,31 @@
  * @file ValgrindReaderAssertion_uTest.cpp
  * @brief Unit tests for ValgrindReaderAssertion.hpp: valgrind's line when an
  * assertion in its debug-information reader stopped it before the program
- * started.
+ * started, and what a skip quotes.
  *
  * Notes:
  *  - The texts are valgrind 3.18.1's, from real runs on x86-64 with a short
  *    program path and process id: callgrind on the stream it shares with the
  *    program (the reader's assertion on a GCC 11.4 Debug binary linked by
- *    mold, the reader giving up, a program that aborts before its tests) and
- *    helgrind with a log file of its own. A line of the program's or of
- *    valgrind's before the assertion, and a crash report after it, are shaped
- *    as valgrind and such a program print them; no run printed them there.
+ *    mold, the reader giving up, a program that aborts before its tests),
+ *    helgrind with a log file of its own, and a program's own failed assert()
+ *    before main. Shaped as valgrind and such a program print them, though no
+ *    run printed them there: a line of the program's or of valgrind's before
+ *    the assertion, a crash report or empty lines after it, a copy whose
+ *    lines lost their trailing spaces, the other assertions and the reader's
+ *    text altered.
  */
 
 #include "src/bench/utst/ValgrindReaderAssertion.hpp"
 
 #include <gtest/gtest.h>
 
+#include <sstream>
 #include <string>
+#include <vector>
 
 using vernier::bench::test::readerAssertionBeforeStart;
+using vernier::bench::test::valgrindStoppedFirst;
 
 /* ----------------------------- Constants ----------------------------- */
 
@@ -58,6 +64,24 @@ std::string callgrindStoppedBeforeStart() {
   return std::string(CALLGRIND_OPENING) + "\n" + READER_ASSERTION + "\n";
 }
 
+/// helgrind's log file as it ends when @p line stopped it before the program
+/// started: its opening lines, an empty line and @p line, nothing after it.
+std::string helgrindLogEndingWith(const std::string& line) {
+  return std::string(HELGRIND_LOG_OPENING) + "\n" + line + "\n";
+}
+
+/// @p text with the spaces at the end of its lines removed, as a copy that
+/// trims lines keeps it: valgrind's empty "==7== " lines become "==7==".
+std::string withLinesTrimmed(const std::string& text) {
+  std::string out;
+  std::istringstream in(text);
+  for (std::string line; std::getline(in, line);) {
+    line.erase(line.find_last_not_of(' ') + 1);
+    out += line + "\n";
+  }
+  return out;
+}
+
 } // namespace
 
 /* ----------------------------- API Tests ----------------------------- */
@@ -68,11 +92,62 @@ TEST(ValgrindReaderAssertionTest, CallgrindStreamStoppedBeforeStartIsQuoted) {
   EXPECT_EQ(readerAssertionBeforeStart(true, "", callgrindStoppedBeforeStart()), READER_ASSERTION);
 }
 
-/** @test In a log file of its own, the assertion right after valgrind's opening is quoted */
+/**
+ * @test In a log file of its own, the assertion right after valgrind's opening
+ * is quoted: also with empty lines after it, and in a copy whose lines lost
+ * their trailing spaces
+ */
 TEST(ValgrindReaderAssertionTest, LogFileStoppedBeforeStartIsQuoted) {
-  const std::string LOG = std::string(HELGRIND_LOG_OPENING) + "\n" + READER_ASSERTION + "\n";
+  const std::string LOG = helgrindLogEndingWith(READER_ASSERTION);
 
   EXPECT_EQ(readerAssertionBeforeStart(true, "", LOG), READER_ASSERTION);
+  EXPECT_EQ(readerAssertionBeforeStart(true, "", LOG + "\n==7== \n"), READER_ASSERTION);
+  EXPECT_EQ(readerAssertionBeforeStart(true, "", withLinesTrimmed(LOG)), READER_ASSERTION);
+}
+
+/** @test Another assertion, or the reader's text not as a line of its own, is not taken */
+TEST(ValgrindReaderAssertionTest, OnlyTheReadersAssertionIsTaken) {
+  const std::vector<std::string> OTHERS = {
+      // The same function's other assertion, and another function's
+      "valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->sbss_svma + di->sbss_size == svma' failed.",
+      "valgrind: m_debuginfo/readelf.c:2478 (read_elf_symtab__normal): Assertion "
+      "'di->bss_svma + di->bss_size == svma' failed.",
+      // Another reader's source, valgrind's core elsewhere, the tool itself
+      "valgrind: m_debuginfo/readdwarf3.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->bss_svma + di->bss_size == svma' failed.",
+      "valgrind: m_mallocfree.c:303 (get_bszB_as_is): Assertion 'bszB_lo == bszB_hi' failed.",
+      "Memcheck: mc_leakcheck.c:1106 (lc_scan_memory): Assertion 'bad_scanned_addr >= "
+      "VG_ROUNDUP(start, sizeof(Addr))' failed.",
+      // The program's own, as a program whose assert() failed before main
+      // printed it
+      "assert_before_main: assert_before_main.cpp:5: FailsAtStartup::FailsAtStartup(): Assertion "
+      "`!\"the program's own assertion before main\"' failed.",
+      // The reader's text behind a log prefix, without its line number, with
+      // more after it
+      std::string("==7== ") + READER_ASSERTION,
+      "valgrind: m_debuginfo/readelf.c: (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->bss_svma + di->bss_size == svma' failed.",
+      std::string(READER_ASSERTION) + " Sorry.",
+      // Each part the line is held to, changed alone and at its own length:
+      // another source as long as readelf.c, another assertion as long as the
+      // reader's, a line number that is not one
+      "valgrind: m_debuginfo/readpdb.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->bss_svma + di->bss_size == svma' failed.",
+      "valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->bss_avma + di->bss_size == avma' failed.",
+      "valgrind: m_debuginfo/readelf.c:24x8 (vgModuleLocal_read_elf_debug_info): Assertion "
+      "'di->bss_svma + di->bss_size == svma' failed.",
+  };
+  for (const std::string& other : OTHERS) {
+    EXPECT_TRUE(readerAssertionBeforeStart(true, "", helgrindLogEndingWith(other)).empty())
+        << other;
+  }
+  // The same assertion at another line of another release's source
+  const std::string ELSEWHERE = "valgrind: m_debuginfo/readelf.c:2512 "
+                                "(vgModuleLocal_read_elf_debug_info): Assertion "
+                                "'di->bss_svma + di->bss_size == svma' failed.";
+  EXPECT_EQ(readerAssertionBeforeStart(true, "", helgrindLogEndingWith(ELSEWHERE)), ELSEWHERE);
 }
 
 /** @test valgrind's line is taken only when valgrind was killed by a signal */
@@ -82,7 +157,7 @@ TEST(ValgrindReaderAssertionTest, OnlyAKilledValgrindStoppedBeforeStart) {
 
 /** @test A program that wrote anything had started: in its own file or on the shared stream */
 TEST(ValgrindReaderAssertionTest, AProgramThatWroteHadStarted) {
-  const std::string LOG = std::string(HELGRIND_LOG_OPENING) + "\n" + READER_ASSERTION + "\n";
+  const std::string LOG = helgrindLogEndingWith(READER_ASSERTION);
   const std::string PROGRAM_FIRST = std::string(CALLGRIND_OPENING) +
                                     "Running main() from gmock_main.cc\n"
                                     "\n" +
@@ -146,4 +221,27 @@ TEST(ValgrindReaderAssertionTest, TheReadersGiveUpIsNotTaken) {
 
   EXPECT_TRUE(readerAssertionBeforeStart(false, "", GIVE_UP).empty());
   EXPECT_TRUE(readerAssertionBeforeStart(true, "", GIVE_UP).empty());
+}
+
+/**
+ * @test A skip quotes the reader's give-up, or its assertion with valgrind
+ * killed by a signal and nothing written, each after the caller's words; that
+ * line with valgrind exiting, after the program wrote, or another of
+ * valgrind's assertions is no skip
+ */
+TEST(ValgrindReaderAssertionTest, ASkipQuotesTheGiveUpOrTheAssertion) {
+  const std::string LOG = helgrindLogEndingWith(READER_ASSERTION);
+  const std::string GAVE_UP = "==7== Valgrind: debuginfo reader: Possibly corrupted debuginfo "
+                              "file.\n==7== Valgrind: I can't recover.  Giving up.  Sorry.";
+  const std::string OTHER = "valgrind: m_debuginfo/debuginfo.c:1234 (vgModuleLocal_load_one): "
+                            "Assertion 'di->have_dinfo' failed.";
+  const auto STOPPED = [](bool killed, const std::string& output, const std::string& log) {
+    return valgrindStoppedFirst(killed, output, log, "gave up: ", "asserted: ");
+  };
+
+  EXPECT_EQ(STOPPED(true, "", LOG), std::string("asserted: ") + READER_ASSERTION);
+  EXPECT_EQ(STOPPED(false, "", helgrindLogEndingWith(GAVE_UP)), "gave up: " + GAVE_UP);
+  EXPECT_EQ(STOPPED(false, "", LOG), "") << "valgrind exited";
+  EXPECT_EQ(STOPPED(true, "Running main() from gmock_main.cc\n", LOG), "") << "the program wrote";
+  EXPECT_EQ(STOPPED(true, "", helgrindLogEndingWith(OTHER)), "") << "another assertion";
 }

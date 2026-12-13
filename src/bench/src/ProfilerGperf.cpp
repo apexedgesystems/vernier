@@ -11,7 +11,6 @@
 #include <unistd.h>
 
 #include <array>
-#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -21,8 +20,10 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -42,26 +43,6 @@ namespace bench {
 
 namespace {
 
-/**
- * @brief Detect if the current binary was compiled with DWARF v5.
- *
- * gperftools uses libunwind for stack unwinding, which has known issues with
- * DWARF v5 debug info (clang-14+ defaults to v5). Symptoms: 20-50% of samples
- * misattributed to wrong functions.
- *
- * Workaround: compile with -gdwarf-4 -fno-omit-frame-pointer
- */
-bool detectDwarfV5Warning() {
-  // Clang 14+ defaults to DWARF v5; GCC 11+ uses DWARF v5 with -gdwarf-5
-  // We can only detect at compile time whether we're likely to have the issue
-#if defined(__clang_major__) && __clang_major__ >= 14
-#if !defined(__DWARF_VERSION__) || __DWARF_VERSION__ >= 5
-  return true;
-#endif
-#endif
-  return false;
-}
-
 /** @brief The analyzers --profile-analyze may run, in the order they are tried. */
 constexpr const char* ANALYZERS[] = {"google-pprof", "pprof"};
 
@@ -73,15 +54,55 @@ constexpr int ANALYZER_PROBE_TIMEOUT_MS = 10000;
 /** @brief Bound on one analyzer run; symbolizing a large binary takes a while. */
 constexpr int ANALYZER_TIMEOUT_MS = 120000;
 
-/** @brief The first @p lines lines of @p text. */
-std::string firstLines(const std::string& text, std::size_t lines) {
-  std::istringstream in(text);
-  std::string line;
-  std::string out;
-  for (std::size_t i = 0; i < lines && std::getline(in, line); ++i) {
-    out += line + "\n";
+/** @brief The part of an analyzer's report the analysis prints, and its rows. */
+struct PprofCut {
+  std::string text;        ///< The lines printed.
+  std::size_t shown = 0;   ///< Rows among them.
+  std::size_t leftOut = 0; ///< Rows at the profile's total that were left out.
+};
+
+/**
+ * @brief google-pprof's --text report as the analysis prints it: its lines
+ * up to its "Total: <N> samples" line, then its first @p rows rows after the
+ * rows whose cumulative count (the fourth column) is that total are left
+ * out, since every sample holds them (the harness that runs each case). A
+ * report without a "Total:" line is all rows.
+ */
+PprofCut cutPprofReport(const std::string& report, std::size_t rows) {
+  std::vector<std::string> lines;
+  std::istringstream in(report);
+  for (std::string line; std::getline(in, line);) {
+    lines.push_back(line);
   }
-  return out;
+  std::size_t first = 0;
+  std::string total;
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    std::istringstream words(lines[i]);
+    std::string word;
+    std::string count;
+    if (words >> word >> count && word == "Total:") {
+      total = count;
+      first = i + 1;
+    }
+  }
+  PprofCut cut;
+  for (std::size_t i = 0; i < first; ++i) {
+    cut.text += lines[i] + "\n";
+  }
+  for (std::size_t i = first; i < lines.size(); ++i) {
+    std::istringstream words(lines[i]);
+    std::vector<std::string> columns;
+    for (std::string word; words >> word;) {
+      columns.push_back(word);
+    }
+    if (columns.size() > 3 && columns[3] == total) {
+      ++cut.leftOut;
+    } else if (cut.shown < rows) {
+      cut.text += lines[i] + "\n";
+      ++cut.shown;
+    }
+  }
+  return cut;
 }
 #endif
 
@@ -181,6 +202,22 @@ ReadinessResult checkGperfRequest(const ReadinessRequest& request, const Readine
                            "CPU profiling is not compiled in (gperftools/profiler.h was absent)",
                            "apt install libgperftools-dev (or equivalent), then rebuild.");
   }
+  // gperftools starts a profile of the whole process at launch when one of
+  // these names a file, and no case's own profile of that kind can start
+  // beside it. The value is not quoted: gperftools marks the variable's first
+  // byte in the process it starts in, for the processes that process starts.
+  for (const auto& [WANTED, VARIABLE, KIND] :
+       {std::tuple{plan->modes.cpu, "CPUPROFILE", "CPU"},
+        std::tuple{plan->modes.heap, "HEAPPROFILE", "heap"}}) {
+    if (WANTED && !ctx.get(VARIABLE).value_or("").empty()) {
+      return readinessResult(
+          ReadinessCause::CONFIGURATION,
+          std::string{VARIABLE} + " is set in the environment: gperftools then " +
+              "profiles the whole process from its start, and no case's own " + KIND +
+              " profile can start beside that one",
+          std::string{"Unset "} + VARIABLE + ": --profile gperf profiles each case on its own.");
+    }
+  }
 
   // The rate the CPU capture samples at; a rate it cannot take collects nothing.
   const GperfSampling SAMPLING = decideGperfSampling(plan->modes, request.profileFrequency, ctx);
@@ -236,8 +273,21 @@ GperfAnalysis decideGperfAnalysis(const GperfModes& modes, bool analyze,
       notExecutable = FOUND->path;
     }
   }
-  if (!analyze || !modes.cpu) {
+  if (!analyze) {
     return analysis; // no analysis promised: the analyzer is only named
+  }
+  if (!modes.cpu) {
+    // The analysis reads a CPU profile, which a heap capture alone makes none of.
+    analysis.error = readinessResult(
+        ReadinessCause::UNSUPPORTED,
+        "--profile-analyze reads a CPU profile, and this request captures the heap only; the "
+        "heap capture still runs and its dumps are kept",
+        "Read the dumps by hand: " +
+            (analysis.analyzer.empty() ? std::string{"google-pprof"} : analysis.analyzer) +
+            " --text <this program> <Case>.gperf/heap.NNNN.heap; or ask for --profile-args both, "
+            "or drop --profile-analyze.",
+        ReadinessStage::ANALYSIS);
+    return analysis;
   }
   const std::string KEPT =
       "; the " + capturedModes(modes) + " capture still runs and cpu.prof is kept";
@@ -538,16 +588,6 @@ void GperfProfiler::applyPlan() {
   // hand-made plan from naming one.
   wantCpu_ = plan_->modes.cpu && UB_HAS_GPERF_CPU != 0;
   wantHeap_ = plan_->modes.heap && UB_HAS_GPERF_HEAP != 0;
-
-  // DWARF v5 warning (once per process)
-  static std::atomic<bool> warned{false};
-  if (wantCpu_ && detectDwarfV5Warning() && !warned.exchange(true)) {
-    std::fprintf(stderr,
-                 "\n[WARN] gperftools: Clang DWARF v5 detected. Sample attribution may be "
-                 "inaccurate (20-50%% misattribution).\n"
-                 "   Fix: compile with -gdwarf-4 -fno-omit-frame-pointer\n"
-                 "   Also recommended: setarch -R (disable ASLR) for consistent addresses\n\n");
-  }
 }
 
 GperfProfiler::~GperfProfiler() { stopCapture(); }
@@ -769,9 +809,9 @@ void GperfProfiler::runPprofAnalysis() const {
   const ReadinessContext CTX = ReadinessContext::capture();
 
   // Runs one view with the resolved analyzer, directly (no shell, no head),
-  // prints its first lines, and reports a failure without touching the raw
-  // profile. Returns false on failure.
-  const auto VIEW = [&](const std::vector<std::string>& args, std::size_t lines) {
+  // and returns its report; a failure is reported without touching the raw
+  // profile, and returns nullopt.
+  const auto VIEW = [&](const std::vector<std::string>& args) -> std::optional<std::string> {
     std::vector<std::string> argv{plan_->analyzer};
     argv.insert(argv.end(), args.begin(), args.end());
     argv.push_back(EXE);
@@ -781,7 +821,7 @@ void GperfProfiler::runPprofAnalysis() const {
                                           cpuPath_ + ")",
                                       RUN, ReadinessStage::ANALYSIS)) {
       ProfilerRegistry::instance().reportFailure("gperf", testName_, *unseen);
-      return false;
+      return std::nullopt;
     }
     if (!RUN.succeeded()) {
       const std::string TAIL = outputTail(RUN.errorOutput);
@@ -793,25 +833,36 @@ void GperfProfiler::runPprofAnalysis() const {
            plan_->analyzer + " failed on the profile: " + RUN.describe() +
                (TAIL.empty() ? "" : ": " + TAIL) + "; raw profile kept at " + cpuPath_,
            "Run it by hand to see why: " + command, ReadinessStage::ANALYSIS);
-      return false;
+      return std::nullopt;
     }
-    const std::string REPORT = firstLines(RUN.output, lines);
-    // google-pprof prints nothing at all for a profile without samples.
-    std::fputs(REPORT.empty() ? "(the analyzer printed no report; a very short run may hold no "
-                                "samples)\n"
-                              : REPORT.c_str(),
+    return RUN.output;
+  };
+  // google-pprof prints nothing at all for a profile without samples.
+  const auto PRINT = [](const PprofCut& cut) {
+    std::fputs(cut.text.empty() ? "(the analyzer printed no report; a very short run may hold no "
+                                  "samples)\n"
+                                : cut.text.c_str(),
                stdout);
-    return true;
   };
 
-  std::printf("\n=== gperftools Auto-Analysis (top 15 by cumulative) ===\n");
-  std::printf("Profile: %s\nAnalyzer: %s\n\n", cpuPath_.c_str(), plan_->analyzer.c_str());
-  // Cumulative view: the most useful for finding hotspots.
-  if (!VIEW({"--text", "--cum", "--lines"}, 20)) {
+  // Cumulative view: the most useful for finding hotspots, below the frames
+  // every sample holds.
+  const std::optional<std::string> CUMULATIVE = VIEW({"--text", "--cum", "--lines"});
+  if (!CUMULATIVE) {
     return;
   }
-  std::printf("\n--- Self time (top 10) ---\n\n");
-  (void)VIEW({"--text", "--lines"}, 15);
+  const PprofCut BY_CUMULATIVE = cutPprofReport(*CUMULATIVE, 15);
+  std::printf("\n=== gperftools Auto-Analysis (top %zu by cumulative", BY_CUMULATIVE.shown);
+  if (BY_CUMULATIVE.leftOut > 0) {
+    std::printf("; %zu rows on every sample left out", BY_CUMULATIVE.leftOut);
+  }
+  std::printf(") ===\nProfile: %s\nAnalyzer: %s\n\n", cpuPath_.c_str(), plan_->analyzer.c_str());
+  PRINT(BY_CUMULATIVE);
+  if (const std::optional<std::string> SELF = VIEW({"--text", "--lines"})) {
+    const PprofCut BY_SELF = cutPprofReport(*SELF, 10);
+    std::printf("\n--- Self time (top %zu) ---\n\n", BY_SELF.shown);
+    PRINT(BY_SELF);
+  }
   std::printf("\n");
   std::fflush(stdout);
 #endif
@@ -853,8 +904,10 @@ std::unique_ptr<Profiler> makePlannedGperfProfiler(const PerfConfig& cfg,
 } // namespace vernier
 
 // gperf takes a sampling rate: its check reads the variable gperftools takes
-// the rate from at start, so a change to it is a new decision.
+// the rate from at start, and the two that start a profile at launch, so a
+// change to any of them is a new decision.
 VERNIER_REGISTER_READINESS_BACKEND("gperf", ::vernier::bench::checkGperfRequest,
                                    ::vernier::bench::makePlannedGperfProfiler,
                                    "Install libgperftools-dev and rebuild.",
-                                   ::vernier::bench::SAMPLING_RATE_VARIABLE)
+                                   ::vernier::bench::SAMPLING_RATE_VARIABLE, "CPUPROFILE",
+                                   "HEAPPROFILE")

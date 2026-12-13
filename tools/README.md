@@ -293,8 +293,9 @@ timing cells are empty as in a run under ncu, and `bench run` refuses
 `--analyze` for a run under ncu before anything starts.
 
 In-process backends (`perf`, `gperf`, `rapl`, `bpftrace`, `offcpu`) run the
-binary directly, which reads `--profile-args` itself, and the C++ harness
-manages its own per-test artifact subdirs.
+binary directly, which reads `--profile-args` itself (`bpftrace` and `offcpu`
+take no mode and refuse any word), and the C++ harness manages its own
+per-test artifact subdirs.
 
 With `--profile gperf`, `--profile-frequency HZ` starts the binary with
 `CPUPROFILE_FREQUENCY=HZ`, the variable gperftools reads its sampling rate

@@ -6,6 +6,7 @@
 #include "src/bench/inc/ProfilerPerf.hpp"
 
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/src/PerfStatReport.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include <initializer_list>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -44,15 +46,6 @@ namespace bench {
 
 namespace {
 
-bool startsWithTrim(const std::string& s, const char* prefix) {
-  std::size_t i = 0;
-  while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) {
-    ++i;
-  }
-  const std::size_t PLEN = std::strlen(prefix);
-  return (s.size() >= i + PLEN && s.compare(i, PLEN, prefix) == 0);
-}
-
 const char* modeName(PerfMode mode) {
   switch (mode) {
   case PerfMode::RECORD:
@@ -67,6 +60,250 @@ const char* modeName(PerfMode mode) {
   return "stat";
 }
 
+/// --profile-args as perf reads it: the mode its first word names, and the
+/// text perf is given after the mode's own words.
+struct PerfWords {
+  PerfMode mode = PerfMode::STAT;
+  std::string rest; ///< stat: the whole text; record, mem, c2c: the text after the mode word.
+};
+
+/**
+ * @brief The mode @p profileArgs names and the text that follows it. The first
+ * word, after any spaces and tabs, ends at the next blank or at the end: a
+ * mode's name (modeName()) selects that mode and leaves the text after it; any
+ * other text, a longer word such as "recordx" included, is stat's whole.
+ */
+PerfWords readPerfWords(const std::string& profileArgs) {
+  const std::size_t FROM = profileArgs.find_first_not_of(" \t");
+  if (FROM == std::string::npos) {
+    return {};
+  }
+  // At the end of the text TO is npos, and substr() takes the rest.
+  const std::size_t TO = profileArgs.find_first_of(" \t", FROM);
+  const std::string WORD = profileArgs.substr(FROM, TO - FROM);
+  for (const PerfMode MODE : {PerfMode::RECORD, PerfMode::MEM, PerfMode::C2C}) {
+    if (WORD == modeName(MODE)) {
+      return {MODE, TO == std::string::npos ? std::string{} : profileArgs.substr(TO)};
+    }
+  }
+  return {PerfMode::STAT, profileArgs};
+}
+
+/// Why the check refuses a word of perf stat's text: what the word makes perf
+/// stat do, and the hint's reason after "Drop <word>: ", or nullptr for a word
+/// perf stat does not take, whose hint says how to write one.
+struct StatRefusal {
+  const char* does;
+  const char* hint;
+};
+
+/// The reasons a word is dropped: the backend reads perf stat's default
+/// report, and has perf stat count the benchmark's process and nothing else.
+constexpr const char* READS_THE_REPORT =
+    "the backend reads perf stat's default report from its standard error; run perf stat by "
+    "hand for another layout or destination.";
+constexpr const char* COUNTS_ONLY =
+    "the backend has perf stat count the benchmark's process and do nothing else; run perf stat "
+    "by hand for more.";
+
+constexpr StatRefusal LAYOUT{
+    "makes perf stat print its report in a layout the backend does not read", READS_THE_REPORT};
+constexpr StatRefusal ELSEWHERE{
+    "makes perf stat write its report where the backend does not read it", READS_THE_REPORT};
+constexpr StatRefusal COMMAND{"makes perf stat run a command", COUNTS_ONLY};
+constexpr StatRefusal TARGET{
+    "sets what perf stat counts, which the backend sets to the benchmark's process", COUNTS_ONLY};
+constexpr StatRefusal SYSTEM{"makes perf stat measure or change the whole system", COUNTS_ONLY};
+constexpr StatRefusal WINDOW{
+    "sets when perf stat counts, which the backend sets to the measured window",
+    "the backend starts and stops perf stat's count with the measured window."};
+constexpr StatRefusal NEGATION{"undoes an option the backend refuses or sets itself", COUNTS_ONLY};
+constexpr StatRefusal UNKNOWN{"is not a perf stat option the backend knows", nullptr};
+
+/// A perf stat option, as perf 6.8's `perf stat -h` names it.
+struct StatOption {
+  char shortName;             ///< Its letter, or 0.
+  const char* longName;       ///< Its long name, without the dashes.
+  bool takesValue;            ///< Its value is required (as the next word, or attached).
+  const StatRefusal* refused; ///< Why --profile-args may not give it, or nullptr.
+};
+
+/// Every option perf 6.8's `perf stat -h` lists. No long name here is
+/// another's "no-" form.
+constexpr std::array<StatOption, 56> STAT_OPTIONS = {{
+    {'x', "field-separator", true, &LAYOUT},
+    {'I', "interval-print", true, &LAYOUT},
+    {0, "interval-count", true, &LAYOUT},
+    {0, "interval-clear", false, &LAYOUT},
+    {0, "per-thread", false, &LAYOUT},
+    {'j', "json-output", false, &LAYOUT},
+    {0, "metric-only", false, &LAYOUT},
+    {'A', "no-aggr", false, &LAYOUT},
+    {0, "no-merge", false, &LAYOUT},
+    {0, "per-core", false, &LAYOUT},
+    {0, "per-socket", false, &LAYOUT},
+    {0, "per-die", false, &LAYOUT},
+    {0, "per-node", false, &LAYOUT},
+    {0, "per-cache", false, &LAYOUT},
+    {0, "quiet", false, &LAYOUT},
+    {'r', "repeat", true, &LAYOUT},
+    {'o', "output", true, &ELSEWHERE},
+    {0, "append", false, &ELSEWHERE},
+    {0, "log-fd", true, &ELSEWHERE},
+    {0, "pre", true, &COMMAND},
+    {0, "post", true, &COMMAND},
+    {'p', "pid", true, &TARGET},
+    {'t', "tid", true, &TARGET},
+    {'a', "all-cpus", false, &TARGET},
+    {'C', "cpu", true, &TARGET},
+    {'G', "cgroup", true, &TARGET},
+    {0, "for-each-cgroup", true, &TARGET},
+    {0, "iostat", false, &SYSTEM},
+    {0, "smi-cost", false, &SYSTEM},
+    {'S', "sync", false, &SYSTEM},
+    {0, "control", true, &WINDOW},
+    {0, "timeout", true, &WINDOW},
+    {'B', "big-num", false, nullptr},
+    {'D', "delay", true, nullptr},
+    {'d', "detailed", false, nullptr},
+    {'e', "event", true, nullptr},
+    {'i', "no-inherit", false, nullptr},
+    {'M', "metrics", true, nullptr},
+    {'n', "null", false, nullptr},
+    {'T', "transaction", false, nullptr},
+    {'v', "verbose", false, nullptr},
+    {0, "all-kernel", false, nullptr},
+    {0, "all-user", false, nullptr},
+    {0, "cputype", true, nullptr},
+    {0, "filter", true, nullptr},
+    {0, "hybrid-merge", false, nullptr},
+    {0, "metric-no-group", false, nullptr},
+    {0, "metric-no-merge", false, nullptr},
+    {0, "metric-no-threshold", false, nullptr},
+    {0, "no-csv-summary", false, nullptr},
+    {0, "percore-show-thread", false, nullptr},
+    {0, "scale", false, nullptr},
+    {0, "summary", false, nullptr},
+    {0, "table", false, nullptr},
+    {0, "td-level", true, nullptr},
+    {0, "topdown", false, nullptr},
+}};
+
+/// The option of the letter @p letter, or nullptr.
+const StatOption* statOptionLettered(char letter) {
+  for (const StatOption& OPTION : STAT_OPTIONS) {
+    if (OPTION.shortName == letter) {
+      return &OPTION;
+    }
+  }
+  return nullptr;
+}
+
+/// The option a long word names, and whether the word is its negation.
+struct LongName {
+  const StatOption* option = nullptr; ///< nullptr when the word names no option by a whole name.
+  bool negated = false;               ///< "--no-name", or "--name" for an option named "no-name".
+};
+
+/// The option the name of a long word ("--name" or "--name=value", the name
+/// without the dashes and the value) names: an option's whole long name, or
+/// its negation.
+LongName longOptionNamed(std::string_view name) {
+  for (const StatOption& OPTION : STAT_OPTIONS) {
+    const std::string_view LONG = OPTION.longName;
+    if (name == LONG) {
+      return {&OPTION, false};
+    }
+    if ((name.starts_with("no-") && name.substr(3) == LONG) ||
+        (LONG.starts_with("no-") && name == LONG.substr(3))) {
+      return {&OPTION, true};
+    }
+  }
+  return {};
+}
+
+/// stat's text in words, split at blanks as the check reads it.
+std::vector<std::string> statWords(const std::string& text) {
+  std::istringstream in(text);
+  std::vector<std::string> words;
+  for (std::string word; in >> word;) {
+    words.push_back(word);
+  }
+  return words;
+}
+
+/**
+ * @brief The first of stat's words the check refuses, named as written ("-x",
+ * "--output", a command's word in quotes), and why; nullopt when it refuses
+ * none. The words are read as perf reads its own: a word that is neither an
+ * option nor an option's value starts the command perf runs, as does "--"; a
+ * word "--name" or "--name=value" is a long option, which the check knows
+ * only by its whole name or as its negation ("--no-name", which takes no
+ * value and is refused with the option it undoes), since perf takes a
+ * shortened name for the option it begins; a word "-abc" is a group of
+ * letters, each an option, the rest of the word after one that takes a value
+ * being that value; an option that takes a value and has none attached takes
+ * the next word.
+ */
+std::optional<std::pair<std::string, const StatRefusal*>>
+refusedStatOption(const std::vector<std::string>& words) {
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    const std::string& WORD = words[i];
+    if (WORD == "--") {
+      return std::pair{WORD, &COMMAND};
+    }
+    if (WORD.size() < 2 || WORD[0] != '-') {
+      return std::pair{"'" + WORD + "'", &COMMAND};
+    }
+    if (WORD.rfind("--", 0) == 0) {
+      const std::size_t EQUALS = WORD.find('=');
+      const std::string NAME =
+          WORD.substr(2, EQUALS == std::string::npos ? std::string::npos : EQUALS - 2);
+      const LongName NAMED = longOptionNamed(NAME);
+      if (NAMED.option == nullptr) {
+        return std::pair{"--" + NAME, &UNKNOWN};
+      }
+      if (NAMED.negated && NAMED.option->refused) {
+        return std::pair{"--" + NAME, &NEGATION};
+      }
+      if (NAMED.negated) {
+        continue;
+      }
+      if (NAMED.option->refused) {
+        return std::pair{"--" + NAME, NAMED.option->refused};
+      }
+      if (NAMED.option->takesValue && EQUALS == std::string::npos) {
+        ++i;
+      }
+      continue;
+    }
+    for (std::size_t at = 1; at < WORD.size(); ++at) {
+      const StatOption* OPTION = statOptionLettered(WORD[at]);
+      if (OPTION == nullptr) {
+        return std::pair{std::string{'-', WORD[at]}, &UNKNOWN};
+      }
+      if (OPTION->refused) {
+        return std::pair{std::string{'-', WORD[at]}, OPTION->refused};
+      }
+      if (OPTION->takesValue) {
+        i += at + 1 == WORD.size() ? 1 : 0;
+        break;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+/** @brief The check's answer to a word refusedStatOption() refuses, as it names it. */
+ReadinessResult refusedStatText(const std::string& name, const StatRefusal& why) {
+  return readinessResult(
+      ReadinessCause::CONFIGURATION, name + " in --profile-args " + why.does,
+      why.hint != nullptr
+          ? "Drop " + name + ": " + why.hint
+          : "Write perf stat's options as perf stat -h lists them, a long one by its whole name: "
+            "perf stat takes a shortened name for the option it begins.");
+}
+
 bool containsAny(const std::string& text, std::initializer_list<const char*> needles) {
   for (const char* needle : needles) {
     if (text.find(needle) != std::string::npos) {
@@ -76,8 +313,8 @@ bool containsAny(const std::string& text, std::initializer_list<const char*> nee
   return false;
 }
 
-/** @brief The first line of @p text containing @p needle, else its last lines. */
-std::string lineWith(const std::string& text, const char* needle) {
+/** @brief The first line of @p text containing @p needle, else its last @p lines lines. */
+std::string lineWith(const std::string& text, const char* needle, std::size_t lines = 2) {
   std::istringstream in(text);
   std::string line;
   while (std::getline(in, line)) {
@@ -85,7 +322,7 @@ std::string lineWith(const std::string& text, const char* needle) {
       return outputTail(line, 1);
     }
   }
-  return outputTail(text);
+  return outputTail(text, lines);
 }
 
 /** @brief Events `perf stat -x,` marked `<not supported>`, comma-separated. */
@@ -248,23 +485,21 @@ private:
 
 } // namespace
 
-PerfMode parsePerfMode(const std::string& profileArgs) {
-  if (startsWithTrim(profileArgs, "record")) {
-    return PerfMode::RECORD;
-  }
-  if (startsWithTrim(profileArgs, "mem")) {
-    return PerfMode::MEM;
-  }
-  if (startsWithTrim(profileArgs, "c2c")) {
-    return PerfMode::C2C;
-  }
-  return PerfMode::STAT;
-}
+PerfMode parsePerfMode(const std::string& profileArgs) { return readPerfWords(profileArgs).mode; }
 
 ReadinessResult checkPerfRequest(const ReadinessRequest& request, const ReadinessContext& ctx) {
 #ifdef __linux__
   auto plan = std::make_shared<PerfPlan>();
   plan->mode = parsePerfMode(request.profileArgs);
+  // perf stat counts the benchmark's process in the measured window and
+  // reports to stderr in its default layout. Text that would make it do
+  // more, or report otherwise, is refused before anything runs; text the
+  // check cannot read as perf reads it is refused with it.
+  const std::vector<std::string> STAT_WORDS =
+      plan->mode == PerfMode::STAT ? statWords(request.profileArgs) : std::vector<std::string>{};
+  if (const auto REFUSED = refusedStatOption(STAT_WORDS)) {
+    return refusedStatText(REFUSED->first, *REFUSED->second);
+  }
   const auto TOOL = resolveExecutable("perf", ctx);
   if (!TOOL) {
     return readinessResult(ReadinessCause::MISSING, "perf not found on PATH",
@@ -284,7 +519,9 @@ ReadinessResult checkPerfRequest(const ReadinessRequest& request, const Readines
     return *unseen;
   }
   if (!VERSION.succeeded()) {
-    const std::string TAIL = outputTail(VERSION.output, 3);
+    // Ubuntu's launcher names the kernel it has no perf for in its first line,
+    // ahead of eight lines of package advice.
+    const std::string TAIL = lineWith(VERSION.output, "perf not found for kernel", 3);
     return readinessResult(ReadinessCause::UNUSABLE,
                            plan->perf + " --version: " + VERSION.describe() +
                                (TAIL.empty() ? std::string{} : ": " + TAIL),
@@ -338,6 +575,30 @@ ReadinessResult checkPerfRequest(const ReadinessRequest& request, const Readines
                            "perf stat -p " + SELF + ": " + ACCESS.describe() +
                                (TAIL.empty() ? std::string{} : ": " + TAIL),
                            "Run the same perf stat by hand to see why.");
+  }
+
+  // stat's own text, cleared above, is probed as the run gives it to perf:
+  // its words after -p, in the run's layout (the access probe's -x, would
+  // make perf refuse -B, which the run takes), as argv through no shell.
+  if (!STAT_WORDS.empty()) {
+    std::vector<std::string> withText = {plan->perf, "stat", "-e",        PERF_STAT_EVENTS,
+                                         "-p",       SELF,   "--timeout", "100"};
+    withText.insert(withText.end(), STAT_WORDS.begin(), STAT_WORDS.end());
+    const ProbeResult TAKEN = runBoundedProbe(withText, 5000, ctx);
+    if (!TAKEN.succeeded()) {
+      std::string text;
+      for (const std::string& WORD : STAT_WORDS) {
+        text += (text.empty() ? "" : " ") + WORD;
+      }
+      // perf names what it refused in its first line; its usage follows.
+      const std::string SAID = outputTail(TAKEN.output.substr(0, TAKEN.output.find('\n')), 1);
+      return readinessResult(ReadinessCause::CONFIGURATION,
+                             "perf stat refused --profile-args '" + text + "' (" +
+                                 TAKEN.describe() + ")" + (SAID.empty() ? "" : ": " + SAID),
+                             std::string{"Correct or drop --profile-args: the run appends it to "
+                                         "perf stat -e "} +
+                                 PERF_STAT_EVENTS + " -p <the benchmark's pid>.");
+    }
   }
 
   const std::string UNSUPPORTED = unsupportedEvents(ACCESS.output);
@@ -491,81 +752,6 @@ bool endedAsAfterSigint(int status) {
     return WTERMSIG(status) == SIGINT;
   }
   return WIFEXITED(status) && (WEXITSTATUS(status) == 0 || WEXITSTATUS(status) == 128 + SIGINT);
-}
-
-/** @brief What perf stat's report holds. */
-struct StatReport {
-  int counted = 0;                      ///< Events reported with a count.
-  std::vector<std::string> unavailable; ///< "<event> <not supported>" or "<not counted>".
-  bool error = false;                   ///< A line of the report begins with "Error".
-};
-
-/** @brief True when @p word is a count as perf stat prints one: digits, commas and a point. */
-bool isCount(const std::string& word) {
-  return word.find_first_of("0123456789") != std::string::npos &&
-         word.find_first_not_of("0123456789,.") == std::string::npos;
-}
-
-/**
- * @brief Read perf stat's report: after its "Performance counter stats"
- * heading, a line is an event's count ("66,055  cpu-cycles:u", a unit such as
- * "msec" between them), or its mark when perf could not count it
- * ("<not supported>", "<not counted>"). The heading, the elapsed, user and
- * system times, notes and comments after '#' are none of these. A line
- * anywhere that begins with "Error" is perf's error.
- */
-StatReport readStatReport(const std::string& text) {
-  StatReport report;
-  bool heading = false;
-  std::istringstream in(text);
-  std::string line;
-  while (std::getline(in, line)) {
-    std::istringstream words(line.substr(0, line.find('#')));
-    std::vector<std::string> tokens;
-    for (std::string word; words >> word;) {
-      tokens.push_back(word);
-    }
-    if (tokens.empty()) {
-      continue;
-    }
-    if (tokens[0].rfind("Error", 0) == 0) {
-      report.error = true;
-      continue;
-    }
-    if (line.find("Performance counter stats") != std::string::npos) {
-      heading = true;
-      continue;
-    }
-    std::string mark;
-    std::size_t first = 1;
-    if (tokens.size() > 1 && tokens[0] == "<not" &&
-        (tokens[1] == "supported>" || tokens[1] == "counted>")) {
-      mark = tokens[0] + " " + tokens[1];
-      first = 2;
-    } else if (!isCount(tokens[0])) {
-      continue;
-    }
-    if (!heading || tokens.size() <= first || tokens[first] == "seconds") {
-      continue;
-    }
-    // The event is the last word before the comment that is not a share of
-    // the time it was counted, "(50.00%)".
-    std::string event;
-    for (std::size_t i = tokens.size(); i > first && event.empty(); --i) {
-      if (tokens[i - 1].front() != '(') {
-        event = tokens[i - 1];
-      }
-    }
-    if (event.empty()) {
-      continue;
-    }
-    if (mark.empty()) {
-      ++report.counted;
-    } else {
-      report.unavailable.push_back(event + " " + mark);
-    }
-  }
-  return report;
 }
 
 /** @brief The little-endian unsigned integer of @p width bytes at @p at. */
@@ -780,6 +966,7 @@ void PerfStatProfiler::beforeMeasure() {
   // whatever it contains. --profile-args stays shell text on purpose.
   const std::string PERF = shellQuote(plan_->perf);
   pid_t targetPid = ::getpid();
+  const PerfWords WORDS = readPerfWords(cfg_.profileArgs);
   std::string cmd;
   std::string errPath;
 
@@ -788,35 +975,31 @@ void PerfStatProfiler::beforeMeasure() {
     // distribution; useful for finding L1/L2/LLC stalls.
     dataPath_ = artifactDir_ + "/perf.mem.data";
     errPath_ = artifactDir_ + "/mem.err.txt";
-    cmd = PERF + " mem record -p " + std::to_string(targetPid) + " -o " + shellQuote(dataPath_);
+    cmd = PERF + " mem record" + WORDS.rest + " -p " + std::to_string(targetPid) + " -o " +
+          shellQuote(dataPath_);
     errPath = errPath_;
   } else if (plan_->mode == PerfMode::C2C) {
     // perf c2c -- cache-line contention profiling. Surfaces false sharing
     // by attributing HITM events to the source line of the contended write.
     dataPath_ = artifactDir_ + "/perf.c2c.data";
     errPath_ = artifactDir_ + "/c2c.err.txt";
-    cmd = PERF + " c2c record -p " + std::to_string(targetPid) + " -o " + shellQuote(dataPath_);
+    cmd = PERF + " c2c record" + WORDS.rest + " -p " + std::to_string(targetPid) + " -o " +
+          shellQuote(dataPath_);
     errPath = errPath_;
   } else if (plan_->mode == PerfMode::RECORD) {
     // perf record mode
     dataPath_ = artifactDir_ + "/perf.data";
     errPath_ = artifactDir_ + "/record.err.txt";
-    // Build: perf record <args> -p PID
-    cmd = PERF + " record ";
-    if (!cfg_.profileArgs.empty()) {
-      // strip leading "record"
-      auto i = cfg_.profileArgs.find_first_not_of(" \t", 6);
-      auto rest = (i == std::string::npos) ? std::string{} : cfg_.profileArgs.substr(i);
-      cmd += rest + " ";
-    }
-    cmd += "-p " + std::to_string(targetPid) + " -o " + shellQuote(dataPath_);
+    // Build: perf record <the text after the mode word> -p PID
+    cmd = PERF + " record" + WORDS.rest + " -p " + std::to_string(targetPid) + " -o " +
+          shellQuote(dataPath_);
     errPath = errPath_;
   } else {
     // perf stat mode (default); perf stat writes its counts to stderr.
     statPath_ = artifactDir_ + "/stat.txt";
     cmd = PERF + " stat -e " + PERF_STAT_EVENTS + " -p " + std::to_string(targetPid);
-    if (!cfg_.profileArgs.empty()) {
-      cmd += " " + cfg_.profileArgs;
+    if (!WORDS.rest.empty()) {
+      cmd += " " + WORDS.rest;
     }
     errPath = statPath_;
   }
@@ -980,7 +1163,7 @@ void PerfStatProfiler::checkOutput() const {
     // Usable means at least one event counted (a zero count is one). A
     // heading or an error message is no count, an event marked unavailable
     // is named as such, and an error perf adds after its counts fails them.
-    const StatReport REPORT = readStatReport(readText(statPath_));
+    const perf_stat::StatReport REPORT = perf_stat::readStatReport(readText(statPath_));
     if (REPORT.counted == 0 && REPORT.unavailable.empty()) {
       fail(ReadinessCause::UNUSABLE, statPath_ + " holds no counts: " + perfSaid(statPath_),
            ReadinessStage::COMPLETION);

@@ -65,9 +65,9 @@
 # FAKE_BPFTRACE_OUTPUT, else 0. A launch whose program exits on
 # sched_process_exit ends when its target pid does, printing its maps, unless
 # the mode is ignore-target. FAKE_TERM=maps answers SIGTERM as SIGINT, as
-# bpftrace does; otherwise SIGTERM ends the fake. FAKE_WINDOW changes the
-# answer, for every tracer, or, with FAKE_WINDOW_FOR set, only for one whose
-# script path contains that text:
+# bpftrace does, and FAKE_TERM=ignore ignores it; otherwise SIGTERM ends the
+# fake. FAKE_WINDOW changes the answer, for every tracer, or, with
+# FAKE_WINDOW_FOR set, only for one whose script path contains that text:
 #   end-before-arm exit 0 at once, acknowledging nothing
 #   no-arm         never acknowledge the arm
 #   wrong-arm      acknowledge it with the main thread's id for the thread's
@@ -86,7 +86,9 @@
 #   wrong-disarm-pid
 #                  acknowledge the stop with a pid one above the target's
 #   marker-only    on SIGINT, print the three empty lines only: no data
-#   slow-drain     on SIGINT, wait FAKE_DRAIN_S seconds (default 1) first
+#   slow-drain     on SIGINT, print the first line of its maps at once and the
+#                  rest after FAKE_DRAIN_S seconds (default 1; a fraction is
+#                  taken), as bpftrace printing a large map grows its report
 #   remove-output  on SIGINT, delete the output file, then exit 0
 #   empty-output   on SIGINT, empty the output file, then exit 0
 #   replace-output on SIGINT, write the output file anew with FAKE_BPFTRACE_EXIT
@@ -245,7 +247,14 @@ print_maps() {
 
 # A stop line held until the stop (late-disarm).
 held=""
+# bpftrace prints its maps once: a stop signal that arrives while they print
+# (SIGTERM, with FAKE_TERM=maps) lets the printing go on.
+stopping=no
 on_interrupt() {
+  if [ "$stopping" = yes ]; then
+    return
+  fi
+  stopping=yes
   case "$mode" in
   silent-status) exit 3 ;;
   int-error)
@@ -268,6 +277,7 @@ on_interrupt() {
     ;;
   *)
     if [ "$window" = slow-drain ]; then
+      printf '@drain: 1\n'
       sleep "${FAKE_DRAIN_S:-1}"
     elif [ "$window" = stop-warning ]; then
       echo "WARNING: a warning at the stop, which still ends with status 0" >&2
@@ -370,6 +380,8 @@ if [ "$int_ignored" = no ]; then
 fi
 if [ "${FAKE_TERM:-}" = maps ]; then
   trap on_interrupt TERM
+elif [ "${FAKE_TERM:-}" = ignore ]; then
+  trap '' TERM
 fi
 
 if [ "$window" = end-before-arm ]; then

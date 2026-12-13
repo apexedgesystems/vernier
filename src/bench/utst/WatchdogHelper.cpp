@@ -50,6 +50,9 @@
  *                         default action (it ends the process) and blocked on
  *                         this thread, sent to the process: exits 0 when it
  *                         is still pending here
+ *   thread-name           this thread named helper-armer, then the watchdog
+ *                         armed for 10 s and disarmed: prints the name of
+ *                         each thread the arming started, then this thread's
  *   first-signal          SIGRTMIN + 4 given a handler of the program's own;
  *                         armed for 10 s and disarmed: prints the signals the
  *                         process catches since (SigCgt, /proc/self/status),
@@ -131,6 +134,7 @@
 #include "src/bench/inc/Profiler.hpp"
 
 #include <linux/futex.h>
+#include <pthread.h>
 #include <sys/resource.h>
 #if __has_include(<sys/single_threaded.h>)
 #include <sys/single_threaded.h>
@@ -747,6 +751,26 @@ int signals() {
   return 0;
 }
 
+/// The name of thread @p tid of this process, as its comm file holds it.
+std::string threadName(pid_t tid) {
+  std::ifstream in("/proc/self/task/" + std::to_string(tid) + "/comm");
+  std::string name;
+  std::getline(in, name);
+  return name;
+}
+
+int threadNames() {
+  (void)::pthread_setname_np(::pthread_self(), "helper-armer");
+  const std::vector<pid_t> BEFORE = threads();
+  perf_watchdog::arm("Watchdog.Named", "perf", LONG);
+  perf_watchdog::disarm();
+  for (const pid_t TID : startedThreads(BEFORE, threads())) {
+    std::printf("started: %s\n", threadName(TID).c_str());
+  }
+  std::printf("arming thread: %s\n", threadName(static_cast<pid_t>(::gettid())).c_str());
+  return 0;
+}
+
 /// A case, @p name, measured under @p cfg with hooks that say they ran: 3
 /// when measured() threw std::system_error (said too), 0 when it returned.
 int measureSaying(const char* name, const PerfConfig& cfg) {
@@ -947,6 +971,9 @@ int main(int argc, char** argv) {
   if (MODE == "signals") {
     return signals();
   }
+  if (MODE == "thread-name") {
+    return threadNames();
+  }
   if (MODE == "no-thread") {
     return noThread(argc, argv, false);
   }
@@ -962,7 +989,8 @@ int main(int argc, char** argv) {
   std::fprintf(stderr,
                "usage: %s [--threaded] hang <flags>|hang-blocked <flags>|hang-timed <flags>|"
                "hang-joined <flags>|hang-later <flags>|later|"
-               "shorten|names <test> <tool>|null-names|disarmed|fork|signals|first-signal|takeover|"
+               "shorten|names <test> <tool>|null-names|disarmed|fork|signals|thread-name|"
+               "first-signal|takeover|"
                "foreign|"
                "switch between|during|stale thread|hang|timer|no-thread <flags>|"
                "no-thread-retry <flags>|"

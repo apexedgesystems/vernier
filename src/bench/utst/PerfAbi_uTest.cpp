@@ -26,9 +26,11 @@
 #include "src/bench/inc/PerfGpuStats.hpp"
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/PerfRegistry.hpp"
+#include "src/bench/inc/ProfilerBpftrace.hpp"
 #include "src/bench/inc/ProfilerGperf.hpp"
 #include "src/bench/inc/ProfilerJemalloc.hpp"
 #include "src/bench/inc/ProfilerNsight.hpp"
+#include "src/bench/inc/ProfilerOffCpu.hpp"
 #include "src/bench/inc/ProfilerRAPL.hpp"
 
 #include <gtest/gtest.h>
@@ -42,10 +44,12 @@
 
 using vernier::bench::BENCH_ABI_MISMATCH_EXIT_CODE;
 using vernier::bench::BENCH_ABI_VERSION;
+using vernier::bench::BpftracePlan;
 using vernier::bench::checkBenchAbi;
 using vernier::bench::GperfProfiler;
 using vernier::bench::JemallocProfiler;
 using vernier::bench::NsightProfiler;
+using vernier::bench::OffCpuPlan;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfGpuConfig;
 using vernier::bench::PerfRow;
@@ -115,7 +119,9 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // toggles; their sizes are pinned with the others.
 // Version 8 made GperfProfiler's members the same whatever headers a
 // benchmark is compiled with; its size is pinned with the others.
-static_assert(BENCH_ABI_VERSION == 8,
+// Version 9 dropped BpftracePlan::outputDir and gave OffCpuPlan a reader of
+// the PID namespace; both plans' sizes are pinned with the others.
+static_assert(BENCH_ABI_VERSION == 9,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");
 
@@ -184,8 +190,8 @@ TEST(PerfConfigLayoutTest, NewMembersAreAppended) {
 }
 
 #if defined(__GLIBCXX__) && defined(__LP64__)
-/** @test On 64-bit libstdc++ the shared structs, JemallocProfiler, RAPLProfiler and
- * GperfProfiler have this version's sizes */
+/** @test On 64-bit libstdc++ the shared structs, JemallocProfiler, RAPLProfiler,
+ * GperfProfiler and the bpftrace and offcpu plans have this version's sizes */
 TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(PerfConfig), 240U);
   EXPECT_EQ(sizeof(Stats), 80U);
@@ -218,6 +224,12 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(PerfRow), 856U);
   EXPECT_EQ(sizeof(PerfSummaryEntry), 80U);
   EXPECT_EQ(sizeof(NsightProfiler), 320U);
+  // The plans BpftraceProfiler and OffCpuProfiler take: a benchmark can build
+  // one and hand it to the profiler's constructor, which reads its members.
+  // Version 9 dropped BpftracePlan::outputDir and gave OffCpuPlan its
+  // namespace reader.
+  EXPECT_EQ(sizeof(BpftracePlan), 384U);
+  EXPECT_EQ(sizeof(OffCpuPlan), 296U);
 }
 
 /** @test The rows end with `timed`, version 7's member, true unless set otherwise */
