@@ -132,9 +132,6 @@ inline std::optional<double> parseDecimal(std::string_view text) {
  * converts). A duration under a microsecond is 0.
  */
 inline long long parseDurationUs(const std::string& text) {
-  if (text.empty()) {
-    return -1;
-  }
   std::size_t suffixAt = text.size();
   long long scale = 1000; // bare number: milliseconds
   if (text.size() > 2 && text.compare(text.size() - 2, 2, "us") == 0) {
