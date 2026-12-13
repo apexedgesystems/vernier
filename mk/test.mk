@@ -78,8 +78,9 @@ HEAP_CTEST_TESTS  ?= ReadinessCli.GperfHeapWithoutSupport
 # ------------------------------------------------------------------------------
 # A lane whose selection matches no test fails (--no-tests=error: CTest exits
 # 8): a mistyped label or a tree without tests is not a passing run. testp's
-# Timing pass alone may match none. Each label regex is anchored, so a label is
-# matched whole.
+# selection is its two passes together, and either pass may match none: it
+# lists the whole unit class first and stops as --no-tests=error does only when
+# that holds no test. Each label regex is anchored, so a label is matched whole.
 
 # The unit class leaves out the other classes' labels and the coverage runs, so
 # a test with no class label runs with the unit tests.
@@ -91,12 +92,14 @@ CTEST_ALL_SERIAL := ctest \
   -LE "^($(UNIT_EXCLUDE))$$" \
   -j1 --no-tests=error --output-on-failure
 
-# The unit class except Timing, parallel execution (testp's first pass)
+# The unit class except Timing, parallel execution (testp's first pass, which
+# may match none)
 CTEST_ALL_PARALLEL := ctest \
   -LE "^($(UNIT_EXCLUDE)|$(TIMING_LABEL))$$" \
-  -j$(NUM_JOBS) --no-tests=error --output-on-failure
+  -j$(NUM_JOBS) --no-tests=ignore --output-on-failure
 
-# The unit class's Timing tests, serial execution (testp's second pass)
+# The unit class's Timing tests, serial execution (testp's second pass, which
+# may match none)
 CTEST_TIMING_SERIAL := ctest \
   -L "^$(TIMING_LABEL)$$" -LE "^($(UNIT_EXCLUDE))$$" \
   -j1 --no-tests=ignore --output-on-failure
@@ -166,12 +169,15 @@ test: debug
 	@cd "$(BUILD_DIR)" && $(call _test_footer,unit (serial),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
 
 # Unit tests in parallel - runs the non-timing ones parallel, then the timing
-# ones serial; the first must select a test, the second may select none, and a
-# failed test in the first stops the lane before the second; ends with the
-# slowest of both
+# ones serial; either may select none, both may not, and a failed test in the
+# first stops the lane before the second; ends with the slowest of both. The
+# unit class is listed first: when it holds no test, make test's command runs
+# it, and CTest stops the lane with "No tests were found!!!" and status 8.
 testp: debug
 	$(call log,test,Running the unit tests (parallel + timing serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
+	@cd "$(BUILD_DIR)" && $(CTEST_ALL_SERIAL) -N | grep -q '^Total Tests: [1-9]' \
+	  || $(CTEST_ALL_SERIAL) 2>&1 | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT NON-TIMING (parallel -j$(NUM_JOBS))) \
 	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_PARALLEL)) 2>&1 \
