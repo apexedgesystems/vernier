@@ -5,19 +5,15 @@
  * supplied GPU main.
  *
  * Built once per include style, like BenchConsumer.cpp, against
- * vernier::bench and vernier::bench_cuda alone. Two cases:
+ * vernier::bench and vernier::bench_cuda alone. Two cases, run in this order:
  *  - InstallConsumerGpu.Count measures a kernel that counts its own launches,
  *    and fails unless the device ran every launch the harness timed;
- *  - InstallConsumerGpuRow.NamesTheGpu reads the CSV row an earlier run of
- *    Count wrote, from the file GPU_CONSUMER_CSV names, and fails unless the
- *    row names the GPU and gives its compute capability. The CSV listener
- *    writes its file out when the program exits, so a run cannot read its own
- *    row; without the variable the case fails.
+ *  - InstallConsumerGpuRow.NamesTheGpu reads the CSV row Count wrote, from
+ *    the run's --csv file, which the CSV listener writes each test's rows to
+ *    when the test ends, and fails unless the row names the GPU and gives its
+ *    compute capability; without a --csv file the case fails.
  *
  * Usage: gpu_bench_consumer_<style> --cycles <n> --repeats <n> --csv <file>
- *          --gtest_filter=InstallConsumerGpu.*
- *        GPU_CONSUMER_CSV=<file> gpu_bench_consumer_<style>
- *          --gtest_filter=InstallConsumerGpuRow.*
  */
 
 #if defined(VERNIER_CONSUMER_QUALIFIED_INCLUDES)
@@ -31,7 +27,6 @@
 #include <cuda_runtime.h>
 
 #include <cstddef>
-#include <cstdlib>
 
 #include <algorithm>
 #include <fstream>
@@ -89,9 +84,9 @@ PERF_GPU_TEST(InstallConsumerGpu, Count) {
 }
 
 TEST(InstallConsumerGpuRow, NamesTheGpu) {
-  const char* const PATH = std::getenv("GPU_CONSUMER_CSV");
-  ASSERT_NE(PATH, nullptr) << "GPU_CONSUMER_CSV names no CSV file: run this case after a run of "
-                              "Count, the variable naming that run's --csv file";
+  const vernier::bench::PerfConfig* const CFG = vernier::bench::globalPerfConfig();
+  ASSERT_TRUE(CFG != nullptr && CFG->csv) << "no --csv file: run this case after Count, with --csv";
+  const std::string PATH = *CFG->csv;
   std::ifstream in(PATH);
   ASSERT_TRUE(in) << PATH << ": cannot be read";
   std::string line;

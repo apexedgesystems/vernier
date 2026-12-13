@@ -16,7 +16,7 @@
 #
 # Tests:
 #   InstallConsumerTest
-#   InstallConsumerGpu*  (9 steps, with bench_cuda; a device to run on)
+#   InstallConsumerGpu*  (7 steps, with bench_cuda; a device to run on)
 # ==============================================================================
 
 # Nothing built by a cross toolchain can run here, and a platform without POSIX
@@ -52,7 +52,7 @@ set_tests_properties(
 )
 
 # ------------------------------------------------------------------------------
-# GPU Consumer Tests (9, with bench_cuda)
+# GPU Consumer Tests (7, with bench_cuda)
 # ------------------------------------------------------------------------------
 # One step each, ordered by fixtures:
 #   Clean       empty the work directory
@@ -62,12 +62,11 @@ set_tests_properties(
 #               and its test command is the install
 #   Build       InstallConsumer/ configured against the install with
 #               VERNIER_CONSUMER_GPU, and its two GPU benchmarks built
-#   Run_<style> the benchmark run on the device with --csv: its case fails
-#               unless the device ran every launch the harness timed
-#   Row_<style> the benchmark run again to read the row the first run wrote
-#               (the CSV listener writes its file at exit): it must name the
-#               GPU and give its compute capability
-# A run or row step whose filter selects no case fails.
+#   Run_<style> the benchmark run on the device with --csv: its first case
+#               fails unless the device ran every launch the harness timed,
+#               and its second unless the row the first wrote names the GPU
+#               and gives its compute capability
+# A run step that runs no case fails.
 #   Cleanup     the work directory removed, whatever the outcome (left out,
 #               with -E InstallConsumerGpuCleanup -FC install_consumer_gpu,
 #               the directory stays)
@@ -148,29 +147,16 @@ if (TARGET bench_cuda)
                  InstallConsumerGpuBuild
   )
   foreach (_style short qualified)
-    set(_exe "${_gpu_dir}/consumer-build/gpu_bench_consumer_${_style}")
     add_test(NAME InstallConsumerGpuRun_${_style}
-             COMMAND "${_exe}" --cycles 20 --repeats 2 --csv "${_gpu_dir}/${_style}.csv"
-                     --gtest_filter=InstallConsumerGpu.*
-    )
-    add_test(NAME InstallConsumerGpuRow_${_style} COMMAND "${_exe}"
-                                                          --gtest_filter=InstallConsumerGpuRow.*
+             COMMAND "${_gpu_dir}/consumer-build/gpu_bench_consumer_${_style}" --cycles 20
+                     --repeats 2 --csv "${_gpu_dir}/${_style}.csv"
     )
     set_tests_properties(
       InstallConsumerGpuRun_${_style}
-      PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_build" FIXTURES_SETUP
-                 install_consumer_gpu_row_${_style}
+      PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_build"
+                 FAIL_REGULAR_EXPRESSION "Running 0 tests from 0 test suites" TIMEOUT 300
     )
-    set_tests_properties(
-      InstallConsumerGpuRow_${_style}
-      PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_row_${_style}"
-                 ENVIRONMENT GPU_CONSUMER_CSV=${_gpu_dir}/${_style}.csv
-    )
-    set_tests_properties(
-      InstallConsumerGpuRun_${_style} InstallConsumerGpuRow_${_style}
-      PROPERTIES FAIL_REGULAR_EXPRESSION "Running 0 tests from 0 test suites" TIMEOUT 300
-    )
-    list(APPEND _gpu_steps InstallConsumerGpuRun_${_style} InstallConsumerGpuRow_${_style})
+    list(APPEND _gpu_steps InstallConsumerGpuRun_${_style})
   endforeach ()
 
   add_test(NAME InstallConsumerGpuCleanup COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_gpu_dir}")
