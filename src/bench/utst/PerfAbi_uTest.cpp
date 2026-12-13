@@ -186,7 +186,12 @@ TEST(PerfConfigLayoutTest, NewMembersAreAppended) {
 }
 
 #if defined(__GLIBCXX__) && defined(__LP64__)
-/** @test On 64-bit libstdc++ every struct and class this file describes has this version's size */
+/**
+ * @test On 64-bit libstdc++ every struct and class this file describes has
+ * this version's size. The literals hold on x86-64 and aarch64 Linux; the
+ * registry's size counts its mutex at the mutex's own size, which glibc makes
+ * 40 bytes on x86-64 and 48 on aarch64.
+ */
 TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   // What the libraries take in and hand back, and the registry the rows go
   // through. A member that fits into padding leaves a size alone; the member
@@ -197,7 +202,7 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(UnifiedMemoryProfile), 56U);
   EXPECT_EQ(sizeof(PerfRow), 856U);
   EXPECT_EQ(sizeof(PerfSummaryEntry), 80U);
-  EXPECT_EQ(sizeof(PerfRegistry), 88U);
+  EXPECT_EQ(sizeof(PerfRegistry), sizeof(std::mutex) + 48U); // the mutex, then two vectors
   EXPECT_EQ(sizeof(GpuStats), 504U);
   EXPECT_EQ(sizeof(GpuDeviceInfo), 72U);
   EXPECT_EQ(sizeof(MemoryTransferProfile), 32U);
