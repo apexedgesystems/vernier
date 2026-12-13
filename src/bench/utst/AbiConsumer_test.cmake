@@ -1,10 +1,11 @@
 # ==============================================================================
 # AbiConsumer_test.cmake - Runs one AbiConsumer build and checks how it ends
 #
-# Run with: cmake -DCONSUMER=<exe> -DPROFILER=<name> -DEXPECT=match|mismatch
-#                 -DWORK_DIR=<dir> -P AbiConsumer_test.cmake
+# Run with: cmake -DCONSUMER=<exe> -DEXPECT=match|mismatch -DWORK_DIR=<dir>
+#                 -P AbiConsumer_test.cmake
 #
-# match:    exit 0 and PROFILER constructed, not the unprofiled fallback.
+# match:    exit 0 and gperf, the profiler the consumer requests, constructed,
+#           not the unprofiled fallback.
 # mismatch: the layout message naming both PerfConfig sizes, the mismatch exit
 #           status, no profiler constructed and nothing in WORK_DIR/out, the
 #           artifact root (the consumer runs in WORK_DIR, where an instrumented
@@ -31,7 +32,7 @@ foreach (_var UBSAN_OPTIONS ASAN_OPTIONS)
 endforeach ()
 
 execute_process(
-  COMMAND "${CMAKE_COMMAND}" -E env ${_sanitizer_env} "${CONSUMER}" "${WORK_DIR}/out" "${PROFILER}"
+  COMMAND "${CMAKE_COMMAND}" -E env ${_sanitizer_env} "${CONSUMER}" "${WORK_DIR}/out"
   WORKING_DIRECTORY "${WORK_DIR}"
   RESULT_VARIABLE _rc
   OUTPUT_VARIABLE _out
@@ -50,8 +51,8 @@ if (EXPECT STREQUAL "match")
   if (NOT _rc EQUAL 0)
     string(APPEND _problems " expected exit 0;")
   endif ()
-  if (PROFILER STREQUAL "" OR NOT _out MATCHES "consumer: constructed profiler '${PROFILER}'")
-    string(APPEND _problems " the requested profiler '${PROFILER}' was not constructed;")
+  if (NOT _out MATCHES "consumer: constructed profiler 'gperf'")
+    string(APPEND _problems " the requested profiler 'gperf' was not constructed;")
   endif ()
 elseif (EXPECT STREQUAL "mismatch")
   if (NOT _rc EQUAL 3)

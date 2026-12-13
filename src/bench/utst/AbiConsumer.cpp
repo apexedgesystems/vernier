@@ -6,10 +6,9 @@
  * Compiled twice against the same libbench: once with the tree's headers
  * (control) and once with a copy in which PerfConfig has one more member. It
  * calls no check itself: Profiler::make() is the first contact with libbench.
- * The profiler it requests is the caller's, so the driver can require that
- * exactly that one was built.
+ * It requests gperf, the profiler the driver requires to be built.
  *
- * Usage: AbiConsumer <artifact-root> <profiler>
+ * Usage: AbiConsumer <artifact-root>
  */
 
 #include "src/bench/inc/Profiler.hpp"
@@ -17,12 +16,12 @@
 #include <cstdio>
 
 int main(int argc, char** argv) {
-  if (argc < 3) {
-    std::fprintf(stderr, "usage: %s <artifact-root> <profiler>\n", argv[0]);
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: %s <artifact-root>\n", argv[0]);
     return 2;
   }
   vernier::bench::PerfConfig cfg;
-  cfg.profileTool = argv[2];
+  cfg.profileTool = "gperf";
   cfg.artifactRoot = argv[1];
   const vernier::bench::PerfConfig COPIED = cfg;
 

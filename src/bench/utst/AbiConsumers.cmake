@@ -93,7 +93,6 @@ target_include_directories(AbiConsumerMismatch BEFORE PRIVATE "${_abi_headers_ro
 # before any profiler is built, so it runs either way.
 # ------------------------------------------------------------------------------
 
-set(_abi_profiler gperf)
 foreach (_case Match Mismatch)
   if (_case STREQUAL "Match" AND NOT GPERF_PROFILER_LIB)
     message(STATUS "AbiConsumerMatchTest not registered: libbench links no gperftools")
@@ -103,8 +102,8 @@ foreach (_case Match Mismatch)
   add_test(
     NAME AbiConsumer${_case}Test
     COMMAND
-      "${CMAKE_COMMAND}" -DCONSUMER=$<TARGET_FILE:AbiConsumer${_case}> -DPROFILER=${_abi_profiler}
-      -DEXPECT=${_expect} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/abi_consumer_${_expect} -P
+      "${CMAKE_COMMAND}" -DCONSUMER=$<TARGET_FILE:AbiConsumer${_case}> -DEXPECT=${_expect}
+      -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/abi_consumer_${_expect} -P
       "${CMAKE_CURRENT_LIST_DIR}/AbiConsumer_test.cmake"
   )
   set_tests_properties(AbiConsumer${_case}Test PROPERTIES LABELS "benchmarking;abi;component")
@@ -112,9 +111,8 @@ endforeach ()
 
 # The driver's own check, with stand-in consumers: a sanitizer report in the
 # output fails the run, also when the consumer exits 0 (recovering UBSan); a
-# match that built another profiler than the one requested, or that requested
-# none, fails; a mismatch that writes only where it runs passes and one that
-# leaves an artifact fails.
+# match that built another profiler than gperf, or none, fails; a mismatch
+# that writes only where it runs passes and one that leaves an artifact fails.
 add_test(
   NAME AbiConsumerDriverTest
   COMMAND
