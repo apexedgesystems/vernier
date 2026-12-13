@@ -127,11 +127,45 @@ def test_a_file_it_cannot_read_is_named_and_skipped_and_the_listing_passes(run_t
     assert done.stderr == b"lane-report: cannot read absent.json: No such file or directory\n"
 
 
-def test_a_report_that_is_not_json_is_named_and_skipped(run_tool, tmp_path):
-    (tmp_path / "cut.json").write_bytes(b'{"testsuites": [')
-    done = run_tool("lane-report", "slowest", "10", "cut.json", cwd=tmp_path)
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"testsuites": [',
+        "{}",
+        "null",
+        '{"testsuites": [{}]}',
+        '{"testsuites": [{"testsuite": [{"classname": "A", "name": "b"}]}]}',
+        '{"testsuites": [{"testsuite": [{"classname": "A", "name": "b", "time": 1.5}]}]}',
+    ],
+    ids=["cut", "object", "null", "suite-without-tests", "test-without-time", "time-not-text"],
+)
+def test_a_report_that_is_not_a_googletest_report_is_named_and_skipped(run_tool, tmp_path, text):
+    (tmp_path / "bad.json").write_text(text)
+    done = run_tool("lane-report", "slowest", "10", "bad.json", cwd=tmp_path)
     assert (done.returncode, done.stdout) == (0, HEADER)
-    assert done.stderr == b"lane-report: cut.json is not a JSON report\n"
+    assert done.stderr == b"lane-report: bad.json is not a JSON report\n"
+
+
+def test_a_bad_report_between_good_inputs_is_skipped_whole_and_the_rest_listed(
+    run_tool, data, tmp_path
+):
+    # Its first test would list first if a report were read in part.
+    (tmp_path / "bad.json").write_text(
+        '{"testsuites": [{"testsuite": [{"classname": "A", "name": "b", "time": "99s"},'
+        ' {"classname": "A", "name": "c"}]}]}'
+    )
+    done = run_tool(
+        "lane-report",
+        "slowest",
+        "5",
+        data / "gtest_report.txt",
+        "bad.json",
+        "--ctest-log",
+        data / "ctest_log.txt",
+        cwd=tmp_path,
+    )
+    assert (done.returncode, done.stdout) == (0, (data / "both.slowest5.txt").read_bytes())
+    assert done.stderr == b"lane-report: bad.json is not a JSON report\n"
 
 
 @pytest.mark.parametrize("count", ["ten", "--bogus", "-h", "--ctest-log"])

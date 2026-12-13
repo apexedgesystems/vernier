@@ -6,8 +6,8 @@
 Prints "slowest COUNT tests (information only):" and a line for each of the
 COUNT slowest tests in the CTest logs' result lines and the GoogleTest JSON
 reports, its time in seconds and its name, slowest first. A file it cannot
-read is named on standard error and skipped; a COUNT that is not a whole
-number lists none.
+read, or a report that is not a GoogleTest JSON report, is named on standard
+error and skipped; a COUNT that is not a whole number lists none.
 
 Exit status: 0 whatever it finds; 2 on a usage error.
 """
@@ -109,11 +109,11 @@ def slowest(count, ctest_logs, reports):
         if data is None:
             continue
         try:
-            report = json.loads(data.decode("utf-8", "surrogateescape"))
-        except ValueError:
+            lines.extend(report_times(json.loads(data.decode("utf-8", "surrogateescape"))))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            # Not JSON, or not shaped as GoogleTest writes a report: the report
+            # is skipped whole, as the listing is information only.
             print("lane-report: %s is not a JSON report" % path, file=sys.stderr)
-            continue
-        lines.extend(report_times(report))
     for path in ctest_logs:
         data = read_file(path)
         if data is not None:
