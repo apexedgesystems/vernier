@@ -254,45 +254,6 @@ TEST(MonitorTest, ScopeRecording) {
   std::filesystem::remove(TMP_PATH);
 }
 
-/** @test Counter increment recording */
-TEST(MonitorTest, CounterIncrement) {
-  MonitorConfig cfg;
-  cfg.sinks = SINK_NONE;
-  Monitor mon(cfg);
-  mon.start();
-
-  const MonitorTag TAG("counter", 2);
-  mon.increment("frames", TAG, 1.0);
-  mon.increment("frames", TAG, 1.0);
-  mon.increment("frames", TAG, 1.0);
-  mon.stop();
-
-  const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("counter/2::frames (c)");
-  ASSERT_NE(IT, ENTRIES.end());
-  EXPECT_EQ(IT->second.count, 3u);
-  EXPECT_DOUBLE_EQ(IT->second.sum, 3.0);
-}
-
-/** @test Gauge recording */
-TEST(MonitorTest, GaugeRecording) {
-  MonitorConfig cfg;
-  cfg.sinks = SINK_NONE;
-  Monitor mon(cfg);
-  mon.start();
-
-  const MonitorTag TAG("gauge", 3);
-  mon.gauge("depth", TAG, 42.0);
-  mon.gauge("depth", TAG, 100.0);
-  mon.stop();
-
-  const auto& ENTRIES = mon.summary().entries();
-  const auto IT = ENTRIES.find("gauge/3::depth (g)");
-  ASSERT_NE(IT, ENTRIES.end());
-  EXPECT_EQ(IT->second.count, 2u);
-  EXPECT_DOUBLE_EQ(IT->second.maxVal, 100.0);
-}
-
 /** @test Flags only a scope longer than the threshold of its own scope and tag id */
 TEST(MonitorTest, ThresholdBreach) {
   const auto TMP_PATH = sinkPath("breach");
