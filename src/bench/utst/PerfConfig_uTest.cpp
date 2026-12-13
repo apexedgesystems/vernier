@@ -17,13 +17,18 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+using vernier::bench::parseDecimal;
+using vernier::bench::parseDurationUs;
 using vernier::bench::parseGpuFlags;
 using vernier::bench::parsePerfFlags;
+using vernier::bench::parseWholeNumber;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfGpuConfig;
 using vernier::bench::test::ScopedEnv;
@@ -145,15 +150,35 @@ std::string literally(const std::string& text) {
   return pattern;
 }
 
+/** @brief Whether the count flags' parse function takes @p text, before a flag's minimum. */
+bool isWholeNumber(const std::string& text) {
+  return parseWholeNumber(text, 0, std::numeric_limits<int>::max()).has_value();
+}
+
+/** @brief Whether --min-speedup's parse function takes @p text. */
+bool isDecimal(const std::string& text) { return parseDecimal(text).has_value(); }
+
+/** @brief Whether --target-time's parse function takes @p text, before the flag's range. */
+bool isDuration(const std::string& text) { return parseDurationUs(text) >= 0; }
+
 /**
- * @brief Each value in @p values given to @p flag exits 2 with the line
- * "<flag>: '<value>' is not <takes>", each part as written.
+ * @brief @p flag refuses each value in @p values. A value its parse function
+ * (@p parses, run here, in process) refuses, the flag refuses through it; one
+ * the parse function takes only the flag's range can refuse, so the flag is
+ * given it and must exit 2 with the line "<flag>: '<value>' is not <takes>",
+ * each part as written. When the parse function refuses every value, the
+ * flag is given the first, for its status and line.
  */
 void expectEachRefused(const std::string& flag, const std::vector<std::string>& values,
-                       const std::string& takes) {
+                       const std::string& takes, bool (*parses)(const std::string&)) {
+  std::vector<std::string> toTheFlag;
+  std::copy_if(values.begin(), values.end(), std::back_inserter(toTheFlag), parses);
+  if (toTheFlag.empty() && !values.empty()) {
+    toTheFlag.push_back(values.front());
+  }
   const std::string SAVED = GTEST_FLAG_GET(death_test_style);
   GTEST_FLAG_SET(death_test_style, "threadsafe");
-  for (const std::string& value : values) {
+  for (const std::string& value : toTheFlag) {
     EXPECT_EXIT(parseFlagThenExit(flag, value), ::testing::ExitedWithCode(2),
                 literally(flag + ": '" + value + "' is not " + takes))
         << flag << " '" << value << "'";
@@ -349,8 +374,9 @@ TEST(PerfConfigTest, QuickModeDoesNotOverrideExplicit) {
  * @test Every count flag no .bench.yaml key stands for refuses a value that
  * is not a whole number in its range (text, trailing text, a number past an
  * int, an empty value, a negative, and 0 where the count starts at 1): exit
- * 2, naming the flag, the value and the range. --cycles and --repeats refuse
- * the numeric-flag table's values (RefusesTheSharedTablesValues).
+ * 2, naming the flag, the value and the range (expectEachRefused() says which
+ * values reach the flag). --cycles and --repeats refuse the numeric-flag
+ * table's values (RefusesTheSharedTablesValues).
  */
 TEST(PerfConfigNumericFlagTest, CountFlagsRefuseWhatIsNotACount) {
   struct Count {
@@ -372,7 +398,8 @@ TEST(PerfConfigNumericFlagTest, CountFlagsRefuseWhatIsNotACount) {
     }
     expectEachRefused(count.flag, refused,
                       "a whole number from " + std::to_string(count.min) + " to 2147483647" +
-                          count.note);
+                          count.note,
+                      isWholeNumber);
   }
 }
 
@@ -383,7 +410,7 @@ TEST(PerfConfigNumericFlagTest, CountFlagsRefuseWhatIsNotACount) {
  */
 TEST(PerfConfigNumericFlagTest, MinSpeedupRefusesWhatIsNotANumber) {
   expectEachRefused("--min-speedup", {"abc", "12abc", PAST_A_DOUBLE, "", "-1", "nan", "inf"},
-                    "a number of 0 or more (digits with an optional fraction)");
+                    "a number of 0 or more (digits with an optional fraction)", isDecimal);
 }
 
 /**
@@ -415,9 +442,11 @@ TEST(PerfConfigNumericFlagTest, AcceptsTheSharedTablesValues) {
 }
 
 /**
- * @test Each value the numeric-flag table refuses, given to each flag of its
- * kind, exits 2 with the line naming the flag, the value and what the table
- * says the kind takes
+ * @test Each value the numeric-flag table refuses is refused by each flag of
+ * its kind, with the line naming the flag, the value and what the table says
+ * the kind takes, and exit 2 (expectEachRefused() says which values reach the
+ * flag: 0 for a count, the durations --target-time's range alone refuses, and
+ * the first timeout)
  */
 TEST(PerfConfigNumericFlagTest, RefusesTheSharedTablesValues) {
   const auto FLAGS = sharedTableRows(NUMERIC_FLAG_TABLE, "flag");
@@ -434,7 +463,8 @@ TEST(PerfConfigNumericFlagTest, RefusesTheSharedTablesValues) {
       }
     }
     ASSERT_GE(refused.size(), 15U) << flag[3] << ": the shared table lost its values";
-    expectEachRefused(flag[1], refused, (*KIND)[2]);
+    expectEachRefused(flag[1], refused, (*KIND)[2],
+                      flag[3] == "duration" ? isDuration : isWholeNumber);
   }
 }
 
