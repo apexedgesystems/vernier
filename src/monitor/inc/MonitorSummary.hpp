@@ -91,14 +91,6 @@ struct ScopeStats {
   }
 
   /**
-   * @brief The values and buckets the row holds: what its memory grows with.
-   * @note RT-safe: No allocation.
-   */
-  [[nodiscard]] std::size_t storedValues() const noexcept {
-    return values.size() + positiveBuckets.size() + negativeBuckets.size();
-  }
-
-  /**
    * @brief Compute median of recorded values.
    * @return Median value, or 0.0 if empty.
    * @note NOT RT-safe: Heap allocation via vector copy and sort.

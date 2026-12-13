@@ -125,6 +125,10 @@ TEST(ScopeStatsTest, StorageIsBoundedPastTheExactCap) {
   const auto VALUE = [](std::size_t i) {
     return 0.25 + static_cast<double>((i * 7919) % 1000) / 9.7; // 1000 values, 0.25 to 103.2
   };
+  // What the row's memory grows with: its exact values and its buckets.
+  const auto STORED = [&stats] {
+    return stats.values.size() + stats.positiveBuckets.size() + stats.negativeBuckets.size();
+  };
   std::size_t storedAt10k = 0;
   for (std::size_t i = 0; i < 100000; ++i) {
     const double V = VALUE(i);
@@ -132,10 +136,10 @@ TEST(ScopeStatsTest, StorageIsBoundedPastTheExactCap) {
     all.push_back(V);
     sum += V;
     if (i + 1 == 10000) {
-      storedAt10k = stats.storedValues();
+      storedAt10k = STORED();
     }
   }
-  EXPECT_EQ(stats.storedValues(), storedAt10k);
+  EXPECT_EQ(STORED(), storedAt10k);
   EXPECT_LT(storedAt10k, ScopeStats::EXACT_VALUES);
   EXPECT_EQ(stats.count, 100000u);
   EXPECT_EQ(stats.sum, sum);
