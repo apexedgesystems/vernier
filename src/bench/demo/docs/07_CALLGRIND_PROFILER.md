@@ -266,11 +266,11 @@ Note: Google Test filter = JoinInstructionCounts.UnderCallgrind
 [----------] 1 test from JoinInstructionCounts
 [ RUN      ] JoinInstructionCounts.UnderCallgrind
 [JoinInstructionCounts]  V0 2128633.0 instr/call  V1 63576.0 instr/call  33.5x  second run: identical
-[       OK ] JoinInstructionCounts.UnderCallgrind (8325 ms)
-[----------] 1 test from JoinInstructionCounts (8325 ms total)
+[       OK ] JoinInstructionCounts.UnderCallgrind (2775 ms)
+[----------] 1 test from JoinInstructionCounts (2775 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (8325 ms total)
+[==========] 1 test from 1 test suite ran. (2775 ms total)
 [  PASSED  ] 1 test.
 ```
 
