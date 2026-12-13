@@ -647,52 +647,37 @@ fn summary_keeps_a_padded_test_name() {
     assert!(!rows.contains_key("Queue.Latency"), "{rows:?}");
 }
 
-/// @test A CSV without a test column is refused by summary and compare.
+/// @test A CSV without a test column, or whose header names a column twice,
+/// is refused by summary and compare, as text and as JSON, naming the column
+/// and the file: compared with a run of the same test, a second wallMedian
+/// is not read as a regression.
 #[test]
-fn missing_test_column_is_an_error() {
-    let csv = fixture("compare_no_test_column.csv");
-    let good = fixture("sample_bench.csv");
-    let (csv, good) = (csv.as_str(), good.as_str());
-    for args in [
-        vec!["summary", csv],
-        vec!["summary", csv, "--json"],
-        vec!["compare", good, csv],
-        vec!["compare", csv, good, "--json", "--fail-on-regression"],
+fn a_header_without_test_or_naming_a_column_twice_is_an_error() {
+    for (csv, good, refusal) in [
+        (
+            "compare_no_test_column.csv",
+            "sample_bench.csv",
+            "missing required column 'test' in",
+        ),
+        (
+            "compare_repeated_column.csv",
+            "compare_repeated_column_base.csv",
+            "column 'wallMedian' appears more than once in the header of",
+        ),
     ] {
-        let (code, out, err) = run(&args);
-        assert_eq!(code, 1, "{args:?}: {err}");
-        assert!(out.is_empty(), "{args:?}: {out}");
-        assert!(
-            err.contains(&format!("missing required column 'test' in {csv}")),
-            "{args:?}: {err}"
-        );
-    }
-}
-
-/// @test A CSV whose header names a column twice is refused by summary and
-/// compare, as text and as JSON, naming the column and the file: compared
-/// with a run of the same test, its second wallMedian is not read as a
-/// regression.
-#[test]
-fn repeated_column_is_an_error() {
-    let csv = fixture("compare_repeated_column.csv");
-    let good = fixture("compare_repeated_column_base.csv");
-    let (csv, good) = (csv.as_str(), good.as_str());
-    for args in [
-        vec!["summary", csv],
-        vec!["summary", csv, "--json"],
-        vec!["compare", good, csv],
-        vec!["compare", csv, good, "--json", "--fail-on-regression"],
-    ] {
-        let (code, out, err) = run(&args);
-        assert_eq!(code, 1, "{args:?}: {err}");
-        assert!(out.is_empty(), "{args:?}: {out}");
-        assert!(
-            err.contains(&format!(
-                "column 'wallMedian' appears more than once in the header of {csv}"
-            )),
-            "{args:?}: {err}"
-        );
+        let (csv, good) = (fixture(csv), fixture(good));
+        let (csv, good) = (csv.as_str(), good.as_str());
+        for args in [
+            vec!["summary", csv],
+            vec!["summary", csv, "--json"],
+            vec!["compare", good, csv],
+            vec!["compare", csv, good, "--json", "--fail-on-regression"],
+        ] {
+            let (code, out, err) = run(&args);
+            assert_eq!(code, 1, "{args:?}: {err}");
+            assert!(out.is_empty(), "{args:?}: {out}");
+            assert!(err.contains(&format!("{refusal} {csv}")), "{args:?}: {err}");
+        }
     }
 }
 
