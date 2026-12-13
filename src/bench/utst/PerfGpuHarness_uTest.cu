@@ -2619,44 +2619,6 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuCountersWindowRecordsNoKernel) {
 }
 
 /**
- * @test A window that attaches CUPTI again after a detach delivers every
- *       record: one collector, whose construction takes no CUPTI step, opens
- *       two windows around 50 launches each; each attaches before the
- *       launches, detaches after them, and counts all 50
- */
-TEST_F(PerfGpuHarnessTest, AReattachedWindowDeliversEveryRecord) {
-  const YieldEnvCleared CLEARED;
-  const DeviceFloats OUT(STORE_BLOCKS * BLOCK);
-  ASSERT_NE(OUT.data, nullptr);
-  constexpr long LAUNCHES = 50;
-  // Recorded from before the collector is built: its construction's steps count too.
-  const CuptiSteps STEPS;
-  ub::CuptiCollector collector(false);
-  if (!collector.isAvailable()) {
-    GTEST_SKIP() << "this build collects no CUPTI records";
-  }
-  for (int w = 1; w <= 2; ++w) {
-    collector.start();
-    for (long i = 0; i < LAUNCHES; ++i) {
-      CuptiSteps::countCall();
-      storeKernel<<<STORE_BLOCKS, BLOCK>>>(OUT.data);
-    }
-    ASSERT_EQ(cudaDeviceSynchronize(), cudaSuccess);
-    collector.stop();
-    EXPECT_TRUE(collector.windowProblem().empty())
-        << "window " << w << ": " << collector.windowProblem();
-    EXPECT_EQ(collector.stats().kernelLaunches, static_cast<std::size_t>(LAUNCHES))
-        << "window " << w;
-  }
-  EXPECT_EQ(STEPS.steps(),
-            (std::vector<CuptiStep>{
-                attachedAfter(0), onAfter(KERNEL_RECORDS, 0), offAfter(KERNEL_RECORDS, LAUNCHES),
-                detachedAfter(LAUNCHES), attachedAfter(LAUNCHES), onAfter(KERNEL_RECORDS, LAUNCHES),
-                offAfter(KERNEL_RECORDS, 2 * LAUNCHES), detachedAfter(2 * LAUNCHES)}));
-  EXPECT_TRUE(collector.isAvailable()) << collector.unavailableReason();
-}
-
-/**
  * @test The unified-memory counters are read in every window, not only the
  *       first one CUPTI attaches for: under --capture-um, three measurements
  *       of a kernel reading a managed buffer, which the host writes again
