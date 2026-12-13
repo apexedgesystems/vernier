@@ -1081,6 +1081,69 @@ mod tests {
         );
     }
 
+    /// @test Each value of the numeric-flag table, given to the option of its
+    /// flag's name (`count_option`, `duration_option`, `timeout_option`), is
+    /// read as the flag reads it: a value the flag takes is passed on, a
+    /// count or a timeout as its number and a duration as written, coming to
+    /// the table's microseconds; any other value is refused with the line
+    /// bench prints after "Error: ", naming the option, what the table says
+    /// the flag takes and the value. Each value read otherwise is listed.
+    #[test]
+    fn numeric_options_follow_the_shared_table() {
+        let table = "numeric_flags.tsv";
+        let flags = fixture_rows(table, "flag");
+        assert_eq!(flags.len(), 4, "the shared table was not read");
+        let takes = fixture_rows(table, "takes");
+        let mut otherwise = Vec::new();
+        for flag in &flags {
+            let (option, kind) = (flag[1].as_str(), flag[3].as_str());
+            let takes = &takes
+                .iter()
+                .find(|row| row[1] == kind)
+                .unwrap_or_else(|| panic!("the shared table does not say what {kind} takes"))[2];
+            let rows = fixture_rows(table, kind);
+            assert!(rows.len() >= 15, "{kind}: the shared table lost its values");
+            for row in rows {
+                let input = row[1].as_str();
+                let read = match kind {
+                    "count" => count_option(option, Some(input)).map(|n| n.map(u64::from)),
+                    "timeout" => timeout_option(option, Some(input)).map(|n| n.map(u64::from)),
+                    "duration" => duration_option(option, Some(input)).map(|kept| {
+                        kept.map(|kept| {
+                            assert_eq!(kept, input, "{option} passes a duration on as written");
+                            duration_us(&kept).expect("the microseconds of a duration it took")
+                        })
+                    }),
+                    _ => {
+                        panic!("the shared table names a {kind} flag, which this test cannot read")
+                    }
+                };
+                let got = if input.is_empty() {
+                    "an empty value".to_string()
+                } else {
+                    format!("'{input}'")
+                };
+                let wanted = match row[2].as_str() {
+                    "ok" => Ok(Some(row[3].parse::<u64>().expect("a value"))),
+                    _ => Err(format!(
+                        "invalid arguments: {option}: expected {takes}, got {got}"
+                    )),
+                };
+                let read = read.map_err(|e| e.to_string());
+                if read != wanted {
+                    otherwise.push(format!(
+                        "{option} '{input}': the flag {wanted:?}, read {read:?}"
+                    ));
+                }
+            }
+        }
+        assert!(
+            otherwise.is_empty(),
+            "read otherwise than the flags read them:\n{}",
+            otherwise.join("\n")
+        );
+    }
+
     /// @test `validate` reports as errors exactly the problems `load`
     /// refuses the file for, and its verdict is the error `load` gives; the
     /// warnings alone leave the file usable.

@@ -1,8 +1,7 @@
 # The benchmark's numeric flags that bench passes on from its own options
 # and from .bench.yaml: the values the flags, bench's options and its reader
-# of the file all accept and refuse. Read by the Rust tests (config.rs and
-# tests/bench.rs) and the C++ tests (PerfConfig_uTest.cpp, through
-# VERNIER_SHARED_FIXTURE_DIR).
+# of the file all accept and refuse. Read by the Rust tests (config.rs) and
+# the C++ tests (PerfConfig_uTest.cpp, through VERNIER_SHARED_FIXTURE_DIR).
 #
 # Tab-separated; only a tab separates fields, so a field may hold a space.
 # '#' starts a comment line. A '-' field is empty.
