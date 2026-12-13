@@ -224,7 +224,7 @@ PERF_GPU_TEST(GpuBasics, OccupancyTracking) {
  * @test TransferOverhead
  *
  * Validates:
- *  - Both transfer legs are timed
+ *  - Both copy legs are timed (each time positive)
  *  - The copies take more than half of the round trip
  *  - The sum the D2H leg brings back is a + b, every element, from the
  *    measured launches (the output is cleared after the warmup)

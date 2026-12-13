@@ -90,21 +90,25 @@ out=$(cd "${BENCH_OUT:-bench-report}" && pwd)
 # This run's report only: remove what an earlier run wrote, and nothing else
 rm -f "$out"/{report.md,report.json,candidate.csv,baseline.csv,baseline-build.log}
 echo "## Benchmark gate: did not finish" >"$out/report.md"
-stage="setup" work="" reported=""
+stage="setup" work="" reported="" stopped=""
 finish() {
   local status=$?
   if [ -n "$work" ]; then
     git worktree remove --force "$work/src" >/dev/null 2>&1 || true
     rm -rf "$work"
   fi
-  if [ -z "$reported" ] && [ "$status" -ne 0 ]; then
+  if [ -z "$reported" ] && [ -n "$stopped" ]; then # the job's timeout, a cancel
+    echo "## Benchmark gate: did not finish (stopped in $stage)" >"$out/report.md"
+  elif [ -z "$reported" ] && [ "$status" -ne 0 ]; then
     printf '## Benchmark gate: failed in %s (exit %d)\n\n%s\n' "$stage" "$status" \
       "Nothing was compared; the job log has the error." >"$out/report.md"
-  elif [ -z "$reported" ]; then # a signal (the job's timeout, a cancel) ended the run
-    echo "## Benchmark gate: did not finish (stopped in $stage)" >"$out/report.md"
   fi
 }
 trap finish EXIT
+# A signal ends the run with its status (128 + its number); finish reports it
+trap 'stopped=1; exit 129' HUP
+trap 'stopped=1; exit 130' INT
+trap 'stopped=1; exit 143' TERM
 
 if [ "${BENCH_BOOTSTRAP:-}" != 1 ]; then
   stage="checking BENCH_BASE"
@@ -481,9 +485,11 @@ with `BENCH_BOOTSTRAP=1` (see [The Gate Script](#the-gate-script)).
 ### The Report Says "did not finish"
 
 A signal stopped the script before it could write a result, for example the
-job's timeout or a cancel; the report names the step it was in, unless the
-signal was one that allows no cleanup (`SIGKILL`). Nothing in `bench-report/`
-comes from an earlier run.
+job's timeout or a cancel. After `SIGHUP`, `SIGINT` or `SIGTERM`, which the
+script traps, the report names the step it was in and the baseline's worktree
+is removed. `SIGKILL` allows no cleanup: the report keeps the line the script
+wrote when it started, and the worktree is left in its temporary folder.
+Nothing in `bench-report/` comes from another run.
 
 ### "BENCH_BASE=... is not a commit in this clone"
 
