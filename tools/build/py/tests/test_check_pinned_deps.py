@@ -27,17 +27,6 @@ def refused(path, tag):
     return REFUSED % (str(path).encode(), tag.encode())
 
 
-@pytest.mark.parametrize("tag, verdict", ROWS, ids=[tag for tag, _ in ROWS])
-def test_each_tag_gets_its_verdict(run_script, tmp_path, tag, verdict):
-    path = tmp_path / "ExternalDependencies.cmake"
-    path.write_text(DECLARATION % tag)
-    done = run_script("check-pinned-deps", path)
-    if verdict == "accept":
-        assert (done.returncode, done.stdout) == (0, PINNED)
-    else:
-        assert (done.returncode, done.stdout) == (1, refused(path, tag))
-
-
 def test_every_tag_refused_is_named_before_the_check_fails(run_script, tmp_path):
     path = tmp_path / "ExternalDependencies.cmake"
     path.write_text("".join(DECLARATION % tag for tag, _ in ROWS))

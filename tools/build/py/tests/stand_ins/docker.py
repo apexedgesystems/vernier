@@ -4,7 +4,7 @@ Copied into a folder on PATH as docker. Each call appends its arguments, as
 a JSON list on one line, to docker.calls in the working folder. create prints
 the container id c0ffee and rm the id it is given, as docker does; any other
 call prints nothing. STAND_IN_DOCKER_FAIL, "<command>:<n>:<how>", makes the
-n-th call of a command (create, cp, rm, compose) fail: with <how> a number it
+n-th call of a command (create, cp or rm) fail: with <how> a number it
 exits with that status, with a signal's name (TERM) it sends the signal to
 the program that called it and then to itself.
 """

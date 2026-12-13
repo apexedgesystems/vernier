@@ -35,27 +35,21 @@ def test_a_container_is_created_copied_from_in_order_and_removed(extract):
     assert calls == [CREATE, *COPIES, REMOVE]
 
 
-def test_a_failing_copy_stops_the_copies_with_its_status_and_the_container_goes(extract):
-    done, calls = extract("vernier.final", "output", *PATHS, fail="cp:2:3")
-    assert (done.returncode, done.stdout) == (3, b"c0ffee\n")
-    assert calls == [CREATE, *COPIES[:2], REMOVE]
-
-
-def test_an_interrupted_copy_still_removes_the_container(extract):
-    done, calls = extract("vernier.final", "output", *PATHS, fail="cp:2:TERM")
-    assert done.returncode == -15
-    assert calls == [CREATE, *COPIES[:2], REMOVE]
-
-
-def test_a_container_that_cannot_be_created_stops_the_run_with_dockers_status(extract):
-    done, calls = extract("vernier.final", "output", *PATHS, fail="create:1:125")
-    assert (done.returncode, done.stdout, calls) == (125, b"", [CREATE])
-
-
-def test_a_removal_that_fails_fails_the_run(extract):
-    done, calls = extract("vernier.final", "output", *PATHS, fail="rm:1:1")
-    assert done.returncode == 1
-    assert calls == [CREATE, *COPIES, REMOVE]
+@pytest.mark.parametrize(
+    "fail, status, stdout, expected",
+    [
+        ("cp:2:3", 3, b"c0ffee\n", [CREATE, *COPIES[:2], REMOVE]),
+        ("cp:2:TERM", -15, b"c0ffee\n", [CREATE, *COPIES[:2], REMOVE]),
+        ("create:1:125", 125, b"", [CREATE]),
+        ("rm:1:1", 1, b"", [CREATE, *COPIES, REMOVE]),
+    ],
+    ids=["copy-fails", "copy-interrupted", "create-fails", "removal-fails"],
+)
+def test_a_failing_docker_call_stops_the_run_and_a_created_container_goes(
+    extract, fail, status, stdout, expected
+):
+    done, calls = extract("vernier.final", "output", *PATHS, fail=fail)
+    assert (done.returncode, done.stdout, calls) == (status, stdout, expected)
 
 
 def test_the_image_and_folder_are_the_ones_given(extract):

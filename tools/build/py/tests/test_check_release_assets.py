@@ -45,14 +45,11 @@ def lines(*paths):
 # =============================================================================
 
 
-def test_resolve_names_each_listed_file_in_output_for_the_version(script):
-    done = script("resolve", "1.0.4")
-    assert (done.returncode, done.stdout, done.stderr) == (0, lines(*RESOLVED), b"")
-
-
-def test_resolve_puts_the_files_in_the_folder_given(script):
-    done = script("resolve", "1.0.4", "dist/v1")
-    assert done.stdout.splitlines()[0] == b"dist/v1/pkg-1.0.4-x86_64-linux.tar.gz"
+@pytest.mark.parametrize("given, folder", [([], b"output"), (["dist/v1"], b"dist/v1")])
+def test_resolve_names_each_listed_file_in_the_folder_for_the_version(script, given, folder):
+    done = script("resolve", "1.0.4", *given)
+    named = [folder + path.removeprefix(b"output") for path in RESOLVED]
+    assert (done.returncode, done.stdout, done.stderr) == (0, lines(*named), b"")
 
 
 def test_resolve_reads_a_last_name_with_no_line_end(script):
