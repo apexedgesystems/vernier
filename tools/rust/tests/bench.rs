@@ -3904,30 +3904,26 @@ fn run_nsight_capture_without_cuda_data_warns() {
         .lines()
         .filter(|l| l.starts_with("[nsight] warning:"))
         .collect();
-    let expected: Vec<String> = [
+    const SUMMARIES: [&str; 4] = [
         "cuda_gpu_kern_sum",
         "cuda_api_sum",
         "cuda_gpu_mem_size_sum",
         "cuda_gpu_mem_time_sum",
-    ]
-    .iter()
-    .map(|report| {
-        format!(
-            "[nsight] warning: {report} has no rows for \
-             bench-out/fake_bench.nsight/profile.nsys-rep: SKIPPED: \
-             /tmp/nsight_fixture/export/no_kernels.sqlite does not contain CUDA kernel data.; \
-             see \"nsys runs but the report has no GPU activity\" in TROUBLESHOOTING.md"
-        )
-    })
-    .collect();
+    ];
+    let expected: Vec<String> = SUMMARIES
+        .iter()
+        .map(|report| {
+            format!(
+                "[nsight] warning: {report} has no rows for \
+                 bench-out/fake_bench.nsight/profile.nsys-rep: SKIPPED: \
+                 /tmp/nsight_fixture/export/no_kernels.sqlite does not contain CUDA kernel data.; \
+                 see \"nsys runs but the report has no GPU activity\" in TROUBLESHOOTING.md"
+            )
+        })
+        .collect();
     assert_eq!(warnings, expected, "{out}");
     let folder = rig.dir.path().join("bench-out/fake_bench.nsight");
-    for report in [
-        "cuda_gpu_kern_sum",
-        "cuda_api_sum",
-        "cuda_gpu_mem_size_sum",
-        "cuda_gpu_mem_time_sum",
-    ] {
+    for report in SUMMARIES {
         assert!(
             std::fs::read_to_string(folder.join(format!("{report}.txt")))
                 .unwrap_or_default()
