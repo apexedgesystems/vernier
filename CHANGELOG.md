@@ -9,6 +9,24 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `bench summary` shows `-`, and `bench summary --json` writes
+  `null`, for an optional column a CSV row leaves empty or out. Read
+  `wall_p10`, `wall_p90`, `stable`, `cycles` and `repeats` in the JSON as a
+  value or `null`. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** The monitor's summary table and `MonitorSummary::entries()`
+  keep a counter, a gauge and a scope of one name in rows of their own. Code
+  that reads a counter's or a gauge's row by key ends the key with a space and
+  `(c)` or `(g)`. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** `MonitorFileSink` starts its file afresh at each `start()` of
+  a monitor, so the file holds one run's records. Give each run its own path
+  (`VERNIER_MONITOR_FILE` or `filePath`) to keep earlier runs' records.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** The monitor summary's `ScopeStats` drops `minVal`, and keeps a
+  row's values exactly up to 4096 (`values`) and as a histogram past them
+  (`buckets`), so the row's memory stops growing. Code that read `minVal`
+  keeps the minimum itself; past 4096 values `values` is empty, and `median()`
+  and `p99()` are within 1/128 of the exact values.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -358,45 +376,37 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - `make lint-rust` runs clippy over the Rust tools, every warning an error;
   the Rust CI job and `make verify` run it after the Rust tests.
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
-- **`bench summary` shows an optional column a CSV leaves out as `-`, and
-  `--json` writes it as `null`** -- `wallP10`, `wallP90`, `stable`,
-  `cvThreshold`, `cycles` and `repeats`, left out by the file's layout, an
-  empty field or a row that stops early, are told apart from a 0 and from a
-  stable row, and a CV is coloured only against a threshold the row gives.
-  **Action needed:** a consumer of `bench summary --json` reads `wall_p10`,
-  `wall_p90`, `stable`, `cycles` and `repeats` as a number (or a boolean) or
-  `null`.
-- **A monitor counter, gauge and scope of one name keep rows of their own** --
-  `MonitorSummary::entries()` keys a counter's row `tag/id::scope (c)` and a
-  gauge's `tag/id::scope (g)`, as the printed table names them, and a scope's
-  `tag/id::scope`, so a counter and a scope named alike are summarized apart,
-  not as one row of mixed values.
-  **Action needed:** code that reads a counter's or a gauge's entry by key
-  ends the key with a space and `(c)` or `(g)`.
-- **The monitor's file sink starts a fresh file at each `start()`** -- the
-  sink truncates the file it opens, so a file holds one run's records, not
-  those of every run that named the path, and two sinks open on one path
-  overwrite each other. **Action needed:** give each run its own path to keep
-  earlier runs' records.
-- **The monitor's `ScopeStats` drops `minVal`, and its queue rounds its size
-  once** -- the summary never printed or read the minimum. `roundUpPow2()`
-  takes the least size as a parameter (64 unless given; a `MonitorQueue` made
-  directly keeps 2), and `AlertLevel::CRITICAL` is documented as the same as
-  `WARNING`. **Action needed:** code that read `ScopeStats::minVal` keeps the
-  minimum itself.
-- **A monitor summary row's memory stops growing past 4096 values** -- each
-  row keeps its first 4096 values exactly, then a histogram of 64 buckets per
-  power of two, so a long run's summary holds a bounded number of values per
-  row; its median and P99 are within 1/128 of the exact values, and its count,
-  sum, maximum and breaches stay exact. **Action needed:** code that read
-  `ScopeStats::values` finds it empty once a row holds more than 4096 values.
-- **The monitor summary finds a row without building a string per sample**
-  -- an index keyed by the sample's tag, id, scope and kind finds the row, so
-  a sample builds a row's string key only when the row is new;
-  `MonitorSummary::entries()` keeps its string keys.
 
 ### Fixed
 
+- **Breaking:** The benchmark's numeric flags exit 2 on a value that is not a
+  number in their range, naming the flag and the value, and `bench run` and
+  `bench profile-all` refuse such a value before anything starts. Pass each
+  flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
+  as 1, are refused.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A CPU row's `warmup` cell in the CSV counts the `warmup()` calls made for
+  that row, 0 when none ran.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `PerfCase` throws `std::invalid_argument`, naming the case, when a
+  measurement is given fewer than one repeat or cycle, before it measures.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `bench summary`, `bench compare` and `bench-plot` exit 1 on a CSV whose
+  header names a column twice, naming the column and the file.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- The `--csv` warning for a path outside a container's workspace mount judges
+  the path where it resolves, relative paths and `..` included.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A `--csv` file keeps its header and every completed test's rows whole when
+  a run ends early, from the watchdog's timeout, Ctrl-C, a kill or a crash.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A benchmark's high-variance hint offers `--profile nsight` to GPU tests
+  only. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `Monitor::setThreshold()` takes effect for a scope name of 32 characters or
+  more. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `VERNIER_MONITOR_QUEUE` above 1048576 cells is clamped to 1048576, with one
+  line on stderr, instead of asking for an allocation that can end the
+  process. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - **The CSV schema is described once, with the columns the file has** -- in
   the API reference, in the writer's order with `wallP99` and `wallP999`, the
   row names and when a cell is empty.
@@ -500,7 +510,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   each problem. **Action needed:** fix what `bench config-validate` reports;
   the file's `gtest_filter` takes precedence over `GTEST_FILTER`, so remove it
   to filter through the environment.
-  ([#73](https://github.com/apexedgesystems/vernier/pull/73))
+  ([#73](https://github.com/apexedgesystems/vernier/pull/73),
+  [#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `bench run --profile ncu` passes Nsight Compute the set, sections and
   metrics asked for; a replay asks for its metric list, and the run names each
   asked metric its report does not hold. A run under ncu publishes no timing:
@@ -1085,7 +1096,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   or retired GPU samples; case names are in
   [#65](https://github.com/apexedgesystems/vernier/pull/65).
 - Improve `--target-time` calibration when brief scheduling interruptions
-  stretch a sample. ([#65](https://github.com/apexedgesystems/vernier/pull/65))
+  stretch a sample.
+  ([#65](https://github.com/apexedgesystems/vernier/pull/65),
+  [#81](https://github.com/apexedgesystems/vernier/pull/81))
 - Correct GPU peer-copy timing and cleanup; leave unmeasured bandwidth empty.
   ([#71](https://github.com/apexedgesystems/vernier/pull/71))
 - CUPTI recording preserves concurrent GPU kernel execution.
@@ -1170,62 +1183,6 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - A CUDA configure linked against NVML's driver stub reports the stub instead
   of "NVML found".
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
-- **A CSV row's `warmup` cell counts the warmup calls that ran for it** --
-  a measurement with no `warmup()` before it records 0, and each measurement
-  of a case records the calls made since the case's previous row.
-- **`--target-time` sizes each measurement of a case for its own operation**
-  -- a case that measures several operations runs each for about the
-  requested time, and each row records the cycles it ran.
-- **A `PerfCase` refuses fewer than one repeat or cycle** -- `measured()`,
-  `throughputLoop()` and `contentionRun()` throw `std::invalid_argument`
-  naming the case and the count before they call anything or publish a row.
-- **`--target-time` takes one more calibration sample after a lone first
-  call** -- an operation from about 0.25 ms up to the requested time is called
-  seven times to calibrate, so two stretched calls in a row do not size the
-  repeats short.
-- **`bench summary`, `bench compare` and bench-plot refuse a CSV header that
-  names a column twice** -- they exit 1 with nothing on stdout, naming the
-  column and the file, as for a missing column.
-- **The `--csv` container warning judges where the path resolves** -- a
-  relative path is resolved from the working directory and the path
-  normalised, so `--csv run1.csv` in the mounted workspace does not warn and
-  `/home/../tmp/rows.csv` does.
-- **A `--csv` file keeps every completed test's rows when a run ends early**
-  -- the header reaches the file when it opens and each test's rows at the
-  test's end, in one write, so the watchdog's timeout, Ctrl-C, a kill or a
-  crash leaves them whole, where the rows the stream still held were lost and
-  the last one written could be cut short. `writeCsvHeader()` and
-  `writeCsvRow()` take any `std::ostream`.
-- **A CPU test's high-variance hint no longer offers Nsight** -- a result with
-  a CV above 20%, measured without a profiler, offers `--profile perf`, and
-  only a GPU test's hint adds `--profile nsight`, since a CPU test launches no
-  GPU kernel. `printHints()` and `printStatsWithHints()` take a `TestKind`,
-  `TestKind::CPU` unless given.
-- **Every numeric flag refuses a value that is not a number of its kind in
-  range** -- `--cycles`, `--repeats`, `--warmup`, `--threads`, `--msg-bytes`,
-  `--target-time`, `--gpu-warmup`, `--gpu-device` and `--min-speedup` exit 2
-  with one line naming the flag, the value and what it takes, as
-  `--profile-frequency` and `--profile-test-timeout` do, for text, trailing
-  text, a number too large, an empty value or a negative (`--cycles abc` ran 1
-  cycle and `--cycles 12abc` 12), and `--target-time` for NaN, infinity, an
-  exponent, 0 or more than 2000 s. `parseDurationUs()` checks the number
-  before it converts it. `.bench.yaml`'s `cycles`, `repeats` and
-  `target_time` take what those flags take: `bench run`, `bench profile-all`
-  and `bench config-validate` refuse a file giving them a sign, an exponent, a
-  count above 2147483647 or a duration above 2000 s, naming the line, the key
-  and the value. `bench run`'s `--cycles`, `--repeats`, `--target-time` and
-  `--profile-test-timeout`, and `bench profile-all`'s `--cycles` and
-  `--repeats`, refuse the same values before anything starts, in one line
-  naming the option, what it takes and the value; `+5` is no longer passed on
-  as 5. **Action needed:** a script that gave a count below its minimum
-  (`--cycles 0`, `--gpu-warmup 0`), which ran on the minimum, or a
-  `--target-time` it ignored, exits 2.
-- **A monitor threshold fires for a scope name of 32 characters or more** --
-  `recordScope()` compares the name on the 31 characters a scope keeps, as
-  the threshold table stores it, so a long name finds its threshold.
-- **`VERNIER_MONITOR_QUEUE` takes at most 2^20 cells** -- a larger value is
-  clamped to 1048576 with one stderr line naming the variable and the value,
-  where it asked for an allocation that could end the process.
 
 ## v1.0.3 - 2026-06-28
 
