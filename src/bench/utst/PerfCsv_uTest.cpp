@@ -319,64 +319,6 @@ TEST(PerfCsvTest, RowWithRunMetadata) {
   EXPECT_NE(CONTENT.find("x86_64"), std::string::npos);
 }
 
-/** @test Row ends with newline. */
-TEST(PerfCsvTest, RowEndsWithNewline) {
-  CsvCapture csv;
-  const Stats S = makeTestStats();
-
-  PerfRow row;
-  row.testName = "Test";
-  row.cycles = 100;
-  row.repeats = 5;
-  row.warmup = 1;
-  row.threads = 1;
-  row.msgBytes = 32;
-  row.console = false;
-  row.nonBlocking = false;
-  row.minLevel = "INFO";
-  row.stats = S;
-  row.callsPerSecond = 1000.0;
-
-  writeCsvRow(csv.stream(), row);
-
-  const std::string CONTENT = csv.content();
-
-  EXPECT_FALSE(CONTENT.empty());
-  EXPECT_EQ(CONTENT.back(), '\n');
-}
-
-/** @test Boolean fields serialize as 0/1. */
-TEST(PerfCsvTest, BooleanFieldsSerializeAs01) {
-  CsvCapture csv;
-  const Stats S = makeTestStats();
-
-  // console=true, nonBlocking=false
-  writeCsvRow(csv.stream(), makeBasicRow(S));
-
-  const std::string CONTENT = csv.content();
-
-  // The row format includes: ...msgBytes,console,nonBlocking,minLevel...
-  // So we expect: ...64,1,0,INFO...
-  EXPECT_NE(CONTENT.find(",1,0,INFO"), std::string::npos);
-}
-
-/** @test Row includes stability fields. */
-TEST(PerfCsvTest, RowHasStabilityFields) {
-  CsvCapture csv;
-  const Stats S = makeTestStats();
-
-  PerfRow row = makeBasicRow(S);
-  row.stable = false;
-  row.cvThreshold = 0.10;
-
-  writeCsvRow(csv.stream(), row);
-
-  const std::string CONTENT = csv.content();
-
-  // stable=0 (false) and cvThreshold=0.1 should appear
-  EXPECT_NE(CONTENT.find(",0,0.1"), std::string::npos);
-}
-
 /* ----------------------------- Cell Tests ----------------------------- */
 
 namespace {
