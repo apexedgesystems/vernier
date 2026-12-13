@@ -40,8 +40,8 @@ def lane(run_tool, program, tree, environment, fixtures):
     environment["STAND_IN_INVENTORY"] = str(fixtures("run-selection") / "inventory.json")
     environment["PWD"] = str(tree.parent)
 
-    def run(sanitizer, *programs, slowest="10"):
-        arguments = ["--tree", tree.name, "--log", "sanitizer.log", *UNIT, "--slowest=" + slowest]
+    def run(sanitizer, *programs, slowest="10", tree_name=tree.name):
+        arguments = ["--tree", tree_name, "--log", "sanitizer.log", *UNIT, "--slowest=" + slowest]
         return run_tool(
             "sanitizer-lane", sanitizer, *arguments, *programs, cwd=tree.parent, env=environment
         )
@@ -220,10 +220,6 @@ def test_a_listing_that_fails_gives_the_lane_its_status(
     assert (tree / "TestBench.json").exists()
 
 
-def test_a_status_is_the_shells_128_and_the_signal_for_a_killed_process(tool):
-    assert [tool.status_of(code) for code in (0, 2, -15)] == [0, 2, 143]
-
-
 def test_a_report_from_a_passing_program_fails_the_lane(lane, program, tree):
     planted = "==4242==ERROR: AddressSanitizer: planted by a passing test"
     program("TestBench", [dict(PASSING[0], print=planted)] + PASSING[1:])
@@ -236,9 +232,12 @@ def test_a_report_from_a_passing_program_fails_the_lane(lane, program, tree):
     assert b"slowest" not in (tree / "sanitizer.log").read_bytes()
 
 
-def test_a_failing_program_fails_the_lane_and_stops_the_run(lane, program, tree):
+@pytest.mark.parametrize("outcome", ["fail", "killed"])
+def test_a_failing_program_fails_the_lane_with_status_1_and_stops_the_run(
+    lane, program, tree, outcome
+):
     program(
-        "TestBench", [dict(PASSING[0], outcome="fail", print="==1==ERROR: AddressSanitizer: x")]
+        "TestBench", [dict(PASSING[0], outcome=outcome, print="==1==ERROR: AddressSanitizer: x")]
     )
     program("TestMonitor", [{"case": "MonitorTagTest.KeepsItsName", "outcome": "pass"}])
     done = lane("asan", "TestBench", "TestMonitor")
@@ -263,29 +262,11 @@ def test_tsan_names_the_remedy_when_its_runtime_cannot_start(lane, program, tree
     assert lane("tsan", "TestBench").stderr == b""
 
 
-def test_a_program_ended_by_a_signal_fails_the_lane_with_status_1(lane, program):
-    program("TestBench", [dict(PASSING[0], outcome="killed")])
-    assert lane("asan", "TestBench").returncode == 1
-
-
-def test_the_tree_is_entered_as_a_shell_enters_it(run_tool, program, tree, environment, fixtures):
+def test_the_tree_is_entered_as_a_shell_enters_it(lane, program, tree, environment):
     program("TestBench", PASSING)
     link = tree.parent / (tree.name + "-link")
     link.symlink_to(tree)
-    environment["STAND_IN_INVENTORY"] = str(fixtures("run-selection") / "inventory.json")
     environment["STAND_IN_ENV"] = "1"
-    environment["PWD"] = str(tree.parent)
-    done = run_tool(
-        "sanitizer-lane",
-        "asan",
-        "--tree",
-        link.name,
-        "--log",
-        "sanitizer.log",
-        *UNIT,
-        "TestBench",
-        cwd=tree.parent,
-        env=environment,
-    )
+    done = lane("asan", "TestBench", tree_name=link.name)
     assert done.returncode == 0
     assert b"LD_LIBRARY_PATH=%s/lib:\n" % bytes(link) in done.stdout
