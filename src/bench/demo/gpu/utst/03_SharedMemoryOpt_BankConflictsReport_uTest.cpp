@@ -252,16 +252,16 @@ TEST(BankConflictsVerdictTest, PassesAPaddedConflictCountOfZero) {
   expectWalkthroughCounts(REPORT.readings);
 }
 
-// Each case below takes the readings that pass the verdict (the reference
-// run's, with the padded kernel's last conflict count 0) and breaks one count
-// the verdict holds a launch to: the walkthrough's 32,768 shared loads per
-// tiled launch (one per warp), 32 wavefronts per load on the conflicting
-// kernel and at least 30 conflicts, none on the naive kernel, one wavefront
-// per load and a counter far below the conflicting kernel's on the padded
-// kernel, and every kernel present. The verdict must name the broken count,
-// and only it. The last case breaks the loads of both tiled kernels at once, as
-// a build with device debug does, and checks that each of their launches is
-// named.
+// Each row of the first case below takes the readings that pass the verdict
+// (the reference run's, with the padded kernel's last conflict count 0) and
+// breaks one count the verdict holds a launch to: the walkthrough's 32,768
+// shared loads per tiled launch (one per warp), 32 wavefronts per load on the
+// conflicting kernel and at least 30 conflicts, none on the naive kernel, one
+// wavefront per load and a counter far below the conflicting kernel's on the
+// padded kernel, and every kernel present. The verdict must name the broken
+// count, and only it. The last case breaks the loads of both tiled kernels at
+// once, as a build with device debug does, and checks that each of their
+// launches is named.
 
 namespace {
 
@@ -305,89 +305,49 @@ bool named(const std::vector<std::string>& failures, const std::string& text) {
 
 } // namespace
 
-/** @test A conflicting launch whose loads take one wavefront each, as padded ones do, fails */
-TEST(BankConflictsVerdictTest, FailsAConflictingLaunchWhoseLoadsTakeOneWavefrontEach) {
-  Readings readings = passingReadings();
-  readings.at(CONFLICT).at(4).wavefronts = 32768;
-
-  const std::vector<std::string> FAILURES = verdictFailures(readings);
-  ASSERT_EQ(FAILURES.size(), 1U) << listed(FAILURES);
-  EXPECT_TRUE(named(FAILURES, std::string(CONFLICT) +
-                                  " launch 4: its column reads no longer take 32 wavefronts each"))
-      << listed(FAILURES);
-}
-
-/** @test A conflicting launch whose counter reads fewer than 30 conflicts per load fails */
-TEST(BankConflictsVerdictTest, FailsAConflictingLaunchBelowTheConflictFloor) {
-  Readings readings = passingReadings();
-  readings.at(CONFLICT).at(4).conflicts = 30L * 32768 - 1;
-
-  const std::vector<std::string> FAILURES = verdictFailures(readings);
-  ASSERT_EQ(FAILURES.size(), 1U) << listed(FAILURES);
-  EXPECT_TRUE(named(FAILURES, std::string(CONFLICT) +
-                                  " launch 4: ncu counts fewer bank conflicts than a 32-way "
-                                  "conflict makes"))
-      << listed(FAILURES);
-}
-
-/** @test A naive launch that executes shared loads fails */
-TEST(BankConflictsVerdictTest, FailsANaiveLaunchThatLoadsFromSharedMemory) {
-  Readings readings = passingReadings();
-  readings.at(NAIVE).at(1).instructions = 32768;
-
-  const std::vector<std::string> FAILURES = verdictFailures(readings);
-  ASSERT_EQ(FAILURES.size(), 1U) << listed(FAILURES);
-  EXPECT_TRUE(named(FAILURES, std::string(NAIVE) + " launch 1 loads from shared memory"))
-      << listed(FAILURES);
-}
-
-/** @test A tiled launch with half the walkthrough's loads fails, its wavefronts in step */
-TEST(BankConflictsVerdictTest, FailsATiledLaunchWithoutOneLoadPerWarp) {
-  Readings readings = passingReadings();
-  readings.at(CONFLICT).at(5).instructions = 16384;
-  readings.at(CONFLICT).at(5).wavefronts = 32L * 16384;
-
-  const std::vector<std::string> FAILURES = verdictFailures(readings);
-  ASSERT_EQ(FAILURES.size(), 1U) << listed(FAILURES);
-  EXPECT_TRUE(
-      named(FAILURES, std::string(CONFLICT) + " launch 5 does not load one tile column per warp"))
-      << listed(FAILURES);
-}
-
-/** @test A padded launch whose loads take a wavefront per lane, as conflicting ones do, fails */
-TEST(BankConflictsVerdictTest, FailsAPaddedLaunchWhoseLoadsTakeAWavefrontPerLane) {
-  Readings readings = passingReadings();
-  readings.at(PADDED).at(7).wavefronts = 32L * 32768;
-
-  const std::vector<std::string> FAILURES = verdictFailures(readings);
-  ASSERT_EQ(FAILURES.size(), 1U) << listed(FAILURES);
-  EXPECT_TRUE(named(FAILURES, std::string(PADDED) +
-                                  " launch 7: its column reads take more than one wavefront each"))
-      << listed(FAILURES);
-}
-
-/** @test A padded launch whose counter is not far below the conflicting kernel's fails */
-TEST(BankConflictsVerdictTest, FailsAPaddedLaunchWithConflictsNearTheConflictingKernels) {
-  Readings readings = passingReadings();
-  readings.at(PADDED).at(8).conflicts = 30000; // 3% of the fewest conflicting reading
-
-  const std::vector<std::string> FAILURES = verdictFailures(readings);
-  ASSERT_EQ(FAILURES.size(), 1U) << listed(FAILURES);
-  EXPECT_TRUE(named(FAILURES, std::string(PADDED) +
-                                  " launch 8: ncu's counter is not far below the conflicting "
-                                  "kernel's 1016843"))
-      << listed(FAILURES);
-}
-
-/** @test A report without one of the kernels fails, naming it */
-TEST(BankConflictsVerdictTest, FailsAReportWithoutAKernel) {
-  Readings readings = passingReadings();
-  readings.erase(PADDED);
-
-  const std::vector<std::string> FAILURES = verdictFailures(readings);
-  ASSERT_EQ(FAILURES.size(), 1U) << listed(FAILURES);
-  EXPECT_TRUE(named(FAILURES, std::string("ncu's report names no launch of ") + PADDED))
-      << listed(FAILURES);
+/**
+ * @test Each count the verdict holds a launch to, broken alone, fails the
+ *       verdict once, naming that count
+ */
+TEST(BankConflictsVerdictTest, FailsEachBrokenCountAlone) {
+  const std::string C = CONFLICT;
+  const std::string P = PADDED;
+  const struct {
+    const char* broken; ///< What the row breaks
+    void (*apply)(Readings&);
+    std::string named; ///< What the one failure names
+  } ROWS[] = {
+      {"a conflicting launch whose loads take one wavefront each, as padded ones do",
+       [](Readings& r) { r.at(CONFLICT).at(4).wavefronts = 32768; },
+       C + " launch 4: its column reads no longer take 32 wavefronts each"},
+      {"a conflicting launch whose counter reads fewer than 30 conflicts per load",
+       [](Readings& r) { r.at(CONFLICT).at(4).conflicts = 30L * 32768 - 1; },
+       C + " launch 4: ncu counts fewer bank conflicts than a 32-way conflict makes"},
+      {"a naive launch that executes shared loads",
+       [](Readings& r) { r.at(NAIVE).at(1).instructions = 32768; },
+       std::string(NAIVE) + " launch 1 loads from shared memory"},
+      {"a tiled launch with half the walkthrough's loads, its wavefronts in step",
+       [](Readings& r) {
+         r.at(CONFLICT).at(5).instructions = 16384;
+         r.at(CONFLICT).at(5).wavefronts = 32L * 16384;
+       },
+       C + " launch 5 does not load one tile column per warp"},
+      {"a padded launch whose loads take a wavefront per lane, as conflicting ones do",
+       [](Readings& r) { r.at(PADDED).at(7).wavefronts = 32L * 32768; },
+       P + " launch 7: its column reads take more than one wavefront each"},
+      {"a padded launch whose counter is 3% of the fewest conflicting reading",
+       [](Readings& r) { r.at(PADDED).at(8).conflicts = 30000; },
+       P + " launch 8: ncu's counter is not far below the conflicting kernel's 1016843"},
+      {"a report without one of the kernels", [](Readings& r) { r.erase(PADDED); },
+       "ncu's report names no launch of " + P},
+  };
+  for (const auto& ROW : ROWS) {
+    Readings readings = passingReadings();
+    ROW.apply(readings);
+    const std::vector<std::string> FAILURES = verdictFailures(readings);
+    EXPECT_EQ(FAILURES.size(), 1U) << ROW.broken << ":" << listed(FAILURES);
+    EXPECT_TRUE(named(FAILURES, ROW.named)) << ROW.broken << ":" << listed(FAILURES);
+  }
 }
 
 /**
