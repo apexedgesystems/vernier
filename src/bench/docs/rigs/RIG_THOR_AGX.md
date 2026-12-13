@@ -101,9 +101,8 @@ generate-code=arch=compute_110,code=[compute_110,sm_110]"
 ```
 
 On this rig a first build at `-j4`, the Rust CLI included, takes about five
-and a half minutes. `ctest --test-dir build` runs 1,227 tests here: each one
-passes or skips saying why, except walkthrough 16's off-CPU check (see
-[Rig-Specific Behavior](#5-rig-specific-behavior)).
+and a half minutes. `ctest --test-dir build` runs 1,290 tests here: each one
+passes or skips saying why.
 
 ## 4. Running a Measurement
 
@@ -185,10 +184,11 @@ taskset -c 13 ./build/bin/ptests/<Test> --repeats 10 --csv out.csv
   stacks as raw addresses, the same frames that read as names on a thread
   still running. `contentionRun()` joins its worker threads at the end of
   each repeat, before the off-CPU tracer prints, so in an off-CPU capture
-  here only the test's own thread is named. Walkthrough 16's check,
-  `OffCpu.CapturesTheLockWait`, then finds no wait in the lock and fails.
-  The off-CPU walkthrough runs on the [Raspberry Pi 4](RIG_PI4.md), whose
-  bpftrace (0.23.2) names them.
+  here bpftrace names only the test's own thread, and the off-CPU backend
+  names the other threads' frames from the objects the benchmark has loaded.
+  Walkthrough 16's check, `OffCpu.CapturesTheLockWait`, finds the waits in
+  the lock and passes. The off-CPU walkthrough runs on the
+  [Raspberry Pi 4](RIG_PI4.md), whose bpftrace (0.23.2) names them.
 
 ## 6. Verify Your Rig
 
