@@ -125,11 +125,14 @@ def test_a_skipped_test_passes_unless_skips_are_refused(run_tool, program, tree,
     )
 
 
-def test_a_missing_report_fails_when_skips_are_refused(run_tool, program, tree, environment):
+def test_a_missing_report_fails_when_skips_are_refused_and_an_earlier_one_is_removed_first(
+    run_tool, program, tree, environment
+):
     program("TestBenchNsight", CASES)
     environment["STAND_IN_NO_REPORT"] = "1"
     plain = run_tool("run-selection", "patterns", "TestBenchNsight=*", cwd=tree, env=environment)
     assert plain.returncode == 0
+    (tree / "TestBenchNsight.json").write_text('{"from": "an earlier run"}')
     refused = run_tool(
         "run-selection", "patterns", "--no-skips", "TestBenchNsight=*", cwd=tree, env=environment
     )
@@ -137,16 +140,6 @@ def test_a_missing_report_fails_when_skips_are_refused(run_tool, program, tree, 
         1,
         b"TestBenchNsight: gtest wrote no JSON report\n",
     )
-
-
-def test_the_report_of_an_earlier_run_is_removed_first(run_tool, program, tree, environment):
-    program("TestBenchNsight", CASES)
-    (tree / "TestBenchNsight.json").write_text('{"from": "an earlier run"}')
-    environment["STAND_IN_NO_REPORT"] = "1"
-    done = run_tool(
-        "run-selection", "patterns", "--no-skips", "TestBenchNsight=*", cwd=tree, env=environment
-    )
-    assert (done.returncode, done.stderr) == (1, b"TestBenchNsight: gtest wrote no JSON report\n")
     assert not (tree / "TestBenchNsight.json").exists()
 
 
@@ -283,6 +276,11 @@ def test_a_class_runs_its_programs_cases_as_the_inventory_labels_them(
         "PerfStatsTest.EmptyVectorReturnsZeroStats COMPLETED",
         "TypedQueueTest/0.PushesAndPops COMPLETED",
     ]
+    # The inventory is read with the class's options, then the classed ones.
+    assert (tree / "ctest.calls").read_text().splitlines() == [
+        "--show-only=json-v1 -L ^unit$ -LE ^(Coverage|component|rig)$",
+        "--show-only=json-v1 -L ^(unit|component)$",
+    ]
 
 
 def test_the_component_class_leaves_a_rig_case_to_the_rig_lane(
@@ -295,18 +293,6 @@ def test_the_component_class_leaves_a_rig_case_to_the_rig_lane(
     assert (tree / "TestBench.component.flags").read_text() == (
         "--gtest_filter=PerfContentionTest.WorkerThatThrowsEndsTheRun\n"
     )
-
-
-def test_the_inventory_is_read_with_the_class_options_then_the_classed_ones(
-    run_tool, program, tree, environment, fixtures
-):
-    program("TestBench", CLASSED_CASES)
-    env = with_inventory(environment, fixtures)
-    run_tool("run-selection", "class", *UNIT, *CLASSED, "TestBench", cwd=tree, env=env)
-    assert (tree / "ctest.calls").read_text().splitlines() == [
-        "--show-only=json-v1 -L ^unit$ -LE ^(Coverage|component|rig)$",
-        "--show-only=json-v1 -L ^(unit|component)$",
-    ]
 
 
 def test_a_program_with_no_case_of_the_class_fails_before_it_runs(

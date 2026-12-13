@@ -58,21 +58,10 @@ def report(results):
     suites = {}
     for case, outcome in results:
         suite, _, name = case.partition(".")
-        test = {
-            "name": name,
-            "status": "RUN",
-            "result": "SKIPPED" if outcome == "skip" else "COMPLETED",
-            "time": "0.001s",
-            "classname": suite,
-        }
-        if outcome == "fail":
-            test["failures"] = [{"failure": "stand-in failure", "type": ""}]
+        result = "SKIPPED" if outcome == "skip" else "COMPLETED"
+        test = {"name": name, "result": result, "time": "0.001s", "classname": suite}
         suites.setdefault(suite, []).append(test)
-    return {
-        "tests": len(results),
-        "name": "AllTests",
-        "testsuites": [{"name": s, "testsuite": t} for s, t in suites.items()],
-    }
+    return {"testsuites": [{"name": s, "testsuite": t} for s, t in suites.items()]}
 
 
 def main(arguments):
