@@ -37,7 +37,7 @@
  * #include "src/bench/inc/Perf.hpp"
  *
  * PERF_TEST(MyComponent, Throughput) {
- *   UB_PERF_GUARD(perf);  // Profiler hooks auto-attached
+ *   PERF_GUARD(perf);  // Profiler hooks auto-attached
  *
  *   auto data = prepareData();
  *   perf.warmup([&]{ process(data); });
@@ -113,14 +113,17 @@ inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
 
 /**
  * @brief Define a general perf test (semantic alias of gtest TEST).
- * Provide a PerfCase with UB_PERF_GUARD inside the body when needed.
+ * Provide a PerfCase with PERF_GUARD inside the body when needed.
  */
 #define PERF_TEST(Suite, Name) TEST(Suite, Name)
 
 /** @brief Throughput-focused test (alias of TEST for discoverability). */
 #define PERF_THROUGHPUT(Suite, Name) TEST(Suite, Name)
 
-/** @brief Deprecated: use PERF_TEST. Single-op latency-focused test (alias of TEST). */
+/**
+ * @brief Deprecated: use PERF_TEST. Test named for one operation's time per
+ * call (alias of TEST).
+ */
 #define PERF_LATENCY(Suite, Name)                                                                  \
   static_assert(::vernier::bench::detail::PERF_LATENCY_MACRO, "PERF_LATENCY is deprecated");       \
   TEST(Suite, Name)
@@ -161,7 +164,7 @@ inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
  * Usage inside a PERF_* body:
  * @code
  * PERF_TEST(Suite, Case) {
- *   UB_PERF_GUARD(perf);  // Profiler hooks auto-attached
+ *   PERF_GUARD(perf);  // Profiler hooks auto-attached
  *   perf.warmup([&]{ work(); });
  *   auto result = perf.throughputLoop([&]{ work(); }, "label");
  * }

@@ -2,13 +2,15 @@
 #define VERNIER_PROFILERENV_HPP
 /**
  * @file ProfilerEnv.hpp
- * @brief Tiny shared utilities used by multiple profiler backends.
+ * @brief Shared utilities used by multiple profiler backends.
  *
  * These checks live here (rather than duplicated in each TU) so the
  * Docker / valgrind / binary-on-PATH detection logic stays consistent
- * across backends. All functions are header-only; resolveArtifactDir() is the
- * only one that touches the filesystem, and caseArtifactDir(), which takes a
- * backend's folder through it, the only one that reports a failure.
+ * across backends. All functions are header-only. Several read the
+ * filesystem (container marker files, /proc/1/cgroup, /proc/self/maps), one
+ * runs a shell command, and resolveArtifactDir() creates directories;
+ * caseArtifactDir(), which takes a backend's folder through it, is the only
+ * one that reports a failure.
  */
 
 #include <cstdio>
@@ -103,9 +105,8 @@ inline bool isInContainer() {
 /**
  * @brief True when the process is being executed by valgrind.
  *
- * valgrind maps its core preload (vgpreload_core-<platform>.so) into every
- * process it runs; this reads the process's memory map for a vgpreload_
- * library.
+ * The signal is a vgpreload_* library in /proc/self/maps, which valgrind
+ * maps into every process it runs.
  */
 inline bool isRunningUnderValgrind() {
   std::FILE* fp = std::fopen("/proc/self/maps", "r");
@@ -488,8 +489,10 @@ struct CuptiDecision {
  *     `bench run` started, or one typed by hand, recognised from the variables
  *     the tool exports to its target.
  *
- * VERNIER_DISABLE_CUPTI is read with parseEnvBool(), the grammar of every
- * boolean setting. True (1, true, yes or on, in any case) is the override;
+ * VERNIER_DISABLE_CUPTI is read with parseEnvBool(), the grammar of the
+ * profiler's boolean settings (the monitor's VERNIER_MONITOR and
+ * VERNIER_MONITOR_DISABLE have their own). True (1, true, yes or on, in any
+ * case) is the override;
  * false (0, false, no, off or empty, in any case) leaves the collector on and
  * never keeps it on inside a session; unset is no override. Any other value is
  * a configuration error: @ref CuptiDecision::error names it and
