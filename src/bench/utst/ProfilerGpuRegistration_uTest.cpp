@@ -55,6 +55,16 @@ std::unique_ptr<Profiler> madeUnderItsWrap(const std::string& name) {
                        std::map<std::string, std::string>{{"VERNIER_EXTERNAL_WRAP", name}}));
 }
 
+/** @brief Clears every variable that says a session or the runner's wrap runs this process. */
+ScopedEnvCleared noSession() {
+  return ScopedEnvCleared{"VERNIER_EXTERNAL_WRAP",
+                          "VERNIER_EXTERNAL_WRAP_DIR",
+                          "NSYS_PROFILING_SESSION_ID",
+                          "NV_NSIGHT_INJECTION_PORT_BASE",
+                          "NV_SANITIZER_INJECTION_PORT_BASE",
+                          "CUDA_INJECTION64_PATH"};
+}
+
 } // namespace
 
 /** @test nsight and ncu build the Nsight backend, and compute-sanitizer its own. */
@@ -75,12 +85,7 @@ TEST(GpuRegistrationWithCuda, TheCudaBackendsReplaceTheDefaults) {
  * Sanitizer takes no folder outside its tool, whose run it refuses first.
  */
 TEST(GpuRegistrationWithCuda, AFolderThatCannotBeCreatedIsTheCasesFailure) {
-  const ScopedEnvCleared NO_SESSION{"VERNIER_EXTERNAL_WRAP",
-                                    "VERNIER_EXTERNAL_WRAP_DIR",
-                                    "NSYS_PROFILING_SESSION_ID",
-                                    "NV_NSIGHT_INJECTION_PORT_BASE",
-                                    "NV_SANITIZER_INJECTION_PORT_BASE",
-                                    "CUDA_INJECTION64_PATH"};
+  const ScopedEnvCleared NO_SESSION = noSession();
   const std::filesystem::path FILE_ROOT =
       std::filesystem::temp_directory_path() / ("vernier_gpu_folder_" + std::to_string(::getpid()));
   {
@@ -148,12 +153,7 @@ std::string window(Profiler& profiler, std::string& text) {
  * created, and nothing fails.
  */
 TEST(GpuRegistrationWithCuda, OnlyACaseOutsideASessionHasAFolderOfItsOwn) {
-  const ScopedEnvCleared NO_SESSION{"VERNIER_EXTERNAL_WRAP",
-                                    "VERNIER_EXTERNAL_WRAP_DIR",
-                                    "NSYS_PROFILING_SESSION_ID",
-                                    "NV_NSIGHT_INJECTION_PORT_BASE",
-                                    "NV_SANITIZER_INJECTION_PORT_BASE",
-                                    "CUDA_INJECTION64_PATH"};
+  const ScopedEnvCleared NO_SESSION = noSession();
   const std::filesystem::path ROOT = std::filesystem::temp_directory_path() /
                                      ("vernier_gpu_session_" + std::to_string(::getpid()));
   std::filesystem::remove_all(ROOT);
@@ -211,12 +211,7 @@ TEST(GpuRegistrationWithCuda, OnlyACaseOutsideASessionHasAFolderOfItsOwn) {
  * artifact root.
  */
 TEST(GpuRegistrationWithCuda, ComputeSanitizerBuiltDirectlyChecksOnlyUnderTheTool) {
-  const ScopedEnvCleared NO_SESSION{"VERNIER_EXTERNAL_WRAP",
-                                    "VERNIER_EXTERNAL_WRAP_DIR",
-                                    "NSYS_PROFILING_SESSION_ID",
-                                    "NV_NSIGHT_INJECTION_PORT_BASE",
-                                    "NV_SANITIZER_INJECTION_PORT_BASE",
-                                    "CUDA_INJECTION64_PATH"};
+  const ScopedEnvCleared NO_SESSION = noSession();
   const std::filesystem::path DIR = std::filesystem::temp_directory_path() /
                                     ("vernier_gpu_sanitizer_" + std::to_string(::getpid()));
   std::filesystem::remove_all(DIR);
