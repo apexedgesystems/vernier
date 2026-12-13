@@ -143,7 +143,8 @@ TEST(BankConflicts, CountedByNsightCompute) {
   }
 
   ASSERT_TRUE(check::testsStarted(PROGRAM))
-      << "the demo did not start under ncu: ncu " << check::describe(END) << ". The run printed:\n"
+      << "the demo did not start under ncu: ncu " << check::describe(END) << " (its output is in "
+      << DIR << "). The run printed:\n"
       << check::lastLines(PROGRAM + LOG, 40);
   ASSERT_NE(PROGRAM.find("[  PASSED  ] 3 tests."), std::string::npos)
       << "the demo's three tests did not all pass under ncu (its output is in " << DIR << "):\n"
