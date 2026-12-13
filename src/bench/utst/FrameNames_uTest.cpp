@@ -351,20 +351,18 @@ TEST(FrameNamesTest, NamesAreDemangled) {
 
 /** @test An image that is not an ELF file of this process's kind, or is cut, names nothing */
 TEST(FrameNamesTest, ImageThatIsNotAWholeElfFileHoldsNoSymbols) {
-  EXPECT_FALSE(fn::imageSymbols("not an ELF file at all, but long enough to hold a header "
-                                "of one and more")
-                   .elf);
-  EXPECT_FALSE(fn::imageSymbols("").elf);
+  EXPECT_TRUE(fn::imageSymbols("not an ELF file at all, but long enough to hold a header "
+                               "of one and more")
+                  .symbols.empty());
+  EXPECT_TRUE(fn::imageSymbols("").symbols.empty());
   std::ifstream in("/proc/self/exe", std::ios::binary);
   std::string head(256, '\0');
   in.read(head.data(), static_cast<std::streamsize>(head.size()));
-  const fn::ImageSymbols CUT = fn::imageSymbols(head);
-  EXPECT_TRUE(CUT.elf);
-  EXPECT_TRUE(CUT.symbols.empty());
+  EXPECT_TRUE(fn::imageSymbols(head).symbols.empty());
   const fn::ImageSymbols WHOLE = fn::fileSymbols("/proc/self/exe");
-  EXPECT_TRUE(WHOLE.elf);
+  EXPECT_FALSE(WHOLE.symbols.empty());
   EXPECT_EQ(WHOLE.buildId, thisProgram().buildId) << "the file's notes and the loaded segment's";
-  EXPECT_FALSE(fn::fileSymbols("/nonexistent/program").elf);
+  EXPECT_TRUE(fn::fileSymbols("/nonexistent/program").symbols.empty());
 }
 
 /**
@@ -407,7 +405,6 @@ TEST(FrameNamesTest, ImageSymbolsAreItsDefinedSizedNamedFunctions) {
   image.notes = note(NT_GNU_BUILD_ID, std::string("GNU\0", 4), "\xab\xcd");
   image.laterNotes = note(1, std::string("GNU\0", 4), std::string(16, '\0'));
   const fn::ImageSymbols READ = fn::imageSymbols(image.bytes());
-  EXPECT_TRUE(READ.elf);
   EXPECT_EQ(READ.buildId, "abcd");
   EXPECT_EQ(described(READ.symbols),
             (std::vector<std::string>{"100 10 0 global_function", "200 20 1 weak_function",
@@ -420,9 +417,9 @@ TEST(FrameNamesTest, ImageSymbolsAreItsDefinedSizedNamedFunctions) {
 }
 
 /**
- * @test An image of another kind is no ELF file: its magic, class, byte order
- * or section header size not this process's. One whose section headers end
- * past it holds nothing; a table whose bytes, names or link lie outside it,
+ * @test An image of another kind, its magic, class, byte order or section
+ * header size not this process's, holds nothing, nor does one whose section
+ * headers end past it; a table whose bytes, names or link lie outside it,
  * or whose entries are not symbols, holds no symbol; a note section outside
  * it holds no build id. Headers that end exactly at its end are read.
  */
@@ -449,10 +446,10 @@ TEST(FrameNamesTest, ImageOfAnotherKindOrCutHoldsWhatLiesWithinIt) {
             }},
            {"section header size",
             [](ElfW(Ehdr) & h, std::vector<ElfW(Shdr)>&) { h.e_shentsize += 8; }}}) {
-    EXPECT_FALSE(read(CHANGE).elf) << WHAT;
+    const fn::ImageSymbols OTHER = read(CHANGE);
+    EXPECT_TRUE(OTHER.symbols.empty() && OTHER.buildId.empty()) << WHAT;
   }
   const fn::ImageSymbols PAST = read([](ElfW(Ehdr) & h, std::vector<ElfW(Shdr)>&) { ++h.e_shoff; });
-  EXPECT_TRUE(PAST.elf);
   EXPECT_TRUE(PAST.symbols.empty());
   EXPECT_EQ(PAST.buildId, "");
   for (const auto& [WHAT, CHANGE] : std::vector<std::pair<std::string, Change>>{

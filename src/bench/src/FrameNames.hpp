@@ -164,7 +164,6 @@ inline std::string buildIdIn(std::string_view notes) {
 
 /** @brief What an ELF image holds that names its functions. */
 struct ImageSymbols {
-  bool elf = false;            ///< The image is an ELF file of this process's class and byte order.
   std::string buildId;         ///< Its GNU build id, from its note sections; empty without one.
   std::vector<Symbol> symbols; ///< Its function symbols, from .symtab and .dynsym.
 };
@@ -186,7 +185,6 @@ inline ImageSymbols imageSymbols(std::string_view image) {
       header.e_shentsize != sizeof(ElfW(Shdr))) {
     return read;
   }
-  read.elf = true;
   std::vector<ElfW(Shdr)> sections(header.e_shnum);
   for (std::size_t i = 0; i < sections.size(); ++i) {
     if (!readAt(image, header.e_shoff + i * sizeof(ElfW(Shdr)), sections[i])) {
@@ -348,7 +346,7 @@ private:
     const LoadedObject& OBJECT = objects_[i];
     std::vector<Symbol> symbols;
     const auto take = [&symbols, &OBJECT](ImageSymbols read) {
-      if (read.elf && read.buildId == OBJECT.buildId) {
+      if (read.buildId == OBJECT.buildId) {
         symbols.insert(symbols.end(), std::make_move_iterator(read.symbols.begin()),
                        std::make_move_iterator(read.symbols.end()));
       }
