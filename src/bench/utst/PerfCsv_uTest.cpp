@@ -10,12 +10,9 @@
 
 #include <gtest/gtest.h>
 
-#include <unistd.h>
-
 #include <cstddef>
 
 #include <algorithm>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -26,32 +23,6 @@ using vernier::bench::writeCsvHeader;
 using vernier::bench::writeCsvRow;
 
 namespace {
-
-/** @brief Helper to capture CSV output to a string. */
-class CsvCapture {
-public:
-  CsvCapture()
-      : path_("/tmp/test_csv_" + std::to_string(::getpid()) + "_" +
-              ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".csv") {
-    ofs_.open(path_);
-  }
-
-  ~CsvCapture() { std::remove(path_.c_str()); }
-
-  std::ofstream& stream() { return ofs_; }
-
-  std::string content() {
-    ofs_.close();
-    std::ifstream ifs(path_);
-    std::stringstream ss;
-    ss << ifs.rdbuf();
-    return ss.str();
-  }
-
-private:
-  std::string path_;
-  std::ofstream ofs_;
-};
 
 Stats makeTestStats() {
   return Stats{
@@ -251,9 +222,9 @@ TEST(PerfCsvTest, HeaderNamesEachGroupInOrder) {
       }
     }
 
-    CsvCapture csv;
-    writeCsvHeader(csv.stream(), PROFILE, METADATA, GPU);
-    EXPECT_EQ(csv.content(), expected + "\n");
+    std::ostringstream csv;
+    writeCsvHeader(csv, PROFILE, METADATA, GPU);
+    EXPECT_EQ(csv.str(), expected + "\n");
   }
 }
 
@@ -261,7 +232,7 @@ TEST(PerfCsvTest, HeaderNamesEachGroupInOrder) {
 
 /** @test Row with profile metadata. */
 TEST(PerfCsvTest, RowWithProfileMetadata) {
-  CsvCapture csv;
+  std::ostringstream csv;
   const Stats S = makeTestStats();
 
   PerfRow row;
@@ -279,9 +250,9 @@ TEST(PerfCsvTest, RowWithProfileMetadata) {
   row.profileTool = "perf";
   row.profileDir = "/tmp/perf";
 
-  writeCsvRow(csv.stream(), row);
+  writeCsvRow(csv, row);
 
-  const std::string CONTENT = csv.content();
+  const std::string CONTENT = csv.str();
 
   EXPECT_NE(CONTENT.find("perf"), std::string::npos);
   EXPECT_NE(CONTENT.find("/tmp/perf"), std::string::npos);
@@ -289,7 +260,7 @@ TEST(PerfCsvTest, RowWithProfileMetadata) {
 
 /** @test Row with run metadata. */
 TEST(PerfCsvTest, RowWithRunMetadata) {
-  CsvCapture csv;
+  std::ostringstream csv;
   const Stats S = makeTestStats();
 
   PerfRow row;
@@ -309,9 +280,9 @@ TEST(PerfCsvTest, RowWithRunMetadata) {
   row.hostname = "myhost";
   row.platform = "x86_64";
 
-  writeCsvRow(csv.stream(), row);
+  writeCsvRow(csv, row);
 
-  const std::string CONTENT = csv.content();
+  const std::string CONTENT = csv.str();
 
   EXPECT_NE(CONTENT.find("2024-12-20T10:00:00Z"), std::string::npos);
   EXPECT_NE(CONTENT.find("abc123"), std::string::npos);
@@ -391,13 +362,13 @@ struct WrittenCsv {
 };
 
 WrittenCsv writeOneNamedRow(const std::string& testName) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), false, false, false);
+  std::ostringstream csv;
+  writeCsvHeader(csv, false, false, false);
   PerfRow row = makeBasicRow(makeTestStats());
   row.testName = testName;
-  writeCsvRow(csv.stream(), row, false, false, false);
+  writeCsvRow(csv, row, false, false, false);
   WrittenCsv out;
-  out.text = csv.content();
+  out.text = csv.str();
   out.records = readCsvRecords(out.text);
   return out;
 }
@@ -467,10 +438,10 @@ TEST(PerfCsvTest, EveryStringCellIsOneCell) {
   row.gpuModel = "Test GPU, 16 GB";
   row.computeCapability = "8.9,sm_89";
 
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), true, true, true);
-  writeCsvRow(csv.stream(), row, true, true, true);
-  const std::string TEXT = csv.content();
+  std::ostringstream csv;
+  writeCsvHeader(csv, true, true, true);
+  writeCsvRow(csv, row, true, true, true);
+  const std::string TEXT = csv.str();
   const std::vector<std::vector<std::string>> RECORDS = readCsvRecords(TEXT);
 
   ASSERT_EQ(RECORDS.size(), 2U) << TEXT;
@@ -496,10 +467,10 @@ TEST(PerfCsvTest, EveryStringCellIsOneCell) {
 
 /** @test Writes each value of every group under its own column, read back by header name */
 TEST(PerfCsvTest, EveryColumnHoldsItsOwnValue) {
-  CsvCapture csv;
-  writeCsvHeader(csv.stream(), true, true, true);
-  writeCsvRow(csv.stream(), everyColumnRow(), true, true, true);
-  const std::string TEXT = csv.content();
+  std::ostringstream csv;
+  writeCsvHeader(csv, true, true, true);
+  writeCsvRow(csv, everyColumnRow(), true, true, true);
+  const std::string TEXT = csv.str();
   const std::vector<std::vector<std::string>> RECORDS = readCsvRecords(TEXT);
 
   ASSERT_EQ(RECORDS.size(), 2U) << TEXT;
