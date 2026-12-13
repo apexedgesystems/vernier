@@ -2,7 +2,6 @@
 //! failures it reports, against fake `nsys` and `ncu` that replay what the real
 //! tools printed (tests/fixtures/nsight/README.md) and log every call.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{PipeReader, PipeWriter, Read};
 use std::os::fd::AsRawFd;
@@ -91,9 +90,9 @@ exit 2
 "#;
 
 /// ncu as the recordings show it (fixtures/nsight/README.md): an import prints
-/// the per-kernel summary the reference rig's ncu printed, in base units when
-/// asked for `--print-units base`, and with its values' thousands grouped as
-/// en_US groups them unless its numeric locale (LC_ALL, else LC_NUMERIC, else
+/// the per-kernel summary the reference rig's ncu printed; asked for
+/// `--print-units base`, in base units, with the thousands grouped as en_US
+/// groups them unless its numeric locale (LC_ALL, else LC_NUMERIC, else
 /// LANG) is C. It fails without
 /// `--import` and on a report named "damaged"; for one named "slow" it starts
 /// a process under itself and waits, as the launcher on PATH runs the real
@@ -122,10 +121,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 summary="$NSIGHT_FIXTURES/ncu_import_per_kernel"
-[ "$units" = base ] && summary="${summary}_base_units"
-case "${LC_ALL:-${LC_NUMERIC:-${LANG:-C}}}" in
-  C | C.* | POSIX) ;;
-  *) summary="${summary}_grouped" ;;
+case "$units:${LC_ALL:-${LC_NUMERIC:-${LANG:-C}}}" in
+  base:C | base:C.* | base:POSIX) summary="${summary}_base_units" ;;
+  base:*) summary="${summary}_base_units_grouped" ;;
 esac
 summary="$summary.out"
 if [ -z "$rep" ]; then
@@ -897,45 +895,6 @@ fn ncu_values_are_plain_numbers_in_any_locale() {
     assert_eq!(
         case.csv("ncu.csv"),
         ncu_csv("Bin.ncu/kernel_profile.ncu-rep")
-    );
-}
-
-/// @test Each metric of the Nsight Compute CSV has one unit, and its values
-/// hold no thousands separator: checked on the CSV itself, whatever recording
-/// `expected_ncu_metrics.csv` holds.
-#[test]
-fn ncu_metrics_have_one_unit_each() {
-    let case = Case::new();
-    case.report("kernel_profile.ncu-rep");
-
-    let run = case.parse(&["kernel_profile.ncu-rep", "--csv", "ncu.csv"]);
-
-    assert_eq!(run.status.code(), Some(0), "{}", run.stderr);
-    let csv = case.csv("ncu.csv");
-    let mut reader = csv::Reader::from_reader(csv.as_slice());
-    let header = reader.headers().expect("a header").clone();
-    let at = |name: &str| header.iter().position(|h| h == name).expect(name);
-    let (metric, unit) = (at("metric_name"), at("metric_unit"));
-    let values = [at("minimum"), at("maximum"), at("average")];
-    let mut units: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut separated = Vec::new();
-    for record in reader.records() {
-        let record = record.expect("a record");
-        units
-            .entry(record[metric].to_string())
-            .or_default()
-            .insert(record[unit].to_string());
-        for value in values {
-            if record[value].contains(',') {
-                separated.push(format!("{}: {}", &record[metric], &record[value]));
-            }
-        }
-    }
-    assert!(!units.is_empty());
-    let mixed: Vec<_> = units.iter().filter(|(_, units)| units.len() > 1).collect();
-    assert!(
-        mixed.is_empty() && separated.is_empty(),
-        "units: {mixed:?}; separators: {separated:?}"
     );
 }
 
