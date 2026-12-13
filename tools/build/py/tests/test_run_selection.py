@@ -1,6 +1,9 @@
-"""Tests of run-selection.py: a program on a named selection, CTest entries by name."""
+"""Tests of run-selection.py: a program on a named selection or class, under a sanitizer
+or not, and CTest entries by name."""
 
 import json
+
+import pytest
 
 CASES = [
     {"case": "GperfCheckTest.FindsTheAnalyzer", "outcome": "pass"},
@@ -225,6 +228,9 @@ def test_the_first_failing_name_gives_ctests_status_and_stops_the_run(run_tool, 
 def test_a_form_without_its_arguments_is_a_usage_error(run_tool, tree, environment):
     assert run_tool("run-selection", "patterns", cwd=tree, env=environment).returncode == 2
     assert run_tool("run-selection", "ctest", "X", cwd=tree, env=environment).returncode == 2
+    for alone in (["--sanitizer", "asan"], ["--log", "sanitizer.log"]):
+        arguments = ["class", *UNIT, *CLASSED, *alone, "TestBench"]
+        assert run_tool("run-selection", *arguments, cwd=tree, env=environment).returncode == 2
 
 
 # =============================================================================
@@ -410,3 +416,185 @@ def test_a_class_listing_that_fails_gives_its_status_and_stops_before_the_run(
     done = run_tool("run-selection", "class", *UNIT, *CLASSED, "TestBench", cwd=tree, env=env)
     assert (done.returncode, done.stderr) == (3, b"")
     assert not (tree / "TestBench.unit.flags").exists()
+
+
+# =============================================================================
+# class --sanitizer: the run under a sanitizer's failure policy, failing on any report
+# =============================================================================
+
+PASSING = CLASSED_CASES[:2]
+REMEDY = (
+    b"[tsan] ThreadSanitizer could not run here: it needs ASLR off for its own process, and"
+    b" this process may not turn it off. Run make compose-tsan (the dev service allows the"
+    b" personality call that does it), or setarch -R make tsan where that call is allowed.\n"
+)
+
+
+@pytest.fixture()
+def sanitized(run_tool, tree, environment, fixtures):
+    """The class form under a sanitizer, run in the tree as make runs it there."""
+    env = with_inventory(environment, fixtures)
+
+    def run(sanitizer, *programs, cwd=tree):
+        arguments = ["--sanitizer", sanitizer, "--log", "sanitizer.log", *UNIT, *CLASSED]
+        return run_tool("run-selection", "class", *arguments, *programs, cwd=cwd, env=env)
+
+    return run
+
+
+@pytest.mark.parametrize(
+    "sanitizer, caller, expected",
+    [
+        (
+            "asan",
+            {},
+            {
+                "ASAN_OPTIONS": "halt_on_error=1:exitcode=1",
+                "LSAN_OPTIONS": "exitcode=1",
+                "UBSAN_OPTIONS": "exitcode=1",
+            },
+        ),
+        (
+            "asan",
+            {"ASAN_OPTIONS": "", "LSAN_OPTIONS": "exitcode=0", "UBSAN_OPTIONS": "verbosity=1"},
+            {
+                "ASAN_OPTIONS": "halt_on_error=1:exitcode=1",
+                "LSAN_OPTIONS": "exitcode=0:exitcode=1",
+                "UBSAN_OPTIONS": "verbosity=1:exitcode=1",
+            },
+        ),
+        (
+            "asan",
+            {"ASAN_OPTIONS": "halt_on_error=0:exitcode=0"},
+            {
+                "ASAN_OPTIONS": "halt_on_error=0:exitcode=0:halt_on_error=1:exitcode=1",
+                "LSAN_OPTIONS": "exitcode=1",
+                "UBSAN_OPTIONS": "exitcode=1",
+            },
+        ),
+        (
+            "tsan",
+            {"TSAN_OPTIONS": "exitcode=0", "ASAN_OPTIONS": "kept=1"},
+            {
+                "TSAN_OPTIONS": "exitcode=0:exitcode=66",
+                "UBSAN_OPTIONS": "exitcode=66",
+                "ASAN_OPTIONS": "kept=1",
+            },
+        ),
+        ("ubsan", {}, {"UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1:exitcode=1"}),
+        ("ubsan", {"UBSAN_OPTIONS": ""}, {"UBSAN_OPTIONS": "halt_on_error=1:exitcode=1"}),
+        (
+            "ubsan",
+            {"UBSAN_OPTIONS": "halt_on_error=0:exitcode=0"},
+            {"UBSAN_OPTIONS": "halt_on_error=0:exitcode=0:halt_on_error=1:exitcode=1"},
+        ),
+    ],
+)
+def test_the_policy_is_appended_to_whatever_the_caller_sets(load_tool, sanitizer, caller, expected):
+    got = load_tool("run-selection").policy_environment(sanitizer, dict(caller, PATH="/bin"))
+    names = ("ASAN_OPTIONS", "LSAN_OPTIONS", "TSAN_OPTIONS", "UBSAN_OPTIONS")
+    assert {k: v for k, v in got.items() if k in names} == expected
+    assert got["PATH"] == "/bin"
+
+
+def test_the_programs_run_under_the_policy_and_find_the_libraries_of_the_tree_as_entered(
+    sanitized, program, tree, environment
+):
+    program("TestBench", PASSING)
+    link = tree.parent / (tree.name + "-link")
+    link.symlink_to(tree)
+    environment.update(PWD=str(link), STAND_IN_ENV="1", ASAN_OPTIONS="halt_on_error=0:exitcode=0")
+    done = sanitized("asan", "TestBench", cwd=link)
+    assert done.returncode == 0
+    assert b"ASAN_OPTIONS=halt_on_error=0:exitcode=0:halt_on_error=1:exitcode=1\n" in done.stdout
+    assert b"LSAN_OPTIONS=exitcode=1\n" in done.stdout
+    assert b"LD_LIBRARY_PATH=%s/lib:\n" % bytes(link) in done.stdout
+
+
+@pytest.mark.parametrize(
+    "name, found",
+    [
+        ("asan_use_after_free.txt", [b"==2322==ERROR: AddressSanitizer:", b"SUMMARY: Address"]),
+        ("lsan_leak.txt", [b"==158==ERROR: LeakSanitizer:", b"SUMMARY: AddressSanitizer:"]),
+        ("tsan_data_race.txt", [b"WARNING: ThreadSanitizer: data race", b"SUMMARY: Thread"]),
+        ("ubsan_signed_overflow.txt", [b"/workspace/src/", b"SUMMARY: Undefined"]),
+        ("tsan_mapping_fatal.txt", []),
+        ("clean_run.txt", []),
+    ],
+)
+def test_the_log_is_searched_for_each_sanitizers_report_lines(load_tool, fixtures, name, found):
+    log = (fixtures("run-selection") / name).read_bytes()
+    lines = load_tool("run-selection").report_lines(log)
+    assert [line[: len(start)] for line, start in zip(lines, found)] == found
+    assert len(lines) == len(found)
+
+
+def test_report_text_counts_only_where_a_runtime_writes_it(load_tool):
+    log = (
+        b"note: ==12==ERROR: AddressSanitizer: quoted by a test\n"
+        b"note: WARNING: ThreadSanitizer: quoted by a test\n"
+        b"note: SUMMARY: AddressSanitizer: quoted by a test\n"
+        b"value.cpp:3:5: runtime error: shift exponent 40 is too large\n"
+    )
+    assert load_tool("run-selection").report_lines(log) == [
+        b"value.cpp:3:5: runtime error: shift exponent 40 is too large"
+    ]
+
+
+def test_at_most_twenty_report_lines_are_kept(load_tool):
+    log = b"".join(b"==%d==ERROR: AddressSanitizer: one of many\n" % n for n in range(25))
+    lines = load_tool("run-selection").report_lines(log)
+    assert len(lines) == 20 and lines[0].startswith(b"==0==") and lines[-1].startswith(b"==19==")
+
+
+def test_a_clean_run_starts_its_log_empty_and_copies_what_ran_to_it(sanitized, program, tree):
+    program("TestBench", PASSING)
+    (tree / "sanitizer.log").write_text("an earlier run\n")
+    done = sanitized("asan", "TestBench")
+    assert (done.returncode, done.stderr) == (0, b"")
+    log = (tree / "sanitizer.log").read_bytes()
+    assert log.startswith(
+        b"TestBench: the cases the CTest inventory labels unit (TestBench.unit.flags)\n"
+    )
+    assert done.stdout == log
+
+
+def test_a_report_from_a_passing_program_fails_the_run(sanitized, program, tree):
+    planted = b"==4242==ERROR: AddressSanitizer: planted by a passing test"
+    program("TestBench", [dict(PASSING[0], print=planted.decode())] + PASSING[1:])
+    done = sanitized("asan", "TestBench")
+    assert done.returncode == 1
+    assert done.stderr == b"[asan] A sanitizer report is in %s/sanitizer.log:\n%s\n" % (
+        bytes(tree),
+        planted,
+    )
+
+
+@pytest.mark.parametrize("outcome", ["fail", "killed"])
+def test_a_failing_program_fails_the_run_with_status_1_and_stops_it(
+    sanitized, program, tree, outcome
+):
+    program(
+        "TestBench", [dict(PASSING[0], outcome=outcome, print="==1==ERROR: AddressSanitizer: x")]
+    )
+    program("TestMonitor", [{"case": "MonitorTagTest.KeepsItsName", "outcome": "pass"}])
+    done = sanitized("asan", "TestBench", "TestMonitor")
+    assert (done.returncode, done.stderr) == (1, b"")
+    assert not (tree / "TestMonitor.unit.flags").exists()
+
+
+def test_a_rule_that_fails_goes_to_the_log_and_fails_the_run(sanitized, program, tree):
+    program("dtests/TestBenchComponent", PASSING)
+    done = sanitized("ubsan", "dtests/TestBenchComponent")
+    message = b"TestBenchComponent: the CTest inventory labels none of its cases unit\n"
+    assert (done.returncode, done.stdout, done.stderr) == (1, message, b"")
+    assert (tree / "sanitizer.log").read_bytes() == message
+
+
+def test_tsan_names_the_remedy_when_its_runtime_cannot_start(sanitized, program, fixtures):
+    fatal = (fixtures("run-selection") / "tsan_mapping_fatal.txt").read_text().splitlines()[0]
+    program("TestBench", [dict(PASSING[0], outcome="fail", print=fatal)])
+    assert sanitized("tsan", "TestBench").stderr == REMEDY
+    assert sanitized("asan", "TestBench").stderr == b""
+    program("TestBench", [dict(PASSING[0], outcome="fail")])
+    assert sanitized("tsan", "TestBench").stderr == b""

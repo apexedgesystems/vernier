@@ -125,7 +125,8 @@ CTEST_RIG := ctest \
 # passes select no test
 LANE_REPORT := python3 "$(BUILD_TOOLS)/py/bin/lane-report.py"
 
-# Runs GoogleTest programs on named selections, or CTest entries by name
+# Runs GoogleTest programs on named selections or on their cases of one class
+# (mk/sanitizers.mk), or CTest entries by name
 RUN_SELECTION := python3 "$(BUILD_TOOLS)/py/bin/run-selection.py"
 
 # A lane log's header and footer (outputs to stdout, caller handles tee)
@@ -151,7 +152,7 @@ _gtest_join = $(subst $(_space),:,$(strip $(1)))
 _require_list = $(if $(strip $(2)),true,\
   printf '%s is empty: the selection names nothing\n' '$(1)' >&2; exit 1)
 
-# The JSON report each program of program=pattern[:pattern...] words writes,
+# The JSON report each program of program[=pattern[:pattern...]] words writes,
 # <program>.json, by the program's name without its folder
 _selection_reports = $(foreach t,$(1),$(notdir $(firstword $(subst =, ,$(t)))).json)
 

@@ -3,48 +3,30 @@
 
     run-selection.py patterns [--no-skips] SELECTION...
     run-selection.py class --class NAME --include REGEX [--exclude REGEX] --classed REGEX PROGRAM...
+    run-selection.py class --sanitizer SANITIZER --log LOG CLASS-OPTION... PROGRAM...
     run-selection.py ctest --log LOG NAMES...
 
-Run from inside a build tree. A program is named as it is under bin/tests, or
-as dtests/<name> for one under bin/dtests; messages and its files go by its
-name alone. A program and a ctest run find the tree's libraries:
-LD_LIBRARY_PATH is the tree's lib folder, a colon, then the caller's value.
+Run from inside a build tree. A program is named as under bin/tests, or as
+dtests/<name> for one under bin/dtests, and runs with the tree's lib folder
+first in LD_LIBRARY_PATH.
 
-patterns: each SELECTION argument holds one or more PROGRAM=PATTERN[:PATTERN]...
-words, separated by blanks, run in order. Each pattern must select a test, so
-a renamed suite fails its selection instead of leaving it: the program lists
-the tests that pattern alone selects. Then <name>.json is removed and the
-program runs once on the patterns together, writing GoogleTest's JSON report
-there. With --no-skips, a selection whose report is missing or records a
-skipped test fails too.
+patterns: each PROGRAM=PATTERN[:PATTERN]... word, in order, runs its program
+on its patterns, writing <name>.json; each pattern must select a test on its
+own. With --no-skips, a missing report or a skipped test fails.
 
-class: each PROGRAM, in order, runs on its cases of one class, as the tree's
-CTest inventory labels them, so a case given another class in its module's
-CMake moves with no edit to a caller. Its class's filter is the --gtest_filter
-of each inventory entry that runs the program, among the entries ctest
---show-only=json-v1 lists with -L INCLUDE and -LE EXCLUDE, joined by colons;
-none fails the run. A case the program holds outside every entry labelled with
-a class (-L CLASSED) fails it too, named, as no selection would run it: the
-program lists its cases under --gtest_filter=*-<those entries' filters>, kept
-in <name>.unclassed.flags. The class's filter goes to <name>.<NAME>.flags, the
-record of what ran; then <name>.json is removed and the program runs on that
-flag file, writing its report there.
+class: each PROGRAM, in order, runs on its cases that the tree's CTest
+inventory labels -L INCLUDE and not -LE EXCLUDE, kept in <name>.<NAME>.flags;
+none, or a case outside every entry labelled -L CLASSED, fails, named. With
+--sanitizer (asan, tsan or ubsan), the run gets the sanitizer's failure policy
+appended to the caller's runtime options, its output is copied to LOG, and a
+report line in LOG fails it; under tsan, a runtime that cannot start here
+names the remedy.
 
-ctest: each NAME runs as ctest --output-on-failure --no-tests=error -R
-'^NAME$', its dots escaped; what ctest prints goes to standard output and is
-appended to LOG.
+ctest: each NAME runs as ctest -R '^NAME$', what it prints appended to LOG.
 
-A rule that fails names the program on standard error: "<name>: the selection
-names no pattern", "<name>: <pattern> selects no test", "<name>: gtest wrote
-no JSON report", "<name>: a selected test skipped, and this selection refuses
-skips", "<name>: the CTest inventory labels none of its cases <class>",
-"<name>: <case> has no class label in the CTest inventory, so no selection
-runs it". Before a class's run, standard output says "<name>: the cases the
-CTest inventory labels <class> (<name>.<class>.flags)".
-
-Exit status: 0 when every selection passed; 1 when a rule above failed; a
-program's or ctest's own nonzero status, which stops the run there; 2 on a
-usage error.
+Exit status: 0 when every selection passed; 1 when a rule above failed, or a
+program under --sanitizer; otherwise a program's or ctest's own nonzero
+status, which stops the run there; 2 on a usage error.
 """
 
 import argparse
@@ -58,6 +40,41 @@ import sys
 SKIPPED = b'"result": "SKIPPED"'
 UNCLASSED = "has no class label in the CTest inventory, so no selection runs it"
 FIRST_FIELD = re.compile(rb"[ \t]*([^ \t]*)")
+
+# A report must fail the run whatever options the caller gives the runtimes. A
+# runtime takes an option's last value, so the policy is appended to the
+# caller's options: halt_on_error=1 where a runtime would report and carry on
+# (UBSan by default; ASan only when built to recover), and the runtime's own
+# nonzero exitcode, which a caller's exitcode=0 would replace. exitcode goes
+# into every variable the runtime reads after its own, since a later one
+# overrides it: ASan reads LSAN_OPTIONS and UBSAN_OPTIONS, TSan reads
+# UBSAN_OPTIONS. TSan keeps reporting every race and sets that status at exit;
+# UBSan also gets a stack trace when the caller sets nothing. Then the log is
+# searched for report lines, which catches a report whose process still exits
+# 0. No clean run prints such a line.
+POLICY = {
+    "asan": [
+        ("ASAN_OPTIONS", "halt_on_error=1:exitcode=1"),
+        ("LSAN_OPTIONS", "exitcode=1"),
+        ("UBSAN_OPTIONS", "exitcode=1"),
+    ],
+    "tsan": [("TSAN_OPTIONS", "exitcode=66"), ("UBSAN_OPTIONS", "exitcode=66")],
+    "ubsan": [("UBSAN_OPTIONS", "halt_on_error=1:exitcode=1")],
+}
+UBSAN_UNSET = "print_stacktrace=1"
+REPORT = re.compile(
+    rb"^==[0-9]+==ERROR: [A-Za-z]+Sanitizer|^WARNING: ThreadSanitizer:"
+    rb"|: runtime error: |^SUMMARY: [A-Za-z]+Sanitizer:"
+)
+REPORT_LINES = 20
+
+# A runtime that cannot start here prints its own fatal line.
+TSAN_LIMIT = re.compile(rb"ThreadSanitizer: unexpected memory mapping|incompatible memory layout")
+TSAN_REMEDY = (
+    "ThreadSanitizer could not run here: it needs ASLR off for its own process, and this"
+    " process may not turn it off. Run make compose-tsan (the dev service allows the"
+    " personality call that does it), or setarch -R make tsan where that call is allowed."
+)
 
 
 class Stop(Exception):
@@ -97,17 +114,40 @@ def status_of(returncode):
     return 128 - returncode if returncode < 0 else returncode
 
 
+def cannot_start(command, error):
+    """The stop the shell would give a command it cannot start."""
+    status = 127 if isinstance(error, FileNotFoundError) else 126
+    return Stop(status, "%s: %s" % (command[0], error.strerror))
+
+
 def run(command, **options):
-    """Run a command; return its status, or stop as the shell would for one it cannot start."""
+    """Run a command; return it done, or stop as the shell would for one it cannot start."""
     sys.stdout.flush()
     try:
-        done = subprocess.run(command, check=False, **options)
+        return subprocess.run(command, check=False, **options)
     except OSError as error:
-        raise Stop(
-            127 if isinstance(error, FileNotFoundError) else 126,
-            "%s: %s" % (command[0], error.strerror),
+        raise cannot_start(command, error)
+
+
+def run_copied(command, environment, log):
+    """Run a command, its output and errors copied to standard output and LOG as they
+    come; return its return code."""
+    sys.stdout.flush()
+    try:
+        child = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment
         )
-    return done
+    except OSError as error:
+        raise cannot_start(command, error)
+    while True:
+        chunk = os.read(child.stdout.fileno(), 65536)
+        if not chunk:
+            break
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+        log.write(chunk)
+        log.flush()
+    return child.wait()
 
 
 def selections(arguments):
@@ -259,37 +299,55 @@ def run_class(programs, name_of_class, include, exclude, classed):
             raise Stop(status_of(done.returncode))
 
 
+def policy_environment(sanitizer, caller):
+    """The caller's environment with the sanitizer's failure policy appended."""
+    environment = dict(caller)
+    if sanitizer == "ubsan" and "UBSAN_OPTIONS" not in caller:
+        environment["UBSAN_OPTIONS"] = UBSAN_UNSET
+    for name, value in POLICY[sanitizer]:
+        given = environment.get(name, "")
+        environment[name] = "%s:%s" % (given, value) if given else value
+    return environment
+
+
+def report_lines(log):
+    """The log's report lines, the first REPORT_LINES of them."""
+    return [line for line in log.split(b"\n") if REPORT.search(line)][:REPORT_LINES]
+
+
+def run_sanitized(args):
+    """The class run, as a child under the sanitizer's failure policy, copied to LOG;
+    then LOG searched for report lines. Returns the run's status."""
+    child = [sys.executable, os.path.abspath(__file__), "class", "--class", args.name_of_class]
+    child += ["--include", args.include, "--classed", args.classed]
+    child += (["--exclude", args.exclude] if args.exclude else []) + args.programs
+    with open(args.log, "wb") as log:
+        status = run_copied(child, policy_environment(args.sanitizer, os.environ), log)
+    with open(args.log, "rb") as handle:
+        text = handle.read()
+    if status != 0:
+        if args.sanitizer == "tsan" and TSAN_LIMIT.search(text):
+            print("[tsan] " + TSAN_REMEDY, file=sys.stderr)
+        return 1
+    found = report_lines(text)
+    if found:
+        shown = os.path.join(logical_cwd(), args.log)
+        print("[%s] A sanitizer report is in %s:" % (args.sanitizer, shown), file=sys.stderr)
+        sys.stderr.flush()
+        sys.stderr.buffer.write(b"".join(line + b"\n" for line in found))
+        return 1
+    return 0
+
+
 def run_ctest(log, arguments):
     environment = tree_environment()
     with open(log, "ab") as copy:
         for name in (n for argument in arguments for n in argument.split()):
-            command = [
-                "ctest",
-                "--output-on-failure",
-                "--no-tests=error",
-                "-R",
-                "^%s$" % name.replace(".", "\\."),
-            ]
-            sys.stdout.flush()
-            try:
-                child = subprocess.Popen(
-                    command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment
-                )
-            except OSError as error:
-                raise Stop(
-                    127 if isinstance(error, FileNotFoundError) else 126,
-                    "ctest: %s" % error.strerror,
-                )
-            while True:
-                chunk = os.read(child.stdout.fileno(), 65536)
-                if not chunk:
-                    break
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.buffer.flush()
-                copy.write(chunk)
-                copy.flush()
-            if child.wait() != 0:
-                raise Stop(status_of(child.returncode))
+            pattern = "^%s$" % name.replace(".", "\\.")
+            command = ["ctest", "--output-on-failure", "--no-tests=error", "-R", pattern]
+            returncode = run_copied(command, environment, copy)
+            if returncode != 0:
+                raise Stop(status_of(returncode))
 
 
 def parse(argv):
@@ -310,11 +368,16 @@ def parse(argv):
         parser.add_argument("--include", required=True, metavar="REGEX", help="ctest -L")
         parser.add_argument("--exclude", metavar="REGEX", help="ctest -LE")
         parser.add_argument("--classed", required=True, metavar="REGEX", help="ctest -L")
+        parser.add_argument("--sanitizer", choices=sorted(POLICY), metavar="SANITIZER")
+        parser.add_argument("--log", metavar="LOG", help="with --sanitizer, started empty")
         parser.add_argument("programs", nargs="+", metavar="PROGRAM")
     elif form == "ctest":
         parser.add_argument("--log", required=True, metavar="LOG", help="appended to")
         parser.add_argument("names", nargs="+", metavar="NAMES")
-    return parser.parse_intermixed_args(argv)
+    args = parser.parse_intermixed_args(argv)
+    if form == "class" and (args.sanitizer is None) != (args.log is None):
+        parser.error("--sanitizer and --log go together")
+    return args
 
 
 def main(argv):
@@ -324,6 +387,8 @@ def main(argv):
     try:
         if args.form == "patterns":
             run_patterns(args.selections, args.no_skips)
+        elif args.form == "class" and args.sanitizer:
+            return run_sanitized(args)
         elif args.form == "class":
             run_class(args.programs, args.name_of_class, args.include, args.exclude, args.classed)
         else:
