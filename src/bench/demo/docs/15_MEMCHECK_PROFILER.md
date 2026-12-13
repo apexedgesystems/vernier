@@ -234,12 +234,12 @@ Note: Google Test filter = Memcheck.JoinOffByOne
 [----------] 1 test from Memcheck (69 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (144 ms total)
+[==========] 1 test from 1 test suite ran. (145 ms total)
 [  PASSED  ] 1 test.
 
 [profile] --profile memcheck: no case that ran was built with the profiler guard; the memcheck wrap still recorded the whole process.
 
-[bench] memcheck wrote memcheck-offbyone/BenchDemo_12_MemcheckProfiler.memcheck/memcheck.log (7370 bytes)
+[bench] memcheck wrote memcheck-offbyone/BenchDemo_12_MemcheckProfiler.memcheck/memcheck.log (7562 bytes)
 ```
 
 The `Running:` line is the wrap `bench run` built. The case ran, because
@@ -269,51 +269,51 @@ Captured output. GoogleTest's and `main`'s frames are cut from each stack
 and marked `...`, and the checkout's absolute path is written `...`:
 
 ```
-==190443== Memcheck, a memory error detector
-==190443== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==190443== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==190443== Command: ./build/bin/ptests/BenchDemo_12_MemcheckProfiler --profile memcheck --profile-output-dir memcheck-offbyone --gtest_filter=Memcheck.JoinOffByOne
-==190443== Parent PID: 190442
-==190443==
-==190443== Invalid write of size 1
-==190443==    at 0x122784: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:32)
-==190443==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
+==121634== Memcheck, a memory error detector
+==121634== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==121634== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
+==121634== Command: ./build/bin/ptests/BenchDemo_12_MemcheckProfiler --profile memcheck --profile-output-dir memcheck-offbyone --gtest_filter=Memcheck.JoinOffByOne
+==121634== Parent PID: 121633
+==121634==
+==121634== Invalid write of size 1
+==121634==    at 0x122B44: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:32)
+==121634==    by 0x11165F: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
 ...
-==190443==  Address 0x4fe51c2 is 0 bytes after a block of size 7,490 alloc'd
-==190443==    at 0x488722C: operator new[](unsigned long) (vg_replace_malloc.c:729)
-==190443==    by 0x12274B: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:25)
-==190443==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
+==121634==  Address 0x4fe51f2 is 0 bytes after a block of size 7,490 alloc'd
+==121634==    at 0x488722C: operator new[](unsigned long) (vg_replace_malloc.c:729)
+==121634==    by 0x122B0B: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:25)
+==121634==    by 0x11165F: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
 ...
-==190443==
-==190443== Invalid read of size 1
-==190443==    at 0x488E764: strlen (vg_replace_strmem.c:505)
-==190443==    by 0x122793: length (char_traits.h:391)
-==190443==    by 0x122793: basic_string<> (basic_string.h:653)
-==190443==    by 0x122793: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:36)
-==190443==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
+==121634==
+==121634== Invalid read of size 1
+==121634==    at 0x488E764: strlen (vg_replace_strmem.c:505)
+==121634==    by 0x122B53: length (char_traits.h:391)
+==121634==    by 0x122B53: basic_string<> (basic_string.h:653)
+==121634==    by 0x122B53: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:36)
+==121634==    by 0x11165F: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
 ...
-==190443==  Address 0x4fe51c2 is 0 bytes after a block of size 7,490 alloc'd
-==190443==    at 0x488722C: operator new[](unsigned long) (vg_replace_malloc.c:729)
-==190443==    by 0x12274B: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:25)
-==190443==    by 0x111337: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
+==121634==  Address 0x4fe51f2 is 0 bytes after a block of size 7,490 alloc'd
+==121634==    at 0x488722C: operator new[](unsigned long) (vg_replace_malloc.c:729)
+==121634==    by 0x122B0B: vernier::bench::demo::memcheck_demo::joinOffByOne(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12_MemcheckProfiler_OffByOne.cpp:25)
+==121634==    by 0x11165F: Memcheck_JoinOffByOne_Test::TestBody() (in .../build/bin/ptests/BenchDemo_12_MemcheckProfiler)
 ...
-==190443==
-==190443==
-==190443== HEAP SUMMARY:
-==190443==     in use at exit: 72 bytes in 1 blocks
-==190443==   total heap usage: 343 allocs, 342 frees, 216,634 bytes allocated
-==190443==
-==190443== LEAK SUMMARY:
-==190443==    definitely lost: 0 bytes in 0 blocks
-==190443==    indirectly lost: 0 bytes in 0 blocks
-==190443==      possibly lost: 0 bytes in 0 blocks
-==190443==    still reachable: 72 bytes in 1 blocks
-==190443==         suppressed: 0 bytes in 0 blocks
-==190443== Reachable blocks (those to which a pointer was found) are not shown.
-==190443== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==190443==
-==190443== For lists of detected and suppressed errors, rerun with: -s
-==190443== ERROR SUMMARY: 6 errors from 2 contexts (suppressed: 0 from 0)
+==121634==
+==121634==
+==121634== HEAP SUMMARY:
+==121634==     in use at exit: 72 bytes in 1 blocks
+==121634==   total heap usage: 355 allocs, 354 frees, 217,485 bytes allocated
+==121634==
+==121634== LEAK SUMMARY:
+==121634==    definitely lost: 0 bytes in 0 blocks
+==121634==    indirectly lost: 0 bytes in 0 blocks
+==121634==      possibly lost: 0 bytes in 0 blocks
+==121634==    still reachable: 72 bytes in 1 blocks
+==121634==         suppressed: 0 bytes in 0 blocks
+==121634== Reachable blocks (those to which a pointer was found) are not shown.
+==121634== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==121634==
+==121634== For lists of detected and suppressed errors, rerun with: -s
+==121634== ERROR SUMMARY: 6 errors from 2 contexts (suppressed: 0 from 0)
 ```
 
 Every line begins with the process id. Two errors are reported, each with
@@ -324,7 +324,7 @@ the stack that made it and the stack that allocated the block it touched:
 | `Invalid write of size 1`                                           | a one-byte store to memory the program may not touch                                                                                                  |
 | `at ... joinOffByOne(...) (12_MemcheckProfiler_OffByOne.cpp:32)`    | the store, and its source line: `*at = '\0';`                                                                                                         |
 | `by ... Memcheck_JoinOffByOne_Test::TestBody()`                     | who called it; the frames cut below it are GoogleTest's                                                                                               |
-| `Address 0x4fe51c2 is 0 bytes after a block of size 7,490 alloc'd`  | where the byte is: right after a heap block of 7,490 bytes, the joined string's length                                                                |
+| `Address 0x4fe51f2 is 0 bytes after a block of size 7,490 alloc'd`  | where the byte is: right after a heap block of 7,490 bytes, the joined string's length                                                                |
 | `at ... operator new[](unsigned long) (vg_replace_malloc.c:729)`    | the block came from `new[]`, memcheck's own                                                                                                           |
 | `by ... joinOffByOne(...) (12_MemcheckProfiler_OffByOne.cpp:25)`    | and the line that asked for it: `char* buf = new char[total];`                                                                                        |
 | `Invalid read of size 1`, `at ... strlen (vg_replace_strmem.c:505)` | the second error: `strlen`, memcheck's replacement of the C library's, read the same byte back for `std::string out(buf);` on line 36                 |
@@ -343,7 +343,7 @@ What not to conclude:
   exit; memcheck lists it because it was in use at exit, and counts no error
   for it. A build that links no gperftools has no such block. What every run
   prints is the `ERROR SUMMARY` line: read that one.
-- **That the addresses mean anything.** `0x122784`, `0x4fe51c2` and the rest
+- **That the addresses mean anything.** `0x122B44`, `0x4fe51f2` and the rest
   belong to this build and this run.
 - **That the line numbers travel.** They are the lines of
   `12_MemcheckProfiler_OffByOne.cpp` as it ships; a build of an edited file
