@@ -97,31 +97,34 @@ int firstWrongOutput(const float* d_output, int count, const std::vector<float>&
 }
 
 /**
- * @brief Measures stridedReadKernel over @p n elements of @p d_input at
- *        @p stride in @p perf, labelled "stride_<stride>", with its output
- *        cleared after the warmup (a failure of the test when it cannot be);
- *        returns the effective bandwidth (GB/s) and sets @p wrongOutput to
- *        firstWrongOutput() of what it wrote.
+ * @brief Measures stridedReadKernel over @p n elements of @p d_input, from
+ *        element @p offset, at @p stride in @p perf, labelled @p label or else
+ *        "stride_<stride>", with its output cleared after the warmup (a
+ *        failure of the test when it cannot be); returns the effective
+ *        bandwidth (GB/s) and sets @p wrongOutput to firstWrongOutput() of
+ *        what it wrote.
  */
 double measureStride(ub::PerfGpuCase& perf, const float* d_input, float* d_output,
-                     const std::vector<float>& input, int n, int stride, int& wrongOutput) {
+                     const std::vector<float>& input, int n, int stride, int& wrongOutput,
+                     int offset = 0, const std::string& label = "") {
   const int threadsPerBlock = 256;
   const int blocksPerGrid = ((n / stride) + threadsPerBlock - 1) / threadsPerBlock;
   const dim3 grid(blocksPerGrid);
   const dim3 block(threadsPerBlock);
   const auto LAUNCH = [&](cudaStream_t s) {
-    stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, n, stride);
+    stridedReadKernel<<<grid, block, 0, s>>>(d_input + offset, d_output, n, stride);
   };
 
   perf.cudaWarmup(LAUNCH);
   if (cudaMemset(d_output, 0, (n / stride) * sizeof(float)) != cudaSuccess) {
     ADD_FAILURE() << "stride " << stride << ": the output could not be cleared after the warmup";
   }
-  const auto RESULT = perf.cudaKernel(LAUNCH, "stride_" + std::to_string(stride))
-                          .withLaunchConfig(grid, block)
-                          .measure();
+  const auto RESULT =
+      perf.cudaKernel(LAUNCH, label.empty() ? "stride_" + std::to_string(stride) : label)
+          .withLaunchConfig(grid, block)
+          .measure();
 
-  wrongOutput = firstWrongOutput(d_output, n / stride, input, stride);
+  wrongOutput = firstWrongOutput(d_output, n / stride, input, stride, offset);
   return calculateBandwidth(n, stride, RESULT.kernelTimeUs);
 }
 
@@ -322,54 +325,21 @@ PERF_GPU_TEST(GpuMemoryCoalescing, AlignmentImpact) {
   cudaMalloc(&d_output, SIZE);
   ASSERT_EQ(cudaMemcpy(d_input, h_input.data(), SIZE + 128, cudaMemcpyHostToDevice), cudaSuccess);
 
-  const int threadsPerBlock = 256;
-  const int blocksPerGrid = (N + threadsPerBlock - 1) / threadsPerBlock;
-  dim3 grid(blocksPerGrid);
-  dim3 block(threadsPerBlock);
-
-  // Test 1: Aligned access
-  perf.cudaWarmup(
-      [&](cudaStream_t s) { stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, 1); });
-  ASSERT_EQ(cudaMemset(d_output, 0, SIZE), cudaSuccess);
-
-  auto alignedResult = perf.cudaKernel(
-                               [&](cudaStream_t s) {
-                                 stridedReadKernel<<<grid, block, 0, s>>>(d_input, d_output, N, 1);
-                               },
-                               "aligned")
-                           .withLaunchConfig(grid, block)
-                           .measure();
-
-  const double alignedBW = calculateBandwidth(N, 1, alignedResult.kernelTimeUs);
-  const int WRONG_ALIGNED = firstWrongOutput(d_output, N, h_input, 1, 0);
-
-  // Test 2: Slightly misaligned (offset by 1 float)
-  float* d_input_misaligned = d_input + 1;
-
-  perf.cudaWarmup([&](cudaStream_t s) {
-    stridedReadKernel<<<grid, block, 0, s>>>(d_input_misaligned, d_output, N, 1);
-  });
-  ASSERT_EQ(cudaMemset(d_output, 0, SIZE), cudaSuccess);
-
-  auto misalignedResult =
-      perf.cudaKernel(
-              [&](cudaStream_t s) {
-                stridedReadKernel<<<grid, block, 0, s>>>(d_input_misaligned, d_output, N, 1);
-              },
-              "misaligned")
-          .withLaunchConfig(grid, block)
-          .measure();
-
-  const double misalignedBW = calculateBandwidth(N, 1, misalignedResult.kernelTimeUs);
-  const int WRONG_MISALIGNED = firstWrongOutput(d_output, N, h_input, 1, 1);
+  // The same read from the buffer's start, then offset by one float
+  int wrongAligned = 0;
+  int wrongMisaligned = 0;
+  const double alignedBW =
+      measureStride(perf, d_input, d_output, h_input, N, 1, wrongAligned, 0, "aligned");
+  const double misalignedBW =
+      measureStride(perf, d_input, d_output, h_input, N, 1, wrongMisaligned, 1, "misaligned");
   std::printf("[GpuMemoryCoalescing.AlignmentImpact] aligned %.1f GB/s, offset %.1f GB/s\n",
               alignedBW, misalignedBW);
 
   // Each read's output is its input elements
-  EXPECT_EQ(WRONG_ALIGNED, -1) << "aligned output " << WRONG_ALIGNED << " is not input element "
-                               << WRONG_ALIGNED;
-  EXPECT_EQ(WRONG_MISALIGNED, -1) << "offset output " << WRONG_MISALIGNED
-                                  << " is not input element " << WRONG_MISALIGNED + 1;
+  EXPECT_EQ(wrongAligned, -1) << "aligned output " << wrongAligned << " is not input element "
+                              << wrongAligned;
+  EXPECT_EQ(wrongMisaligned, -1) << "offset output " << wrongMisaligned << " is not input element "
+                                 << wrongMisaligned + 1;
 
   // Both reach a usable rate
   EXPECT_GT(alignedBW, 10.0) << "Aligned bandwidth should be reasonable: " << alignedBW << " GB/s";

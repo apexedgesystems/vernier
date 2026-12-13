@@ -14,6 +14,7 @@
 #include <vector>
 #include <random>
 #include <algorithm>
+#include <numeric>
 
 namespace vernier {
 namespace bench {
@@ -168,9 +169,7 @@ inline void reuseAndFill(std::vector<std::uint8_t>& buf, std::size_t size) {
  */
 inline std::vector<float> indexPattern(int n) {
   std::vector<float> values(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    values[static_cast<std::size_t>(i)] = static_cast<float>(i + 1);
-  }
+  std::iota(values.begin(), values.end(), 1.0F);
   return values;
 }
 

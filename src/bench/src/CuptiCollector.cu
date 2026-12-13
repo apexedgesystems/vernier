@@ -709,11 +709,7 @@ void CuptiCollector::stop() {
   if (impl_->windowProblem.empty() && !snapshot.empty()) {
     stats_.kernelLaunches = snapshot.size();
 
-    auto medianU16 = [](std::vector<std::uint16_t>& v) -> std::uint16_t {
-      std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
-      return v[v.size() / 2];
-    };
-    auto medianU32 = [](std::vector<std::uint32_t>& v) -> std::uint32_t {
+    auto median = [](auto& v) {
       std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
       return v[v.size() / 2];
     };
@@ -732,10 +728,10 @@ void CuptiCollector::stop() {
       if (r.registersPerThread > regsMax)
         regsMax = r.registersPerThread;
     }
-    stats_.registersMedian = medianU16(regs);
+    stats_.registersMedian = median(regs);
     stats_.registersMax = regsMax;
-    stats_.staticSmemBytes = medianU32(ssmem);
-    stats_.dynamicSmemBytes = medianU32(dsmem);
+    stats_.staticSmemBytes = median(ssmem);
+    stats_.dynamicSmemBytes = median(dsmem);
   }
 
   // The detach, also after a window that ended collection, so that CUPTI
