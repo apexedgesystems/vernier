@@ -9,10 +9,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **The Make files only call tools** -- what a lane does beyond configuring,
-  building and running CTest runs from `tools/build/`, each tool with its
-  tests in `make test-py`, and `make format-check` fails when a Make file
-  holds a program or a line over 100 columns.
+- `make format-check` fails on a Make-file line over 100 columns and on the
+  common forms of an inline program.
+  ([#80](https://github.com/apexedgesystems/vernier/pull/80))
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -365,6 +364,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- `make artifacts` removes its temporary container after a failed copy.
+  ([#80](https://github.com/apexedgesystems/vernier/pull/80))
 - **The CSV schema is described once, with the columns the file has** -- in
   the API reference, in the writer's order with `wallP99` and `wallP999`, the
   row names and when a cell is empty.
@@ -727,8 +728,6 @@ heaptrack` passed. It reports
   `check-release-assets.sh verify`, which names every path that is missing,
   empty or not a regular file and fails the job before the publish step. The
   publish step also sets `fail_on_unmatched_files`.
-- **`make artifacts` removes its container when a copy fails** -- before, a
-  failed copy out of the final image left the container behind.
 - **The tools report the project version** -- `tools/rust/Cargo.toml` and
   `tools/py/pyproject.toml` carried 1.0.2 while the project was 1.0.3, so
   `bench --version` printed `bench 1.0.2` from a 1.0.3 tree and the wheel was
