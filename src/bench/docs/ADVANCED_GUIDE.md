@@ -466,8 +466,13 @@ call of its own.
    request that cannot gets no backend, and the run exits with status 4
    after a report of the failure (see
    [Troubleshooting](TROUBLESHOOTING.md#--profile--failed-and-exit-status-4))
-2. Starts it before the measured phase and stops it after, through the
-   PerfCase's before/after measure hooks
+2. Hooks it into the measured phase: the before hook starts it, and the end
+   hook stops it once the last measured call has returned, before the
+   harness summarizes the window, prints its line and publishes its row. The
+   after hook then judges what it collected and stamps the published row with
+   its tool and folder. A measurement that ends by an exception runs the
+   abort hook in place of the after hook: it stops the backend where the end
+   hook has not, and nothing is judged or recorded
 3. Records the tool and its artifact folder for the CSV's `profileTool` and
    `profileDir` columns: each measured window's, `<Test>.<tool>.<n>/` for a
    case's n-th window after its first. A tool that records the whole
