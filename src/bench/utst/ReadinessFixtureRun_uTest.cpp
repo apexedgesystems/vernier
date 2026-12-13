@@ -890,34 +890,6 @@ TEST_F(ReadinessFixtureRun, MetadataBeforeTheProfiledWindow) {
 /* --------------------------------- gperf --------------------------------- */
 
 /**
- * @test Without --profile-analyze a gperf request needs no analyzer, and none
- * is on PATH: the doctor's row is ok, and the run prints no notice, writes the
- * CPU profile and exits 0.
- */
-TEST_F(ReadinessFixtureRun, GperfWithoutAnalyzeExitsZero) {
-  if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
-    GTEST_SKIP() << WHY;
-  }
-  EXPECT_EQ(selectedField(doctorJson({"--profile", "gperf"}), "status"), "ok") << "selected status";
-  const RunResult RUN = run(quick({"--profile", "gperf"}));
-  EXPECT_EQ(RUN.status, 0) << "run exit status without --profile-analyze";
-  EXPECT_THAT(RUN.err, Not(HasSubstr("Profiler 'gperf'"))) << "run notice";
-  std::error_code ec;
-  EXPECT_TRUE(std::filesystem::exists(work_ + "/ReadinessFixture.First.gperf/cpu.prof", ec))
-      << "cpu.prof was not written";
-}
-
-/** @test A run's CPU capture prints no warning about DWARF debug information. */
-TEST_F(ReadinessFixtureRun, GperfCapturePrintsNoDwarfWarning) {
-  if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
-    GTEST_SKIP() << WHY;
-  }
-  const RunResult RUN = run(quick({"--profile", "gperf"}));
-  EXPECT_EQ(RUN.status, 0) << "run exit status";
-  EXPECT_THAT(RUN.err, Not(HasSubstr("DWARF"))) << "a DWARF warning";
-}
-
-/**
  * @test An analyzer that answers --help, so the doctor's row is ok, but fails
  * on this profile fails the run when it fails: its report keeps the raw
  * profile and says how to run it by hand, and the run-end report names the
@@ -1394,20 +1366,24 @@ TEST_F(ReadinessFixtureRun, RateForPerfIsRefusedBeforePerfRuns) {
 }
 
 /**
- * @test Without a rate, asked for or in the environment, a gperf run prints
- * what it printed before rates were checked: the doctor's message is
- * unchanged, no rate line is printed, and both profiles record gperftools'
- * default period, 10000 us.
+ * @test Without --profile-analyze or a rate, asked for or in the environment,
+ * a gperf request needs no analyzer, and none is on PATH: the doctor's row is
+ * ok with gperf's ready message; the run prints no notice, no rate line and
+ * no warning about DWARF debug information, exits 0, and both profiles record
+ * gperftools' default period, 10000 us.
  */
-TEST_F(ReadinessFixtureRun, GperfDefaultRunPrintsNoRate) {
+TEST_F(ReadinessFixtureRun, GperfDefaultRunExitsZero) {
   if (const std::string WHY = gperfUnusable(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
   }
-  EXPECT_EQ(selectedField(doctorJson({"--profile", "gperf"}), "message"), gperfReady())
-      << "doctor message";
+  const std::string DOCTOR = doctorJson({"--profile", "gperf"});
+  EXPECT_EQ(selectedField(DOCTOR, "status"), "ok") << "selected status";
+  EXPECT_EQ(selectedField(DOCTOR, "message"), gperfReady()) << "doctor message";
   const RunResult RUN = run(quick({"--profile", "gperf"}));
   EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("Profiler 'gperf'"))) << "run notice";
   EXPECT_THAT(RUN.err, Not(HasSubstr("cpu.prof records a period of"))) << "a rate line";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("DWARF"))) << "a DWARF warning";
   for (const std::string& TEST : GUARDED) {
     EXPECT_EQ(recordedPeriodUs(work_ + "/" + TEST + ".gperf/cpu.prof"), 10000) << TEST;
   }
