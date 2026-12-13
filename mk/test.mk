@@ -173,6 +173,8 @@ test: debug
 # first stops the lane before the second; ends with the slowest of both. The
 # unit class is listed first: when it holds no test, make test's command runs
 # it, and CTest stops the lane with "No tests were found!!!" and status 8.
+# grep reads the whole listing: with -q it leaves at the match, ctest dies
+# writing the rest, and under pipefail that reads as an empty class.
 testp: debug
 	$(call log,test,Running the unit tests (parallel + timing serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
