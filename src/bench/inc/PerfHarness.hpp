@@ -954,6 +954,8 @@ public:
    * hook once the last call has returned (attachProfilerHooks(): the profiler
    * ends its collection), then the summary, the row's line and the row, and
    * the after hook (the profiler's verdict, and the row's profile cells).
+   * The watchdog under --profile covers the measured calls alone: it is off
+   * before the end hook runs.
    *
    * An exception from @p fn, from the end hook, or from starting the
    * watchdog's thread under --profile, ends the measurement: the watchdog is
@@ -1005,6 +1007,11 @@ public:
           showedProgress = true;
         }
       }
+      // The deadline is the measured calls': the profiler's stop in the end
+      // hook is not under it.
+      if (watchdogActive) {
+        perf_watchdog::disarm();
+      }
       // The window ends with the last call: nothing below is in it.
       if (endHook_) {
         endHook_(*this);
@@ -1025,10 +1032,6 @@ public:
 
     if (showedProgress) {
       clearProgress();
-    }
-
-    if (watchdogActive) {
-      perf_watchdog::disarm();
     }
 
     auto vals = perCall; // copy so summarize() can sort
