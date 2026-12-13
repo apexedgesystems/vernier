@@ -89,7 +89,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (building a GPU case or a `CuptiCollector` throws `std::invalid_argument`).
   With an Nsight version that does not export those session variables, set
   `VERNIER_DISABLE_CUPTI=1` when wrapping.
-  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+  ([#48](https://github.com/apexedgesystems/vernier/pull/48),
+  [#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **Demo 03 profiles the shared join example** --
   `BenchDemo_03_GperfProfiler` measures the two `join` versions, one test
   each, instead of a bubble sort a Release build inlined out of every profile.
@@ -353,7 +354,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   tool command). Scripts put `bench` in front and drop the word `parse`; one
   that reads the CSV by column position or scales ncu's values needs updating,
   and one that relied on exit 0 after a failed read now sees 1.
-  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+  ([#61](https://github.com/apexedgesystems/vernier/pull/61),
+  [#79](https://github.com/apexedgesystems/vernier/pull/79))
 - `make cuda-check` builds every CUDA target and runs the GPU unit tests that
   need no device, and `make verify` runs it beside every other pull-request
   lane, the AddressSanitizer selection included.
@@ -556,7 +558,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   from the previous run in `<binary>.<tool>/` (for example `callgrind.out` or
   `run.zst`); copy them first to keep them
   ([tools README](tools/README.md#run---execute-benchmark-binary)).
-  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+  ([#63](https://github.com/apexedgesystems/vernier/pull/63),
+  [#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **`contentionRun`'s start gate stays out of helgrind's reports** -- the
   gate that releases a contention test's threads together spins on two atomic
   flags, which helgrind reported as data races whenever it checked a contention
@@ -925,7 +928,9 @@ matches the benchmark's headers. Exiting.` The ABI version and the size of
   and ncu capture only a process they start, so the backend starts no tool.
   Start the benchmark under `bench run --profile nsight|ncu`, which also writes
   nsys's summary reports, or under the command a run without a session prints
-  when it fails. ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+  when it fails. ([#48](https://github.com/apexedgesystems/vernier/pull/48),
+  [#63](https://github.com/apexedgesystems/vernier/pull/63),
+  [#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **A GPU test's profiler window closes when its measurement ends** -- every
   `PerfGpuCase` measurement, `cpuBaseline()` included, runs the profiler's
   before and after hooks around that measurement alone, so a test's NVTX range
