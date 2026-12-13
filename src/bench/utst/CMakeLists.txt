@@ -54,7 +54,12 @@ set(UNIT_TEST_SOURCES
 # whatever they take; the three that check it in-process are unit.
 # PerfContentionTest's cases are component too: they start real workers and
 # take a run through a worker that throws or cannot start (under a resource
-# limit) to the abort hook.
+# limit) to the abort hook. So are three of ProfilerArtifactDirTest's, which
+# build perf's profiler directly through its readiness protocol, a stand-in
+# perf answering its probes, and five of GperfLifecycleTest's, which run
+# gperftools' captures from their start to their stop, two of them with
+# gperf's analysis of the profile: the heap tree runs those five in
+# test-heap-component, not test-heap (mk/test.mk).
 # ------------------------------------------------------------------------------
 
 vernier_add_gtest(
@@ -98,6 +103,14 @@ vernier_add_gtest(
   "^PerfContentionTest\\.WorkerThatThrowsEndsTheRunThroughTheAbortHook$"
   "^PerfContentionTest\\.WorkerThatCannotStartEndsTheRunThroughTheAbortHook$"
   "^PerfContentionTest\\.WorkerThatCannotStartAfterOthersEndsTheRunThroughTheAbortHook$"
+  "^ProfilerArtifactDirTest\\.DirectConstructionsShareTheRegistrysDecision$"
+  "^ProfilerArtifactDirTest\\.DirectConstructionWithoutAProfileIsTheBackendsRequest$"
+  "^ProfilerArtifactDirTest\\.UncreatableRootIsOneCollectionFailure$"
+  "^GperfLifecycleTest\\.BuiltDirectlyCapturesAsTheRegistrysDoes$"
+  "^GperfLifecycleTest\\.EndMeasureEndsTheCapturesAndAfterMeasureChecksThem$"
+  "^GperfLifecycleTest\\.AbortAfterTheEndChecksNothing$"
+  "^GperfLifecycleTest\\.EndedWindowLeftUncheckedIsNotTheNextOnes$"
+  "^GperfLifecycleTest\\.EachWindowKeepsItsOwnProfile$"
   TIMING_PATTERNS
   "^PerfCaseTargetTimeTest\\."
   "^PerfCaseTimingTest\\."
