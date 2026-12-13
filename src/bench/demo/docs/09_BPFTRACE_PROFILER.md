@@ -414,11 +414,11 @@ What not to conclude:
   to `/dev/null`, which takes the bytes without copying them; a write to a
   file, a pipe or a terminal does work these do not.
 - **That the count is always the measured calls' exactly.** The tracer counts
-  every `write()` the process makes between its start and its stop. This run
-  wrote its output to a file, where the harness's result line waits in a
-  buffer until the test ends. Run in a terminal, the same command counts one
-  more: the harness prints the result line before it stops the tracer. On
-  this rig, the command run on a terminal counted 40,001.
+  every `write()` the process makes between its start and its stop. The
+  harness stops it before it prints the test's result line, so that line is
+  not counted wherever the output goes: on this rig, the command run on a
+  terminal counted 40,000. The harness's progress line can be counted
+  ([If It Does Not Match](#if-it-does-not-match)).
 
 ## Step 4: Confirm the Fix
 
@@ -925,10 +925,10 @@ decision the run makes before its first test, and runs no test.
   working directory, owned by root.
 
 - **The histogram counts more writes than the test made.** The tracer counts
-  every `write()` the process makes between its start and its stop: the
-  test's result line on a terminal (step 3), and the harness's progress line
-  on a run whose measured repeats last more than two seconds. Keep traced runs
-  short, as step 2's `--cycles` and `--repeats` do.
+  every `write()` the process makes between its start and its stop, the
+  harness's progress line among them on a run whose measured repeats last more
+  than two seconds. Keep traced runs short, as step 2's `--cycles` and
+  `--repeats` do.
 
 ## Check Against the Reference
 
