@@ -92,6 +92,7 @@ timeout	4294967296	refused	-
 timeout	99999999999	refused	-
 timeout	+30	refused	-
 timeout	-5	refused	-
+timeout	-0	refused	-
 timeout	30s	refused	-
 timeout	1e3	refused	-
 timeout	5.0	refused	-

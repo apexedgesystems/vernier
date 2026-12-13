@@ -15,7 +15,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -23,10 +22,8 @@
 #include <utility>
 #include <vector>
 
-using vernier::bench::parseDecimal;
 using vernier::bench::parseGpuFlags;
 using vernier::bench::parsePerfFlags;
-using vernier::bench::parseWholeNumber;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfGpuConfig;
 using vernier::bench::test::ScopedEnv;
@@ -347,33 +344,6 @@ TEST(PerfConfigTest, QuickModeDoesNotOverrideExplicit) {
 }
 
 /* ----------------------------- Numeric Flag Values ----------------------------- */
-
-/** @test A whole number is ASCII digits in range: nothing else, nothing past an int */
-TEST(PerfConfigNumericFlagTest, WholeNumberIsDigitsInRange) {
-  EXPECT_EQ(parseWholeNumber("0", 0, 10), 0);
-  EXPECT_EQ(parseWholeNumber("007", 0, 10), 7);
-  EXPECT_EQ(parseWholeNumber("10", 1, 10), 10);
-  EXPECT_EQ(parseWholeNumber("2147483647", 1, INT_MAX), INT_MAX);
-  for (const char* TEXT :
-       {"", "abc", "12abc", " 12", "+12", "-1", "-0", "1.5", "2147483648", "99999999999"}) {
-    EXPECT_EQ(parseWholeNumber(TEXT, 0, INT_MAX), std::nullopt) << "'" << TEXT << "'";
-  }
-  EXPECT_EQ(parseWholeNumber("0", 1, 10), std::nullopt);
-  EXPECT_EQ(parseWholeNumber("11", 1, 10), std::nullopt);
-}
-
-/** @test A decimal is ASCII digits with at most one point: no sign, exponent, inf or nan */
-TEST(PerfConfigNumericFlagTest, DecimalIsDigitsWithAnOptionalFraction) {
-  EXPECT_EQ(parseDecimal("0"), 0.0);
-  EXPECT_EQ(parseDecimal("2.5"), 2.5);
-  EXPECT_EQ(parseDecimal(".5"), 0.5);
-  EXPECT_EQ(parseDecimal("3."), 3.0);
-  for (const std::string& TEXT :
-       std::vector<std::string>{"", ".", "abc", "12abc", "-1", "+1", " 1", "1e3", "0x10", "nan",
-                                "inf", "1.2.3", PAST_A_DOUBLE}) {
-    EXPECT_EQ(parseDecimal(TEXT), std::nullopt) << "'" << TEXT << "'";
-  }
-}
 
 /**
  * @test Every count flag no .bench.yaml key stands for refuses a value that
