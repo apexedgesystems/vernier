@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -3430,10 +3431,15 @@ protected:
 
   /**
    * @brief One capture of @p testName from @p decision's plan, with @p env
-   * in the environment the tracer inherits.
+   * in the environment the tracer inherits; @p beforeStop runs once the
+   * capture has started, @p afterStop once it has stopped, before the
+   * profiler is destroyed.
    */
-  Captured capture(const ReadinessResult& decision, const std::string& testName,
-                   const std::map<std::string, std::string>& env = {}) const {
+  Captured capture(
+      const ReadinessResult& decision, const std::string& testName,
+      const std::map<std::string, std::string>& env = {},
+      const std::function<void()>& beforeStop = [] {},
+      const std::function<void()>& afterStop = [] {}) const {
     vernier::bench::PerfConfig cfg;
     cfg.profileTool = "offcpu";
     cfg.artifactRoot = captures();
@@ -3452,10 +3458,13 @@ protected:
       const auto STARTED = std::chrono::steady_clock::now();
       profiler.beforeMeasure();
       const auto MEASURED = std::chrono::steady_clock::now();
+      beforeStop();
+      const auto STOPPING = std::chrono::steady_clock::now();
       profiler.afterMeasure(vernier::bench::Stats{});
       out.startTook = std::chrono::duration_cast<std::chrono::milliseconds>(MEASURED - STARTED);
       out.stopTook = std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now() - MEASURED);
+          std::chrono::steady_clock::now() - STOPPING);
+      afterStop();
       out.outcome = profiler.captureOutcome();
     }
     out.err = err.text();
@@ -4040,32 +4049,20 @@ TEST_F(OffCpuCaptureTest, NamedStacksThatCannotBeWrittenLeaveTheTracersOutput) {
   const auto HEAP = std::make_unique<char[]>(64);
   std::vector<std::uintptr_t> frames;
   const std::string DUMP = exitedThreadDump(frames, HEAP.get());
-  const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_exited.txt", DUMP));
-  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
-  vernier::bench::PerfConfig cfg;
-  cfg.profileTool = "offcpu";
-  cfg.artifactRoot = captures();
   const std::string FOLDER = captures() + "/OffCpu.Unwritable.offcpu";
-  std::optional<ReadinessResult> outcome;
-  StderrCapture err;
-  {
-    OffCpuProfiler profiler(cfg, "OffCpu.Unwritable",
-                            std::dynamic_pointer_cast<const OffCpuPlan>(decided().plan));
-    profiler.beforeMeasure();
-    ASSERT_EQ(::chmod(FOLDER.c_str(), 0555), 0) << FOLDER;
-    profiler.afterMeasure(vernier::bench::Stats{});
-    ::chmod(FOLDER.c_str(), 0755);
-    outcome = profiler.captureOutcome();
-  }
-  ASSERT_TRUE(outcome.has_value()) << err.text();
-  EXPECT_EQ(outcome->cause, ReadinessCause::READY) << err.text();
-  EXPECT_EQ(outcome->report.message, "stacks written to " + FOLDER +
-                                         "/offcpu.txt (5 sleeping switch-outs); the frames it "
-                                         "holds as addresses alone could not be named there: " +
-                                         std::generic_category().message(EACCES));
-  const std::string OUT = fileText(FOLDER + "/offcpu.txt");
-  EXPECT_TRUE(OUT.ends_with(DUMP)) << "the tracer's output, as it wrote it:\n" << OUT;
-  EXPECT_FALSE(std::filesystem::exists(FOLDER + "/offcpu.txt.named"));
+  const Captured C = capture(
+      decided(), "OffCpu.Unwritable",
+      {{"FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_exited.txt", DUMP)}},
+      [&] { ASSERT_EQ(::chmod(FOLDER.c_str(), 0555), 0) << FOLDER; },
+      [&] { ::chmod(FOLDER.c_str(), 0755); });
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::READY) << C.err;
+  EXPECT_EQ(C.outcome->report.message, "stacks written to " + C.outputPath +
+                                           " (5 sleeping switch-outs); the frames it "
+                                           "holds as addresses alone could not be named there: " +
+                                           std::generic_category().message(EACCES));
+  EXPECT_TRUE(C.output.ends_with(DUMP)) << "the tracer's output, as it wrote it:\n" << C.output;
+  EXPECT_FALSE(std::filesystem::exists(C.outputPath + ".named"));
 }
 
 /**
@@ -4080,28 +4077,17 @@ TEST_F(OffCpuCaptureTest, DumpWithNothingToNameIsLeftAlone) {
   }
   const std::string DUMP = "\n\n@armed: 2\n@offcpu_blocks[\n    0x10\n    start_thread+920\n"
                            ", worker]: 2\n@offcpu_ns[1]: 5\n@recorded: 2\n";
-  const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_named.txt", DUMP));
-  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
-  vernier::bench::PerfConfig cfg;
-  cfg.profileTool = "offcpu";
-  cfg.artifactRoot = captures();
   const std::string FOLDER = captures() + "/OffCpu.NothingToName.offcpu";
-  std::optional<ReadinessResult> outcome;
-  StderrCapture err;
-  {
-    OffCpuProfiler profiler(cfg, "OffCpu.NothingToName",
-                            std::dynamic_pointer_cast<const OffCpuPlan>(decided().plan));
-    profiler.beforeMeasure();
-    ASSERT_EQ(::chmod(FOLDER.c_str(), 0555), 0) << FOLDER;
-    profiler.afterMeasure(vernier::bench::Stats{});
-    ::chmod(FOLDER.c_str(), 0755);
-    outcome = profiler.captureOutcome();
-  }
-  ASSERT_TRUE(outcome.has_value()) << err.text();
-  EXPECT_EQ(outcome->cause, ReadinessCause::READY) << err.text();
-  EXPECT_EQ(outcome->report.message,
-            "stacks written to " + FOLDER + "/offcpu.txt (2 sleeping switch-outs)");
-  EXPECT_TRUE(fileText(FOLDER + "/offcpu.txt").ends_with(DUMP));
+  const Captured C = capture(
+      decided(), "OffCpu.NothingToName",
+      {{"FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_named.txt", DUMP)}},
+      [&] { ASSERT_EQ(::chmod(FOLDER.c_str(), 0555), 0) << FOLDER; },
+      [&] { ::chmod(FOLDER.c_str(), 0755); });
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::READY) << C.err;
+  EXPECT_EQ(C.outcome->report.message,
+            "stacks written to " + C.outputPath + " (2 sleeping switch-outs)");
+  EXPECT_TRUE(C.output.ends_with(DUMP));
 }
 
 /**
@@ -4115,37 +4101,30 @@ TEST_F(OffCpuCaptureTest, NamedDumpCutShortLeavesNoCopy) {
   const auto HEAP = std::make_unique<char[]>(64);
   std::vector<std::uintptr_t> frames;
   const std::string DUMP = exitedThreadDump(frames, HEAP.get());
-  const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_exited.txt", DUMP));
-  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
-  vernier::bench::PerfConfig cfg;
-  cfg.profileTool = "offcpu";
-  cfg.artifactRoot = captures();
-  const std::string FOLDER = captures() + "/OffCpu.CutShort.offcpu";
-  std::optional<ReadinessResult> outcome;
-  StderrCapture err;
-  {
-    OffCpuProfiler profiler(cfg, "OffCpu.CutShort",
-                            std::dynamic_pointer_cast<const OffCpuPlan>(decided().plan));
-    profiler.beforeMeasure();
-    struct rlimit saved{};
-    ASSERT_EQ(::getrlimit(RLIMIT_FSIZE, &saved), 0);
-    struct rlimit lowered = saved;
-    lowered.rlim_cur = 16;
-    void (*const DISPOSITION)(int) = std::signal(SIGXFSZ, SIG_IGN);
-    ASSERT_EQ(::setrlimit(RLIMIT_FSIZE, &lowered), 0);
-    profiler.afterMeasure(vernier::bench::Stats{});
-    ::setrlimit(RLIMIT_FSIZE, &saved);
-    std::signal(SIGXFSZ, DISPOSITION);
-    outcome = profiler.captureOutcome();
-  }
-  ASSERT_TRUE(outcome.has_value());
-  EXPECT_EQ(outcome->cause, ReadinessCause::READY);
-  EXPECT_EQ(outcome->report.message, "stacks written to " + FOLDER +
-                                         "/offcpu.txt (5 sleeping switch-outs); the frames it "
-                                         "holds as addresses alone could not be named there: " +
-                                         std::generic_category().message(EFBIG));
-  EXPECT_TRUE(fileText(FOLDER + "/offcpu.txt").ends_with(DUMP));
-  EXPECT_FALSE(std::filesystem::exists(FOLDER + "/offcpu.txt.named")) << "the copy is removed";
+  struct rlimit saved{};
+  ASSERT_EQ(::getrlimit(RLIMIT_FSIZE, &saved), 0);
+  void (*disposition)(int) = SIG_DFL;
+  const Captured C = capture(
+      decided(), "OffCpu.CutShort",
+      {{"FAKE_BPFTRACE_OUTPUT", dir_.writeFile("offcpu_dump_exited.txt", DUMP)}},
+      [&] {
+        struct rlimit lowered = saved;
+        lowered.rlim_cur = 16;
+        disposition = std::signal(SIGXFSZ, SIG_IGN);
+        ASSERT_EQ(::setrlimit(RLIMIT_FSIZE, &lowered), 0);
+      },
+      [&] {
+        ::setrlimit(RLIMIT_FSIZE, &saved);
+        std::signal(SIGXFSZ, disposition);
+      });
+  ASSERT_TRUE(C.outcome.has_value());
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::READY);
+  EXPECT_EQ(C.outcome->report.message, "stacks written to " + C.outputPath +
+                                           " (5 sleeping switch-outs); the frames it "
+                                           "holds as addresses alone could not be named there: " +
+                                           std::generic_category().message(EFBIG));
+  EXPECT_TRUE(C.output.ends_with(DUMP));
+  EXPECT_FALSE(std::filesystem::exists(C.outputPath + ".named")) << "the copy is removed";
 }
 
 /**
