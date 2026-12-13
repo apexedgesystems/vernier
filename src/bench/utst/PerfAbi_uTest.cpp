@@ -94,7 +94,6 @@ using vernier::bench::MassifProfiler;
 using vernier::bench::MemcheckProfiler;
 using vernier::bench::MemoryTransferProfile;
 using vernier::bench::MultiGpuMetrics;
-using vernier::bench::NsightMode;
 using vernier::bench::NsightProfiler;
 using vernier::bench::OccupancyMetrics;
 using vernier::bench::OffCpuPlan;
@@ -246,7 +245,7 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(JemallocProfiler), 56U);
   EXPECT_EQ(sizeof(RocprofProfiler), 40U);
   EXPECT_EQ(sizeof(RAPLProfiler), 144U);
-  EXPECT_EQ(sizeof(NsightProfiler), 320U);
+  EXPECT_EQ(sizeof(NsightProfiler), 80U);
   EXPECT_EQ(sizeof(ComputeSanitizerProfiler), 80U);
 }
 
@@ -948,13 +947,12 @@ TEST(ProfilerClassLayoutTest, RAPLProfilerHasExactlyTheMembersOfThisAbiVersion) 
 
 /** @test NsightProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, NsightProfilerHasExactlyTheMembersOfThisAbiVersion) {
-  VERNIER_PRIVATE_MEMBER_COUNT(NsightProfiler, cfg, testName, artifactDir, mode, nvtxRangePush);
+  VERNIER_PRIVATE_MEMBER_COUNT(NsightProfiler, testName, artifactDir, nvtxRangePush, ready);
   const Member PINNED[] = {
-      VERNIER_PINNED_MEMBER(NsightProfiler, cfg_, PerfConfig),
       VERNIER_PINNED_MEMBER(NsightProfiler, testName_, std::string),
       VERNIER_PINNED_MEMBER(NsightProfiler, artifactDir_, std::string),
-      VERNIER_PINNED_MEMBER(NsightProfiler, mode_, NsightMode),
       VERNIER_PINNED_MEMBER(NsightProfiler, nvtxRangePush_, bool),
+      VERNIER_PINNED_MEMBER(NsightProfiler, ready_, bool),
   };
   expectContiguousFrom(AFTER_VPTR, PINNED);
 }

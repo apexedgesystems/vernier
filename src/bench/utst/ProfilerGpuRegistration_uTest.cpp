@@ -78,50 +78,6 @@ TEST(GpuRegistrationWithCuda, TheCudaBackendsReplaceTheDefaults) {
   ProfilerRegistry::instance().resetFailures();
 }
 
-/**
- * @test The Nsight backend, built for a case whose artifact folder cannot be
- * created (the root a regular file), reports it once as the case's failure,
- * names no folder, and prints no command that would write into it. Compute
- * Sanitizer takes no folder outside its tool, whose run it refuses first.
- */
-TEST(GpuRegistrationWithCuda, AFolderThatCannotBeCreatedIsTheCasesFailure) {
-  const ScopedEnvCleared NO_SESSION = noSession();
-  const std::filesystem::path FILE_ROOT =
-      std::filesystem::temp_directory_path() / ("vernier_gpu_folder_" + std::to_string(::getpid()));
-  {
-    std::ofstream file(FILE_ROOT);
-    file << "a regular file\n";
-  }
-  struct Backend {
-    std::string tool;
-    std::string command; ///< What its printed command starts with.
-  };
-  ProfilerRegistry& registry = ProfilerRegistry::instance();
-  for (const Backend& BACKEND : {Backend{"nsight", "nsys profile"}, Backend{"ncu", "ncu -o"}}) {
-    registry.resetFailures();
-    PerfConfig cfg;
-    cfg.profileTool = BACKEND.tool;
-    cfg.artifactRoot = FILE_ROOT.string();
-    StderrCapture err;
-    NsightProfiler profiler(cfg, "Gpu.Folder");
-    profiler.beforeMeasure();
-    profiler.endMeasure();
-    profiler.afterMeasure(vernier::bench::Stats{});
-    const std::string TEXT = err.text();
-    EXPECT_EQ(profiler.artifactDir(), "") << BACKEND.tool;
-    const auto FAILURES = registry.failures();
-    ASSERT_EQ(FAILURES.size(), 1U) << BACKEND.tool << "\n" << TEXT;
-    EXPECT_EQ(FAILURES[0].backend, BACKEND.tool);
-    EXPECT_EQ(FAILURES[0].test, "Gpu.Folder");
-    EXPECT_EQ(FAILURES[0].result.report.message,
-              "unusable: cannot create the artifact folder " +
-                  (FILE_ROOT / ("Gpu.Folder." + BACKEND.tool)).string() + ": Not a directory");
-    EXPECT_EQ(TEXT.find(BACKEND.command), std::string::npos) << BACKEND.tool << "\n" << TEXT;
-  }
-  registry.resetFailures();
-  std::filesystem::remove(FILE_ROOT);
-}
-
 namespace {
 
 /** @brief The names in @p dir. */
@@ -148,11 +104,11 @@ std::string window(Profiler& profiler, std::string& text) {
 /**
  * @test The Nsight backend names the folder of what records the process:
  * under the runner's wrap of its tool its folder; in a session typed by hand
- * none, since the tool writes where its own options say; outside any session
- * the case's own, which the printed command writes into. Only that one is
- * created, and nothing fails.
+ * none, since the tool writes where its own options say. Outside any session
+ * the request fails, as the registry fails it, and names none. No folder is
+ * created in the artifact root.
  */
-TEST(GpuRegistrationWithCuda, OnlyACaseOutsideASessionHasAFolderOfItsOwn) {
+TEST(GpuRegistrationWithCuda, OnlyTheRunnersWrapNamesAFolder) {
   const ScopedEnvCleared NO_SESSION = noSession();
   const std::filesystem::path ROOT = std::filesystem::temp_directory_path() /
                                      ("vernier_gpu_session_" + std::to_string(::getpid()));
@@ -163,9 +119,9 @@ TEST(GpuRegistrationWithCuda, OnlyACaseOutsideASessionHasAFolderOfItsOwn) {
     const char* session; ///< The variable its tool exports to a process it starts.
   };
   ProfilerRegistry& registry = ProfilerRegistry::instance();
-  registry.resetFailures();
   for (const Backend& BACKEND : {Backend{"nsight", "NSYS_PROFILING_SESSION_ID"},
                                  Backend{"ncu", "NV_NSIGHT_INJECTION_PORT_BASE"}}) {
+    registry.resetFailures();
     PerfConfig cfg;
     cfg.profileTool = BACKEND.tool;
     cfg.artifactRoot = ROOT.string();
@@ -182,17 +138,15 @@ TEST(GpuRegistrationWithCuda, OnlyACaseOutsideASessionHasAFolderOfItsOwn) {
       NsightProfiler profiler(cfg, "Gpu.Session");
       EXPECT_EQ(window(profiler, text), WRAP_DIR) << BACKEND.tool << ", the runner's";
     }
-    EXPECT_TRUE(entriesOf(ROOT).empty()) << BACKEND.tool << " made " << entriesOf(ROOT).front();
-    const std::string OWN = "Gpu.Session." + BACKEND.tool;
+    EXPECT_TRUE(registry.failures().empty()) << BACKEND.tool;
     {
       StderrCapture quiet;
       NsightProfiler profiler(cfg, "Gpu.Session");
-      EXPECT_EQ(window(profiler, text), (ROOT / OWN).string()) << BACKEND.tool;
+      EXPECT_EQ(window(profiler, text), "") << BACKEND.tool << ", outside any session";
     }
-    EXPECT_EQ(entriesOf(ROOT), std::vector<std::string>{OWN}) << BACKEND.tool;
-    std::filesystem::remove_all(ROOT / OWN);
+    EXPECT_EQ(registry.failures().size(), 1U) << BACKEND.tool;
+    EXPECT_TRUE(entriesOf(ROOT).empty()) << BACKEND.tool << " made " << entriesOf(ROOT).front();
   }
-  EXPECT_TRUE(registry.failures().empty());
   registry.resetFailures();
   std::filesystem::remove_all(ROOT);
 }

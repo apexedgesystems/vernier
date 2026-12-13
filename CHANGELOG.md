@@ -237,9 +237,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
     and nsys expand `%`, jemalloc's `MALLOC_CONF` ends an option at `,`), and
     it needs no quoting in a shell. Scripts that read the nested path need the
     flat one.
-  - `--profile ncu` names its per-test folder `<Suite.Case>.ncu/` (it was
-    `.nsight`), matching `bench-out/<binary>.ncu/`. `--profile nsight` keeps
-    `.nsight` in every mode.
+  - `--profile nsight` and `--profile ncu` create no per-test folder (one
+    was `<Suite.Case>.nsight/` for both): their report covers the whole
+    process, in `bench-out/<binary>.nsight/` or `bench-out/<binary>.ncu/`
+    under `bench run`.
   - The rocprof and compute-sanitizer commands a refused request prints name
     no per-test folder: rocprof's output goes to `./results.csv`, and
     compute-sanitizer's log is named whole in the working directory.
@@ -389,11 +390,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   wrote into: the data is where the wrap's own options say, and the CSV
   `profileDir` cell is empty, as an unprofiled row's is; jemalloc's names the
   folder of its dump prefix (`.` for a prefix without a folder). Under
-  `bench run`'s wrap the cell names the run's `<binary>.<tool>/` folder; a
-  Nsight profiler a benchmark builds itself outside any session keeps its
-  per-case folder, which the command it prints writes into. **Action
-  needed:** a script that reads `profileDir` from such a run takes an empty
-  cell.
+  `bench run`'s wrap the cell names the run's `<binary>.<tool>/` folder.
+  **Action needed:** a script that reads `profileDir` from such a run takes
+  an empty cell.
 - **A Compute Sanitizer profiler a benchmark builds itself checks only under
   the tool** -- `ComputeSanitizerProfiler(cfg, name)` and
   `makeComputeSanitizerProfiler()` take the run's decision
@@ -406,6 +405,19 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `compute-sanitizer` was on `PATH`, so such a run went on unchecked and
   exited 0. **Action needed:** run a benchmark that builds it itself under
   the tool, or through `bench run --profile compute-sanitizer`.
+- **An Nsight profiler a benchmark builds itself marks windows only under
+  its tool** -- `NsightProfiler(cfg, name)` and `makeNsightProfiler()` take
+  the run's decision (`ProfilerRegistry::decideFor()`), as the other
+  backends' constructors and factories do: a request the run refuses (a
+  `--profile-frequency`, a `--profile-args` word Nsight does not take, or a
+  process its tool did not start) fails as a run's does, with the run's
+  report (outside a session, the command that wraps the binary); the
+  constructor's profiler marks nothing and names no folder, and the factory
+  returns nullptr. Outside a session they printed that command and created
+  a per-case folder for it, and the run exited 0 uncaptured; in a session
+  they ignored a rate or a word Nsight does not take. **Action needed:** run
+  a benchmark that builds it itself under nsys or ncu, or through
+  `bench run --profile nsight` (or `ncu`).
 - **The bpftrace check runs the probe copies of every selected script at
   once** -- `--profile bpftrace` with several `--bpf` scripts takes about one
   copy's time to check in the doctor and at a run's start, where each copy
@@ -1256,9 +1268,8 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   folder and why: `unusable: cannot create the artifact folder <dir>:
 <reason>`, with the remedy to choose a `--profile-output-dir` this user can
   create folders in. Each backend gave its own guess before, or nothing: gperf
-  that the previous run's CPU profile could not be cleared, perf that it could
-  not open `stat.txt`, and Nsight built outside a session nothing, its rows
-  naming the missing folder and the run exiting 0.
+  that the previous run's CPU profile could not be cleared, and perf that it
+  could not open `stat.txt`.
   The case's row names no folder, perf, gperf, bpftrace, offcpu and rapl
   collect nothing for it, and the run exits with status 4 once its tests
   pass. A backend of your own takes its folder with

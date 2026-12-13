@@ -38,6 +38,7 @@
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
 #include "src/bench/inc/ProfilerNsight.hpp"
+#include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/utst/NvtxRangeRecorder.hpp"
 #include "src/bench/utst/ScopedEnv.hpp"
 
@@ -572,6 +573,23 @@ TEST_F(NsightRangeTest, EndMeasurePopsTheRange) {
   profiler.endMeasure();
   profiler.afterMeasure(ub::Stats{});
   EXPECT_EQ(nvtxRangeEventCount(), 2U) << "the range was popped again";
+}
+
+/**
+ * @test A profiler built directly for a request the run refuses, here a mode
+ *       word Nsight does not take, marks nothing in the nsys session
+ */
+TEST_F(NsightRangeTest, ARefusedRequestMarksNothing) {
+  cfg_.profileArgs = "not-a-mode";
+  {
+    ub::NsightProfiler profiler(cfg_, uniqueName("NsightRangeRefused"));
+    profiler.beforeMeasure();
+    profiler.endMeasure();
+    profiler.afterMeasure(ub::Stats{});
+  }
+  EXPECT_EQ(nvtxRangeEventCount(), 0U) << describe(nvtxRangeEvents());
+  ub::ProfilerRegistry::instance().resetFailures();
+  ub::ProfilerRegistry::instance().resetReadiness();
 }
 
 /**

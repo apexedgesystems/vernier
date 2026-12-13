@@ -1,21 +1,20 @@
 /**
  * @file ProfilerNsight_uTest.cpp
- * @brief Unit tests for the Nsight backend: it never starts nsys or ncu, prints
- *        the command that captures the run, and stays passive under a session.
+ * @brief Unit tests for the Nsight backend: it never starts nsys or ncu, stays
+ *        passive under a session, and, built directly, takes the run's
+ *        decision for its request as the registry does.
  *
  * Notes:
  *  - Fake nsys and ncu executables, first on PATH, record every invocation;
  *    the backend must never run them. The real tools are not needed.
- *  - The quoting tests run the printed command through /bin/sh, placeholders
- *    filled in, and compare the arguments the fake received with the ones
- *    the run was given: a folder or an argument with a space or a quote must
- *    arrive as one argument.
- *  - Each test sets or clears the variables it depends on and restores them.
+ *  - Each test sets or clears the variables it depends on and restores them,
+ *    and clears the registry's decisions and failures before and after.
  *  - The backend makes no CUDA call, so no device is needed; it lives in the
  *    CUDA library, so the test exists only where that library is built.
  */
 
 #include "src/bench/inc/ProfilerNsight.hpp"
+#include "src/bench/inc/ProfilerRegistry.hpp"
 
 #include "src/bench/utst/ScopedEnv.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
@@ -28,17 +27,18 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 using vernier::bench::NsightProfiler;
 using vernier::bench::PerfConfig;
-using vernier::bench::replayMetricList;
+using vernier::bench::ProfileFailure;
+using vernier::bench::Profiler;
+using vernier::bench::ProfilerRegistry;
 using vernier::bench::Stats;
 using vernier::bench::test::ScopedEnv;
 using vernier::bench::test::StderrCapture;
@@ -47,11 +47,7 @@ namespace {
 
 /* ----------------------------- Helpers ----------------------------- */
 
-/**
- * @brief A private directory with fake nsys and ncu that log their arguments:
- * every invocation joined on one line, and the last one's arguments one per
- * line in <dir>/<tool>.argv.
- */
+/** @brief A private directory with fake nsys and ncu that log every invocation, one per line. */
 class FakeNsightTools {
 public:
   /** @param name Makes the directory this test's own: one per test name and process. */
@@ -68,9 +64,7 @@ public:
     }
     for (const char* tool : {"nsys", "ncu"}) {
       const std::string TOOL_PATH = dir_ + "/" + tool;
-      std::ofstream(TOOL_PATH) << "#!/bin/sh\necho \"" << tool << " $*\" >> '" << log_ << "'\n"
-                               << "for a in \"$@\"; do printf '%s\\n' \"$a\"; done > '" << dir_
-                               << "/" << tool << ".argv'\n";
+      std::ofstream(TOOL_PATH) << "#!/bin/sh\necho \"" << tool << " $*\" >> '" << log_ << "'\n";
       ::chmod(TOOL_PATH.c_str(), 0755);
     }
   }
@@ -92,57 +86,53 @@ public:
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   }
 
-  /** @brief The arguments of @p tool's last invocation, as it received them. */
-  [[nodiscard]] std::vector<std::string> argv(const std::string& tool) const {
-    std::vector<std::string> args;
-    std::ifstream in(dir_ + "/" + tool + ".argv");
-    for (std::string line; std::getline(in, line);) {
-      args.push_back(line);
-    }
-    return args;
-  }
-
 private:
   std::string dir_;
   std::string log_;
 };
 
-/// What the quoting tests put in place of the printed placeholders.
-constexpr const char* BINARY = "./bench-binary";
-constexpr const char* REST = "--gtest_filter=Suite.Case";
+/** @brief Clears the run's decisions, the notices printed for them and its failures. */
+void clearRegistry() {
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  registry.resetReadiness();
+}
+
+/// What one way of building a profiler for a request led to.
+struct Built {
+  std::vector<std::string> failures; ///< "<backend>|<test>|<cause>|<message>|<hint>" each.
+  std::string dir;                   ///< The profiler's artifactDir(); "" for none.
+  std::string text;                  ///< What building it, one window and the run's end printed.
+  int status = -1;                   ///< finishRun()'s status, one test run and passed.
+};
 
 /**
- * @brief Run the command the backend printed for @p tool through /bin/sh: its
- * two lines from the tool name on, `<this-binary>` and `[...]` filled in,
- * written as a script in @p dir. @return /bin/sh's exit status.
+ * @brief Build a profiler for @p cfg through @p make in a run with nothing
+ * decided yet, run one window's hooks, and end the run.
  */
-int runPrintedCommand(const std::string& err, const std::string& tool, const std::string& dir) {
-  std::istringstream lines(err);
-  std::string script;
-  for (std::string line; std::getline(lines, line);) {
-    const std::string PREFIX = "[nsight]   " + tool + " ";
-    if (line.rfind(PREFIX, 0) != 0) {
-      continue;
+Built build(const PerfConfig& cfg, const std::function<std::unique_ptr<Profiler>()>& make) {
+  clearRegistry();
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  Built out;
+  {
+    StderrCapture capture;
+    const std::unique_ptr<Profiler> PROFILER = make();
+    if (PROFILER) {
+      out.dir = PROFILER->artifactDir();
+      PROFILER->beforeMeasure();
+      PROFILER->endMeasure();
+      PROFILER->afterMeasure(Stats{});
     }
-    std::string next;
-    std::getline(lines, next);
-    script = line.substr(line.find(tool)) + "\n" + next.substr(next.find_first_not_of(' ', 8));
-    break;
+    out.status = registry.finishRun(cfg, 0, 1);
+    out.text = capture.text();
   }
-  if (script.empty()) {
-    return -1;
+  for (const ProfileFailure& FAILURE : registry.failures()) {
+    out.failures.push_back(FAILURE.backend + "|" + FAILURE.test + "|" +
+                           std::to_string(static_cast<int>(FAILURE.result.cause)) + "|" +
+                           FAILURE.result.report.message + "|" + FAILURE.result.report.hint);
   }
-  for (const auto& [placeholder, value] :
-       {std::pair<std::string, std::string>{"<this-binary>", BINARY},
-        std::pair<std::string, std::string>{"[...]", REST}}) {
-    const std::size_t AT = script.find(placeholder);
-    if (AT != std::string::npos) {
-      script.replace(AT, placeholder.size(), value);
-    }
-  }
-  const std::string SCRIPT_PATH = dir + "/printed.sh";
-  std::ofstream(SCRIPT_PATH) << script << "\n";
-  return std::system(("/bin/sh '" + SCRIPT_PATH + "'").c_str());
+  clearRegistry();
+  return out;
 }
 
 } // namespace
@@ -165,9 +155,11 @@ protected:
     nsysSession_.emplace("NSYS_PROFILING_SESSION_ID", nullptr);
     ncuSession_.emplace("NV_NSIGHT_INJECTION_PORT_BASE", nullptr);
     cfg_.artifactRoot = tools_->dir() + "/artifacts";
+    clearRegistry();
   }
 
   void TearDown() override {
+    clearRegistry();
     ncuSession_.reset();
     nsysSession_.reset();
     wrapDir_.reset();
@@ -189,11 +181,6 @@ protected:
     return capture.text();
   }
 
-  /** @brief The per-test folder the backend reports for @p suffix. */
-  [[nodiscard]] std::string folder(const char* suffix) const {
-    return cfg_.artifactRoot + "/" + TEST_NAME + "." + suffix;
-  }
-
   std::optional<FakeNsightTools> tools_;
   PerfConfig cfg_{};
   std::optional<ScopedEnv> path_;
@@ -204,91 +191,6 @@ protected:
 };
 
 /* ----------------------------- API Tests ----------------------------- */
-
-/** @test Systems mode starts no process and prints the nsys wrap and the bench run form */
-TEST_F(NsightProfilerTest, SystemsModePrintsTheNsysWrap) {
-  const std::string ERR = runBackend("nsight", "");
-
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(ERR.find("nsys profile -o " + folder("nsight") +
-                     "/profile -t cuda,nvtx --force-overwrite true"),
-            std::string::npos)
-      << ERR;
-  EXPECT_NE(ERR.find("<this-binary> --profile nsight [...]"), std::string::npos) << ERR;
-  EXPECT_NE(ERR.find("bench run <this-binary> --profile nsight -- [...]"), std::string::npos)
-      << ERR;
-}
-
-/** @test The nsys alias selects Systems mode and is repeated in the printed command */
-TEST_F(NsightProfilerTest, NsysAliasPrintsTheNsysWrap) {
-  const std::string ERR = runBackend("nsys", "");
-
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(ERR.find("nsys profile -o " + folder("nsight") + "/profile"), std::string::npos) << ERR;
-  EXPECT_NE(ERR.find("<this-binary> --profile nsys [...]"), std::string::npos) << ERR;
-}
-
-/** @test Compute mode starts no process and prints a real ncu command, right-sized */
-TEST_F(NsightProfilerTest, ComputeModePrintsTheNcuWrap) {
-  const std::string ERR = runBackend("ncu", "");
-
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(ERR.find("ncu -o " + folder("ncu") + "/kernel_profile -f --target-processes all"),
-            std::string::npos)
-      << ERR;
-  EXPECT_NE(ERR.find("<this-binary> --profile ncu --cycles 3 --repeats 1 [...]"), std::string::npos)
-      << ERR;
-  EXPECT_EQ(ERR.find("ncu profile"), std::string::npos) << "ncu has no profile subcommand\n" << ERR;
-}
-
-/** @test Compute mode through the nsight name keeps its flags and its folder */
-TEST_F(NsightProfilerTest, ComputeModeThroughTheNsightName) {
-  const std::string ERR = runBackend("nsight", "compute");
-
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(ERR.find("ncu -o " + folder("nsight") + "/kernel_profile"), std::string::npos) << ERR;
-  EXPECT_NE(ERR.find("<this-binary> --profile nsight --profile-args compute --cycles 3"),
-            std::string::npos)
-      << ERR;
-}
-
-/**
- * @test Replay mode starts no process and prints the ncu command with its
- * metric list, and bench run's, which wraps it
- */
-TEST_F(NsightProfilerTest, ReplayModePrintsTheMetricList) {
-  const std::string ERR = runBackend("ncu", "replay");
-
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(ERR.find("ncu -o " + folder("ncu") + "/kernel_replay -f --target-processes all " +
-                     "--metrics " + replayMetricList()),
-            std::string::npos)
-      << ERR;
-  EXPECT_NE(ERR.find("or: bench run <this-binary> --profile ncu --profile-args replay --cycles 3 "
-                     "--repeats 1 -- [...]"),
-            std::string::npos)
-      << ERR;
-}
-
-/**
- * @test A selection is printed as bench run passes it to ncu, after its own
- * options, and bench run's command repeats the request
- */
-TEST_F(NsightProfilerTest, SelectionPrintsTheNcuOptions) {
-  const std::string ERR =
-      runBackend("nsight", "--metrics dram__bytes.sum --section LaunchStats --set full");
-
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(ERR.find("ncu -o " + folder("nsight") + "/kernel_profile -f --target-processes all " +
-                     "--set full --section LaunchStats --metrics dram__bytes.sum \\"),
-            std::string::npos)
-      << ERR;
-  EXPECT_NE(ERR.find("or: bench run <this-binary> --profile nsight --profile-args '--metrics "
-                     "dram__bytes.sum --section LaunchStats --set full' --cycles 3 --repeats 1 "
-                     "-- [...]"),
-            std::string::npos)
-      << ERR;
-}
 
 /** @test Under the runner's nsys wrap the backend starts nothing and prints no wrap */
 TEST_F(NsightProfilerTest, RunnersWrapKeepsItPassive) {
@@ -302,39 +204,71 @@ TEST_F(NsightProfilerTest, RunnersWrapKeepsItPassive) {
 }
 
 /**
- * @test makeNsightProfiler() builds the Nsight backend as its constructor
- * does: outside a session it names the case's folder and prints the command
- * that captures the run into it, starting nothing; in a session typed by hand
- * it stays passive and names no folder.
+ * @test Built directly, by its constructor or makeNsightProfiler(), the
+ * backend takes the run's decision for its request as the registry does, for
+ * --profile nsight and --profile ncu alike. A request the run refuses (a
+ * sampling rate, a mode word neither takes, a run no session records) is
+ * reported once, with the registry's report and remedy, names no folder,
+ * prints nothing more and fails the run with status 4; the factory returns
+ * nullptr. In a session the backend is built passive, and the run counts as
+ * profiled: it does not end saying that nothing was. No tool is started and
+ * no folder is created.
  */
-TEST_F(NsightProfilerTest, FactoryBuildsTheBackend) {
-  cfg_.profileTool = "nsight";
-  std::string err;
-  {
-    StderrCapture capture;
-    const std::unique_ptr<vernier::bench::Profiler> PROFILER =
-        vernier::bench::makeNsightProfiler(cfg_, TEST_NAME);
-    ASSERT_NE(dynamic_cast<const NsightProfiler*>(PROFILER.get()), nullptr);
-    EXPECT_EQ(PROFILER->toolName(), "nsight");
-    EXPECT_EQ(PROFILER->artifactDir(), folder("nsight"));
-    PROFILER->beforeMeasure();
-    PROFILER->afterMeasure(Stats{});
-    err = capture.text();
+TEST_F(NsightProfilerTest, BuiltDirectlyDecidesAsTheRegistryDoes) {
+  struct Row {
+    const char* what;
+    const char* tool;    ///< --profile.
+    const char* args;    ///< --profile-args.
+    int rate;            ///< --profile-frequency.
+    const char* session; ///< The variable the tool exports to a process it starts; none if null.
+  };
+  const Row ROWS[] = {
+      {"a rate", "nsight", "", 250, "NSYS_PROFILING_SESSION_ID"},
+      {"a rate", "ncu", "", 250, "NV_NSIGHT_INJECTION_PORT_BASE"},
+      {"a mode word", "nsight", "not-a-mode", 0, "NSYS_PROFILING_SESSION_ID"},
+      {"a mode word", "ncu", "not-a-mode", 0, "NV_NSIGHT_INJECTION_PORT_BASE"},
+      {"no session", "nsight", "", 0, nullptr},
+      {"no session", "ncu", "", 0, nullptr},
+      {"a session", "nsight", "", 0, "NSYS_PROFILING_SESSION_ID"},
+      {"a session", "ncu", "", 0, "NV_NSIGHT_INJECTION_PORT_BASE"},
+  };
+  for (const Row& ROW : ROWS) {
+    const std::string LABEL = std::string{ROW.tool} + ", " + ROW.what;
+    const bool REFUSED = ROW.rate != 0 || *ROW.args != '\0' || ROW.session == nullptr;
+    std::optional<ScopedEnv> session;
+    if (ROW.session != nullptr) {
+      session.emplace(ROW.session, "49152");
+    }
+    cfg_.profileTool = ROW.tool;
+    cfg_.profileArgs = ROW.args;
+    cfg_.profileFrequency = ROW.rate;
+    const Built REGISTRY =
+        build(cfg_, [&] { return ProfilerRegistry::instance().make(ROW.tool, cfg_, TEST_NAME); });
+    const Built CONSTRUCTED =
+        build(cfg_, [&] { return std::make_unique<NsightProfiler>(cfg_, TEST_NAME); });
+    bool factoryBuilt = false;
+    const Built FACTORY = build(cfg_, [&] {
+      std::unique_ptr<Profiler> profiler = vernier::bench::makeNsightProfiler(cfg_, TEST_NAME);
+      factoryBuilt = dynamic_cast<const NsightProfiler*>(profiler.get()) != nullptr;
+      return profiler;
+    });
+    for (const Built* DIRECT : {&CONSTRUCTED, &FACTORY}) {
+      EXPECT_EQ(DIRECT->failures, REGISTRY.failures) << LABEL;
+      EXPECT_EQ(DIRECT->dir, REGISTRY.dir) << LABEL;
+      EXPECT_EQ(DIRECT->text, REGISTRY.text) << LABEL;
+      EXPECT_EQ(DIRECT->status, REGISTRY.status) << LABEL;
+    }
+    EXPECT_EQ(REGISTRY.failures.size(), REFUSED ? 1U : 0U) << LABEL << "\n" << REGISTRY.text;
+    EXPECT_EQ(REGISTRY.status, REFUSED ? 4 : 0) << LABEL;
+    EXPECT_EQ(REGISTRY.dir, "") << LABEL;
+    EXPECT_EQ(factoryBuilt, !REFUSED) << LABEL;
+    EXPECT_EQ(REGISTRY.text.find("this process runs under") != std::string::npos, !REFUSED)
+        << LABEL << "\n"
+        << REGISTRY.text;
+    EXPECT_EQ(REGISTRY.text.find("nothing was profiled"), std::string::npos) << LABEL;
   }
   EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
-  EXPECT_NE(err.find("nsys profile -o " + folder("nsight") +
-                     "/profile -t cuda,nvtx --force-overwrite true"),
-            std::string::npos)
-      << err;
-  const ScopedEnv SESSION("NSYS_PROFILING_SESSION_ID", "1017521");
-  StderrCapture capture;
-  const std::unique_ptr<vernier::bench::Profiler> PASSIVE =
-      vernier::bench::makeNsightProfiler(cfg_, "NsightSuite.Session");
-  const std::string TEXT = capture.text();
-  EXPECT_EQ(PASSIVE->artifactDir(), "");
-  EXPECT_NE(TEXT.find("this process runs under nsys"), std::string::npos) << TEXT;
-  EXPECT_EQ(TEXT.find("nsys profile"), std::string::npos) << TEXT;
-  EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
+  EXPECT_FALSE(std::filesystem::exists(cfg_.artifactRoot)) << "a folder was created";
 }
 
 /** @test A wrap typed by hand is recognised: nothing started, no wrap printed */
@@ -355,81 +289,4 @@ TEST_F(NsightProfilerTest, HandTypedNcuWrapKeepsItPassive) {
   EXPECT_EQ(tools_->invocations(), "") << "the backend started a tool";
   EXPECT_NE(ERR.find("this process runs under ncu"), std::string::npos) << ERR;
   EXPECT_EQ(ERR.find("ncu -o"), std::string::npos) << ERR;
-}
-
-/* ----------------------------- Quoting Tests ----------------------------- */
-
-/** @test The printed nsys command keeps a folder and args with spaces and quotes whole */
-TEST_F(NsightProfilerTest, SystemsWrapKeepsArgumentBoundaries) {
-  cfg_.artifactRoot = tools_->dir() + "/GPU's captures";
-  const std::string ERR = runBackend("nsight", "trace it's");
-  ASSERT_EQ(tools_->invocations(), "") << "the backend started a tool";
-
-  ASSERT_EQ(runPrintedCommand(ERR, "nsys", tools_->dir()), 0) << ERR;
-  const std::vector<std::string> EXPECTED = {"profile",
-                                             "-o",
-                                             folder("nsight") + "/profile",
-                                             "-t",
-                                             "cuda,nvtx",
-                                             "--force-overwrite",
-                                             "true",
-                                             BINARY,
-                                             "--profile",
-                                             "nsight",
-                                             "--profile-args",
-                                             "trace it's",
-                                             REST};
-  EXPECT_EQ(tools_->argv("nsys"), EXPECTED) << ERR;
-}
-
-/** @test The printed ncu command keeps a folder with spaces and quotes, and the args, whole */
-TEST_F(NsightProfilerTest, ComputeWrapKeepsArgumentBoundaries) {
-  cfg_.artifactRoot = tools_->dir() + "/captures with spaces";
-  const std::string ERR = runBackend("nsight", "compute GPU's");
-  ASSERT_EQ(tools_->invocations(), "") << "the backend started a tool";
-
-  ASSERT_EQ(runPrintedCommand(ERR, "ncu", tools_->dir()), 0) << ERR;
-  const std::vector<std::string> EXPECTED = {"-o",
-                                             folder("nsight") + "/kernel_profile",
-                                             "-f",
-                                             "--target-processes",
-                                             "all",
-                                             BINARY,
-                                             "--profile",
-                                             "nsight",
-                                             "--profile-args",
-                                             "compute GPU's",
-                                             "--cycles",
-                                             "3",
-                                             "--repeats",
-                                             "1",
-                                             REST};
-  EXPECT_EQ(tools_->argv("ncu"), EXPECTED) << ERR;
-}
-
-/** @test The printed replay command keeps the metric list, the folder and the args whole */
-TEST_F(NsightProfilerTest, ReplayWrapKeepsArgumentBoundaries) {
-  cfg_.artifactRoot = tools_->dir() + "/GPU's captures";
-  const std::string ERR = runBackend("ncu", "replay it's");
-  ASSERT_EQ(tools_->invocations(), "") << "the backend started a tool";
-
-  ASSERT_EQ(runPrintedCommand(ERR, "ncu", tools_->dir()), 0) << ERR;
-  const std::vector<std::string> EXPECTED = {"-o",
-                                             folder("ncu") + "/kernel_replay",
-                                             "-f",
-                                             "--target-processes",
-                                             "all",
-                                             "--metrics",
-                                             replayMetricList(),
-                                             BINARY,
-                                             "--profile",
-                                             "ncu",
-                                             "--profile-args",
-                                             "replay it's",
-                                             "--cycles",
-                                             "3",
-                                             "--repeats",
-                                             "1",
-                                             REST};
-  EXPECT_EQ(tools_->argv("ncu"), EXPECTED) << ERR;
 }
