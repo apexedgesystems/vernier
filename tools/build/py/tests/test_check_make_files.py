@@ -18,7 +18,7 @@ def data(fixtures):
 
 
 def rules(tool, text):
-    return [(line, rule) for line, rule, _ in tool.check("Makefile", text)]
+    return [(line, rule) for line, rule, _ in tool.check(text)]
 
 
 # =============================================================================

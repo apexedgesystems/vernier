@@ -126,7 +126,7 @@ def shown(text):
     return text if len(text) <= SHOWN else text[: SHOWN - 4] + " ..."
 
 
-def check(path, text):
+def check(text):
     """Every finding in a Make file's text: (line, rule, text shown)."""
     lines = text.split("\n")
     found = [
@@ -161,7 +161,7 @@ def main(argv):
             print("check-make-files: cannot read %s: %s" % (path, reason), file=sys.stderr)
             unreadable = True
             continue
-        for number, rule, line in check(path, text):
+        for number, rule, line in check(text):
             print("%s:%d: %s: %s" % (path, number, rule, line))
             findings += 1
     sys.stdout.flush()
