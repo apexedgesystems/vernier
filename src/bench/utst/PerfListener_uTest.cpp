@@ -13,6 +13,7 @@
 #include "src/bench/inc/PerfListener.hpp"
 
 #include "src/bench/inc/PerfConfig.hpp"
+#include "src/bench/inc/PerfCsv.hpp"
 #include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/PerfRegistry.hpp"
 #include "src/bench/inc/PerfStats.hpp"
@@ -66,6 +67,8 @@ using vernier::bench::ReadinessResult;
 using vernier::bench::readinessResult;
 using vernier::bench::setGlobalPerfConfig;
 using vernier::bench::Stats;
+using vernier::bench::writeCsvHeader;
+using vernier::bench::writeCsvRow;
 using vernier::bench::detail::CsvListener;
 using vernier::bench::test::ScopedEnv;
 
@@ -1089,23 +1092,42 @@ std::string fileBytes(const std::string& path) {
   return out.str();
 }
 
+/** @brief The row the test that a run ends after publishes. */
+PerfRow earlyEndRow() {
+  PerfRow row;
+  row.testName = "Listener.EndsEarly";
+  row.cycles = 7;
+  row.repeats = 3;
+  return row;
+}
+
 /**
- * @brief Opens a listener on @p path; when @p endATest, publishes one row and
- *        ends the test as GoogleTest does; then ends the process with
- *        _exit(2), as the watchdog's timeout does: no destructor and no stream
- *        flush runs, as under a kill or a crash.
+ * @brief Opens a listener on @p path; when @p endATest, publishes
+ *        earlyEndRow() and ends the test as GoogleTest does; then ends the
+ *        process with _exit(2), as the watchdog's timeout does: no destructor
+ *        and no stream flush runs, as under a kill or a crash.
  */
 [[noreturn]] void listenThenExit(const std::string& path, bool endATest) {
   CsvListener listener(path, /*includeProfile=*/false, /*includeGpu=*/false);
   if (endATest) {
-    PerfRow row;
-    row.testName = "Listener.EndsEarly";
-    row.cycles = 7;
-    row.repeats = 3;
-    PerfRegistry::instance().set(row);
+    PerfRegistry::instance().set(earlyEndRow());
     listener.OnTestEnd(*::testing::UnitTest::GetInstance()->current_test_info());
   }
   ::_exit(2);
+}
+
+/**
+ * @brief What listenThenExit()'s listener writes, header and row whole: its
+ *        header, then, when @p endATest, earlyEndRow()'s row.
+ */
+std::string listenedBytes(bool endATest) {
+  std::ostringstream out;
+  writeCsvHeader(out, /*includeProfile=*/false, /*includeMetadata=*/true, /*includeGpu=*/false);
+  if (endATest) {
+    writeCsvRow(out, earlyEndRow(), /*includeProfile=*/false, /*includeMetadata=*/true,
+                /*includeGpu=*/false);
+  }
+  return out.str();
 }
 
 } // namespace
@@ -1140,11 +1162,8 @@ TEST_F(CsvListenerDeathTest, HeaderSurvivesExit) {
   EXPECT_EXIT(listenThenExit(rowsPathOf(::getppid()), /*endATest=*/false),
               ::testing::ExitedWithCode(2), "");
 
-  const std::string BYTES = fileBytes(path_);
-  ASSERT_FALSE(BYTES.empty()) << path_ << " is empty: the header stayed in the stream's buffer";
-  EXPECT_TRUE(BYTES.starts_with("test,cycles,")) << BYTES;
-  EXPECT_TRUE(BYTES.ends_with(",platform\n")) << BYTES;
-  EXPECT_EQ(BYTES.find('\n'), BYTES.size() - 1) << "not one whole line: " << BYTES;
+  EXPECT_EQ(fileBytes(path_), listenedBytes(/*endATest=*/false))
+      << path_ << ": the header stayed in the stream's buffer, or is not whole";
 }
 
 /**
@@ -1155,21 +1174,6 @@ TEST_F(CsvListenerDeathTest, CompletedRowsSurviveExit) {
   EXPECT_EXIT(listenThenExit(rowsPathOf(::getppid()), /*endATest=*/true),
               ::testing::ExitedWithCode(2), "");
 
-  const std::string BYTES = fileBytes(path_);
-  ASSERT_FALSE(BYTES.empty()) << path_ << " is empty: the rows stayed in the stream's buffer";
-  ASSERT_TRUE(BYTES.ends_with("\n")) << "the file ends inside a line: " << BYTES;
-  std::istringstream in(BYTES);
-  std::string header;
-  std::string row;
-  std::string more;
-  ASSERT_TRUE(std::getline(in, header));
-  ASSERT_TRUE(std::getline(in, row)) << "the header and no row: " << BYTES;
-  EXPECT_FALSE(std::getline(in, more)) << "a line after the row: " << more;
-  EXPECT_TRUE(header.starts_with("test,cycles,repeats,")) << header;
-  const std::vector<std::string> NAMES = splitCsvLine(header);
-  const std::vector<std::string> CELLS = splitCsvLine(row);
-  ASSERT_EQ(CELLS.size(), NAMES.size()) << row;
-  EXPECT_EQ(CELLS[0], "Listener.EndsEarly");
-  EXPECT_EQ(CELLS[1], "7");
-  EXPECT_EQ(CELLS[2], "3");
+  EXPECT_EQ(fileBytes(path_), listenedBytes(/*endATest=*/true))
+      << path_ << ": the rows stayed in the stream's buffer, or are not whole";
 }
