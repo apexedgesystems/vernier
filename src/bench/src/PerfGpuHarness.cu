@@ -402,10 +402,8 @@ private:
 
 /**
  * @brief Stops a CUPTI collector's window when the scope ends, by return or by
- *        exception; stopping a stopped or unavailable collector does nothing.
- *        The stop waits for the current device's work before CUPTI detaches
- *        (CuptiCollector::stop()): launches an exception cut short may still
- *        be running.
+ *        exception (CuptiCollector::stop() says what a stop waits for);
+ *        stopping a stopped or unavailable collector does nothing.
  */
 class CuptiWindowCloser {
 public:

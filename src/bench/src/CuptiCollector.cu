@@ -5,23 +5,20 @@
  * Buffer-based model, one attach per window: start() registers two callbacks
  * before it switches anything on, which attaches CUPTI to the process; CUPTI
  * fills our buffers with activity records from kernel-launch threads; stop()
- * waits for the current device's work, walks the records to populate the
- * aggregate metrics and ends with cuptiFinalize(), which detaches CUPTI, so a
- * launch made between two windows runs without it. Work CUDA did not finish
- * ends collection for every collector of the process and is not followed by
- * the detach, which CUPTI asks to come after it. Every CUPTI call's result is
- * checked: a refusal to register, or to detach, ends collection for every
- * collector of the process; a refusal to switch kernel records on leaves the
- * collector
- * unavailable with the reason; a refusal of the unified-memory counters
- * leaves the window without them, with the reason; a failed flush, dropped
- * records, records CUPTI could not read or, in a window recording kernels, no
- * record at all leave the window without stats, with the problem named. A
- * window can record the counters alone (collectKernelRecords(false)): it
- * switches no kernel kind on and reads no kernel record. Kernel records that
- * do not switch off, or a failed flush, end collection too, and
- * unified-memory counters that do not switch off end the counters for the
- * process: what CUPTI still holds or records would reach a later window.
+ * walks the records to populate the aggregate metrics and detaches CUPTI, as
+ * CuptiCollector::stop() says, so a launch made between two windows runs
+ * without it. Every CUPTI call's result is checked: a refusal to register, or
+ * to detach, ends collection for every collector of the process; a refusal to
+ * switch kernel records on leaves the collector unavailable with the reason;
+ * a refusal of the unified-memory counters leaves the window without them,
+ * with the reason; a failed flush, dropped records, records CUPTI could not
+ * read or, in a window recording kernels, no record at all leave the window
+ * without stats, with the problem named. A window can record the counters
+ * alone (collectKernelRecords(false)): it switches no kernel kind on and
+ * reads no kernel record. Kernel records that do not switch off, or a failed
+ * flush, end collection too, and unified-memory counters that do not switch
+ * off end the counters for the process: what CUPTI still holds or records
+ * would reach a later window.
  */
 
 #include "src/bench/inc/CuptiCollector.hpp"
@@ -269,12 +266,10 @@ std::string detach() {
 }
 
 /**
- * @brief Waits for the current device's work (cudaDeviceSynchronize()), which
- *        CUPTI asks to have finished, with the activity buffers flushed,
- *        before a detach made outside a CUDA call (cupti_activity.h): the
- *        launches of a window an exception ended may still be running. A
- *        failure is read back from cudaGetLastError(), so that no later CUDA
- *        call reports it as its own.
+ * @brief Waits for the current device's work (cudaDeviceSynchronize()), first
+ *        in CuptiCollector::stop(), which says why. A failure is read back
+ *        from cudaGetLastError(), so that no later CUDA call reports it as its
+ *        own.
  * @return Empty when the work finished; otherwise why the window's records,
  *         and collection, end.
  */
@@ -602,8 +597,7 @@ void CuptiCollector::stop() {
     return;
 
 #if VERNIER_HAS_CUPTI
-  // The device's work first: the flush hands over the records of finished
-  // work, and the detach below needs that work finished.
+  // In the order the header gives: the device's work first.
   const std::string UNFINISHED = finishDeviceWork();
 
   // 1 = force: partly filled buffers are handed over too. The flush comes
@@ -744,12 +738,9 @@ void CuptiCollector::stop() {
     stats_.dynamicSmemBytes = medianU32(dsmem);
   }
 
-  // The detach, the window's last CUPTI call, also after a window that ended
-  // collection, so that CUPTI stays attached to no later launch. A refusal
-  // ends collection; the window's records are already read. After work CUDA
-  // did not finish there is no detach, which CUPTI asks to follow it: CUPTI
-  // stays attached, with the window's kinds off, and no later window of the
-  // process attaches it again, collection having ended.
+  // The detach, also after a window that ended collection, so that CUPTI
+  // stays attached to no later launch; none after unfinished work (the
+  // header's stop()). A refusal ends collection; the records are already read.
   if (UNFINISHED.empty()) {
     const std::string NOT_DETACHED = detach();
     if (!NOT_DETACHED.empty() && available_) {
