@@ -1,7 +1,6 @@
-"""Tests of lane-report.py: the slowest-tests listing and the no-tests stop."""
+"""Tests of lane-report.py: the slowest-tests listing."""
 
 import json
-import sys
 
 import pytest
 
@@ -157,62 +156,3 @@ def test_slowest_with_no_count_is_a_usage_error(run_tool, data):
     done = run_tool("lane-report", "slowest", cwd=data)
     assert (done.returncode, done.stdout) == (2, b"")
     assert b"the following arguments are required: COUNT" in done.stderr
-
-
-# =============================================================================
-# The no-tests stop
-# =============================================================================
-
-
-def listing(text):
-    """A stand-in for ctest -N: a command that prints the text given."""
-    return [sys.executable, "-c", "import sys; sys.stdout.write(sys.argv[1])", text]
-
-
-def test_a_listing_that_selects_tests_passes_and_shows_nothing(run_tool, tmp_path):
-    log = tmp_path / "ctest.log"
-    done = run_tool("lane-report", "require-tests", log, "--", *listing("Total Tests: 768\n"))
-    assert (done.returncode, done.stdout, log.exists()) == (0, b"", False)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Test project /tree\n\nTotal Tests: 0\n",
-        "Test project /tree\n",
-        "Total Tests: none\n",
-        "Total Tests: 2\nTotal Tests: 3\n",
-    ],
-)
-def test_a_listing_that_selects_none_stops_the_lane_as_ctest_does(run_tool, tmp_path, text):
-    log = tmp_path / "ctest.log"
-    log.write_bytes(b"earlier\n")
-    done = run_tool("lane-report", "require-tests", log, "--", *listing(text))
-    assert (done.returncode, done.stdout) == (8, b"No tests were found!!!\n")
-    assert log.read_bytes() == b"earlier\nNo tests were found!!!\n"
-
-
-def test_a_log_it_cannot_append_to_is_named_and_the_lane_still_stops(run_tool, tmp_path):
-    log = tmp_path / "absent" / "ctest.log"
-    done = run_tool("lane-report", "require-tests", log, "--", *listing("Total Tests: 0\n"))
-    assert (done.returncode, done.stdout) == (8, b"No tests were found!!!\n")
-    assert done.stderr == b"lane-report: cannot append to %s: No such file or directory\n" % bytes(
-        log
-    )
-
-
-def test_a_listing_that_fails_gives_its_own_status_and_writes_nothing(run_tool, tmp_path):
-    log = tmp_path / "ctest.log"
-    failing = [sys.executable, "-c", "print('Total Tests: 0'); raise SystemExit(3)"]
-    done = run_tool("lane-report", "require-tests", log, "--", *failing)
-    assert (done.returncode, done.stdout, log.exists()) == (3, b"", False)
-
-
-def test_a_listing_that_cannot_start_is_named_with_the_shells_status(run_tool, tmp_path):
-    done = run_tool("lane-report", "require-tests", tmp_path / "log", "--", tmp_path / "ctest")
-    assert done.returncode == 127
-    assert done.stderr.endswith(b"ctest: No such file or directory\n")
-
-
-def test_no_command_is_a_usage_error(run_tool, tmp_path):
-    assert run_tool("lane-report", "require-tests", tmp_path / "log").returncode == 2

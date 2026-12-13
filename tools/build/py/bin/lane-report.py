@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""List a lane's slowest tests, or stop a lane whose CTest passes select no test.
+"""List a lane's slowest tests.
 
     lane-report.py slowest COUNT [--ctest-log LOG]... [REPORT]...
-    lane-report.py require-tests LOG -- LISTING...
 
 slowest prints "slowest COUNT tests (information only):", then the COUNT
 slowest tests that the CTest logs and GoogleTest JSON reports hold, one
@@ -15,13 +14,7 @@ is information only: it exits 0 whatever it finds, and a file it cannot read
 is named on standard error and skipped. COUNT is the word after slowest,
 whatever it starts with; one that is not a whole number lists no test.
 
-require-tests runs LISTING, a ctest -N command, with its standard output kept
-from the terminal. When the listing's "Total Tests:" line is missing or not a
-number above 0, it prints "No tests were found!!!", appends the same line to
-LOG, and exits 8, the status ctest gives a run that selects no test.
-
-Exit status: 0; for require-tests, 8 when no test is selected and the
-listing's own status when it fails; 2 on a usage error.
+Exit status: 0; 2 on a usage error.
 """
 
 import argparse
@@ -30,7 +23,6 @@ import math
 import os
 import re
 import signal
-import subprocess
 import sys
 from decimal import Decimal
 
@@ -50,9 +42,8 @@ _DECIMAL = re.compile(_SPACE + rb"((?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]
 # The number at the start of a line, as sort -n reads it in the C locale.
 _SORT_NUMBER = re.compile(rb"[ \t]*(-?)([0-9]*)(?:\.([0-9]*))?")
 
-# A whole number of tests, and an integer as bash's test reads it.
+# A whole number of tests.
 _COUNT = re.compile(r"[0-9]+")
-_INTEGER = re.compile(rb"[ \t]*([+-]?[0-9]+)[ \t]*")
 
 JSON_ESCAPES = {
     "\\": "\\\\",
@@ -64,10 +55,6 @@ JSON_ESCAPES = {
     "\f": "\\f",
     "\r": "\\r",
 }
-
-TOTAL = b"Total Tests: "
-NO_TESTS = b"No tests were found!!!\n"
-NO_TESTS_STATUS = 8
 
 
 def field_number(field):
@@ -185,35 +172,6 @@ def slowest(count, ctest_logs, reports):
     return 0
 
 
-def selected_any(listing):
-    """Whether a ctest -N listing's one "Total Tests:" line counts more than 0."""
-    totals = [line.removeprefix(TOTAL) for line in listing.split(b"\n") if line.startswith(TOTAL)]
-    if len(totals) != 1:
-        return False
-    number = _INTEGER.fullmatch(totals[0])
-    return bool(number) and int(number.group(1)) > 0
-
-
-def require_tests(log, command):
-    try:
-        listing = subprocess.run(command, stdout=subprocess.PIPE, check=False)
-    except OSError as error:
-        print("lane-report: %s: %s" % (command[0], error.strerror), file=sys.stderr)
-        return 127 if isinstance(error, FileNotFoundError) else 126
-    if listing.returncode != 0:
-        return 128 - listing.returncode if listing.returncode < 0 else listing.returncode
-    if selected_any(listing.stdout):
-        return 0
-    sys.stdout.buffer.write(NO_TESTS)
-    sys.stdout.buffer.flush()
-    try:
-        with open(log, "ab") as handle:
-            handle.write(NO_TESTS)
-    except OSError as error:
-        print("lane-report: cannot append to %s: %s" % (log, error.strerror), file=sys.stderr)
-    return NO_TESTS_STATUS
-
-
 def parse(argv):
     summary, usage, details = __doc__.split("\n\n", 2)
     parser = argparse.ArgumentParser(
@@ -223,7 +181,7 @@ def parse(argv):
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     command = argv[0] if argv else None
-    parser.add_argument("command", choices=("slowest", "require-tests"), metavar="ACTION")
+    parser.add_argument("command", choices=("slowest",), metavar="ACTION")
     if command == "slowest":
         parser.add_argument("count", metavar="COUNT", help="how many tests to list")
         parser.add_argument(
@@ -237,9 +195,6 @@ def parse(argv):
         args = parser.parse_intermixed_args(argv[:1] + ["COUNT"] * len(count) + argv[2:])
         args.count = count[0]
         return args
-    if command == "require-tests":
-        parser.add_argument("log", metavar="LOG", help="the lane's log, appended to")
-        parser.add_argument("listing", nargs="+", metavar="LISTING", help="a ctest -N command")
     return parser.parse_args(argv)
 
 
@@ -247,9 +202,7 @@ def main(argv):
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     args = parse(argv)
-    if args.command == "slowest":
-        return slowest(args.count, args.ctest_log, args.reports)
-    return require_tests(args.log, args.listing)
+    return slowest(args.count, args.ctest_log, args.reports)
 
 
 if __name__ == "__main__":

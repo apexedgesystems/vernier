@@ -78,10 +78,8 @@ HEAP_CTEST_TESTS  ?= ReadinessCli.GperfHeapWithoutSupport
 # ------------------------------------------------------------------------------
 # A lane whose selection matches no test fails (--no-tests=error: CTest exits
 # 8): a mistyped label or a tree without tests is not a passing run. testp's
-# selection is its two passes together, and either pass may match none: it
-# lists the whole unit class first (CTEST_UNIT_LIST) and stops as
-# --no-tests=error does only when that is empty. Each label regex is anchored,
-# so a label is matched whole.
+# Timing pass alone may match none. Each label regex is anchored, so a label is
+# matched whole.
 
 # The unit class leaves out the other classes' labels and the coverage runs, so
 # a test with no class label runs with the unit tests.
@@ -96,16 +94,12 @@ CTEST_ALL_SERIAL := ctest \
 # The unit class except Timing, parallel execution (testp's first pass)
 CTEST_ALL_PARALLEL := ctest \
   -LE "^($(UNIT_EXCLUDE)|$(TIMING_LABEL))$$" \
-  -j$(NUM_JOBS) --no-tests=ignore --output-on-failure
+  -j$(NUM_JOBS) --no-tests=error --output-on-failure
 
 # The unit class's Timing tests, serial execution (testp's second pass)
 CTEST_TIMING_SERIAL := ctest \
   -L "^$(TIMING_LABEL)$$" -LE "^($(UNIT_EXCLUDE))$$" \
   -j1 --no-tests=ignore --output-on-failure
-
-# The unit class listed, not run: what testp's two passes select together
-CTEST_UNIT_LIST := ctest -N \
-  -LE "^($(UNIT_EXCLUDE))$$"
 
 # The component class, rig tests aside, parallel execution
 CTEST_COMPONENT := ctest \
@@ -121,8 +115,7 @@ CTEST_RIG := ctest \
 # Internal Helpers
 # ------------------------------------------------------------------------------
 
-# Lists a lane's slowest tests, information only, and stops a lane whose CTest
-# passes select no test
+# Lists a lane's slowest tests, information only
 LANE_REPORT := python3 "$(BUILD_TOOLS)/py/bin/lane-report.py"
 
 # Runs GoogleTest programs on named selections or on their cases of one class
@@ -173,12 +166,12 @@ test: debug
 	@cd "$(BUILD_DIR)" && $(call _test_footer,unit (serial),$(TEST_LOG)) | tee -a "$(TEST_LOG)"
 
 # Unit tests in parallel - runs the non-timing ones parallel, then the timing
-# ones serial; either may select none, both may not, and a failed test in the
-# first stops the lane before the second; ends with the slowest of both
+# ones serial; the first must select a test, the second may select none, and a
+# failed test in the first stops the lane before the second; ends with the
+# slowest of both
 testp: debug
 	$(call log,test,Running the unit tests (parallel + timing serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(LANE_REPORT) require-tests "$(TEST_LOG)" -- $(CTEST_UNIT_LIST)
 	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT NON-TIMING (parallel -j$(NUM_JOBS))) \
 	  | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call with_lib_path,$(CTEST_ALL_PARALLEL)) 2>&1 \
