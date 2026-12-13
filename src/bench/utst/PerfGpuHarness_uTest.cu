@@ -2086,17 +2086,19 @@ TEST_F(PerfGpuHarnessTest, ExplicitCopiesAreNoMigrations) {
 }
 
 /**
- * @test Under --capture-um, a kernel reading a managed buffer the host wrote is
- *       seen faulting and migrating it: at least one GPU fault group, at least
- *       one host-to-device migration of at least the buffer's bytes and at most
- *       those rounded up to unified memory's 2 MiB blocks, nothing back to the
- *       host while the kernel only reads, a time for the transfers, no
- *       thrashing, and no failure recorded. Through the real CSV writer the
- *       row's five um* cells are those counts. Skipped, with CUPTI's or the
- *       collector's words, on a device where a collector asked for the
- *       counters is refused them
+ * @test Under --capture-um, in every window and not only the first one CUPTI
+ *       attaches for, a kernel reading a managed buffer the host wrote is seen
+ *       faulting and migrating it: in each of three measurements of one case,
+ *       the host writing the buffer again before each, at least one GPU fault
+ *       group, at least one host-to-device migration of at least the buffer's
+ *       bytes and at most those rounded up to unified memory's 2 MiB blocks,
+ *       nothing back to the host while the kernel only reads, a time for the
+ *       transfers, no thrashing, and no failure recorded. Through the real CSV
+ *       writer each row's five um* cells are those counts. Skipped, with
+ *       CUPTI's or the collector's words, on a device where a collector asked
+ *       for the counters is refused them
  */
-TEST_F(PerfGpuHarnessTest, ManagedBufferCountersAreObserved) {
+TEST_F(PerfGpuHarnessTest, ManagedBufferCountersAreObservedInEveryWindow) {
   const YieldEnvCleared CLEARED;
   const std::string REFUSED = unifiedMemoryRefusedHere();
   if (!REFUSED.empty()) {
@@ -2105,45 +2107,47 @@ TEST_F(PerfGpuHarnessTest, ManagedBufferCountersAreObserved) {
   const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
   const ManagedFloats MANAGED(ELEMENTS);
   ASSERT_NE(MANAGED.data, nullptr) << "cudaMallocManaged failed";
-  for (int i = 0; i < ELEMENTS; ++i) {
-    MANAGED.data[i] = 1.0F; // the host's write leaves every page on the host
-  }
   SaxpyFixtureData data;
   float* x = MANAGED.data;
   float* y = data.deviceY();
-  ub::PerfGpuCase perf{uniqueSuite("GpuUnifiedMemoryObserved") + ".Read", cfg_};
-
-  ub::PerfGpuResult result;
-  {
-    vernier::bench::test::StderrCapture capture; // a refusal's report, if any
-    result = perf.cudaKernel(
-                     [x, y](cudaStream_t s) {
-                       saxpyKernel<<<(ELEMENTS + BLOCK - 1) / BLOCK, BLOCK, 0, s>>>(2.0F, x, y,
-                                                                                    ELEMENTS);
-                     },
-                     "managed_read")
-                 .measure();
-  }
-  ASSERT_TRUE(result.stats.unifiedMemory.has_value())
-      << "this device's CUPTI records the counters, and the measurement carries none";
-  EXPECT_EQ(unifiedMemoryFailures(), 0U);
-  const ub::UnifiedMemoryProfile& UM = *result.stats.unifiedMemory;
   const std::size_t BYTES = SaxpyFixtureData::bytes();
-  EXPECT_GE(UM.pageFaults, 1U) << "the first launch touched pages that were on the host";
-  EXPECT_GE(UM.h2dMigrations, 1U);
-  EXPECT_GE(UM.h2dBytes, BYTES) << "less than the buffer reached the device";
-  EXPECT_LE(UM.h2dBytes, upTo2MiB(BYTES)) << "more moved than the buffer's blocks hold";
-  EXPECT_EQ(UM.d2hMigrations, 0U) << "pages went back to the host while the kernel only read";
-  EXPECT_EQ(UM.d2hBytes, 0U);
-  EXPECT_GT(UM.migrationTimeUs, 0.0) << "migrations recorded without a time";
-  EXPECT_EQ(UM.thrashingEvents, 0U) << "thrashing recorded for a kernel that only read";
-  const std::vector<std::map<std::string, std::string>> ROWS = writeRowsAndRead();
-  ASSERT_EQ(ROWS.size(), 1U);
-  EXPECT_EQ(ROWS[0].at("umPageFaults"), std::to_string(UM.pageFaults));
-  EXPECT_EQ(ROWS[0].at("umH2DMigrations"), std::to_string(UM.h2dMigrations));
-  EXPECT_EQ(ROWS[0].at("umD2HMigrations"), "0");
-  EXPECT_EQ(ROWS[0].at("umMigrationTimeUs"), std::to_string(UM.migrationTimeUs));
-  EXPECT_EQ(ROWS[0].at("umThrashing"), "0");
+  ub::PerfGpuCase perf{uniqueSuite("GpuUnifiedMemoryObserved") + ".Read", cfg_};
+  for (int m = 1; m <= 3; ++m) {
+    SCOPED_TRACE("measurement " + std::to_string(m));
+    for (int i = 0; i < ELEMENTS; ++i) {
+      MANAGED.data[i] = 1.0F; // the host's write leaves every page on the host
+    }
+    ub::PerfGpuResult result;
+    {
+      vernier::bench::test::StderrCapture capture; // a refusal's report, if any
+      result = perf.cudaKernel(
+                       [x, y](cudaStream_t s) {
+                         saxpyKernel<<<(ELEMENTS + BLOCK - 1) / BLOCK, BLOCK, 0, s>>>(2.0F, x, y,
+                                                                                      ELEMENTS);
+                       },
+                       "managed_read")
+                   .measure();
+    }
+    ASSERT_TRUE(result.stats.unifiedMemory.has_value())
+        << "this device's CUPTI records the counters, and the measurement carries none";
+    EXPECT_EQ(unifiedMemoryFailures(), 0U);
+    const ub::UnifiedMemoryProfile& UM = *result.stats.unifiedMemory;
+    EXPECT_GE(UM.pageFaults, 1U) << "the first launch touched pages that were on the host";
+    EXPECT_GE(UM.h2dMigrations, 1U);
+    EXPECT_GE(UM.h2dBytes, BYTES) << "less than the buffer reached the device";
+    EXPECT_LE(UM.h2dBytes, upTo2MiB(BYTES)) << "more moved than the buffer's blocks hold";
+    EXPECT_EQ(UM.d2hMigrations, 0U) << "pages went back to the host while the kernel only read";
+    EXPECT_EQ(UM.d2hBytes, 0U);
+    EXPECT_GT(UM.migrationTimeUs, 0.0) << "migrations recorded without a time";
+    EXPECT_EQ(UM.thrashingEvents, 0U) << "thrashing recorded for a kernel that only read";
+    const std::vector<std::map<std::string, std::string>> ROWS = writeRowsAndRead();
+    ASSERT_EQ(ROWS.size(), 1U);
+    EXPECT_EQ(ROWS[0].at("umPageFaults"), std::to_string(UM.pageFaults));
+    EXPECT_EQ(ROWS[0].at("umH2DMigrations"), std::to_string(UM.h2dMigrations));
+    EXPECT_EQ(ROWS[0].at("umD2HMigrations"), "0");
+    EXPECT_EQ(ROWS[0].at("umMigrationTimeUs"), std::to_string(UM.migrationTimeUs));
+    EXPECT_EQ(ROWS[0].at("umThrashing"), "0");
+  }
 }
 
 namespace {
@@ -2581,52 +2585,6 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuCountersWindowRecordsNoKernel) {
   EXPECT_EQ(STEPS.steps(), windowSteps(UM_COUNTERS, 0, 30));
   EXPECT_TRUE(RESULT.aggregatedStats.unifiedMemory.has_value())
       << "the window recorded no counters";
-}
-
-/**
- * @test The unified-memory counters are read in every window, not only the
- *       first one CUPTI attaches for: under --capture-um, three measurements
- *       of a kernel reading a managed buffer, which the host writes again
- *       before each, each see it faulting and migrating to the device.
- *       Skipped where a collector asked for the counters is refused them
- */
-TEST_F(PerfGpuHarnessTest, TheCountersAreReadInEveryWindow) {
-  const YieldEnvCleared CLEARED;
-  const std::string REFUSED = unifiedMemoryRefusedHere();
-  if (!REFUSED.empty()) {
-    GTEST_SKIP() << REFUSED;
-  }
-  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
-  const ManagedFloats MANAGED(ELEMENTS);
-  ASSERT_NE(MANAGED.data, nullptr) << "cudaMallocManaged failed";
-  SaxpyFixtureData data;
-  float* x = MANAGED.data;
-  float* y = data.deviceY();
-  const std::size_t BYTES = SaxpyFixtureData::bytes();
-  ub::PerfGpuCase perf{uniqueSuite("GpuUnifiedMemoryEveryWindow") + ".Read", cfg_};
-  for (int m = 1; m <= 3; ++m) {
-    for (int i = 0; i < ELEMENTS; ++i) {
-      MANAGED.data[i] = 1.0F; // the host's write leaves every page on the host
-    }
-    ub::PerfGpuResult result;
-    {
-      vernier::bench::test::StderrCapture capture; // a refusal's report, if any
-      result = perf.cudaKernel(
-                       [x, y](cudaStream_t s) {
-                         saxpyKernel<<<(ELEMENTS + BLOCK - 1) / BLOCK, BLOCK, 0, s>>>(2.0F, x, y,
-                                                                                      ELEMENTS);
-                       },
-                       "managed_read")
-                   .measure();
-    }
-    static_cast<void>(lastRow());
-    ASSERT_TRUE(result.stats.unifiedMemory.has_value())
-        << "measurement " << m << " has no counters";
-    const ub::UnifiedMemoryProfile& UM = *result.stats.unifiedMemory;
-    EXPECT_GE(UM.pageFaults, 1U) << "measurement " << m;
-    EXPECT_GE(UM.h2dMigrations, 1U) << "measurement " << m;
-    EXPECT_GE(UM.h2dBytes, BYTES) << "measurement " << m;
-  }
 }
 
 /* ----------------------------- Bandwidth and Occupancy Cells ----------------------------- */
