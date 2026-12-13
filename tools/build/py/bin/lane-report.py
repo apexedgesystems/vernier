@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""List a lane's slowest tests.
+"""List a lane's slowest tests, information only.
 
     lane-report.py slowest COUNT [--ctest-log LOG]... [REPORT]...
 
-slowest prints "slowest COUNT tests (information only):", then the COUNT
-slowest tests that the CTest logs and GoogleTest JSON reports hold, one
-"  <seconds> s  <name>" line a test, slowest first. From a CTest log, each
-result line ("  3/10 Test  #3: <name> ....   Passed    0.01 sec"); from a
-report, each test, disabled ones included, named as the report writes it (a
-slash as \\/). Times are compared as printed, two decimals; equal times list
-the later line in byte order first. The listing
-is information only: it exits 0 whatever it finds, and a file it cannot read
-is named on standard error and skipped. COUNT is the word after slowest,
-whatever it starts with; one that is not a whole number lists no test.
+Prints "slowest COUNT tests (information only):" and a line for each of the
+COUNT slowest tests in the CTest logs' result lines and the GoogleTest JSON
+reports, its time in seconds and its name, slowest first. A file it cannot
+read is named on standard error and skipped; a COUNT that is not a whole
+number lists none.
 
-Exit status: 0; 2 on a usage error.
+Exit status: 0 whatever it finds; 2 on a usage error.
 """
 
 import argparse
