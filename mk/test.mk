@@ -176,7 +176,7 @@ test: debug
 testp: debug
 	$(call log,test,Running the unit tests (parallel + timing serial))
 	@cd "$(BUILD_DIR)" && : > "$(TEST_LOG)"
-	@cd "$(BUILD_DIR)" && $(CTEST_ALL_SERIAL) -N | grep -q '^Total Tests: [1-9]' \
+	@cd "$(BUILD_DIR)" && $(CTEST_ALL_SERIAL) -N | grep '^Total Tests: [1-9]' > /dev/null \
 	  || $(CTEST_ALL_SERIAL) 2>&1 | tee -a "$(TEST_LOG)"
 	@cd "$(BUILD_DIR)" && $(call _test_header,UNIT NON-TIMING (parallel -j$(NUM_JOBS))) \
 	  | tee -a "$(TEST_LOG)"
