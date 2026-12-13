@@ -3,9 +3,6 @@
 **Reference rig:** [Raspberry Pi 4](../../docs/rigs/RIG_PI4.md)
 **Build:** Release
 **Example:** [`join`](../examples/join/inc/Join.hpp), called from several threads at once (see [Shared Workloads](../README.md#5-shared-workloads))
-**Captured:** 2026-09-28 (UTC), written for the Vernier 1.0.4 release; captured
-from the development tree at project version 1.0.3, whose CLI reported
-`bench 1.0.3`
 
 ## Overview
 
@@ -18,7 +15,7 @@ words and add the length to one total, first under one lock held for the whole
 call, then with nothing shared while they run. On one thread the two cost the
 same. On three threads, the version with the lock gets through calls no faster
 than one thread does, and the version that shares nothing gets through them
-2.6 times as fast as one thread.
+2.8 times as fast as one thread.
 
 ## What contentionRun Measures
 
@@ -48,10 +45,10 @@ start line itself: see [Which Cores](#which-cores).
 **In Vernier:** `PERF_CONTENTION(Suite, Name)` declares the test (it is
 GoogleTest's `TEST`, named for what it measures), and `PERF_GUARD(perf)` gives
 it the harness. `--threads N` sets how many threads `contentionRun()` starts,
-and each test's CSV row records that number in its `threads` column. Only
+and its CSV row records that number in its `threads` column. Only
 `contentionRun()` starts threads: a test in the same binary that measures with
-`throughputLoop()` runs on the calling thread alone, and its row records
-`--threads` all the same. The worker makes one call: `contentionRun()`
+`throughputLoop()` runs on the calling thread alone, and its row records one
+thread, whatever `--threads` says. The worker makes one call: `contentionRun()`
 supplies the loop, so a worker that loops `perf.cycles()` times itself makes
 `--cycles` times too many calls.
 
@@ -151,31 +148,31 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from ThreadScaling
 [ RUN      ] ThreadScaling.CoarseLock
-[ThreadScaling.CoarseLock]  18.962 us/call  CV=2.1%  ~52.7K calls/s  (p10=18.735 p90=19.625 sd=0.400)
-[       OK ] ThreadScaling.CoarseLock (1915 ms)
+[ThreadScaling.CoarseLock]  19.582 us/call  CV=2.2%  ~51.1K calls/s  (p10=18.856 p90=19.870 sd=0.431)
+[       OK ] ThreadScaling.CoarseLock (1955 ms)
 [ RUN      ] ThreadScaling.NoSharing
-[ThreadScaling.NoSharing]  18.784 us/call  CV=2.2%  ~53.2K calls/s  (p10=18.466 p90=19.526 sd=0.417)
-[       OK ] ThreadScaling.NoSharing (1891 ms)
-[----------] 2 tests from ThreadScaling (3806 ms total)
+[ThreadScaling.NoSharing]  19.108 us/call  CV=2.6%  ~52.3K calls/s  (p10=18.645 p90=19.709 sd=0.496)
+[       OK ] ThreadScaling.NoSharing (1917 ms)
+[----------] 2 tests from ThreadScaling (3873 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (3806 ms total)
+[==========] 2 tests from 1 test suite ran. (3873 ms total)
 [  PASSED  ] 2 tests.
 
 ==========================================================================
 Test                       Median (us)     CV%     Calls/s  Status
 --------------------------------------------------------------------------
-ThreadScaling.CoarseLock        18.962    2.1%       52.7K  OK
-ThreadScaling.NoSharing         18.784    2.2%       53.2K  OK
+ThreadScaling.CoarseLock        19.582    2.2%       51.1K  OK
+ThreadScaling.NoSharing         19.108    2.6%       52.3K  OK
 --------------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-Both versions take the same time per call: 19.0 us with the lock and 18.8 us
-without, a difference inside either run's spread (CVs of 2.1% and 2.2%). With
-one thread nobody else wants the lock, and taking and releasing it costs
-nothing the timer can see next to a join of 1,000 words. This is what one call
-costs alone. Each test took about 1.9 seconds: ten repeats of 10,000 calls,
+Both versions take the same time per call: 19.6 us with the lock and 19.1 us
+without, a difference of 2.5%, about each run's own spread (CVs of 2.2% and
+2.6%). With one thread nobody else wants the lock, and taking and releasing it
+costs nothing the timer can see next to a join of 1,000 words. This is what one
+call costs alone. Each test took about 1.9 seconds: ten repeats of 10,000 calls,
 the default `--cycles`. Of the two cores `taskset -c 2,3` gives the test, one
 is for the thread `contentionRun()` starts and one for the test's own thread;
 [Which Cores](#which-cores) shows why the second matters.
@@ -195,41 +192,41 @@ terminal shows at the end:
 [----------] Global test environment set-up.
 [----------] 2 tests from ThreadScaling
 [ RUN      ] ThreadScaling.CoarseLock
-[ThreadScaling.CoarseLock]  20.883 us/call  CV=2.5%  ~47.9K calls/s  (p10=20.619 p90=21.743 sd=0.519)
-[       OK ] ThreadScaling.CoarseLock (6319 ms)
+[ThreadScaling.CoarseLock]  20.654 us/call  CV=1.7%  ~48.4K calls/s  (p10=20.274 p90=20.995 sd=0.357)
+[       OK ] ThreadScaling.CoarseLock (6215 ms)
 [ RUN      ] ThreadScaling.NoSharing
-[ThreadScaling.NoSharing]  7.163 us/call  CV=2.9%  ~139.6K calls/s  (p10=6.866 p90=7.339 sd=0.204)
-[       OK ] ThreadScaling.NoSharing (2134 ms)
-[----------] 2 tests from ThreadScaling (8454 ms total)
+[ThreadScaling.NoSharing]  6.728 us/call  CV=2.0%  ~148.6K calls/s  (p10=6.457 p90=6.845 sd=0.137)
+[       OK ] ThreadScaling.NoSharing (2008 ms)
+[----------] 2 tests from ThreadScaling (8223 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (8454 ms total)
+[==========] 2 tests from 1 test suite ran. (8224 ms total)
 [  PASSED  ] 2 tests.
 
 ==========================================================================
 Test                       Median (us)     CV%     Calls/s  Status
 --------------------------------------------------------------------------
-ThreadScaling.CoarseLock        20.883    2.5%       47.9K  OK
-ThreadScaling.NoSharing          7.163    2.9%      139.6K  OK
+ThreadScaling.CoarseLock        20.654    1.7%       48.4K  OK
+ThreadScaling.NoSharing          6.728    2.0%      148.6K  OK
 --------------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-With three threads, the version with the lock takes 20.9 us per call, 10% more
-than step 1's 19.0: three threads got through calls no faster than one. Only
+With three threads, the version with the lock takes 20.7 us per call, 5% more
+than step 1's 19.6: three threads got through calls no faster than one. Only
 one of them can be joining at a time, so their calls take turns. Multiplied by
-three, 62.6 us is the repeat's duration amortized over one thread's 10,000
+three, 62.0 us is the repeat's duration amortized over one thread's 10,000
 calls; it is not how long any one of those calls took, which the harness does
 not measure.
 
-The version that shares nothing takes 7.2 us per call, 2.9 times less than the
+The version that shares nothing takes 6.7 us per call, 3.1 times less than the
 lock's: the three threads joined at the same time. Multiplied by three,
-21.5 us is its repeat amortized the same way: three threads making 10,000 calls
-each took 14% longer to finish than one thread took for its 10,000 in step 1,
+20.2 us is its repeat amortized the same way: three threads making 10,000 calls
+each took 6% longer to finish than one thread took for its 10,000 in step 1,
 so together they got through calls a little less than three times as fast as
 one.
 
-The lock's test ran for 6.3 seconds and the other for 2.1: both made three
+The lock's test ran for 6.2 seconds and the other for 2.0: both made three
 threads times 10,000 calls per repeat, one taking turns and the other not.
 
 ## Step 3: Read the Thread Count in the CSV
@@ -243,11 +240,11 @@ cut -d, -f1,2,5,10,19 one.csv three.csv
 
 ```
 test,cycles,threads,wallMedian,wallCV
-ThreadScaling.CoarseLock,10000,1,18.9622,0.0209258
-ThreadScaling.NoSharing,10000,1,18.7842,0.0220643
+ThreadScaling.CoarseLock,10000,1,19.5823,0.0221649
+ThreadScaling.NoSharing,10000,1,19.1083,0.0258478
 test,cycles,threads,wallMedian,wallCV
-ThreadScaling.CoarseLock,10000,3,20.8825,0.0246394
-ThreadScaling.NoSharing,10000,3,7.1632,0.0286138
+ThreadScaling.CoarseLock,10000,3,20.6537,0.0172846
+ThreadScaling.NoSharing,10000,3,6.72764,0.0204278
 ```
 
 Each row records the thread count its test ran with: `threads` is 1 in
@@ -268,8 +265,8 @@ which is not reproduced here:
 
 Test                          Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-ThreadScaling.CoarseLock      18.96220      20.88250    +1.92030    +10.1%      2.1%      2.5%  REGRESSION
-ThreadScaling.NoSharing       18.78420       7.16320   -11.62100    -61.9%      2.2%      2.9%  IMPROVEMENT
+ThreadScaling.CoarseLock      19.58230      20.65370    +1.07140     +5.5%      2.2%      1.7%  REGRESSION
+ThreadScaling.NoSharing       19.10830       6.72764   -12.38066    -64.8%      2.6%      2.0%  IMPROVEMENT
 
   1 regression(s)  1 improvement(s)  0 neutral
 
@@ -282,8 +279,8 @@ ThreadScaling.NoSharing       18.78420       7.16320   -11.62100    -61.9%      
 each median change against the 5% threshold. It does not read `threads`: that
 the two runs differ in their thread count, and in the cores they were given,
 is something you know. Read that way, the labels say what three threads did to
-each version: the lock's time per call went up 10.1%, past the threshold, and
-its row reads `REGRESSION`; the other's fell 61.9%, and its row reads
+each version: the lock's time per call went up 5.5%, past the threshold, and
+its row reads `REGRESSION`; the other's fell 64.8%, and its row reads
 `IMPROVEMENT`. The code is the same in both files.
 
 ## Which Cores
@@ -304,47 +301,58 @@ taskset -c 0-3 ./build/bin/ptests/BenchDemo_06_ThreadScaling --threads 3 --cycle
 taskset -c 0-3 ./build/bin/ptests/BenchDemo_06_ThreadScaling --threads 4 --cycles 1 --repeats 40
 ```
 
-Captured result lines, the first two from the first command:
+Their result lines, with the other lines of each run cut (among them the
+harness's variance hint before each result). The first command's:
 
 ```
-[ThreadScaling.CoarseLock]  65.000 us/call  CV=26.8%  ~15.4K calls/s  (p10=63.633 p90=68.900 sd=18.340) [UNSTABLE]
-[ThreadScaling.NoSharing]  50.333 us/call  CV=17.8%  ~19.9K calls/s  (p10=49.000 p90=58.500 sd=9.474) [UNSTABLE]
-[ThreadScaling.CoarseLock]  1999.500 us/call  CV=1.2%  ~500 calls/s  (p10=1996.400 p90=2002.675 sd=23.346)
-[ThreadScaling.NoSharing]  1987.375 us/call  CV=27.6%  ~503 calls/s  (p10=1010.225 p90=1999.125 sd=455.983) [UNSTABLE]
+...
+[ThreadScaling.CoarseLock]  66.085 us/call  CV=26.6%  ~15.1K calls/s  (p10=64.688 p90=73.220 sd=18.781) [UNSTABLE]
+...
+[ThreadScaling.NoSharing]  52.381 us/call  CV=343.8%  ~19.1K calls/s  (p10=50.963 p90=56.285 sd=419.589) [UNSTABLE]
+...
 ```
 
-With three threads on the four cores, a repeat took 195 us with the lock and
-151 us without: the result lines' 65.0 and 50.3 us per call, times three
-calls. With four threads on the same four cores, it took 8.0 and 7.9 ms at the
-median, 1999.5 and 1987.4 us per call times four: two ticks. Some of the
-no-sharing test's repeats waited one tick instead: its `p10` is 4.0 ms. Repeats
-this short are uneven, and the harness marks three of the four results
-`[UNSTABLE]`, for CVs of 17.8% to 27.6%; here the unevenness is what is being
+The second's:
+
+```
+...
+[ThreadScaling.CoarseLock]  1999.587 us/call  CV=12.5%  ~500 calls/s  (p10=1996.921 p90=2002.584 sd=244.799) [UNSTABLE]
+...
+[ThreadScaling.NoSharing]  1980.349 us/call  CV=29.9%  ~505 calls/s  (p10=1009.552 p90=1998.221 sd=476.593) [UNSTABLE]
+...
+```
+
+With three threads on the four cores, a repeat took 198 us with the lock and
+157 us without at the median: the result lines' 66.1 and 52.4 us per call,
+times three calls. With four threads on the same four cores, it took 8.0 and
+7.9 ms at the median, 1999.6 and 1980.3 us per call times four: two ticks.
+Some of the no-sharing test's repeats waited one tick instead: its `p10` is
+4.0 ms. Repeats this short are uneven, and the harness marks all four results
+`[UNSTABLE]`, for CVs of 12.5% to 343.8%; the largest belongs to three threads
+with a core to spare, where a few repeats waited far longer than the median
+(its `sd` is eight times its median). Here the unevenness is what is being
 shown. One thread needs the spare core as well: the same one-call command with
-`--threads 1`, run in the same session, took 72 and 74 us per repeat on cores 2
-and 3, and 8.0 ms on core 3 alone.
+`--threads 1` took 72 and 74 us per repeat on cores 2 and 3, and 8.0 ms on
+core 3 alone.
 
 The wait comes at the start of every repeat, so its weight depends on how long
-the repeat is. Next to step 2's repeats, 626 ms with the lock and 215 ms
+the repeat is. Next to step 2's repeats, 620 ms with the lock and 202 ms
 without, 8 ms is 1% and 4%.
 
 ## What Should Reproduce
 
 | Reading                                                   | On this rig                                                              | Elsewhere                                                                                                                   |
 | --------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| one thread: the lock's time per call over no sharing's    | 1.01x here; 0.99x to 1.02x over eleven runs: equal                       | equal                                                                                                                       |
-| three threads, the lock: time per call                    | 20.6 to 21.2 us over twelve runs, against 18.7 to 19.2 us for one thread | no lower than one thread's                                                                                                  |
-| three threads: the lock's time per call over no sharing's | 2.9x here; 2.80x to 3.22x over twelve runs                               | near the thread count, with a core for each thread and one more; 2.84x to 3.06x with three threads on four x86 laptop cores |
-| a repeat of one call per thread                           | 195 and 151 us with a core to spare; 8.0 and 7.9 ms without              | without a spare core, a wait that depends on the kernel's scheduler; whole ticks are this Pi's observation, not a guarantee |
-| absolute times                                            | 19.0 and 18.8 us per call in step 1, 20.9 and 7.2 us in step 2           | will differ                                                                                                                 |
+| one thread: the lock's time per call over no sharing's    | 1.02x here; 0.99x to 1.03x over eleven runs: equal                       | equal                                                                                                                       |
+| three threads, the lock: time per call                    | 20.6 to 21.8 us over twelve runs, against 18.7 to 19.7 us for one thread | no lower than one thread's                                                                                                  |
+| three threads: the lock's time per call over no sharing's | 3.1x here; 3.04x to 3.20x over twelve runs                               | near the thread count, with a core for each thread and one more                                                             |
+| a repeat of one call per thread                           | 198 and 157 us with a core to spare; 8.0 and 7.9 ms without              | without a spare core, a wait that depends on the kernel's scheduler; whole ticks are this Pi's observation, not a guarantee |
+| absolute times                                            | 19.6 and 19.1 us per call in step 1, 20.7 and 6.7 us in step 2           | will differ                                                                                                                 |
 
-The ranges come from one session on this rig: step 1's and step 2's commands
-ten times each, alternating, then step 2's once more for the reference, then
-both again as this page's steps 1 and 2, eleven runs of step 1's command and
-twelve of step 2's in all. They describe those runs; they are not a bound a run
-has to meet, and another run of the same command can land outside them. The
-x86 figure comes from three runs on a laptop's efficiency cores with other work
-running; it says the direction holds, not how far.
+The ranges cover eleven runs of step 1's command and twelve of step 2's on this
+rig, the two commands alternating, with the reference and this page's steps 1
+and 2 among them. They describe those runs; they are not a bound a run
+has to meet, and another run of the same command can land outside them.
 
 ## If It Does Not Match
 
@@ -360,38 +368,38 @@ running; it says the direction holds, not how far.
   [----------] Global test environment set-up.
   [----------] 2 tests from ThreadScaling
   [ RUN      ] ThreadScaling.CoarseLock
-  [ThreadScaling.CoarseLock]  21.570 us/call  CV=0.8%  ~46.4K calls/s  (p10=21.343 p90=21.760 sd=0.174)
-  [       OK ] ThreadScaling.CoarseLock (6476 ms)
+  [ThreadScaling.CoarseLock]  20.248 us/call  CV=1.6%  ~49.4K calls/s  (p10=19.858 p90=20.527 sd=0.331)
+  [       OK ] ThreadScaling.CoarseLock (6077 ms)
   [ RUN      ] ThreadScaling.NoSharing
-  [ThreadScaling.NoSharing]  21.288 us/call  CV=1.3%  ~47.0K calls/s  (p10=20.966 p90=21.412 sd=0.286)
-  [       OK ] ThreadScaling.NoSharing (6365 ms)
-  [----------] 2 tests from ThreadScaling (12841 ms total)
+  [ThreadScaling.NoSharing]  21.011 us/call  CV=2.2%  ~47.6K calls/s  (p10=20.486 p90=21.848 sd=0.458)
+  [       OK ] ThreadScaling.NoSharing (6317 ms)
+  [----------] 2 tests from ThreadScaling (12394 ms total)
 
   [----------] Global test environment tear-down
-  [==========] 2 tests from 1 test suite ran. (12841 ms total)
+  [==========] 2 tests from 1 test suite ran. (12395 ms total)
   [  PASSED  ] 2 tests.
 
   ==========================================================================
   Test                       Median (us)     CV%     Calls/s  Status
   --------------------------------------------------------------------------
-  ThreadScaling.CoarseLock        21.570    0.8%       46.4K  OK
-  ThreadScaling.NoSharing         21.288    1.3%       47.0K  OK
+  ThreadScaling.CoarseLock        20.248    1.6%       49.4K  OK
+  ThreadScaling.NoSharing         21.011    2.2%       47.6K  OK
   --------------------------------------------------------------------------
   2 tests | 2 stable | 0 unstable
   ```
 
-  Both versions take a little more than one call's time per call, 21.6 and
-  21.3 us against step 1's 19.0 and 18.8: the version that shares nothing gains
+  Both versions take a little more than one call's time per call, 20.2 and
+  21.0 us against step 1's 19.6 and 19.1: the version that shares nothing gains
   nothing, because nothing runs at the same time. Give each thread a core, and
   the test's own thread one more.
 
-- **One thread reads slower than in step 1, and the two versions differ.** The
-  test's thread and the thread it started share a core. Step 1's command pinned
-  to core 3 alone read 21.0 to 22.6 us per call over five runs, with the lock
-  1% to 7% slower than without; on cores 2 and 3 it read 18.5 to 19.3 us over
-  eleven runs, the versions within 2% of each other. That is more than the
-  8 ms wait at the start of each repeat ([Which Cores](#which-cores)), 0.8 us
-  per call, accounts for. Use two cores, as step 1 does.
+- **One thread reads slower than in step 1.** The test's thread and the thread
+  it started share a core. Step 1's command pinned to core 3 alone read 19.8 to
+  21.5 us per call over five runs, 20.8 us on average; on cores 2 and 3 it read
+  18.7 to 19.7 us over eleven runs, 19.1 us on average. The difference, 1.6 us
+  per call, is more than the 8 ms wait at the start of each repeat
+  ([Which Cores](#which-cores)), 0.8 us per call, accounts for. Use two cores,
+  as step 1 does.
 - **CV above a few percent.** The governor is not pinned to `performance`, the
   test is not pinned to its cores, or something else is running. The rig
   document's measurement section has the governor recipe, and
@@ -402,47 +410,40 @@ running; it says the direction holds, not how far.
 
 ## Check Against the Reference
 
-A capture from this rig is committed with the demo:
+A reference CSV from this rig ships with the demo:
 
 ```bash
 bench compare src/bench/demo/reference/pi4/06_thread_scaling.csv three.csv
 ```
 
-Output for step 2's `three.csv`, printed by the `bench` CLI built from the tree
-this page ships in (`bench 1.0.3`):
+Captured output, for step 2's `three.csv`:
 
 ```
 
 Test                          Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-ThreadScaling.CoarseLock      20.78120      20.88250    +0.10130     +0.5%      1.6%      2.5%  neutral
-ThreadScaling.NoSharing        6.60145       7.16320    +0.56175     +8.5%      2.2%      2.9%  REGRESSION
+ThreadScaling.CoarseLock      20.95460      20.65370    -0.30090     -1.4%      1.9%      1.7%  neutral
+ThreadScaling.NoSharing        6.84180       6.72764    -0.11416     -1.7%      1.1%      2.0%  neutral
 
-  1 regression(s)  1 neutral
+  2 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
   the CV of each run is its own spread, not the spread between the runs.
 ```
 
-The reference is step 2's command run once more by the same binary on this
-board, in the same session, just before this page's steps 1 and 2: its rows'
-timestamps are twelve and thirteen seconds before `three.csv`'s. Nothing
-changed between the two runs, yet the version that shares nothing came out
-8.5% slower, past the 5% threshold, so its row reads `REGRESSION`; the lock's
-moved 0.5% and reads `neutral`. That is this pair of runs, not a property of
-the code. The CSVs' `hostname` column records the name visible to the process
-that captured each: this reference and `three.csv` were captured in the rig's
-ordinary session, not in a UTS namespace named `pi4` as some of the rig's other
-references were, so both record the board's host name, `raspberrypi`. As the
-note under the table says, a label compares two runs' medians; it is not a
-significance test, and `Base CV` and `Cand CV` are each run's own spread, which
-says nothing about the spread between runs: 2.2% and 2.9% for the version that
-shares nothing here. Over the session's twelve runs of step 2's command, that
-version's median ranged from 6.5 to 7.4 us, 13.6%, and the lock's from 20.6 to
-21.2 us, 2.5%, with nothing changed: the no-sharing median is the noisiest
-measurement on this page, and a run of unchanged code can land on either side
-of the threshold. Read the medians and their ratio, not the label.
+The reference is a run of step 2's command by the same binary on this board.
+Nothing changed between the two runs, and both rows read `neutral`: the lock's
+median moved 1.4% and the other's 1.7%, both downward. The CSVs' `hostname`
+column records the host name the writing process saw: this reference and
+`three.csv` both record the board's, `raspberrypi`. As the note under the table
+says, a label compares two runs' medians; it is not a significance test, and
+`Base CV` and `Cand CV` are each run's own spread, which says nothing about the
+spread between runs. Over the twelve runs of step 2's command, the lock's
+median ranged from 20.6 to 21.8 us, 6.0%, and the other version's from 6.52 to
+6.86 us, 5.3%, with nothing changed: more than the 5% threshold, although the
+other eleven runs each stayed within it of the reference, between 4.8% below
+and 4.1% above. Read the medians and their ratio, not the label.
 
 ## What Keeps This Page True
 
@@ -459,17 +460,20 @@ of the threshold. Read the medians and their ratio, not the label.
 - The example's unit tests hold `joinV1` to `joinV0`'s answers and
   `joinedSize()` to both, under the same label.
 
-An ordinary test run includes them, and every test it runs should pass:
+An ordinary test run includes them:
 
 ```bash
 ctest --test-dir build -L demo
 ```
 
+On this rig the label selects 161 tests: 157 pass and four skip, each saying
+why: the two jemalloc checks, because the jemalloc loaded is built without
+profiling; the RAPL check, which needs an Intel CPU; and the Compute Sanitizer
+helper's run under the tool, which is not on `PATH`. `ThreadScalingTotalsTest`
+and the join example's tests pass.
+
 The demo's two timing tests are not registered: what they measure belongs to
-the machine they run on. This repository has no continuous-integration lane on
-the reference board, so before a release the page's commands are run on the
-rig by hand, and the page and its reference CSV are re-captured when what they
-show changes.
+the machine they run on; run them on the rig with the page's commands.
 
 ## See Also
 

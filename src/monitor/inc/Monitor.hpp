@@ -285,7 +285,7 @@ public:
   [[nodiscard]] const MonitorQueue& queue() const noexcept { return queue_; }
 
   /**
-   * @brief Access the summary (for testing).
+   * @brief The per-tag, per-scope summary; stop() prints it when the console sink is set.
    * @return Const reference to the summary.
    * @note RT-safe: No allocation.
    */
