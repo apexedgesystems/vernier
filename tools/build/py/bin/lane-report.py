@@ -19,28 +19,18 @@ Exit status: 0; 2 on a usage error.
 
 import argparse
 import json
-import math
 import os
 import re
 import signal
 import sys
-from decimal import Decimal
 
 # A CTest result line, and what awk splits its fields on.
 RESULT_LINE = re.compile(rb"^ *[0-9]+/[0-9]+ Test +#[0-9]+: ")
 FIELD_BREAK = re.compile(rb"[ \t\n]+")
 
-# The number at the start of a field, as C's strtod reads it: what awk reads a
-# field as when it prints it as a number. Anything else reads as 0.
-_SPACE = rb"[ \t\n\v\f\r]*([+-]?)"
-_SPECIAL = re.compile(_SPACE + rb"(inf(?:inity)?|nan(?:\([0-9A-Za-z_]*\))?)", re.IGNORECASE)
-_HEX = re.compile(
-    _SPACE + rb"0[xX]((?:[0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)(?:[pP][+-]?[0-9]+)?)"
-)
-_DECIMAL = re.compile(_SPACE + rb"((?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)")
-
-# The number at the start of a line, as sort -n reads it in the C locale.
-_SORT_NUMBER = re.compile(rb"[ \t]*(-?)([0-9]*)(?:\.([0-9]*))?")
+# The decimal number at the start of a field, as awk reads a field when it
+# prints it as a number. Anything else reads as 0.
+_NUMBER = re.compile(rb"[ \t\n\v\f\r]*[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 # A whole number of tests.
 _COUNT = re.compile(r"[0-9]+")
@@ -59,31 +49,13 @@ JSON_ESCAPES = {
 
 def field_number(field):
     """Return the value at the start of a field, as awk reads it for printf."""
-    for pattern in (_SPECIAL, _HEX, _DECIMAL):
-        match = pattern.match(field)
-        if not match:
-            continue
-        sign, text = match.group(1), match.group(2).decode("ascii")
-        if pattern is _SPECIAL:
-            value = math.nan if text[:3].lower() == "nan" else math.inf
-        elif pattern is _HEX:
-            hex_text = "0x" + text
-            value = float.fromhex(hex_text + ("" if "p" in text.lower() else "p0"))
-        else:
-            value = float(text)
-        return -value if sign == b"-" else value
-    return 0.0
-
-
-def time_text(value):
-    """Return a time as awk's printf "%8.2f" prints it."""
-    if math.isnan(value):
-        return b"%8s" % (b"-nan" if math.copysign(1.0, value) < 0 else b"nan")
-    return b"%8.2f" % value
+    match = _NUMBER.match(field)
+    return float(match.group()) if match else 0.0
 
 
 def listing_line(seconds, name):
-    return b"  " + time_text(seconds) + b" s  " + name + b"\n"
+    """A test's line, its time as awk's printf "%8.2f" prints it."""
+    return b"  %8.2f s  " % seconds + name + b"\n"
 
 
 def ctest_times(text):
@@ -101,13 +73,11 @@ def ctest_times(text):
 def report_times(report):
     """Return a listing line for each test of a GoogleTest JSON report."""
     lines = []
-    for suite in report.get("testsuites", []):
-        for test in suite.get("testsuite", []):
-            if "classname" not in test:
-                continue
+    for suite in report["testsuites"]:
+        for test in suite["testsuite"]:
             # A time is written "0.044s": its number is read from the start.
-            seconds = field_number(str(test.get("time", "")).encode("utf-8", "surrogateescape"))
-            name = "%s.%s" % (as_written(test["classname"]), as_written(test.get("name", "")))
+            seconds = field_number(test["time"].encode("utf-8", "surrogateescape"))
+            name = "%s.%s" % (as_written(test["classname"]), as_written(test["name"]))
             lines.append(listing_line(seconds, name.encode("utf-8", "surrogateescape")))
     return lines
 
@@ -118,22 +88,14 @@ def as_written(value):
     GoogleTest escapes a backslash, a quote and a slash with a backslash, and a
     control character as \\u00XX.
     """
-    text = "".join(JSON_ESCAPES.get(c, "\\u%04X" % ord(c) if c < " " else c) for c in str(value))
+    text = "".join(JSON_ESCAPES.get(c, "\\u%04X" % ord(c) if c < " " else c) for c in value)
     return text.split('"', 1)[0]
 
 
-def sort_number(line):
-    """Return the number at the start of a line, as sort -n compares it."""
-    sign, whole, fraction = _SORT_NUMBER.match(line).groups()
-    fraction = fraction or b""
-    if not (whole or fraction):
-        return Decimal(0)
-    return Decimal((sign + (whole or b"0") + b"." + (fraction or b"0")).decode("ascii"))
-
-
 def slowest_first(lines):
-    """Order listing lines as sort -rn does: by time, then by bytes, both reversed."""
-    return sorted(lines, key=lambda line: (sort_number(line), line), reverse=True)
+    """Order listing lines as sort -rn does: by the time printed, then by bytes, both
+    reversed."""
+    return sorted(lines, key=lambda line: (float(line.split()[0]), line), reverse=True)
 
 
 def read_file(path):
@@ -156,7 +118,7 @@ def slowest(count, ctest_logs, reports):
         except ValueError:
             print("lane-report: %s is not a JSON report" % path, file=sys.stderr)
             continue
-        lines.extend(report_times(report) if isinstance(report, dict) else [])
+        lines.extend(report_times(report))
     for path in ctest_logs:
         data = read_file(path)
         if data is not None:

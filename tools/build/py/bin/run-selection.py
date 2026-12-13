@@ -249,8 +249,7 @@ def listed_cases(listing):
             suite = first_field(line)
         elif line.startswith(b"  "):
             cases.append(suite + first_field(line))
-    text = b"\n".join(cases).rstrip(b"\n")
-    return text.split(b"\n") if text else []
+    return cases
 
 
 def write(path, text):

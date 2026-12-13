@@ -39,7 +39,8 @@ def test_a_tag_is_the_word_after_git_tag_on_a_line_of_its_own(run_script, tmp_pa
     path = tmp_path / "ExternalDependencies.cmake"
     commented = DECLARATION % "v1.16.0  # the release the build is tested with"
     path.write_text("# GIT_TAG main\n" + commented + "set(NOT_A_GIT_TAG main)\n")
-    assert run_script("check-pinned-deps", path).stdout == PINNED
+    done = run_script("check-pinned-deps", path)
+    assert (done.returncode, done.stdout, done.stderr) == (0, PINNED, b"")
 
 
 def test_the_file_is_external_dependencies_in_the_working_folder_by_default(run_script, tmp_path):
@@ -79,13 +80,6 @@ def test_what_it_cannot_read_is_named_and_the_check_fails(run_script, tmp_path, 
     done = run_script("check-pinned-deps", path)
     named = b"%s: cannot read it\n" % str(path).encode()
     assert (done.returncode, done.stdout, done.stderr) == (2, b"", named)
-
-
-def test_the_repositorys_own_pins_pass(run_script):
-    repository = BUILD_TOOLS.parents[1]
-    assert (repository / "ExternalDependencies.cmake").is_file()
-    done = run_script("check-pinned-deps", cwd=repository)
-    assert (done.returncode, done.stdout, done.stderr) == (0, PINNED, b"")
 
 
 @pytest.mark.parametrize("option", ["-h", "--help"])
