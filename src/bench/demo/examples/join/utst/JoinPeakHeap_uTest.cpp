@@ -56,9 +56,8 @@ constexpr char SEPARATOR = ',';
 /// holds one buffer, its result. V0 keeps the string built so far while it
 /// builds the next one, and with libstdc++ the next one outgrows its first
 /// buffer on the way, so at the last word three buffers are live: five times
-/// what V1 holds (four with libc++; both measured while choosing this
-/// number). Three fails if V0 ever holds two strings' worth or less, when
-/// what massif shows would no longer be what the walkthrough explains.
+/// what V1 holds. Three fails if V0 ever holds two strings' worth or less,
+/// when what massif shows would not be what the walkthrough explains.
 constexpr double MIN_PEAK_RATIO = 3.0;
 
 /* ----------------------------- Heap Counting ----------------------------- */

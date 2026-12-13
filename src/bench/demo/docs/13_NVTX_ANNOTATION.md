@@ -3,19 +3,7 @@
 **Reference rig:** [NVIDIA Jetson AGX Thor](../../docs/rigs/RIG_THOR_AGX.md)
 **Build:** Release
 **Example:** `saxpy` (see [Shared Examples](../README.md#shared-examples))
-**Captured:** 2026-10-03 (UTC). Written for the Vernier 1.0.4 release;
-captured from the development tree at project version 1.0.3, whose CLI
-reported `bench 1.0.3`, with Nsight Systems 2025.3.2. Steps 1 to 4 come from
-one session. A second session the same day, from the same tree with this page
-and its reference CSV added, ran every command on this page again; the
-`bench compare` output is from it, and the ranges this page states include
-its runs. A third session, on 2026-10-10 (UTC), from a later development tree
-at the same version with the same Nsight Systems, ran Steps 2 and 3 again:
-Step 2's `bench run` output and range summary, the figures Step 2 reads from
-that run's summaries and GPU trace, its range's length and margins, and the
-`[bench] removed` lines that open Step 3's output are from it. The rest of
-Steps 1 to 4, Step 2's CUDA-trace and CPU-sample figures among it, is from
-the first session.
+**Tools:** Nsight Systems 2025.3.2
 
 ## Overview
 
@@ -24,7 +12,7 @@ times, but not which part of the program each belongs to, and of the host's
 own work between them it keeps at most periodic CPU samples. An NVTX range is
 a name the program puts around a stretch of its own code; Nsight Systems
 records it with the work of the same moment. On the SAXPY example's `G1`, the
-plain call's capture shows the GPU busy about 70 us of a call of about 880 us.
+plain call's capture shows the GPU busy about 70 us of a call of about 660 us.
 The same call in three named ranges, `copy_in`, `kernel` and `copy_out`, shows
 where the rest goes: the host copying x and y into its pinned buffers, a wait
 for the GPU to start the first copy, and the host copying y back out.
@@ -148,28 +136,29 @@ taskset -c 13 ./build/bin/ptests/BenchDemo_Gpu_05_NvtxAnnotation --cycles 20 --r
 
 A call takes under a millisecond, so give the run a cycle count; the default
 of 10,000 cycles per repeat would keep each test busy for over a minute.
-Captured output (the reference run):
+Captured output (the reference run), with GoogleTest's tear-down lines and the
+summary table the harness prints at the end cut:
 
 ```
 [==========] Running 2 tests from 1 test suite.
 [----------] Global test environment set-up.
 [----------] 2 tests from NvtxAnnotation
 [ RUN      ] NvtxAnnotation.G1
-[NvtxAnnotation.G1]  874.800 us/call  CV=0.8%  ~1.1K calls/s  (p10=869.870 p90=880.725 sd=6.874)
-[       OK ] NvtxAnnotation.G1 (329 ms)
+[NvtxAnnotation.G1]  628.887 us/call  CV=2.1%  ~1.6K calls/s  (p10=626.433 p90=636.659 sd=13.367)
+[       OK ] NvtxAnnotation.G1 (287 ms)
 [ RUN      ] NvtxAnnotation.G1Phases
-[NvtxAnnotation.G1Phases]  908.925 us/call  CV=0.2%  ~1.1K calls/s  (p10=906.880 p90=909.950 sd=2.028)
-[       OK ] NvtxAnnotation.G1Phases (189 ms)
-[----------] 2 tests from NvtxAnnotation (519 ms total)
+[NvtxAnnotation.G1Phases]  668.032 us/call  CV=1.0%  ~1.5K calls/s  (p10=661.738 p90=676.971 sd=6.446)
+[       OK ] NvtxAnnotation.G1Phases (141 ms)
+[----------] 2 tests from NvtxAnnotation (429 ms total)
 ...
 [  PASSED  ] 2 tests.
+...
 ```
 
-What to read: `G1` takes 874.8 us a call and `G1Phases` 908.9 us, 34.1 us
+What to read: `G1` takes 628.9 us a call and `G1Phases` 668.0 us, 39.1 us
 more: what the phased call's two extra waits cost. Over fifteen runs of this
-command in two sessions the difference read 26.6 to 42.6 us in eleven; the
-other four, and the two bands both tests move between on this rig, are in
-[What Should Reproduce](#what-should-reproduce).
+command the difference read 31.9 to 43.8 us; the two bands both tests move
+between on this rig are in [What Should Reproduce](#what-should-reproduce).
 
 ## Step 2: The Call Without Ranges of Its Own
 
@@ -181,6 +170,10 @@ bench run ./build/bin/ptests/BenchDemo_Gpu_05_NvtxAnnotation --profile nsight --
   --gtest_filter=NvtxAnnotation.G1 --cycles 20 --repeats 3
 ```
 
+Its output, with GoogleTest's opening and closing lines and the lines `nsys`
+prints while it writes the report cut, and the run's absolute folder written
+`...`:
+
 ```
 Running: nsys profile -o bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile -t cuda,nvtx --force-overwrite true ./build/bin/ptests/BenchDemo_Gpu_05_NvtxAnnotation --profile nsight --gtest_filter=NvtxAnnotation.G1 --cycles 20 --repeats 3
 ...
@@ -189,12 +182,12 @@ Running: nsys profile -o bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profil
 [WARN] Profiler 'nsight': unverified: nsys started this process and writes its report when the process exits; whether it captured the benchmark's GPU work is not checked from inside the process
 
 [nsight] this process runs under nsys, which writes the report when the process exits.
-[NvtxAnnotation.G1]  893.850 us/call  CV=0.7%  ~1.1K calls/s  (p10=885.970 p90=898.210 sd=6.332)
-[       OK ] NvtxAnnotation.G1 (210 ms)
+[NvtxAnnotation.G1]  658.287 us/call  CV=0.6%  ~1.5K calls/s  (p10=655.253 p90=663.166 sd=4.074)
+[       OK ] NvtxAnnotation.G1 (197 ms)
 ...
 Generated:
-    .../bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile.nsys-rep
-[bench] nsight wrote bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile.nsys-rep (138584 bytes)
+        .../bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile.nsys-rep
+[bench] nsight wrote bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile.nsys-rep (128606 bytes)
 [nsight] wrote the nsys stats summaries into bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight
 ```
 
@@ -207,54 +200,52 @@ before the next `bench run`, which writes the same file:
 nsys stats --force-export=true --report nvtx_pushpop_sum bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile.nsys-rep
 ```
 
+Its output, with the two lines `nsys` prints as it exports the report to SQLite
+and reads the export cut:
+
 ```
 ...
  ** NVTX Push/Pop Range Summary (nvtx_pushpop_sum):
 
  Time (%)  Total Time (ns)  Instances    Avg (ns)      Med (ns)     Min (ns)    Max (ns)   StdDev (ns)        Range
  --------  ---------------  ---------  ------------  ------------  ----------  ----------  -----------  ------------------
-    100.0       53,592,761          1  53,592,761.0  53,592,761.0  53,592,761  53,592,761          0.0  :NvtxAnnotation.G1
+    100.0       39,717,566          1  39,717,566.0  39,717,566.0  39,717,566  39,717,566          0.0  :NvtxAnnotation.G1
 ```
 
-One range, the test's, 53.59 ms long (`nsys` writes each name as
+One range, the test's, 39.72 ms long (`nsys` writes each name as
 `domain:name`, and the demo's ranges are in the default domain, which has no
 name). It holds the 60 measured calls. The summaries `bench run` wrote beside
 the report cover the whole process instead: all 61 calls, the warmup's
 included, and the setup and teardown around them, such as the `cudaMalloc`
 and `cudaFree` calls. By them a call makes three `cudaMemcpyAsync`, one launch
 and one `cudaStreamSynchronize` (183, 61 and 61 in `cuda_api_sum.txt`), and
-over the 61 calls the kernel took 22.5 us on the GPU by its median
-(`cuda_gpu_kern_sum.txt`) and each 4.19 MB copy 15.3 to 15.4 us
+over the 61 calls the kernel took 22.4 us on the GPU by its median
+(`cuda_gpu_kern_sum.txt`) and each 4.19 MB copy 15.3 to 15.6 us
 (`cuda_gpu_mem_time_sum.txt`). What happened inside the range comes from the
 report's traces: matched call by call, as in Step 4, the GPU's four operations
-add up to about 70 us of each 894 us call. In the first session's capture of
-this step (882.6 us a call), the CUDA trace showed where the rest goes: each
-call's wait, `cudaStreamSynchronize`, lasted 281 us by its median; after it
-returned, about 572 us passed, with no CUDA call and nothing on the GPU,
-before the next call queued its first copy, and the GPU started that copy
-about 216 us after it was queued.
+add up to about 70 us of each 658 us call. The CUDA trace shows where the rest
+goes: each call's wait, `cudaStreamSynchronize`, lasted about 68 us by its
+median; after it returned, about 540 us passed, with no CUDA call and nothing
+on the GPU, before the next call queued its first copy, and the GPU started
+that copy about 16 us after it was queued.
 
-The CUDA trace does not say what the host does in those 572 us. Nsight Systems
-also samples the CPU by default on this rig, and all 36 samples it took of the
-test's thread inside that capture's range landed in `__memcpy_sve`, the C
-library's copy (33 of 37 and 35 of 37 in two more captures): the thread is
-copying, but a sample does not say which copy, in which call, or for how
-long. A range does.
+The CUDA trace does not say what the host does in those 540 us. Nsight Systems
+also samples the CPU by default on this rig, and 32 of the 36 samples it took
+of the test's thread inside the range landed in `__memcpy_sve`, the C
+library's copy (35 of 38, 36 of 37, 37 of 38 and 36 of 38 in four more
+captures of this step's command): the thread is copying, but a sample does not
+say which copy, in which call, or for how long. A range does.
 
-The range holds its calls and little more: 60 calls of about 894 us take
-53.6 ms, and the range lasts 53.59 ms. It opens 0.67 ms before the first copy
-runs on the GPU (the first call's host work, then the wait for the GPU to
-start the copy), and it closes 0.26 ms after the last copy back (the last
-call's wait returning and its copy of y out). With `--profile`, the harness
-takes the run's metadata for the CSV, whose `gitHash` column comes from
-`git describe` run as a subprocess, when the test's guard creates the
-profiler, before the warmup, so none of it lands in the range. The first
-session's tree took it while building the first test's CSV row, before
-closing that test's range: in its capture of this step the range ran on
-8.4 ms after the last copy back, and in an earlier session a capture that also
-traced the OS runtime showed the range's thread calling `popen` within a
-millisecond of the last copy back and nothing more on that thread until the
-range closed. Step 3's capture is from that tree.
+The range holds its calls and little more: 60 calls of about 658 us take
+39.5 ms, and the range lasts 39.72 ms. It opens 0.53 ms before the first copy
+runs on the GPU (the harness starting the measurement and the first call's
+host copies, then the wait for the GPU to start the copy), and it closes
+0.27 ms after the last copy back (the last call's wait returning and its copy
+of y out, then the harness summarizing the repeats and printing the result
+line). With `--profile`, the harness takes the run's metadata for the CSV,
+whose `gitHash` column comes from `git describe` run as a subprocess, when the
+test's guard creates the profiler, before the warmup, so none of it lands in
+the range.
 
 ## Step 3: The Same Call in Three Ranges
 
@@ -262,6 +253,10 @@ range closed. Step 3's capture is from that tree.
 bench run ./build/bin/ptests/BenchDemo_Gpu_05_NvtxAnnotation --profile nsight -- \
   --gtest_filter=NvtxAnnotation.G1Phases --cycles 20 --repeats 3
 ```
+
+Its output, with two stretches cut that Step 2's output shows: the lines
+between `Running:` and the result line, and every line after the test's `OK`
+line:
 
 ```
 [bench] removed bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile.nsys-rep from a previous run
@@ -272,8 +267,8 @@ bench run ./build/bin/ptests/BenchDemo_Gpu_05_NvtxAnnotation --profile nsight --
 [bench] removed bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/cuda_gpu_mem_time_sum.txt from a previous run
 Running: nsys profile -o bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile -t cuda,nvtx --force-overwrite true ./build/bin/ptests/BenchDemo_Gpu_05_NvtxAnnotation --profile nsight --gtest_filter=NvtxAnnotation.G1Phases --cycles 20 --repeats 3
 ...
-[NvtxAnnotation.G1Phases]  953.700 us/call  CV=0.4%  ~1.0K calls/s  (p10=949.820 p90=957.460 sd=3.899)
-[       OK ] NvtxAnnotation.G1Phases (212 ms)
+[NvtxAnnotation.G1Phases]  963.589 us/call  CV=0.1%  ~1.0K calls/s  (p10=963.516 p90=965.764 sd=1.304)
+[       OK ] NvtxAnnotation.G1Phases (214 ms)
 ...
 ```
 
@@ -284,14 +279,16 @@ the SQLite export and the four summaries.
 nsys stats --force-export=true --report nvtx_pushpop_sum bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile.nsys-rep
 ```
 
+Its output, with the lines before the table cut:
+
 ```
 ...
  Time (%)  Total Time (ns)  Instances    Avg (ns)      Med (ns)     Min (ns)    Max (ns)   StdDev (ns)           Range
  --------  ---------------  ---------  ------------  ------------  ----------  ----------  -----------  ------------------------
-     52.7       64,930,807          1  64,930,807.0  64,930,807.0  64,930,807  64,930,807          0.0  :NvtxAnnotation.G1Phases
-     33.3       40,984,001         61     671,868.9     669,703.0     645,741     753,602     17,993.0  :copy_in
-     11.5       14,225,526         61     233,205.3     233,111.0     219,509     257,741      8,370.7  :copy_out
-      2.5        3,112,543         61      51,025.3      46,843.0      44,639     232,667     24,387.5  :kernel
+     49.6       58,026,202          1  58,026,202.0  58,026,202.0  58,026,202  58,026,202          0.0  :NvtxAnnotation.G1Phases
+     34.8       40,711,765         61     667,406.0     661,963.0     641,972     758,204     19,246.9  :copy_in
+     12.9       15,092,515         61     247,418.3     247,324.0     227,732     269,232      7,143.4  :copy_out
+      2.6        3,076,796         61      50,439.3      46,602.0      44,657     222,602     22,618.3  :kernel
 ```
 
 The test's range, and 61 of each phase, one per call. Which phases are whose,
@@ -301,29 +298,33 @@ and how they nest, is in the trace:
 nsys stats --force-export=true --report nvtx_pushpop_trace bench-out/BenchDemo_Gpu_05_NvtxAnnotation.nsight/profile.nsys-rep
 ```
 
+Its first seven rows, with the lines before the table and the other 177 rows
+cut:
+
 ```
 ...
- Start (ns)    End (ns)    Duration (ns)  DurChild (ns)  DurNonChild (ns)            Name             PID     TID    Lvl  NumChild  RangeId  ParentId  RangeStack          NameTree
- -----------  -----------  -------------  -------------  ----------------  ------------------------  ------  ------  ---  --------  -------  --------  ----------  ------------------------
- 178,263,740  179,017,342        753,602              0           753,602  :copy_in                  35,518  35,518    0         0        1            :1          :copy_in
- 179,018,944  179,251,611        232,667              0           232,667  :kernel                   35,518  35,518    0         0        2            :2          :kernel
- 179,252,278  179,496,981        244,703              0           244,703  :copy_out                 35,518  35,518    0         0        3            :3          :copy_out
- 179,522,935  244,453,742     64,930,807     57,091,098         7,839,709  :NvtxAnnotation.G1Phases  35,518  35,518    0       180        4            :4          :NvtxAnnotation.G1Phases
- 179,533,426  180,223,592        690,166              0           690,166  :copy_in                  35,518  35,518    1         0        5         4  :4:5        --:copy_in
- 180,224,305  180,274,991         50,686              0            50,686  :kernel                   35,518  35,518    1         0        6         4  :4:6        --:kernel
- 180,275,472  180,519,685        244,213              0           244,213  :copy_out                 35,518  35,518    1         0        7         4  :4:7        --:copy_out
+ Start (ns)    End (ns)    Duration (ns)  DurChild (ns)  DurNonChild (ns)            Name              PID      TID    Lvl  NumChild  RangeId  ParentId  RangeStack          NameTree
+ -----------  -----------  -------------  -------------  ----------------  ------------------------  -------  -------  ---  --------  -------  --------  ----------  ------------------------
+ 158,920,074  159,678,278        758,204              0           758,204  :copy_in                  630,007  630,007    0         0        1            :1          :copy_in
+ 159,679,472  159,902,074        222,602              0           222,602  :kernel                   630,007  630,007    0         0        2            :2          :kernel
+ 159,902,870  160,150,111        247,241              0           247,241  :copy_out                 630,007  630,007    0         0        3            :3          :copy_out
+ 160,172,185  218,198,387     58,026,202     57,653,029           373,173  :NvtxAnnotation.G1Phases  630,007  630,007    0       180        4            :4          :NvtxAnnotation.G1Phases
+ 160,272,287  160,985,102        712,815              0           712,815  :copy_in                  630,007  630,007    1         0        5         4  :4:5        --:copy_in
+ 160,985,870  161,037,213         51,343              0            51,343  :kernel                   630,007  630,007    1         0        6         4  :4:6        --:kernel
+ 161,038,037  161,276,315        238,278              0           238,278  :copy_out                 630,007  630,007    1         0        7         4  :4:7        --:copy_out
 ...
 ```
 
 - **Level 0, before the test's range:** the warmup call's three phases. The
   warmup runs before the harness opens the test's range, so its phases have no
-  parent. Its `kernel` range is the longest, 232.7 us: it holds the process's
-  first launch, which loads the kernel's code (`cuLibraryLoadData`, 44.6 us),
-  and the kernel's first run (40.2 us).
+  parent. Its `kernel` range is the longest of the 61, 222.6 us: it holds the
+  process's first launch, which loads the kernel's code (`cuLibraryLoadData`,
+  39.5 us), and the kernel's first run (40.4 us).
 - **The test's range** (`RangeId` 4) has 180 children, three for each of the 60
-  measured calls. They take 57.09 ms of it (`DurChild`); the other 7.84 ms
-  (`DurNonChild`) are almost all after the last call: the `git describe`
-  this capture's tree ran inside the first test's range (Step 2).
+  measured calls. They take 57.65 ms of it (`DurChild`); the other 0.37 ms
+  (`DurNonChild`) lie outside them: 0.10 ms before the first call's `copy_in`,
+  while the harness starts the measurement, 0.21 ms in the gaps from one phase
+  to the next, and 0.06 ms after the last `copy_out`.
 - **Level 1, inside it:** each measured call's `copy_in`, `kernel` and
   `copy_out`, in that order, each closed before the next opens, with `ParentId`
   4 and a `--:` in `NameTree` for their depth.
@@ -333,8 +334,8 @@ nsys stats --force-export=true --report nvtx_pushpop_trace bench-out/BenchDemo_G
 
 ## Step 4: Read the Ranges
 
-By the summary's medians, a `G1Phases` call is 670 us in `copy_in`, 47 us in
-`kernel` and 233 us in `copy_out`: 950 us of the 954 us a call took under
+By the summary's medians, a `G1Phases` call is 662 us in `copy_in`, 47 us in
+`kernel` and 247 us in `copy_out`: 956 us of the 964 us a call took under
 `nsys`. The start and end of every range, CUDA call and GPU operation are in
 the report's traces, which `nsys stats` writes as CSV files:
 
@@ -353,75 +354,72 @@ to its median):
 
 | Range      | Median | Before its first CUDA call | From that call to the GPU's first operation | GPU operations | From the last one to the range's end |
 | ---------- | ------ | -------------------------- | ------------------------------------------- | -------------- | ------------------------------------ |
-| `copy_in`  | 669.4  | 398.2                      | 215.2                                       | 35.4           | 17.3                                 |
-| `kernel`   | 46.8   | 1.9                        | 7.6                                         | 22.6           | 14.3                                 |
-| `copy_out` | 233.1  | 0.3                        | 7.1                                         | 15.3           | 210.3                                |
+| `copy_in`  | 661.9  | 386.7                      | 218.9                                       | 38.9           | 16.6                                 |
+| `kernel`   | 46.6   | 2.0                        | 7.4                                         | 22.6           | 14.3                                 |
+| `copy_out` | 247.5  | 0.3                        | 7.5                                         | 15.4           | 220.6                                |
 
 What the ranges say about the call:
 
-- **The GPU works about 73 us of it:** the two copies in (35.4 us from the
+- **The GPU works about 77 us of it:** the two copies in (38.9 us from the
   first one's start to the second one's end), the kernel (22.6 us) and the copy
-  back (15.3 us).
-- **The host copies take most of it.** `copy_in` spends 398 us before its first
+  back (15.4 us).
+- **The host copies take most of it.** `copy_in` spends 387 us before its first
   CUDA call, which is the host copying x and y, 4.19 MB each, into the pinned
-  buffers; `copy_out` spends 210 us after its copy, which is the wait returning
+  buffers; `copy_out` spends 221 us after its copy, which is the wait returning
   and the host copying y back out. In Step 2's capture these copies were the
   time with no CUDA call between one call's wait and the next call's first copy;
   the ranges name them.
 - **The first copy starts late.** From queueing the first copy to the GPU
-  starting it, 215 us pass, as in Step 2's `G1` (216 us): this rig's slow band
-  (see [What Should Reproduce](#what-should-reproduce)). The ranges place the
-  delay: it is the first copy's, which follows about 600 us in which the GPU
-  had nothing to do. The kernel and the copy back, each queued right after a
-  wait, start within 8 us.
-- **A range is not its work.** The `kernel` range, 46.8 us, holds the launch
+  starting it, 219 us pass, against 16 us in Step 2's `G1`: Step 3's capture is
+  in this rig's slow band and Step 2's in its fast band (see
+  [What Should Reproduce](#what-should-reproduce)), and in four more captures
+  of Step 2's command, all in the slow band, the delay took 214 to 219 us. The
+  ranges place the delay: it is the first copy's, which follows about 610 us in
+  which the GPU had nothing to do. The kernel and the copy back, each queued
+  right after a wait, start within 8 us.
+- **A range is not its work.** The `kernel` range, 46.6 us, holds the launch
   call, the kernel's 22.6 us and the wait returning; read a kernel's own time
   from the GPU's summary (`cuda_gpu_kern_sum.txt`), as walkthrough 11 does.
 
 What not to conclude: that `G1` spends its time the same way to the
 microsecond. The ranges describe `G1Phases`, which waits three times a call and
-queues each phase only after the last one finished; it took 34.1 us a call more
-than `G1` in Step 1, and under `nsys` it took 62.2 to 71.2 us more than `G1`
-in four pairs of captures. The GPU's work and the host's copies are the same in both
-calls; what the waits change is when each piece starts.
+queues each phase only after the last one finished; it took 39.1 us a call more
+than `G1` in Step 1, and under `nsys` 27.6 to 74.5 us more than `G1` in the four
+pairs of captures in which both were in the slow band (Step 2's and Step 3's
+captures, in different bands, differ by 305.3 us). The GPU's work and the host's
+copies are the same in both calls; what the waits change is when each piece
+starts.
 
 ## What Should Reproduce
 
-| Reading                                    | On this rig                                                                                                              | Elsewhere                                                                                                                 |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Step 2's ranges                            | one, `NvtxAnnotation.G1`, with no range inside                                                                           | the same: they are the code's                                                                                             |
-| Step 3's ranges                            | the test's, with 60 calls' `copy_in`, `kernel`, `copy_out` at level 1 inside it; the warmup's three at level 0 before it | the same; the check below holds them                                                                                      |
-| CUDA calls a call                          | `G1`: three copies, one launch, one wait; `G1Phases`: the same with three waits                                          | the same                                                                                                                  |
-| phase medians (`nvtx_pushpop_sum`)         | `copy_in` 655.6 to 676.4 us, `kernel` 46.6 to 47.7 us, `copy_out` 227.4 to 250.0 us, over five captures in two sessions  | the order and what each holds should match; their lengths depend on the host's copies, the GPU and how they are connected |
-| the GPU's operations in a `G1` call        | 69.6 to 70.9 us, over five captures                                                                                      | depends on the GPU; on a discrete GPU the copies cross PCIe and take longer ([walkthrough 10](10_GPU_BASIC_WORKFLOW.md))  |
-| the first test's range after its last call | 0.26 ms (Step 2); a second test's 0.23 to 0.36 ms in nine captures from earlier trees (below)                            | the last call's wait returning and its copy of y; their length depends on the host                                        |
-| `G1Phases` minus `G1` (Step 1)             | 26.6 to 42.6 us in eleven of fifteen runs (below)                                                                        | what a wait costs depends on the GPU and its driver                                                                       |
-| absolute times                             | 874.8 / 908.9 us (the reference run)                                                                                     | will differ                                                                                                               |
+| Reading                              | On this rig                                                                                                                 | Elsewhere                                                                                                                     |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Step 2's ranges                      | one, `NvtxAnnotation.G1`, with no range inside                                                                              | the same: they are the code's                                                                                                 |
+| Step 3's ranges                      | the test's, with 60 calls' `copy_in`, `kernel`, `copy_out` at level 1 inside it; the warmup's three at level 0 before it    | the same; the check below holds them                                                                                          |
+| CUDA calls a call                    | `G1`: three copies, one launch, one wait; `G1Phases`: the same with three waits                                             | the same                                                                                                                      |
+| phase medians (`nvtx_pushpop_sum`)   | `copy_in` 662.0 to 675.8 us, `kernel` 46.5 to 55.0 us, `copy_out` 247.3 to 259.2 us, over five captures of Step 3's command | the order and what each holds should match; their lengths depend on the host's copies, the GPU and how they are connected     |
+| the GPU's operations in a `G1` call  | 69.3 to 70.2 us, over five captures of Step 2's command                                                                     | depends on the GPU; on a discrete GPU the copies cross PCIe and take longer ([walkthrough 10](10_GPU_BASIC_WORKFLOW.md))      |
+| the test's range after its last call | 0.27 ms (Step 2); 0.27 to 0.30 ms over the ten captures of Steps 2 and 3 (below)                                            | the last call's wait returning and its copy of y, then the harness's summary of the repeats; their length depends on the host |
+| `G1Phases` minus `G1` (Step 1)       | 31.9 to 43.8 us over fifteen runs (below)                                                                                   | what a wait costs depends on the GPU and its driver                                                                           |
+| absolute times                       | 628.9 / 668.0 us (the reference run)                                                                                        | will differ                                                                                                                   |
 
 The demo's two tests fail if their answer is wrong; the ranges are held by the
 check described in [What Keeps This Page True](#what-keeps-this-page-true).
 
-**The first test's range closes with its last call.** In Step 2's capture it
-ended 0.26 ms after the last copy back. Earlier trees ran `git describe`
-inside the first test's range of a process (Step 2): with the clocks locked,
-in the first two sessions, that range ended 7.9 to 8.5 ms after the last copy
-back in each of nine captures, and in an earlier session, with the clocks as
-found, 12.4 to 13.9 ms after it in five captures and 15.2 to 35.1 ms in three
-beside a parallel build. A second test's range, which held no subprocess,
-ended 0.24 ms after its last copy back with the clocks locked, and 0.23 to
-0.36 ms after it in eight captures with them as found.
+**The test's range closes with its last call.** In Step 2's capture it ended
+0.27 ms after the last copy back, and over the ten captures of Steps 2 and 3,
+0.27 to 0.30 ms after it: the last call's wait returning and its copy of y
+out, then the harness summarizing the repeats and printing the result line.
 
-**Both tests move between two bands on this rig.** Over fifteen runs of Step
-1's command in two sessions, with the clocks locked, `G1` read 629.5 to
-643.5 us in three runs and 872.1 to 906.2 us in twelve; `G1Phases` read 666.3
-to 676.3 us in five and 903.1 to 945.8 us in ten. In two runs the two
-tests landed in different bands (`G1` 872.1 and 875.5 us, `G1Phases` 666.3 and
-676.3 us), and a test that changed band part-way through a run shows a CV above
-5% (6.6% to 14.2%, in five runs). Where both landed in the same band,
-`G1Phases` read 26.6 to 42.6 us more than `G1` in eleven runs, 0.9 us more in
-one and 71.3 us more in one. All nine captures (Steps 2 and 3, and one of both
-tests) were in the slow band, with the GPU starting a call's first copy 212 to
-219 us after the host queued it; the rig document describes the bands
+**Both tests move between two bands on this rig.** All fifteen runs of Step
+1's command, with the clocks locked, landed in the fast band: `G1` read 628.9
+to 642.5 us and `G1Phases` 665.4 to 680.1 us, with CVs of 0.4% to 2.6%, and
+`G1Phases` read 31.9 to 43.8 us more than `G1` in each. Under `nsys`, nine of
+the ten captures were in the slow band, with the GPU starting a call's first
+copy 214 to 220 us after the host queued it by their medians: `G1` read 892.7
+to 948.1 us in four, and `G1Phases` 961.2 to 991.5 us in all five. Step 2's
+capture of `G1` was in the fast band, 658.3 us, with the GPU starting a call's
+first copy 16 us after the host queued it. The rig document describes the bands
 ([rig-specific behavior](../../docs/rigs/RIG_THOR_AGX.md#5-rig-specific-behavior)).
 Another run of unchanged code can land outside every range on this page.
 
@@ -449,13 +447,37 @@ Another run of unchanged code can land outside every range on this page.
   `nsys` around the process captures nothing: the test runs and passes, and
   the run exits with status 4, after its report names the command that would
   capture it; see [walkthrough 11](11_NSIGHT_PROFILER.md#if-it-does-not-match).
+- **`nsys` stops before the benchmark starts.** `nsys` keeps its temporary
+  files under `/tmp/nvidia`, and an Nsight tool run as root, such as `ncu` under
+  `sudo` in walkthroughs 11 and 12, can leave that folder owned by root. An
+  ordinary user's `nsys` then cannot create its own folder in it. On this rig,
+  with root's `/tmp/nvidia` in place, a `bench run --profile nsight` of
+  walkthrough 11's demo printed:
+
+  ```
+  Running: nsys profile -o bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile -t cuda,nvtx --force-overwrite true ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --profile nsight --gtest_filter=NsightProfiler.KernelOneThreadPerBlock --cycles 20 --repeats 3
+  Failed to create directory "/tmp/nvidia/nsight_systems": Permission denied
+
+  NOTE: If you are using a system that does not allow writing to "/tmp" or
+  where the "/tmp" directory has limited storage you can use the TMPDIR environment
+  variable to set a different location.
+  Error: the benchmark exited with status 1
+  ```
+
+  Set `TMPDIR` to a folder of your own before `bench run`
+  (`export TMPDIR=$(mktemp -d)`). Root's folder holds the working files of any
+  Nsight tool running as root, so remove it (`sudo rm -rf -- /tmp/nvidia`) only
+  when none is running. The check below skips in this case and quotes what
+  `nsys` printed.
+
 - **`nsys stats` refuses the report.** After `bench run` has summarized a
   report, `nsys stats` without `--force-export=true` can stop at the SQLite
   export left beside it; every read on this page passes the flag (walkthrough
   11 shows the message).
 - **`G1` or `G1Phases` moved by a quarter or more.** They move between two
-  bands on this rig (above): down 25% to 31% from the slow band, up 33% to 44%
-  from the fast one. The reference run has both in the slow band.
+  bands on this rig (above): under `nsys`, `G1`'s four slow-band captures read
+  36% to 44% more than its fast-band one. The reference run has both in the
+  fast band, as every run of Step 1's command on this page does.
 
 ## Check Against the Reference
 
@@ -466,31 +488,31 @@ bench compare src/bench/demo/reference/thor/13_nvtx_annotation.csv nvtx_annotati
 ```
 Test                         Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 -----------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-NvtxAnnotation.G1           874.80000     629.47500  -245.32500    -28.0%      0.8%      3.4%  IMPROVEMENT
-NvtxAnnotation.G1Phases     908.92500     666.77500  -242.15000    -26.6%      0.2%      0.4%  IMPROVEMENT
+NvtxAnnotation.G1           628.88700     640.33700   +11.45000     +1.8%      2.1%      0.7%  neutral
+NvtxAnnotation.G1Phases     668.03200     678.33700   +10.30500     +1.5%      1.0%      0.8%  neutral
 
-  2 improvement(s)  0 neutral
+  2 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
   the CV of each run is its own spread, not the spread between the runs.
 ```
 
-The replay's run landed in the fast band, 28.0% and 26.6% below the reference,
-which is in the slow band: both tests read `IMPROVEMENT` with nothing changed.
-`bench compare` labels a test `REGRESSION` when its median is more than the
-threshold (5% unless `--threshold` says otherwise) above the reference's,
-`IMPROVEMENT` when it is more than that below it, and `neutral` otherwise. The
-labels describe the difference between two runs and are not a significance
-test; the two CV columns are each run's own spread, not the spread between the
-runs. Compare a run with the reference only when both landed in the same band
-(above).
+The candidate is the last of Step 1's fifteen runs. It and the reference both
+landed in the fast band, and both tests read `neutral`: `G1` 1.8% and
+`G1Phases` 1.5% above the reference. `bench compare` labels a test `REGRESSION`
+when its median is more than the threshold (5% unless `--threshold` says
+otherwise) above the reference's, `IMPROVEMENT` when it is more than that below
+it, and `neutral` otherwise. The labels describe the difference between two
+runs and are not a significance test; the two CV columns are each run's own
+spread, not the spread between the runs. Compare a run with the reference only
+when both landed in the same band (above).
 
-The reference CSV is one of the ten runs of Step 1 in the first session: the
-one whose two medians sit closest to the median of each test across the ten
-(874.7 and 908.0 us); across all fifteen runs of both sessions it is the same
-run. It was captured from a copy of the development tree without its git
-metadata, so its `gitHash` column reads `unknown`.
+The reference CSV is the run Step 1 shows, the first of the fifteen. Its
+medians, 628.9 and 668.0 us, sit at the low end of the fifteen runs' 628.9 to
+642.5 and 665.4 to 680.1 us. Its `gitHash` column reads `unknown`:
+`git describe` found no git checkout in the folder the run started in. Its
+`hostname` column holds the board's host name, `kalex`.
 
 ## What Keeps This Page True
 
@@ -521,7 +543,9 @@ metadata, so its `gitHash` column reads `unknown`.
   small library stands in for the NVTX tool and records every push and pop,
   and the test fails unless the range opens after the warmup and closes before
   the measurement returns, for a kernel, a CPU baseline, a multi-GPU and a CPU
-  measurement, and for two measurements in one test.
+  measurement, and for two measurements in one test, and unless a measurement
+  that fails, on the GPU or the CPU, closes its range before the error reaches
+  the caller and leaves the next measurement a range of its own.
 - The example's unit tests hold `G1` to the CPU loop's answers.
 
 All of them are registered with `ctest`, the range tests under the `nsight`
@@ -531,11 +555,15 @@ label (the check also under `demo`), so a GPU build's test run includes them:
 ctest --test-dir build -L nsight
 ```
 
+On this rig, with `TMPDIR` set to a folder of your own
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L nsight`), it selects 32 tests,
+and all 32 pass: the check, the seven cases of `TestBenchNsightRange`, and 24
+entries for `NsysCsvTest`, `NsysReportTest`, `NvtxTraceTest` and
+`NsysCaptureTest`. Without that `TMPDIR`, while `/tmp/nvidia` is root's, the
+check skips instead ([If It Does Not Match](#if-it-does-not-match)).
+
 The demo's two timing tests are not registered: what they measure belongs to
-the machine they run on. This repository has no continuous-integration lane on
-the reference board, so before a release the page's commands are run on the
-rig by hand, and the page and its reference CSV are re-captured when what they
-show changes.
+the machine they run on.
 
 ## See Also
 

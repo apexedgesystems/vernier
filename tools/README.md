@@ -489,7 +489,7 @@ timed on core 3 after one untimed run, without heaptrack's start on
 performance, 3.96 s, and 8.60 s with `BENCH_SUDO=1`, under which the
 bpftrace and off-CPU probes attach and run; on the
 [Jetson AGX Thor rig](../src/bench/docs/rigs/RIG_THOR_AGX.md), with its clocks
-as found, 1.35 s, and 3.26 s with `BENCH_SUDO=1`. That start adds one
+left to the governor, 1.35 s, and 3.26 s with `BENCH_SUDO=1`. That start adds one
 heaptrack start: in the project's CPU image on an x86-64 laptop, with
 heaptrack 1.5.0, 41.9 ms (the median of 21 runs, 40.3 to 47.5 ms), as long as
 its start on `/bin/true` there. Where heaptrack does not pass the status

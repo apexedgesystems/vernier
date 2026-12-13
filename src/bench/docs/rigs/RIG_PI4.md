@@ -1,7 +1,6 @@
 # Reference Rig: Raspberry Pi 4 Model B
 
 **Used by:** CPU walkthroughs
-**Captured:** 2026-09-19
 **See also:** [Reference Rigs](README.md)
 
 ---
@@ -111,8 +110,9 @@ cmake --build build -j4
 source build/.env          # puts the bench CLI on PATH
 ```
 
-On this rig the build takes about eight and a half minutes, most of it the
-Rust CLI, and the unit tests pass (`ctest --test-dir build`).
+On this rig a first build at `-j4`, the Rust CLI's crates fetched and built
+included, takes about 22 minutes. `ctest --test-dir build` runs 1,115 tests
+here: each one passes or skips saying why.
 
 ## 4. Running a Measurement
 
@@ -138,16 +138,23 @@ taskset -c 3 ./build/bin/ptests/<Test> --repeats 10 --csv out.csv
 vcgencmd get_throttled                    # unchanged, or distrust the run
 ```
 
-- **Governor.** The default is `ondemand`. On a test with 34-millisecond
-  rounds, pinning the governor and the core took the CV from 2.1-2.9% to
-  1.3-2.3% over three runs each; the median did not move.
+- **Governor.** The default is `ondemand`. On walkthrough 01's step 1, three
+  runs each, pinning the governor and the core took `JoinV1`'s CV from 2.2-3.5%
+  to 1.8-2.2% and `JoinV0`'s from 0.1-1.0% to 0.1-0.5%; the medians read 945 to
+  1018 us and 20.1 us as found, 938 to 976 us and 20.3 to 21.2 us pinned.
 - **Core.** Pin the test to the last core.
 - **Throttling.** The throttle word has sticky bits. If it changes across
   a run, an under-voltage or thermal event happened during the
   measurement. Use a supply that holds 5 V under load and a heat sink or
-  fan; this rig idles at 36 C.
-- **Valgrind tools.** Callgrind, Massif, Memcheck and Helgrind run 20 to
-  100 times slower, on an already slow core. The CPU walkthroughs size
+  fan; this rig, with its heat sink, read 24 C at rest and at most 37 C after
+  the walkthroughs' runs.
+- **Valgrind tools.** On this board the walkthroughs' profiled calls ran
+  2.1 and 6.2 times as long under massif, 54 and 90 times under callgrind,
+  about 116 times under memcheck and hundreds of times under helgrind
+  (walkthroughs [14](../../demo/docs/14_MASSIF_PROFILER.md),
+  [07](../../demo/docs/07_CALLGRIND_PROFILER.md),
+  [15](../../demo/docs/15_MEMCHECK_PROFILER.md) and
+  [20](../../demo/docs/20_HELGRIND_PROFILER.md)). The CPU walkthroughs size
   their profiled runs for this board; keep `--cycles` small under
   `--profile`.
 
@@ -181,9 +188,7 @@ vcgencmd get_throttled                    # unchanged, or distrust the run
 BENCH_SUDO=1 bench doctor build/bin/ptests/BenchmarkCPU_PTEST
 ```
 
-Expected on this rig, captured 2026-10-17 (UTC) from the development tree at
-project version 1.0.3 (`bench 1.0.3`), the binary's readiness section above
-it left out:
+Expected on this rig, the binary's readiness section above it left out:
 
 ```
 === Profiler Backend Doctor (default mode of each backend) ===
@@ -203,7 +208,7 @@ it left out:
              Install the CUDA toolkit's Nsight Compute (ncu), or add its bin folder (for example /usr/local/cuda/bin) to PATH.
   [FAIL] nsight     missing: nsys not found on PATH
              Install the CUDA toolkit's Nsight Systems (nsys), or add its bin folder (for example /usr/local/cuda/bin) to PATH.
-  [OK]   offcpu     the off-CPU script, with a 5 s self-exit added, stayed running for the 1500 ms start grace through sudo -n (BENCH_SUDO=1) and stopped on SIGINT through sudo -n kill (probe with /usr/bin/bpftrace), and a copy with unbuffered output armed on this process's arm thread (pid 33733, thread 33832); not checked: the grant for the run's own command (/usr/bin/bpftrace -B none -e <the off-CPU script> <benchmark pid>), SIGTERM and SIGKILL through sudo, and the run's capture
+  [OK]   offcpu     the off-CPU script, with a 5 s self-exit added, stayed running for the 1500 ms start grace through sudo -n (BENCH_SUDO=1) and stopped on SIGINT through sudo -n kill (probe with /usr/bin/bpftrace), and a copy with unbuffered output armed on this process's arm thread (pid 169295, thread 169396); not checked: the grant for the run's own command (/usr/bin/bpftrace -B none -e <the off-CPU script> <benchmark pid>), SIGTERM and SIGKILL through sudo, and the run's capture
   [WARN] perf       perf stat counts this process, but branches:u <not supported> here; those columns stay empty; kernel.perf_event_paranoid=2 limits this user to user-space events
   [FAIL] rapl       unsupported: rapl reads Intel's RAPL energy registers, and /proc/cpuinfo names no CPU vendor here
   [FAIL] rocprof    missing: rocprof not found on PATH
@@ -218,16 +223,13 @@ it left out:
   --require accepts only [OK]; a run may proceed with a [WARN] caveat.
 ```
 
-The `rapl` row in this block was not captured on this rig: it is the row
-the backend prints where `/proc/cpuinfo` names no CPU vendor, as on an
-ARM CPU, and the block is still to be recaptured here.
-
 Six backends fail here: the three NVIDIA tools, which this rig does not
 have, `rapl`, which is Intel-only, `rocprof`, which is AMD's, and `jemalloc`,
 because the distribution's jemalloc is built without profiling. With the
 profiling build from the [one-time setup](#2-one-time-setup) first on
 `LD_LIBRARY_PATH`, as the jemalloc walkthrough selects it, the `jemalloc` row
 is `[OK]`, naming that library. `perf` warns because this core has no
-`branches:u` event, so the branch columns stay empty. Without `BENCH_SUDO=1`,
+`branches:u` event: that line of perf's report reads `<not supported>`, and
+perf's counts stay in its `stat.txt`, not in the CSV. Without `BENCH_SUDO=1`,
 `bpftrace` and `offcpu` fail as `denied:`, quoting bpftrace: `ERROR: bpftrace
 currently only supports running as the root user.`

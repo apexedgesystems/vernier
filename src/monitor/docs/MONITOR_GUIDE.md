@@ -41,6 +41,12 @@ memory, scheduling and the work around a record can change them in an
 application. This guide quotes no other per-sample time,
 and the repository's tests measure none.
 
+The C++ blocks below are fragments of a program that links
+`vernier::monitor`: statements of a function, after the includes and the
+monitor that [Construction](#construction) shows.
+[`MonitorEnvVarExample.cpp`](../examples/MonitorEnvVarExample.cpp) is a whole
+program.
+
 ## Lifecycle
 
 The documented sequence is: configure, set thresholds, `start()`,
@@ -179,24 +185,38 @@ monitor.setThreshold("decode", decoder.id, 5000);  // before start()
 so a threshold set afterwards applies only to a later `start()`.
 
 When a scope exceeds its threshold, the sample is flagged as
-`THRESHOLD_BREACH` and -- if `consoleLevel <= WARNING` -- a line is
-emitted immediately so an operator can react in real time.
+`THRESHOLD_BREACH`, and the console sink writes a line for it at once,
+whatever its level, so an operator can react in real time; the file sink
+records it too. A sink at `WARNING` writes breaches and nothing else, and so
+does one at `CRITICAL`.
 
 ## Output
 
-The end-of-run summary table groups samples by tag + scope:
+The end-of-run summary table groups samples by tag + scope. The shipped
+example, [`MonitorEnvVarExample.cpp`](../examples/MonitorEnvVarExample.cpp),
+run with breaches and the summary on the console:
+
+```bash
+VERNIER_MONITOR_CONSOLE=WARNING ./build/native-linux-release/bin/examples/MonitorEnvVarExample
+```
 
 ```
 vernier::monitor summary
---------------------------------------------------------------------------
- Tag           Scope              Calls   Median     P99      Max     Breaches
- decoder/1     process_frame      10421   1.23 ms   4.87 ms  12.1 ms   3
- decoder/1     decode              5210   0.61 ms   2.10 ms   8.4 ms   1
- decoder/1     render              5210   0.55 ms   1.91 ms   3.4 ms   0
- io/2          bytes_written (c)  10421   -         -         9043712  -
---------------------------------------------------------------------------
- Total samples: 31263 | Dropped: 0 | Wall time: 62.3 s
+Tag                  Scope                       Calls     Median        P99        Max Breaches
+-------------------- ------------------------ -------- ---------- ---------- ---------- --------
+decoder/1            decode                         50    0.857 ms    0.863 ms    0.863 ms        0
+decoder/1            frames (c)                     50          -          -         50        -
+decoder/1            render                         50    0.457 ms    0.462 ms    0.462 ms        0
+io/2                 queue_depth (g)                50      7.000     15.000     15.000        -
+
+Total samples: 200 | Dropped: 0 | Wall time: 0.1 s
 ```
+
+A scope's row gives the median, the 99th percentile and the largest of its
+durations, in milliseconds, and how many breached its threshold. A counter's
+row, marked `(c)`, gives the number of increments in `Calls` and their sum in
+`Max`. A gauge's row, marked `(g)`, gives the median, 99th percentile and
+largest of its readings, in the gauge's own unit.
 
 `stop()` writes it to stderr when the console sink is configured, after
 the queue has been drained: `Total samples` counts every sample the
@@ -204,14 +224,37 @@ monitor accepted, `Dropped` counts what the ring buffer had no room for,
 and the `Calls` column adds up to the difference. When the console sink
 is off, the same table is still available through `monitor.summary()`.
 
-The file sink writes a tab-delimited record per sample, suitable for
-post-run analysis with awk / pandas / `bench` Python tools. A file it cannot
-open or write, and a file sink with an empty path, are reported on stderr; the
-program goes on. A write failure is reported once, then at `stop()` with an
-upper bound on what is missing: the records given after the last write it
-confirmed and before the failure. The C library may have written some of those
-before the write failed, so up to that many are missing from the file, not
-necessarily all of them.
+The file sink appends one tab-separated line per sample, with no header: the
+steady-clock timestamp in nanoseconds, the kind (`SCOPE`, `COUNTER` or
+`GAUGE`), the tag as `name/id`, the scope name, the duration in nanoseconds
+(0 for counters and gauges), and the value: a counter's delta, a gauge's
+reading, and 0 for a scope. A scope that took longer than its threshold has
+the threshold in microseconds as its value and a seventh field,
+`THRESHOLD_BREACH`. The file is not a benchmark CSV, so `bench summary`,
+`bench compare` and `bench-plot` do not read it; awk and pandas do:
+
+```bash
+# Calls, mean and longest duration of each timed scope
+awk -F'\t' '$2 == "SCOPE" { k = $3 " " $4; n[k]++; s[k] += $5; if ($5 > m[k]) m[k] = $5 }
+  END { for (k in n) printf "%-22s %6d calls  mean %.3f ms  max %.3f ms\n",
+                            k, n[k], s[k] / n[k] / 1e6, m[k] / 1e6 }' /tmp/run.vmon
+```
+
+```python
+import pandas as pd
+
+cols = ["timestamp_ns", "kind", "tag", "scope", "duration_ns", "value", "flag"]
+df = pd.read_csv("/tmp/run.vmon", sep="\t", header=None, names=cols)
+scopes = df[df.kind == "SCOPE"]
+print(scopes.groupby(["tag", "scope"]).duration_ns.describe(percentiles=[0.5, 0.99]))
+```
+
+A file it cannot open or write, and a file sink with an empty path, are
+reported on stderr; the program goes on. A write failure is reported once,
+then at `stop()` with an upper bound on what is missing: the records given
+after the last write it confirmed and before the failure. The C library may
+have written some of those before the write failed, so up to that many are
+missing from the file, not necessarily all of them.
 
 ## When to reach for monitor vs. bench
 
