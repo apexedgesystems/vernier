@@ -56,7 +56,8 @@ TOOLS_CHECK_FILES ?= bin/tools/rust/bench bin/tools/py/bench-plot
 
 tools-check:
 	@$(call _require_list,TOOLS_CHECK_FILES,$(TOOLS_CHECK_FILES))
-	@bash "$(BUILD_TOOLS)/sh/check-tools-built.sh" "$(TOOLS_CHECK_DIR)" $(TOOLS_CHECK_FILES)
+	@head -c1 -- $(addprefix $(TOOLS_CHECK_DIR)/,$(TOOLS_CHECK_FILES)) > /dev/null
+	$(call log,tools,Every tool is built under $(TOOLS_CHECK_DIR))
 
 .PHONY: tools-check
 
