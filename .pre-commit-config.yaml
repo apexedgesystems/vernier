@@ -186,10 +186,16 @@ repos:
         files: ^ExternalDependencies\.cmake$
         pass_filenames: false
 
-      - id: make-files-local
+      - id: make-line-length-local
+        name: Make files hold no line over 100 columns (local)
+        entry: '^(\t.{93,}|[^\t].{100,})'
+        language: pygrep
+        files: ^(Makefile|mk/.*\.mk)$
+
+      - id: make-no-program-local
         name: Make files hold no program (local)
-        entry: python3 tools/build/py/bin/check-make-files.py
-        language: system
+        entry: '^(?!\s*#).*(?:(?<![\w.-])(?:python[0-9.]*\s+(?:-\w+\s+)*-c|perl|[gmn]?awk|sed)(?![\w.-])|\$\$[({]|`|\$[({][\w.-]*\$[({\w])'
+        language: pygrep
         files: ^(Makefile|mk/.*\.mk)$
 
       - id: shfmt-local
