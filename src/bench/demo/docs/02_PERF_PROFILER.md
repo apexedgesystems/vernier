@@ -709,7 +709,7 @@ join example's other tests, so an ordinary test run includes them:
 ctest --test-dir build -L demo
 ```
 
-On this rig the label selects 161 tests, and none fails. The three counting
+On this rig the label selects 168 tests, and none fails. The three counting
 tests pass. Four others skip, each saying why: the two jemalloc tests, because
 the system's jemalloc is built without profiling; RAPL's energy test, because
 RAPL reads Intel's energy registers; and a test that runs a probe under

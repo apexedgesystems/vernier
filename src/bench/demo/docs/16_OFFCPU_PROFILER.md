@@ -838,7 +838,7 @@ ctest --test-dir build -L demo
 ctest --test-dir build -L bpftrace
 ```
 
-On this rig the `demo` label selects 161 tests, and none fails: four skip,
+On this rig the `demo` label selects 168 tests, and none fails: four skip,
 each saying why: the two jemalloc checks, because the jemalloc loaded is built
 without profiling; the RAPL check, which needs an Intel CPU; and the Compute
 Sanitizer helper's run under the tool, which is not on `PATH`. The `bpftrace`

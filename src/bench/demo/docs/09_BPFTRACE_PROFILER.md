@@ -1016,7 +1016,7 @@ ctest --test-dir build -L demo
 
 On this rig `-L bpftrace` selects those two tests and both pass; the traced
 test counted 40,000 writes, the 40,000 its measured calls made. `-L demo`
-selects 161 tests: 157 pass and four skip, each saying why: the two jemalloc
+selects 168 tests: 164 pass and four skip, each saying why: the two jemalloc
 checks, because the jemalloc loaded is built without profiling; the RAPL
 check, which needs an Intel CPU; and the Compute Sanitizer helper's run under
 the tool, which is not on `PATH`. The demo's timing tests are not registered:
