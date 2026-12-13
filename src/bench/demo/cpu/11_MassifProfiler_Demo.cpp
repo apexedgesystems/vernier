@@ -37,7 +37,7 @@ namespace demo = vernier::bench::demo;
 /// Words per join. Large enough that the joined string and the words
 /// themselves hold almost all of the heap, small enough that V0, whose cost
 /// grows with the square of this number, stays under half a second per call
-/// on the reference rig. The walkthrough records how it was chosen.
+/// on the reference rig.
 static constexpr std::size_t PART_COUNT = 20000;
 
 /// Fixed seed: every run joins the same words.

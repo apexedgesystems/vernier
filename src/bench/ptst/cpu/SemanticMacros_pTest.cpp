@@ -60,8 +60,8 @@ inline const ub::PerfConfig& config() { return ub::detail::getPerfConfig(); }
  * @brief PERF_TAIL macro smoke test: tail-latency measurement pattern
  *
  * Validates that PERF_TAIL expands to a valid test and that the framework
- * captures p90/p99 statistics correctly. Tail-latency patterns focus on
- * worst-case performance rather than average throughput.
+ * captures p90/p99 statistics correctly. Those are statistics of the repeat
+ * averages, the slowest repeats, not percentiles of single calls.
  *
  * @test TailLatency
  *
