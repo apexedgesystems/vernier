@@ -66,16 +66,10 @@ PointInFrame pointInNamedFrame() {
   return point;
 }
 
-/** @brief True when @p text ends with @p tail. */
-bool endsWith(const std::string& text, const std::string& tail) {
-  return text.size() >= tail.size() &&
-         text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
-}
-
 /** @brief True when @p name is frame_names_test::namedFrame()'s at @p offset. */
 bool namesTheFrame(const std::string& name, std::uintptr_t offset) {
   return name.rfind("frame_names_test::namedFrame(", 0) == 0 &&
-         endsWith(name, ")+" + std::to_string(offset));
+         name.ends_with(")+" + std::to_string(offset));
 }
 
 /** @brief This program as the dynamic linker lists it: the first object. */
@@ -225,7 +219,7 @@ TEST(FrameNamesTest, NamesAFunctionOfALoadedLibrary) {
   fn::ProcessFrames frames;
   const std::string NAME = frames.name(reinterpret_cast<std::uintptr_t>(LOCK) + 8);
   EXPECT_NE(NAME.find("pthread_mutex_lock"), std::string::npos) << NAME;
-  EXPECT_TRUE(endsWith(NAME, "+8")) << NAME;
+  EXPECT_TRUE(NAME.ends_with("+8")) << NAME;
 }
 
 /** @test An address of the heap, of no page, or of this program's data has no name */

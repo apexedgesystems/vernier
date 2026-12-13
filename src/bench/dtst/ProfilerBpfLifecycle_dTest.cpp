@@ -3317,12 +3317,6 @@ std::string readingLink(const NamespaceReading& reading) {
                     : vernier::bench::bpftrace_tool::foreignPidNamespace();
 }
 
-/** @brief True when @p text ends with @p tail. */
-bool endsWith(const std::string& text, const std::string& tail) {
-  return text.size() >= tail.size() &&
-         text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
-}
-
 /** @brief One acknowledgement line's numbers, or an empty vector when @p output has none. */
 std::vector<long> ackNumbers(const std::string& output, const std::string& prefix) {
   std::istringstream lines(output);
@@ -3411,9 +3405,8 @@ protected:
                                     const std::string& tail, const std::string& hostRemedy) {
     const bool HOST = hostReading(reading);
     EXPECT_EQ(outcome.cause, HOST ? ReadinessCause::UNUSABLE : ReadinessCause::UNSUPPORTED);
-    EXPECT_TRUE(
-        endsWith(outcome.report.message,
-                 HOST ? tail : tail + "; " + foreignNamespaceSentence(readingLink(reading))))
+    EXPECT_TRUE(outcome.report.message.ends_with(
+        HOST ? tail : tail + "; " + foreignNamespaceSentence(readingLink(reading))))
         << outcome.report.message;
     EXPECT_EQ(outcome.report.hint, HOST ? hostRemedy : std::string{NAMESPACE_REMEDY});
   }
@@ -4016,9 +4009,9 @@ TEST_F(OffCpuCaptureTest, StackOfAnExitedThreadIsNamed) {
   ASSERT_EQ(ENTRIES.size(), 2U) << C.output;
   ASSERT_EQ(ENTRIES[0].size(), 3U) << C.output;
   EXPECT_NE(ENTRIES[0][0].find("pthread_mutex_lock"), std::string::npos) << C.output;
-  EXPECT_TRUE(endsWith(ENTRIES[0][0], "+8")) << C.output;
+  EXPECT_TRUE(ENTRIES[0][0].ends_with("+8")) << C.output;
   EXPECT_EQ(ENTRIES[0][1].rfind("offcpu_stand_in::leftByItsThread(", 0), 0U) << C.output;
-  EXPECT_TRUE(endsWith(ENTRIES[0][1], ")+" + std::to_string(frames[1] - FUNCTION))) << C.output;
+  EXPECT_TRUE(ENTRIES[0][1].ends_with(")+" + std::to_string(frames[1] - FUNCTION))) << C.output;
   EXPECT_EQ(ENTRIES[0][2], printedAddress(frames[2])) << "an address no object holds stays";
   EXPECT_EQ(ENTRIES[1],
             (std::vector<std::string>{printedAddress(frames[1]), "std::thread::join()+36"}))
@@ -4030,7 +4023,7 @@ TEST_F(OffCpuCaptureTest, StackOfAnExitedThreadIsNamed) {
             std::string::npos)
       << "the frames keep their indentation:\n"
       << C.output;
-  EXPECT_TRUE(endsWith(C.output, "\n, main]: 2\n@offcpu_ns[1]: 5\n@recorded: 5\n")) << C.output;
+  EXPECT_TRUE(C.output.ends_with("\n, main]: 2\n@offcpu_ns[1]: 5\n@recorded: 5\n")) << C.output;
   EXPECT_FALSE(std::filesystem::exists(C.outputPath + ".named")) << "the named copy is renamed";
 }
 
@@ -4071,7 +4064,7 @@ TEST_F(OffCpuCaptureTest, NamedStacksThatCannotBeWrittenLeaveTheTracersOutput) {
                                          "holds as addresses alone could not be named there: " +
                                          std::generic_category().message(EACCES));
   const std::string OUT = fileText(FOLDER + "/offcpu.txt");
-  EXPECT_TRUE(endsWith(OUT, DUMP)) << "the tracer's output, as it wrote it:\n" << OUT;
+  EXPECT_TRUE(OUT.ends_with(DUMP)) << "the tracer's output, as it wrote it:\n" << OUT;
   EXPECT_FALSE(std::filesystem::exists(FOLDER + "/offcpu.txt.named"));
 }
 
@@ -4108,7 +4101,7 @@ TEST_F(OffCpuCaptureTest, DumpWithNothingToNameIsLeftAlone) {
   EXPECT_EQ(outcome->cause, ReadinessCause::READY) << err.text();
   EXPECT_EQ(outcome->report.message,
             "stacks written to " + FOLDER + "/offcpu.txt (2 sleeping switch-outs)");
-  EXPECT_TRUE(endsWith(fileText(FOLDER + "/offcpu.txt"), DUMP));
+  EXPECT_TRUE(fileText(FOLDER + "/offcpu.txt").ends_with(DUMP));
 }
 
 /**
@@ -4151,7 +4144,7 @@ TEST_F(OffCpuCaptureTest, NamedDumpCutShortLeavesNoCopy) {
                                          "/offcpu.txt (5 sleeping switch-outs); the frames it "
                                          "holds as addresses alone could not be named there: " +
                                          std::generic_category().message(EFBIG));
-  EXPECT_TRUE(endsWith(fileText(FOLDER + "/offcpu.txt"), DUMP));
+  EXPECT_TRUE(fileText(FOLDER + "/offcpu.txt").ends_with(DUMP));
   EXPECT_FALSE(std::filesystem::exists(FOLDER + "/offcpu.txt.named")) << "the copy is removed";
 }
 
