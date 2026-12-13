@@ -840,7 +840,7 @@ public:
     }
 
     result.stats.cpuStats = totalStats;
-    result.stats.deviceInfo = dev.info;
+    result.stats.deviceInfo = deviceInfoOf(dev.prop);
     result.stats.clocks = clocks;
     result.stats.powerThermal = powerThermal;
     result.stats.cupti = kernelRecords;
@@ -1185,7 +1185,7 @@ private:
       OwnedEvent madeStart;
       OwnedEvent madeStop;
 
-      queryDeviceInfo();
+      CUDA_CHECK(cudaGetDeviceProperties(&prop, deviceId));
 
       nvml = nvml_telemetry::processSession(captureClockSpeeds,
                                             nvml_telemetry::uuidText(prop.uuid.bytes));
@@ -1212,17 +1212,11 @@ private:
     DeviceResources(const DeviceResources&) = delete;
     DeviceResources& operator=(const DeviceResources&) = delete;
 
-    void queryDeviceInfo() {
-      CUDA_CHECK(cudaGetDeviceProperties(&prop, deviceId));
-      info = deviceInfoOf(prop);
-    }
-
     const int deviceId;
     cudaStream_t stream = nullptr;
     cudaEvent_t eventStart = nullptr;
     cudaEvent_t eventStop = nullptr;
     cudaDeviceProp prop{};
-    GpuDeviceInfo info{};
     // The process's NVML session for this device, found by its UUID (or the
     // reason it samples nothing); set once the device's properties are read.
     std::shared_ptr<const nvml_telemetry::Session> nvml;
@@ -1357,9 +1351,7 @@ private:
       row.cuptiDynamicSmemBytes = cu.dynamicSmemBytes;
     }
 
-    if (result.deviceId >= 0) {
-      row.deviceId = result.deviceId;
-    }
+    row.deviceId = result.deviceId;
     row.deviceCount = 1;
 
     // The um* cells, from the window's unified-memory counters when it has
