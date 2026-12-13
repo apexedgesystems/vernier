@@ -110,7 +110,7 @@ TEST(ScopeStatsTest, KeepsEveryValueUpToTheCap) {
   stats.record(2.0, false);
   EXPECT_TRUE(stats.values.empty());
   EXPECT_EQ(stats.count, ScopeStats::EXACT_VALUES + 1);
-  EXPECT_FALSE(stats.positiveBuckets.empty());
+  EXPECT_FALSE(stats.buckets.empty());
 }
 
 /**
@@ -126,9 +126,7 @@ TEST(ScopeStatsTest, StorageIsBoundedPastTheExactCap) {
     return 0.25 + static_cast<double>((i * 7919) % 1000) / 9.7; // 1000 values, 0.25 to 103.2
   };
   // What the row's memory grows with: its exact values and its buckets.
-  const auto STORED = [&stats] {
-    return stats.values.size() + stats.positiveBuckets.size() + stats.negativeBuckets.size();
-  };
+  const auto STORED = [&stats] { return stats.values.size() + stats.buckets.size(); };
   std::size_t storedAt10k = 0;
   for (std::size_t i = 0; i < 100000; ++i) {
     const double V = VALUE(i);
@@ -189,7 +187,7 @@ TEST(ScopeStatsTest, NegativeValuesKeepTheirOrderPastTheCap) {
   ASSERT_LT(MEDIAN, 0.0);
   EXPECT_NEAR(stats.median(), MEDIAN, -MEDIAN / 128.0);
   EXPECT_NEAR(stats.p99(), P99, P99 / 128.0);
-  EXPECT_GT(stats.zeros, 0u);
+  EXPECT_EQ(stats.buckets.count(0.0), 1u);
 
   for (int i = 0; i < 1000; ++i) {
     stats.record(std::numeric_limits<double>::infinity(), false);

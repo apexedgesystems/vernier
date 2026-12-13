@@ -18,7 +18,6 @@
 #include <map>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace vernier {
@@ -53,13 +52,9 @@ struct ScopeStats {
   /// Every value while the row holds at most EXACT_VALUES of them; empty once
   /// it holds more, when the buckets hold them all.
   std::vector<double> values;
-  /// Past EXACT_VALUES values: the count in each bucket of positive values,
-  /// keyed by (power of two, sub-bucket) of the value, in ascending order.
-  std::map<std::pair<int, int>, std::uint64_t> positiveBuckets;
-  /// The same for negative values, keyed by their magnitude.
-  std::map<std::pair<int, int>, std::uint64_t> negativeBuckets;
-  /// Past EXACT_VALUES values: how many were zero.
-  std::uint64_t zeros{0};
+  /// Past EXACT_VALUES values: the count in each bucket, keyed by the bucket's
+  /// midpoint with its values' sign, zero for zeros, so in the values' order.
+  std::map<double, std::uint64_t> buckets;
 
   /**
    * @brief Record a value into the accumulator.
@@ -82,12 +77,12 @@ struct ScopeStats {
     }
     if (!values.empty()) {
       for (const double KEPT : values) {
-        bucket(KEPT);
+        ++buckets[bucketMidpoint(KEPT)];
       }
       values.clear();
       values.shrink_to_fit();
     }
-    bucket(v);
+    ++buckets[bucketMidpoint(v)];
   }
 
   /**
@@ -130,49 +125,27 @@ struct ScopeStats {
   }
 
 private:
-  /// The key of @p magnitude's bucket: its power of two and sub-bucket. An
-  /// infinity or NaN keys a bucket past every finite one.
-  static std::pair<int, int> bucketKey(double magnitude) noexcept {
-    if (!std::isfinite(magnitude))
-      return {std::numeric_limits<int>::max(), 0};
+  /// The midpoint of @p v's bucket, with @p v's sign. A zero keys 0 and an
+  /// infinity itself; a NaN keys +infinity, past every finite value.
+  static double bucketMidpoint(double v) noexcept {
+    if (std::isnan(v))
+      return std::numeric_limits<double>::infinity();
+    if (v == 0.0)
+      return 0.0; // -0.0 too, which a summary would print as -0
+    if (std::isinf(v))
+      return v;
     int exponent = 0;
-    const double MANTISSA = std::frexp(magnitude, &exponent); // in [0.5, 1)
+    const double MANTISSA = std::frexp(std::fabs(v), &exponent); // in [0.5, 1)
     const int SUB =
         std::min(SUB_BUCKETS - 1, static_cast<int>((MANTISSA - 0.5) * 2.0 * SUB_BUCKETS));
-    return {exponent, SUB};
+    return std::copysign(std::ldexp(0.5 + (SUB + 0.5) / (2.0 * SUB_BUCKETS), exponent), v);
   }
 
-  /// The midpoint of the bucket @p key names, as a magnitude.
-  static double bucketMidpoint(const std::pair<int, int>& key) noexcept {
-    if (key.first == std::numeric_limits<int>::max())
-      return std::numeric_limits<double>::infinity();
-    return std::ldexp(0.5 + (key.second + 0.5) / (2.0 * SUB_BUCKETS), key.first);
-  }
-
-  void bucket(double v) {
-    if (v > 0.0 || std::isnan(v)) {
-      ++positiveBuckets[bucketKey(v)];
-    } else if (v < 0.0) {
-      ++negativeBuckets[bucketKey(-v)];
-    } else {
-      ++zeros;
-    }
-  }
-
-  /// The bucketed value at @p rank (0 the least): negative buckets from the
-  /// largest magnitude, the zeros, then positive buckets from the smallest.
+  /// The bucketed value at @p rank (0 the least).
   [[nodiscard]] double bucketedAt(std::uint64_t rank) const {
-    for (auto it = negativeBuckets.rbegin(); it != negativeBuckets.rend(); ++it) {
-      if (rank < it->second)
-        return -bucketMidpoint(it->first);
-      rank -= it->second;
-    }
-    if (rank < zeros)
-      return 0.0;
-    rank -= zeros;
-    for (const auto& [KEY, N] : positiveBuckets) {
+    for (const auto& [MIDPOINT, N] : buckets) {
       if (rank < N)
-        return bucketMidpoint(KEY);
+        return MIDPOINT;
       rank -= N;
     }
     return maxVal;
