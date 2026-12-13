@@ -70,8 +70,10 @@ using ::testing::IsEmpty;
 using ::testing::Not;
 using ::testing::StartsWith;
 using vernier::bench::detail::shellQuote;
+using vernier::bench::test::csvRows;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::test::noProfilingJemalloc;
+using vernier::bench::test::readText;
 using vernier::bench::test::recordedPeriodUs;
 using vernier::bench::test::recordedSamples;
 
@@ -162,12 +164,6 @@ std::vector<std::string> quick(std::vector<std::string> args) {
   return args;
 }
 
-/// A whole file as text; empty when it cannot be read.
-std::string readText(const std::string& path) {
-  std::ifstream in(path);
-  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
 /// How often @p needle occurs in @p text, counting from the end of each match.
 std::size_t countOf(const std::string& text, const std::string& needle) {
   std::size_t count = 0;
@@ -214,44 +210,6 @@ std::string selectedField(const std::string& json, const std::string& field) {
     }
   }
   return value;
-}
-
-/**
- * @brief The data rows of the CSV at @p path, each a map from the header's
- * column names to the row's cells (the line split at every comma); none when
- * the file is missing.
- */
-std::vector<std::map<std::string, std::string>> csvRows(const std::string& path) {
-  const auto SPLIT = [](const std::string& line) {
-    std::vector<std::string> cells;
-    std::size_t start = 0;
-    for (std::size_t comma = line.find(','); comma != std::string::npos;
-         comma = line.find(',', start)) {
-      cells.push_back(line.substr(start, comma - start));
-      start = comma + 1;
-    }
-    cells.push_back(line.substr(start));
-    return cells;
-  };
-  std::vector<std::map<std::string, std::string>> rows;
-  std::ifstream in(path);
-  std::string line;
-  if (!std::getline(in, line)) {
-    return rows;
-  }
-  const std::vector<std::string> COLUMNS = SPLIT(line);
-  while (std::getline(in, line)) {
-    if (line.empty()) {
-      continue;
-    }
-    const std::vector<std::string> CELLS = SPLIT(line);
-    std::map<std::string, std::string> row;
-    for (std::size_t i = 0; i < COLUMNS.size() && i < CELLS.size(); ++i) {
-      row[COLUMNS[i]] = CELLS[i];
-    }
-    rows.push_back(std::move(row));
-  }
-  return rows;
 }
 
 /// How one run of a fixture ended.

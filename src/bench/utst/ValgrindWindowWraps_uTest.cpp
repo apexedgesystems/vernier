@@ -16,21 +16,17 @@
 
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerReadiness.hpp"
+#include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/ValgrindReaderAssertion.hpp"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <sys/wait.h>
-#include <unistd.h>
 
-#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
-#include <map>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -45,6 +41,9 @@
 using ::testing::HasSubstr;
 using ::testing::Not;
 using vernier::bench::detail::shellQuote;
+using vernier::bench::test::csvRows;
+using vernier::bench::test::FakeToolDir;
+using vernier::bench::test::readText;
 
 namespace {
 
@@ -64,39 +63,6 @@ struct WrapRun {
   bool signaled = false; ///< valgrind was killed by a signal
   std::string output;    ///< What the probe wrote to stdout and stderr
   std::string log;       ///< valgrind's log, the file --log-file names
-};
-
-/// A whole file as text; empty when it cannot be read.
-std::string readText(const std::filesystem::path& path) {
-  std::ifstream in(path);
-  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
-/// A temporary directory, removed with what it holds.
-class ScratchDir {
-public:
-  ScratchDir() {
-    std::error_code ec;
-    std::string pattern =
-        (std::filesystem::temp_directory_path(ec) / "vernier-valgrind-wraps-XXXXXX").string();
-    if (!ec && ::mkdtemp(pattern.data()) != nullptr) {
-      path_ = pattern;
-    }
-  }
-  ~ScratchDir() {
-    std::error_code ec;
-    if (!path_.empty()) {
-      std::filesystem::remove_all(path_, ec);
-    }
-  }
-  ScratchDir(const ScratchDir&) = delete;
-  ScratchDir& operator=(const ScratchDir&) = delete;
-
-  /// The directory; empty when it could not be created.
-  [[nodiscard]] const std::string& path() const noexcept { return path_; }
-
-private:
-  std::string path_;
 };
 
 /// Why valgrind cannot run the probe here, decided before anything runs;
@@ -181,43 +147,6 @@ std::string valgrindStoppedFirst(const WrapRun& run) {
                                 ASSERTED;
 }
 
-/**
- * @brief Each data row of the CSV at @p path, a map from the header's column
- * names to the row's cells (split at every comma); none when it is missing.
- */
-std::vector<std::map<std::string, std::string>> csvRows(const std::string& path) {
-  const auto SPLIT = [](const std::string& line) {
-    std::vector<std::string> cells;
-    std::size_t start = 0;
-    for (std::size_t comma = line.find(','); comma != std::string::npos;
-         comma = line.find(',', start)) {
-      cells.push_back(line.substr(start, comma - start));
-      start = comma + 1;
-    }
-    cells.push_back(line.substr(start));
-    return cells;
-  };
-  std::vector<std::map<std::string, std::string>> rows;
-  std::ifstream in(path);
-  std::string line;
-  if (!std::getline(in, line)) {
-    return rows;
-  }
-  const std::vector<std::string> COLUMNS = SPLIT(line);
-  while (std::getline(in, line)) {
-    if (line.empty()) {
-      continue;
-    }
-    const std::vector<std::string> CELLS = SPLIT(line);
-    std::map<std::string, std::string> row;
-    for (std::size_t i = 0; i < COLUMNS.size() && i < CELLS.size(); ++i) {
-      row[COLUMNS[i]] = CELLS[i];
-    }
-    rows.push_back(std::move(row));
-  }
-  return rows;
-}
-
 /// massif's wrap as the backend's remedy prints it, its profile in @p dir.
 std::vector<std::string> massifWrap(const std::string& dir) {
   return {"--tool=massif", "--fair-sched=try", "--massif-out-file=" + dir + "/massif.out"};
@@ -237,8 +166,8 @@ TEST(MassifWrapRun, WrapByHandCollects) {
   if (const std::string WHY = cannotRun(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
   }
-  const ScratchDir DIR;
-  ASSERT_FALSE(DIR.path().empty()) << "no temporary directory";
+  const FakeToolDir DIR;
+  ASSERT_TRUE(DIR.ok()) << "no temporary directory";
   std::vector<std::string> args = PHASES;
   args.insert(args.end(), {"--profile", "massif", "--csv", DIR.path() + "/run.csv"});
   const WrapRun RUN = runUnderValgrind(DIR.path(), massifWrap(DIR.path()), args);
@@ -266,8 +195,8 @@ TEST(MassifWrapRun, CallgrindRequestUnderMassifFails) {
   if (const std::string WHY = cannotRun(); !WHY.empty()) {
     GTEST_SKIP() << WHY;
   }
-  const ScratchDir DIR;
-  ASSERT_FALSE(DIR.path().empty()) << "no temporary directory";
+  const FakeToolDir DIR;
+  ASSERT_TRUE(DIR.ok()) << "no temporary directory";
   std::vector<std::string> args = PHASES;
   args.insert(args.end(), {"--profile", "callgrind"});
   const WrapRun RUN = runUnderValgrind(DIR.path(), massifWrap(DIR.path()), args);
@@ -294,8 +223,8 @@ TEST(MassifWrapRun, FactoryBuiltProfilersReportTheWrapsFolder) {
     GTEST_SKIP() << WHY;
   }
   for (const char* TOOL : {"massif", "callgrind"}) {
-    const ScratchDir DIR;
-    ASSERT_FALSE(DIR.path().empty()) << "no temporary directory";
+    const FakeToolDir DIR;
+    ASSERT_TRUE(DIR.ok()) << "no temporary directory";
     // bench run makes the wrap's folder before it starts valgrind.
     const std::string WRAP_DIR = DIR.path() + "/bench-out";
     std::error_code ec;

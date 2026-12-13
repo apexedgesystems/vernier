@@ -387,8 +387,9 @@ set_tests_properties(SkipPatternNamesTheCaseTest PROPERTIES LABELS "benchmarking
 # context whose PATH is it; the command-line tests run a fixture benchmark with
 # that PATH. The bpftrace tests also read the bundled scripts, where the
 # library looks them up. Both directories belong to bench_test_support, which
-# TestBench and TestBenchComponent (../dtst) link for the helpers here they
-# share (ReadinessFixtures.hpp, StderrCapture.hpp, ZombieChildren.hpp).
+# TestBench, TestBenchComponent (../dtst) and TestValgrindWindowWraps link for
+# the helpers here they share (ReadinessFixtures.hpp, StderrCapture.hpp,
+# ZombieChildren.hpp).
 # ------------------------------------------------------------------------------
 
 add_library(bench_test_support INTERFACE)
@@ -587,7 +588,7 @@ if (TARGET CallgrindWindowProbe)
     SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ValgrindWindowWraps_uTest.cpp"
     LINK
-    bench
+    bench_test_support
     LABELS
     benchmarking
     massif
