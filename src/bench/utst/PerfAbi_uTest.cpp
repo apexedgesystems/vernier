@@ -8,12 +8,9 @@
  *    PerfGpuConfig objects laid out by header-inline code compiled into the
  *    consumer, so the layout is part of the shared libraries' ABI even though
  *    no symbol names it.
- *  - The layout described here belongs to one BENCH_ABI_VERSION. The member
- *    count is fixed at compile time (a structured binding names every member),
- *    each binding must be the expected member, and each member must start
- *    exactly where the previous one ends (rounded up to its alignment) and keep
- *    its type. Together that fails for a member added anywhere, including
- *    into padding where sizeof cannot show it, removed, reordered or retyped.
+ *  - The layout described here belongs to one BENCH_ABI_VERSION: each type's
+ *    member count, and each member's type and place directly after the one
+ *    before it (AbiLayout.hpp).
  *  - Every struct and profiler class whose layout PerfAbi.hpp governs is
  *    described here: the structs the libraries take in and hand back, the
  *    registry the rows go through, the RAPL plan and sources a benchmark builds
@@ -25,10 +22,7 @@
  *    are described in PerfGpuResultLayout_uTest.cpp, in the GPU build.
  *  - The profiler classes and the registry keep their members private. This
  *    source alone is compiled without access checking (-fno-access-control)
- *    so the descriptions can name them. Clang then decomposes them in a
- *    structured binding too; GCC decomposes only accessible members whatever
- *    the flag, so a GCC build checks those classes' member tables and sizes
- *    and leaves their member count to the clang builds.
+ *    so the descriptions can name them (VERNIER_PRIVATE_MEMBER_COUNT).
  *  - A failure or compile error here means the layout changed: put a new
  *    member at the end of its struct, raise BENCH_ABI_VERSION in PerfAbi.hpp,
  *    then describe the new layout here.
@@ -58,6 +52,8 @@
 #include "src/bench/inc/ProfilerRocprof.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
 
+#include "src/bench/utst/AbiLayout.hpp"
+
 #include <gtest/gtest.h>
 
 #include <cstddef>
@@ -68,7 +64,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 using vernier::bench::BENCH_ABI_MISMATCH_EXIT_CODE;
@@ -135,118 +130,26 @@ using vernier::bench::detail::abiMismatchMessage;
 using vernier::bench::detail::gperfProfilerSize;
 using vernier::bench::valgrind_tool::ValgrindPlan;
 
-// offsetof on a struct with std::string members is conditionally supported;
-// every toolchain this project builds with supports it, and the alternative
-// (member-pointer arithmetic on a live object) says the same thing less clearly.
-#if defined(__GNUC__)
-#pragma GCC diagnostic ignored "-Winvalid-offsetof"
-#endif
+using vernier::bench::test::AFTER_VPTR;
+using vernier::bench::test::expectContiguousFrom;
+using vernier::bench::test::Member;
+using vernier::bench::test::startAfter;
 
-namespace {
-
-/// Where a member of alignment @p align starts when it directly follows a
-/// member that ends at @p prevEnd.
-constexpr std::size_t startAfter(std::size_t prevEnd, std::size_t align) {
-  return (prevEnd + align - 1) / align * align;
-}
-
-/// One pinned member: its name, where it is, how big it is, how it aligns.
-struct Member {
-  const char* name;
-  std::size_t offset;
-  std::size_t size;
-  std::size_t align;
-};
-
-// Records a member and refuses to compile if its type changed.
-#define VERNIER_PINNED_MEMBER(Struct, member, Type)                                                \
-  (static_cast<void>(sizeof(char[std::is_same_v<decltype(Struct::member), Type> ? 1 : -1])),       \
-   Member{#member, offsetof(Struct, member), sizeof(Type), alignof(Type)})
-
-/// Where the first member of a class with virtual functions starts, after
-/// its pointer to the virtual table: a profiler class's or a plan's, whose
-/// base classes have no members.
-constexpr std::size_t AFTER_VPTR = sizeof(void*);
-
-/// Expects @p members to be packed back to back from offset @p first, in this
-/// order.
-template <std::size_t N> void expectContiguousFrom(std::size_t first, const Member (&members)[N]) {
-  std::size_t prevEnd = first;
-  const char* prevName = "(start of struct)";
-  for (const Member& m : members) {
-    EXPECT_EQ(m.offset, startAfter(prevEnd, m.align))
-        << "'" << m.name << "' does not directly follow '" << prevName
-        << "': a member was inserted, removed or reordered before it";
-    prevEnd = m.offset + m.size;
-    prevName = m.name;
-  }
-}
-
-/// Expects @p members to be packed back to back from offset 0, in this order.
-template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N]) {
-  expectContiguousFrom(0, members);
-}
-
-// Clang decomposes the private members of a class in a structured binding
-// when this source is compiled without access checking; GCC does not.
-#if defined(__clang__)
-#define VERNIER_COUNTS_PRIVATE_MEMBERS 1
-#endif
-
-} // namespace
-
-// The tables and bindings below describe this version and no other. Version 3
-// changed Profiler's virtual functions (AbiProfilerInterface.cmake holds that
-// change) and version 4 the members of JemallocProfiler and OffCpuProfiler,
-// none a member of these structs, whose layout is version 2's.
-// JemallocProfiler's size is pinned with theirs.
-// Version 5 appended two members to UnifiedMemoryProfile, which GpuStats
-// carries in the results libbench_cuda hands back (pinned below); PerfConfig,
-// Stats and PerfGpuConfig keep version 2's layout.
-// Version 6 changed RAPLProfiler's members. No table here describes those
-// profilers' members; RAPLProfiler's size is pinned with the structs' sizes.
-// Version 7 appended PerfRow::timed and PerfSummaryEntry::timed, the rows the
-// libraries publish through PerfRegistry, and dropped NsightProfiler's replay
-// toggles; their sizes are pinned with the others.
-// Version 8 made GperfProfiler's members the same whatever headers a
-// benchmark is compiled with; its size is pinned with the others.
-// Version 9 added Profiler's endMeasure() slot (AbiProfilerInterface.cmake
-// holds that change) and members to PerfStatProfiler, GperfProfiler,
-// RAPLProfiler and OffCpuProfiler, and dropped the unread members of seven
-// other profiler classes and of BpftracePlan; the pinned sizes are this
-// version's.
+// The tables and bindings below describe this version and no other; what each
+// version changed is listed at BENCH_ABI_VERSION in PerfAbi.hpp. Profiler's
+// virtual functions are held by AbiProfilerInterface.cmake.
 static_assert(BENCH_ABI_VERSION == 9,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");
 
 /* ----------------------------- PerfConfig Layout Tests ----------------------------- */
 
-/** @test PerfConfig has exactly the members of this ABI version, in this order */
+/** @test PerfConfig has exactly the members of this ABI version; the tables pin their order */
 TEST(PerfConfigLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-  const PerfConfig CFG;
-  // Does not compile when the number of members changes, wherever the new
-  // member sits. See the file comment for what to do then.
-  const auto& [cycles, repeats, warmup, threads, msgBytes, console, nonBlocking, minLevel, csv,
-               profileTool, profileArgs, bpfScripts, artifactRoot, profileFrequency, profileAnalyze,
-               profileTestTimeoutSecs, quickMode, targetTimeUs] = CFG;
-  EXPECT_EQ(static_cast<const void*>(&cycles), &CFG.cycles);
-  EXPECT_EQ(static_cast<const void*>(&repeats), &CFG.repeats);
-  EXPECT_EQ(static_cast<const void*>(&warmup), &CFG.warmup);
-  EXPECT_EQ(static_cast<const void*>(&threads), &CFG.threads);
-  EXPECT_EQ(static_cast<const void*>(&msgBytes), &CFG.msgBytes);
-  EXPECT_EQ(static_cast<const void*>(&console), &CFG.console);
-  EXPECT_EQ(static_cast<const void*>(&nonBlocking), &CFG.nonBlocking);
-  EXPECT_EQ(static_cast<const void*>(&minLevel), &CFG.minLevel);
-  EXPECT_EQ(static_cast<const void*>(&csv), &CFG.csv);
-  EXPECT_EQ(static_cast<const void*>(&profileTool), &CFG.profileTool);
-  EXPECT_EQ(static_cast<const void*>(&profileArgs), &CFG.profileArgs);
-  EXPECT_EQ(static_cast<const void*>(&bpfScripts), &CFG.bpfScripts);
-  EXPECT_EQ(static_cast<const void*>(&artifactRoot), &CFG.artifactRoot);
-  EXPECT_EQ(static_cast<const void*>(&profileFrequency), &CFG.profileFrequency);
-  EXPECT_EQ(static_cast<const void*>(&profileAnalyze), &CFG.profileAnalyze);
-  EXPECT_EQ(static_cast<const void*>(&profileTestTimeoutSecs), &CFG.profileTestTimeoutSecs);
-  EXPECT_EQ(static_cast<const void*>(&quickMode), &CFG.quickMode);
-  EXPECT_EQ(static_cast<const void*>(&targetTimeUs), &CFG.targetTimeUs);
+  VERNIER_MEMBER_COUNT(PerfConfig, cycles, repeats, warmup, threads, msgBytes, console, nonBlocking,
+                       minLevel, csv, profileTool, profileArgs, bpfScripts, artifactRoot,
+                       profileFrequency, profileAnalyze, profileTestTimeoutSecs, quickMode,
+                       targetTimeUs);
 }
 
 /** @test Members the 1.0.3 library knows keep their order, types and offsets */
@@ -270,7 +173,7 @@ TEST(PerfConfigLayoutTest, ReleasedMembersStayWhereTheLibraryReadsThem) {
       VERNIER_PINNED_MEMBER(PerfConfig, profileTestTimeoutSecs, int),
       VERNIER_PINNED_MEMBER(PerfConfig, quickMode, bool),
   };
-  expectContiguousFromZero(RELEASED);
+  expectContiguousFrom(0, RELEASED);
 }
 
 /** @test Members added since 1.0.3 follow the released ones, in the order they were added */
@@ -347,11 +250,8 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(ComputeSanitizerProfiler), 80U);
 }
 
-/** @test The rows end with `timed`, version 7's member, true unless set otherwise */
-TEST(PerfRowLayoutTest, TimedIsTheLastMemberAndDefaultsToTrue) {
-  EXPECT_EQ(offsetof(PerfRow, timed), offsetof(PerfRow, label) + sizeof(std::string));
-  EXPECT_EQ(offsetof(PerfSummaryEntry, timed),
-            offsetof(PerfSummaryEntry, cvThreshold) + sizeof(double));
+/** @test The rows' `timed`, version 7's member, is true unless set otherwise */
+TEST(PerfRowLayoutTest, TimedDefaultsToTrue) {
   EXPECT_TRUE(PerfRow{}.timed);
   EXPECT_TRUE(PerfSummaryEntry{}.timed);
 }
@@ -371,20 +271,9 @@ TEST(PerfConfigLayoutTest, MatchesOffsetsMeasuredInReleasedLibrary) {
 
 /* ----------------------------- Stats Layout Tests ----------------------------- */
 
-/** @test Stats has exactly the members of this ABI version, in this order */
+/** @test Stats has exactly the members of this ABI version; MembersStayInOrder pins their order */
 TEST(StatsLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-  const Stats STATS;
-  const auto& [median, p10, p90, p99, p999, min, max, mean, stddev, cv] = STATS;
-  EXPECT_EQ(&median, &STATS.median);
-  EXPECT_EQ(&p10, &STATS.p10);
-  EXPECT_EQ(&p90, &STATS.p90);
-  EXPECT_EQ(&p99, &STATS.p99);
-  EXPECT_EQ(&p999, &STATS.p999);
-  EXPECT_EQ(&min, &STATS.min);
-  EXPECT_EQ(&max, &STATS.max);
-  EXPECT_EQ(&mean, &STATS.mean);
-  EXPECT_EQ(&stddev, &STATS.stddev);
-  EXPECT_EQ(&cv, &STATS.cv);
+  VERNIER_MEMBER_COUNT(Stats, median, p10, p90, p99, p999, min, max, mean, stddev, cv);
   EXPECT_EQ(sizeof(Stats), 10 * sizeof(double)) << "no room for a member the binding cannot see";
 }
 
@@ -399,27 +288,17 @@ TEST(StatsLayoutTest, MembersStayInOrder) {
       VERNIER_PINNED_MEMBER(Stats, max, double),    VERNIER_PINNED_MEMBER(Stats, mean, double),
       VERNIER_PINNED_MEMBER(Stats, stddev, double), VERNIER_PINNED_MEMBER(Stats, cv, double),
   };
-  expectContiguousFromZero(PINNED);
+  expectContiguousFrom(0, PINNED);
 }
 
 /* ----------------------------- PerfGpuConfig Layout Tests ----------------------------- */
 
-/** @test PerfGpuConfig has exactly the members of this ABI version, in this order */
+/** @test PerfGpuConfig has exactly the members of this ABI version; MembersStayInOrder pins their
+ * order */
 TEST(PerfGpuConfigLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-  const PerfGpuConfig GPU;
-  const auto& [gpuWarmup, memStrategy, captureOccupancy, captureClockSpeeds, captureMemoryBandwidth,
-               captureUnifiedMemory, deviceId, useHighPriorityStream, minSpeedupVsCpu,
-               maxTransferOverhead] = GPU;
-  EXPECT_EQ(static_cast<const void*>(&gpuWarmup), &GPU.gpuWarmup);
-  EXPECT_EQ(static_cast<const void*>(&memStrategy), &GPU.memStrategy);
-  EXPECT_EQ(static_cast<const void*>(&captureOccupancy), &GPU.captureOccupancy);
-  EXPECT_EQ(static_cast<const void*>(&captureClockSpeeds), &GPU.captureClockSpeeds);
-  EXPECT_EQ(static_cast<const void*>(&captureMemoryBandwidth), &GPU.captureMemoryBandwidth);
-  EXPECT_EQ(static_cast<const void*>(&captureUnifiedMemory), &GPU.captureUnifiedMemory);
-  EXPECT_EQ(static_cast<const void*>(&deviceId), &GPU.deviceId);
-  EXPECT_EQ(static_cast<const void*>(&useHighPriorityStream), &GPU.useHighPriorityStream);
-  EXPECT_EQ(static_cast<const void*>(&minSpeedupVsCpu), &GPU.minSpeedupVsCpu);
-  EXPECT_EQ(static_cast<const void*>(&maxTransferOverhead), &GPU.maxTransferOverhead);
+  VERNIER_MEMBER_COUNT(PerfGpuConfig, gpuWarmup, memStrategy, captureOccupancy, captureClockSpeeds,
+                       captureMemoryBandwidth, captureUnifiedMemory, deviceId,
+                       useHighPriorityStream, minSpeedupVsCpu, maxTransferOverhead);
 }
 
 /** @test PerfGpuConfig members keep their order and types */
@@ -436,23 +315,16 @@ TEST(PerfGpuConfigLayoutTest, MembersStayInOrder) {
       VERNIER_PINNED_MEMBER(PerfGpuConfig, minSpeedupVsCpu, double),
       VERNIER_PINNED_MEMBER(PerfGpuConfig, maxTransferOverhead, double),
   };
-  expectContiguousFromZero(PINNED);
+  expectContiguousFrom(0, PINNED);
 }
 
 /* ----------------------------- UnifiedMemoryProfile Layout Tests ----------------------------- */
 
-/** @test UnifiedMemoryProfile has exactly the members of this ABI version, in this order */
+/** @test UnifiedMemoryProfile has exactly the members of this ABI version; MembersStayInOrder pins
+ * their order */
 TEST(UnifiedMemoryProfileLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-  const UnifiedMemoryProfile UM;
-  const auto& [pageFaults, h2dMigrations, d2hMigrations, migrationTimeUs, thrashingEvents, h2dBytes,
-               d2hBytes] = UM;
-  EXPECT_EQ(static_cast<const void*>(&pageFaults), &UM.pageFaults);
-  EXPECT_EQ(static_cast<const void*>(&h2dMigrations), &UM.h2dMigrations);
-  EXPECT_EQ(static_cast<const void*>(&d2hMigrations), &UM.d2hMigrations);
-  EXPECT_EQ(static_cast<const void*>(&migrationTimeUs), &UM.migrationTimeUs);
-  EXPECT_EQ(static_cast<const void*>(&thrashingEvents), &UM.thrashingEvents);
-  EXPECT_EQ(static_cast<const void*>(&h2dBytes), &UM.h2dBytes);
-  EXPECT_EQ(static_cast<const void*>(&d2hBytes), &UM.d2hBytes);
+  VERNIER_MEMBER_COUNT(UnifiedMemoryProfile, pageFaults, h2dMigrations, d2hMigrations,
+                       migrationTimeUs, thrashingEvents, h2dBytes, d2hBytes);
 }
 
 /** @test UnifiedMemoryProfile members keep their order and types; version 5's byte counts are
@@ -467,32 +339,22 @@ TEST(UnifiedMemoryProfileLayoutTest, MembersStayInOrder) {
       VERNIER_PINNED_MEMBER(UnifiedMemoryProfile, h2dBytes, size_t),
       VERNIER_PINNED_MEMBER(UnifiedMemoryProfile, d2hBytes, size_t),
   };
-  expectContiguousFromZero(PINNED);
+  expectContiguousFrom(0, PINNED);
 }
 
 /* ----------------------------- Row and Registry Layout Tests ----------------------------- */
 
-// Each description from here on holds its type's member count, in a
-// structured binding that does not compile when a member is added or removed
-// (one in the tail padding included), and each member's type and place
-// directly after the one before it; the sizes are pinned with the others
-// above. A binding of private members compiles under clang only (see the
-// file comment): elsewhere the member table and the size still hold.
-
 /** @test PerfRow has exactly the members of this ABI version, in this order */
 TEST(PerfRowLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](PerfRow& o) {
-    [[maybe_unused]] auto& [testName, cycles, repeats, warmup, threads, msgBytes, console,
-                            nonBlocking, minLevel, stats, callsPerSecond, profileTool, profileDir,
-                            timestamp, gitHash, hostname, platform, gpuModel, computeCapability,
-                            kernelTimeUs, transferTimeUs, h2dBytes, d2hBytes, speedupVsCpu,
-                            memBandwidthGBs, occupancy, smClockMHz, throttling, powerDrawW,
-                            powerLimitW, temperatureC, temperatureDeltaC, cuptiKernelLaunches,
-                            cuptiRegistersMedian, cuptiRegistersMax, cuptiStaticSmemBytes,
-                            cuptiDynamicSmemBytes, deviceId, deviceCount, multiGpuEfficiency,
-                            p2pBandwidthGBs, umPageFaults, umH2DMigrations, umD2HMigrations,
-                            umMigrationTimeUs, umThrashing, stable, cvThreshold, label, timed] = o;
-  };
+  VERNIER_MEMBER_COUNT(
+      PerfRow, testName, cycles, repeats, warmup, threads, msgBytes, console, nonBlocking, minLevel,
+      stats, callsPerSecond, profileTool, profileDir, timestamp, gitHash, hostname, platform,
+      gpuModel, computeCapability, kernelTimeUs, transferTimeUs, h2dBytes, d2hBytes, speedupVsCpu,
+      memBandwidthGBs, occupancy, smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC,
+      temperatureDeltaC, cuptiKernelLaunches, cuptiRegistersMedian, cuptiRegistersMax,
+      cuptiStaticSmemBytes, cuptiDynamicSmemBytes, deviceId, deviceCount, multiGpuEfficiency,
+      p2pBandwidthGBs, umPageFaults, umH2DMigrations, umD2HMigrations, umMigrationTimeUs,
+      umThrashing, stable, cvThreshold, label, timed);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(PerfRow, testName, std::string),
       VERNIER_PINNED_MEMBER(PerfRow, cycles, int),
@@ -550,9 +412,8 @@ TEST(PerfRowLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test PerfSummaryEntry has exactly the members of this ABI version, in this order */
 TEST(PerfSummaryEntryLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](PerfSummaryEntry& o) {
-    [[maybe_unused]] auto& [testName, medianUs, cv, callsPerSecond, stable, cvThreshold, timed] = o;
-  };
+  VERNIER_MEMBER_COUNT(PerfSummaryEntry, testName, medianUs, cv, callsPerSecond, stable,
+                       cvThreshold, timed);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(PerfSummaryEntry, testName, std::string),
       VERNIER_PINNED_MEMBER(PerfSummaryEntry, medianUs, double),
@@ -567,11 +428,7 @@ TEST(PerfSummaryEntryLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test PerfRegistry has exactly the members of this ABI version, in this order */
 TEST(PerfRegistryLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](PerfRegistry& o) {
-    [[maybe_unused]] auto& [mu, waiting, summary] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(PerfRegistry, mu, waiting, summary);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(PerfRegistry, mu_, std::mutex),
       VERNIER_PINNED_MEMBER(PerfRegistry, waiting_, std::vector<PerfRegistry::WaitingRow>),
@@ -584,11 +441,9 @@ TEST(PerfRegistryLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test GpuStats has exactly the members of this ABI version, in this order */
 TEST(GpuStatsLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](GpuStats& o) {
-    [[maybe_unused]] auto& [cpuStats, deviceInfo, transfers, occupancy, clocks, powerThermal, cupti,
-                            kernelTimeMedianUs, transferTimeMedianUs, totalTimeMedianUs, multiGpu,
-                            p2pProfile, unifiedMemory] = o;
-  };
+  VERNIER_MEMBER_COUNT(GpuStats, cpuStats, deviceInfo, transfers, occupancy, clocks, powerThermal,
+                       cupti, kernelTimeMedianUs, transferTimeMedianUs, totalTimeMedianUs, multiGpu,
+                       p2pProfile, unifiedMemory);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(GpuStats, cpuStats, Stats),
       VERNIER_PINNED_MEMBER(GpuStats, deviceInfo, GpuDeviceInfo),
@@ -610,10 +465,8 @@ TEST(GpuStatsLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
 /** @test GpuDeviceInfo, a part of GpuStats, has exactly the members of this ABI version, in this
  * order */
 TEST(GpuStatsLayoutTest, GpuDeviceInfoHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](GpuDeviceInfo& o) {
-    [[maybe_unused]] auto& [name, computeCapability, totalMemoryMB, smCount, maxThreadsPerSM,
-                            clockRateMHz, memoryClockRateMHz, memoryBusWidthBits] = o;
-  };
+  VERNIER_MEMBER_COUNT(GpuDeviceInfo, name, computeCapability, totalMemoryMB, smCount,
+                       maxThreadsPerSM, clockRateMHz, memoryClockRateMHz, memoryBusWidthBits);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(GpuDeviceInfo, name, std::string),
       VERNIER_PINNED_MEMBER(GpuDeviceInfo, computeCapability, int[2]),
@@ -630,9 +483,7 @@ TEST(GpuStatsLayoutTest, GpuDeviceInfoHasExactlyTheMembersOfThisAbiVersion) {
 /** @test MemoryTransferProfile, a part of GpuStats, has exactly the members of this ABI version, in
  * this order */
 TEST(GpuStatsLayoutTest, MemoryTransferProfileHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](MemoryTransferProfile& o) {
-    [[maybe_unused]] auto& [h2dBytes, d2hBytes, h2dTimeUs, d2hTimeUs] = o;
-  };
+  VERNIER_MEMBER_COUNT(MemoryTransferProfile, h2dBytes, d2hBytes, h2dTimeUs, d2hTimeUs);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(MemoryTransferProfile, h2dBytes, std::size_t),
       VERNIER_PINNED_MEMBER(MemoryTransferProfile, d2hBytes, std::size_t),
@@ -645,10 +496,8 @@ TEST(GpuStatsLayoutTest, MemoryTransferProfileHasExactlyTheMembersOfThisAbiVersi
 /** @test OccupancyMetrics, a part of GpuStats, has exactly the members of this ABI version, in this
  * order */
 TEST(GpuStatsLayoutTest, OccupancyMetricsHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](OccupancyMetrics& o) {
-    [[maybe_unused]] auto& [blockSize, gridSize, activeWarpsPerSM, maxWarpsPerSM, achievedOccupancy,
-                            limitingFactor] = o;
-  };
+  VERNIER_MEMBER_COUNT(OccupancyMetrics, blockSize, gridSize, activeWarpsPerSM, maxWarpsPerSM,
+                       achievedOccupancy, limitingFactor);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(OccupancyMetrics, blockSize, int),
       VERNIER_PINNED_MEMBER(OccupancyMetrics, gridSize, int),
@@ -663,10 +512,8 @@ TEST(GpuStatsLayoutTest, OccupancyMetricsHasExactlyTheMembersOfThisAbiVersion) {
 /** @test ClockSpeedProfile, a part of GpuStats, has exactly the members of this ABI version, in
  * this order */
 TEST(GpuStatsLayoutTest, ClockSpeedProfileHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](ClockSpeedProfile& o) {
-    [[maybe_unused]] auto& [smClockMHzStart, smClockMHzEnd, memClockMHzStart, memClockMHzEnd,
-                            boostClockMHz] = o;
-  };
+  VERNIER_MEMBER_COUNT(ClockSpeedProfile, smClockMHzStart, smClockMHzEnd, memClockMHzStart,
+                       memClockMHzEnd, boostClockMHz);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(ClockSpeedProfile, smClockMHzStart, int),
       VERNIER_PINNED_MEMBER(ClockSpeedProfile, smClockMHzEnd, int),
@@ -680,10 +527,8 @@ TEST(GpuStatsLayoutTest, ClockSpeedProfileHasExactlyTheMembersOfThisAbiVersion) 
 /** @test PowerThermalProfile, a part of GpuStats, has exactly the members of this ABI version, in
  * this order */
 TEST(GpuStatsLayoutTest, PowerThermalProfileHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](PowerThermalProfile& o) {
-    [[maybe_unused]] auto& [powerDrawWStart, powerDrawWEnd, powerLimitW, temperatureCStart,
-                            temperatureCEnd] = o;
-  };
+  VERNIER_MEMBER_COUNT(PowerThermalProfile, powerDrawWStart, powerDrawWEnd, powerLimitW,
+                       temperatureCStart, temperatureCEnd);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(PowerThermalProfile, powerDrawWStart, double),
       VERNIER_PINNED_MEMBER(PowerThermalProfile, powerDrawWEnd, double),
@@ -697,10 +542,8 @@ TEST(GpuStatsLayoutTest, PowerThermalProfileHasExactlyTheMembersOfThisAbiVersion
 /** @test CuptiKernelStats, a part of GpuStats, has exactly the members of this ABI version, in this
  * order */
 TEST(GpuStatsLayoutTest, CuptiKernelStatsHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](CuptiKernelStats& o) {
-    [[maybe_unused]] auto& [kernelLaunches, registersMedian, registersMax, staticSmemBytes,
-                            dynamicSmemBytes, firstKernelName] = o;
-  };
+  VERNIER_MEMBER_COUNT(CuptiKernelStats, kernelLaunches, registersMedian, registersMax,
+                       staticSmemBytes, dynamicSmemBytes, firstKernelName);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(CuptiKernelStats, kernelLaunches, std::size_t),
       VERNIER_PINNED_MEMBER(CuptiKernelStats, registersMedian, std::uint16_t),
@@ -715,10 +558,8 @@ TEST(GpuStatsLayoutTest, CuptiKernelStatsHasExactlyTheMembersOfThisAbiVersion) {
 /** @test MultiGpuMetrics, a part of GpuStats, has exactly the members of this ABI version, in this
  * order */
 TEST(GpuStatsLayoutTest, MultiGpuMetricsHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](MultiGpuMetrics& o) {
-    [[maybe_unused]] auto& [deviceCount, scalingEfficiency, loadImbalance, p2pEnabled,
-                            p2pBandwidthGBs] = o;
-  };
+  VERNIER_MEMBER_COUNT(MultiGpuMetrics, deviceCount, scalingEfficiency, loadImbalance, p2pEnabled,
+                       p2pBandwidthGBs);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(MultiGpuMetrics, deviceCount, int),
       VERNIER_PINNED_MEMBER(MultiGpuMetrics, scalingEfficiency, double),
@@ -732,9 +573,7 @@ TEST(GpuStatsLayoutTest, MultiGpuMetricsHasExactlyTheMembersOfThisAbiVersion) {
 /** @test P2PTransferProfile, a part of GpuStats, has exactly the members of this ABI version, in
  * this order */
 TEST(GpuStatsLayoutTest, P2PTransferProfileHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](P2PTransferProfile& o) {
-    [[maybe_unused]] auto& [srcDevice, dstDevice, bytes, timeUs, accessEnabled] = o;
-  };
+  VERNIER_MEMBER_COUNT(P2PTransferProfile, srcDevice, dstDevice, bytes, timeUs, accessEnabled);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(P2PTransferProfile, srcDevice, int),
       VERNIER_PINNED_MEMBER(P2PTransferProfile, dstDevice, int),
@@ -752,9 +591,7 @@ TEST(GpuStatsLayoutTest, P2PTransferProfileHasExactlyTheMembersOfThisAbiVersion)
 
 /** @test RaplPlan has exactly the members of this ABI version, in this order */
 TEST(RaplInputLayoutTest, PlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](RaplPlan& o) {
-    [[maybe_unused]] auto& [device, energyUnitJoules, cpuModel, cpuFamily, cpuModelNumber] = o;
-  };
+  VERNIER_MEMBER_COUNT(RaplPlan, device, energyUnitJoules, cpuModel, cpuFamily, cpuModelNumber);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(RaplPlan, device, std::string),
       VERNIER_PINNED_MEMBER(RaplPlan, energyUnitJoules, double),
@@ -767,9 +604,7 @@ TEST(RaplInputLayoutTest, PlanHasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test RaplSources has exactly the members of this ABI version, in this order */
 TEST(RaplInputLayoutTest, SourcesHaveExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](RaplSources& o) {
-    [[maybe_unused]] auto& [cpuinfo, device] = o;
-  };
+  VERNIER_MEMBER_COUNT(RaplSources, cpuinfo, device);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(RaplSources, cpuinfo, std::string),
       VERNIER_PINNED_MEMBER(RaplSources, device, std::string),
@@ -787,9 +622,7 @@ TEST(RaplInputLayoutTest, SourcesHaveExactlyTheMembersOfThisAbiVersion) {
 
 /** @test ReadinessResult has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, ResultHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](ReadinessResult& o) {
-    [[maybe_unused]] auto& [report, stage, cause, context, plan] = o;
-  };
+  VERNIER_MEMBER_COUNT(ReadinessResult, report, stage, cause, context, plan);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(ReadinessResult, report, EnvReport),
       VERNIER_PINNED_MEMBER(ReadinessResult, stage, ReadinessStage),
@@ -802,9 +635,7 @@ TEST(ReadinessInputLayoutTest, ResultHasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test EnvReport has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, ReportHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](EnvReport& o) {
-    [[maybe_unused]] auto& [status, message, hint] = o;
-  };
+  VERNIER_MEMBER_COUNT(EnvReport, status, message, hint);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(EnvReport, status, EnvReport::Status),
       VERNIER_PINNED_MEMBER(EnvReport, message, std::string),
@@ -815,9 +646,7 @@ TEST(ReadinessInputLayoutTest, ReportHasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test PerfPlan has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, PerfPlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](PerfPlan& o) {
-    [[maybe_unused]] auto& [perf, mode, answersPing] = o;
-  };
+  VERNIER_MEMBER_COUNT(PerfPlan, perf, mode, answersPing);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(PerfPlan, perf, std::string),
       VERNIER_PINNED_MEMBER(PerfPlan, mode, PerfMode),
@@ -828,10 +657,8 @@ TEST(ReadinessInputLayoutTest, PerfPlanHasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test GperfPlan has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, GperfPlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](GperfPlan& o) {
-    [[maybe_unused]] auto& [modes, analyze, analyzer, analysisReady, analysisSkipped,
-                            expectedPeriodUs, samplingHz, samplingSource] = o;
-  };
+  VERNIER_MEMBER_COUNT(GperfPlan, modes, analyze, analyzer, analysisReady, analysisSkipped,
+                       expectedPeriodUs, samplingHz, samplingSource);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(GperfPlan, modes, GperfModes),
       VERNIER_PINNED_MEMBER(GperfPlan, analyze, bool),
@@ -847,9 +674,7 @@ TEST(ReadinessInputLayoutTest, GperfPlanHasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test GperfModes has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, GperfModesHaveExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](GperfModes& o) {
-    [[maybe_unused]] auto& [cpu, heap] = o;
-  };
+  VERNIER_MEMBER_COUNT(GperfModes, cpu, heap);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(GperfModes, cpu, bool),
       VERNIER_PINNED_MEMBER(GperfModes, heap, bool),
@@ -859,10 +684,8 @@ TEST(ReadinessInputLayoutTest, GperfModesHaveExactlyTheMembersOfThisAbiVersion) 
 
 /** @test BpftracePlan has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, BpftracePlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](BpftracePlan& o) {
-    [[maybe_unused]] auto& [route, scripts, scriptPaths, format, outputDir, context, armWaitMs,
-                            disarmWaitMs, pidNamespace] = o;
-  };
+  VERNIER_MEMBER_COUNT(BpftracePlan, route, scripts, scriptPaths, format, outputDir, context,
+                       armWaitMs, disarmWaitMs, pidNamespace);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(BpftracePlan, route, BpftraceRoute),
       VERNIER_PINNED_MEMBER(BpftracePlan, scripts, std::vector<std::string>),
@@ -879,9 +702,7 @@ TEST(ReadinessInputLayoutTest, BpftracePlanHasExactlyTheMembersOfThisAbiVersion)
 
 /** @test BpftraceRoute has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, BpftraceRouteHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](BpftraceRoute& o) {
-    [[maybe_unused]] auto& [privilege, bpftrace, sudo, killTool] = o;
-  };
+  VERNIER_MEMBER_COUNT(BpftraceRoute, privilege, bpftrace, sudo, killTool);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(BpftraceRoute, privilege, PrivilegeDecision),
       VERNIER_PINNED_MEMBER(BpftraceRoute, bpftrace, std::string),
@@ -893,9 +714,7 @@ TEST(ReadinessInputLayoutTest, BpftraceRouteHasExactlyTheMembersOfThisAbiVersion
 
 /** @test PrivilegeDecision has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, PrivilegeDecisionHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](PrivilegeDecision& o) {
-    [[maybe_unused]] auto& [route, optIn, source, warning, error, remedy] = o;
-  };
+  VERNIER_MEMBER_COUNT(PrivilegeDecision, route, optIn, source, warning, error, remedy);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(PrivilegeDecision, route, PrivilegeRoute),
       VERNIER_PINNED_MEMBER(PrivilegeDecision, optIn, bool),
@@ -909,9 +728,7 @@ TEST(ReadinessInputLayoutTest, PrivilegeDecisionHasExactlyTheMembersOfThisAbiVer
 
 /** @test OffCpuPlan has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, OffCpuPlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](OffCpuPlan& o) {
-    [[maybe_unused]] auto& [route, context, armWaitMs, disarmWaitMs] = o;
-  };
+  VERNIER_MEMBER_COUNT(OffCpuPlan, route, context, armWaitMs, disarmWaitMs);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(OffCpuPlan, route, BpftraceRoute),
       VERNIER_PINNED_MEMBER(OffCpuPlan, context, std::shared_ptr<const ReadinessContext>),
@@ -923,9 +740,7 @@ TEST(ReadinessInputLayoutTest, OffCpuPlanHasExactlyTheMembersOfThisAbiVersion) {
 
 /** @test HeaptrackPlan has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, HeaptrackPlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](HeaptrackPlan& o) {
-    [[maybe_unused]] auto& [launch] = o;
-  };
+  VERNIER_MEMBER_COUNT(HeaptrackPlan, launch);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(HeaptrackPlan, launch, LaunchContext),
   };
@@ -934,9 +749,7 @@ TEST(ReadinessInputLayoutTest, HeaptrackPlanHasExactlyTheMembersOfThisAbiVersion
 
 /** @test ValgrindPlan has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, ValgrindPlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](ValgrindPlan& o) {
-    [[maybe_unused]] auto& [launch, canToggle] = o;
-  };
+  VERNIER_MEMBER_COUNT(ValgrindPlan, launch, canToggle);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(ValgrindPlan, launch, LaunchContext),
       VERNIER_PINNED_MEMBER(ValgrindPlan, canToggle, bool),
@@ -946,7 +759,7 @@ TEST(ReadinessInputLayoutTest, ValgrindPlanHasExactlyTheMembersOfThisAbiVersion)
 
 /** @test RocprofPlan has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, RocprofPlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](RocprofPlan& o) { [[maybe_unused]] auto& [flags] = o; };
+  VERNIER_MEMBER_COUNT(RocprofPlan, flags);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(RocprofPlan, flags, std::vector<std::string>),
   };
@@ -955,9 +768,7 @@ TEST(ReadinessInputLayoutTest, RocprofPlanHasExactlyTheMembersOfThisAbiVersion) 
 
 /** @test JemallocPlan has exactly the members of this ABI version, in this order */
 TEST(ReadinessInputLayoutTest, JemallocPlanHasExactlyTheMembersOfThisAbiVersion) {
-  [[maybe_unused]] const auto MEMBERS = [](JemallocPlan& o) {
-    [[maybe_unused]] auto& [library, prefix, finalDump, launch] = o;
-  };
+  VERNIER_MEMBER_COUNT(JemallocPlan, library, prefix, finalDump, launch);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(JemallocPlan, library, std::string),
       VERNIER_PINNED_MEMBER(JemallocPlan, prefix, std::string),
@@ -977,12 +788,8 @@ TEST(ReadinessInputLayoutTest, JemallocPlanHasExactlyTheMembersOfThisAbiVersion)
 #ifdef __linux__
 /** @test PerfStatProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, PerfStatProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](PerfStatProfiler& o) {
-    [[maybe_unused]] auto& [cfg, testName, artifactDir, plan, helper, started, statPath, dataPath,
-                            errPath, stopped, windows] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(PerfStatProfiler, cfg, testName, artifactDir, plan, helper, started,
+                               statPath, dataPath, errPath, stopped, windows);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(PerfStatProfiler, cfg_, PerfConfig),
       VERNIER_PINNED_MEMBER(PerfStatProfiler, testName_, std::string),
@@ -1002,12 +809,9 @@ TEST(ProfilerClassLayoutTest, PerfStatProfilerHasExactlyTheMembersOfThisAbiVersi
 
 /** @test GperfProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, GperfProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](GperfProfiler& o) {
-    [[maybe_unused]] auto& [cfg, testName, artifactDir, plan, wantCpu, wantHeap, cpuActive,
-                            heapActive, cpuEnded, heapEnded, windows, cpuPath, heapPrefix] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(GperfProfiler, cfg, testName, artifactDir, plan, wantCpu, wantHeap,
+                               cpuActive, heapActive, cpuEnded, heapEnded, windows, cpuPath,
+                               heapPrefix);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(GperfProfiler, cfg_, PerfConfig),
       VERNIER_PINNED_MEMBER(GperfProfiler, testName_, std::string),
@@ -1028,11 +832,7 @@ TEST(ProfilerClassLayoutTest, GperfProfilerHasExactlyTheMembersOfThisAbiVersion)
 
 /** @test BpftraceProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, BpftraceProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](BpftraceProfiler& o) {
-    [[maybe_unused]] auto& [artifactDir, impl] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(BpftraceProfiler, artifactDir, impl);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(BpftraceProfiler, artifactDir_, std::string),
       VERNIER_PINNED_MEMBER(BpftraceProfiler, impl_, std::unique_ptr<BpftraceProfiler::Impl>),
@@ -1042,12 +842,8 @@ TEST(ProfilerClassLayoutTest, BpftraceProfilerHasExactlyTheMembersOfThisAbiVersi
 
 /** @test OffCpuProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, OffCpuProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](OffCpuProfiler& o) {
-    [[maybe_unused]] auto& [cfg, testName, artifactDir, outputPath, errorPath, plan, capture,
-                            outcome, windows] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(OffCpuProfiler, cfg, testName, artifactDir, outputPath, errorPath,
+                               plan, capture, outcome, windows);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(OffCpuProfiler, cfg_, PerfConfig),
       VERNIER_PINNED_MEMBER(OffCpuProfiler, testName_, std::string),
@@ -1064,12 +860,8 @@ TEST(ProfilerClassLayoutTest, OffCpuProfilerHasExactlyTheMembersOfThisAbiVersion
 
 /** @test CallgrindProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, CallgrindProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](CallgrindProfiler& o) {
-    [[maybe_unused]] auto& [cfg, testName, artifactDir, plan, runningUnderValgrind, wrappedByRunner,
-                            canToggle] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(CallgrindProfiler, cfg, testName, artifactDir, plan,
+                               runningUnderValgrind, wrappedByRunner, canToggle);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(CallgrindProfiler, cfg_, PerfConfig),
       VERNIER_PINNED_MEMBER(CallgrindProfiler, testName_, std::string),
@@ -1084,11 +876,7 @@ TEST(ProfilerClassLayoutTest, CallgrindProfilerHasExactlyTheMembersOfThisAbiVers
 
 /** @test MassifProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, MassifProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](MassifProfiler& o) {
-    [[maybe_unused]] auto& [artifactDir] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(MassifProfiler, artifactDir);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(MassifProfiler, artifactDir_, std::string),
   };
@@ -1097,11 +885,7 @@ TEST(ProfilerClassLayoutTest, MassifProfilerHasExactlyTheMembersOfThisAbiVersion
 
 /** @test MemcheckProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, MemcheckProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](MemcheckProfiler& o) {
-    [[maybe_unused]] auto& [artifactDir] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(MemcheckProfiler, artifactDir);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(MemcheckProfiler, artifactDir_, std::string),
   };
@@ -1110,11 +894,7 @@ TEST(ProfilerClassLayoutTest, MemcheckProfilerHasExactlyTheMembersOfThisAbiVersi
 
 /** @test HelgrindProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, HelgrindProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](HelgrindProfiler& o) {
-    [[maybe_unused]] auto& [artifactDir] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(HelgrindProfiler, artifactDir);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(HelgrindProfiler, artifactDir_, std::string),
   };
@@ -1123,11 +903,7 @@ TEST(ProfilerClassLayoutTest, HelgrindProfilerHasExactlyTheMembersOfThisAbiVersi
 
 /** @test HeaptrackProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, HeaptrackProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](HeaptrackProfiler& o) {
-    [[maybe_unused]] auto& [artifactDir, plan] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(HeaptrackProfiler, artifactDir, plan);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(HeaptrackProfiler, artifactDir_, std::string),
       VERNIER_PINNED_MEMBER(HeaptrackProfiler, plan_, std::shared_ptr<const HeaptrackPlan>),
@@ -1137,11 +913,7 @@ TEST(ProfilerClassLayoutTest, HeaptrackProfilerHasExactlyTheMembersOfThisAbiVers
 
 /** @test JemallocProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, JemallocProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](JemallocProfiler& o) {
-    [[maybe_unused]] auto& [artifactDir, plan] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(JemallocProfiler, artifactDir, plan);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(JemallocProfiler, artifactDir_, std::string),
       VERNIER_PINNED_MEMBER(JemallocProfiler, plan_, std::shared_ptr<const JemallocPlan>),
@@ -1151,11 +923,7 @@ TEST(ProfilerClassLayoutTest, JemallocProfilerHasExactlyTheMembersOfThisAbiVersi
 
 /** @test RocprofProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, RocprofProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](RocprofProfiler& o) {
-    [[maybe_unused]] auto& [artifactDir] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(RocprofProfiler, artifactDir);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(RocprofProfiler, artifactDir_, std::string),
   };
@@ -1164,11 +932,8 @@ TEST(ProfilerClassLayoutTest, RocprofProfilerHasExactlyTheMembersOfThisAbiVersio
 
 /** @test RAPLProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, RAPLProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](RAPLProfiler& o) {
-    [[maybe_unused]] auto& [testName, artifactDir, plan, start, windows, reportStarted, end] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(RAPLProfiler, testName, artifactDir, plan, start, windows,
+                               reportStarted, end);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(RAPLProfiler, testName_, std::string),
       VERNIER_PINNED_MEMBER(RAPLProfiler, artifactDir_, std::string),
@@ -1183,11 +948,7 @@ TEST(ProfilerClassLayoutTest, RAPLProfilerHasExactlyTheMembersOfThisAbiVersion) 
 
 /** @test NsightProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, NsightProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](NsightProfiler& o) {
-    [[maybe_unused]] auto& [cfg, testName, artifactDir, mode, nvtxRangePush] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(NsightProfiler, cfg, testName, artifactDir, mode, nvtxRangePush);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(NsightProfiler, cfg_, PerfConfig),
       VERNIER_PINNED_MEMBER(NsightProfiler, testName_, std::string),
@@ -1200,11 +961,8 @@ TEST(ProfilerClassLayoutTest, NsightProfilerHasExactlyTheMembersOfThisAbiVersion
 
 /** @test ComputeSanitizerProfiler has exactly the members of this ABI version, in this order */
 TEST(ProfilerClassLayoutTest, ComputeSanitizerProfilerHasExactlyTheMembersOfThisAbiVersion) {
-#if defined(VERNIER_COUNTS_PRIVATE_MEMBERS)
-  [[maybe_unused]] const auto MEMBERS = [](ComputeSanitizerProfiler& o) {
-    [[maybe_unused]] auto& [artifactDir, sanitizerTool, runningUnderSanitizer] = o;
-  };
-#endif
+  VERNIER_PRIVATE_MEMBER_COUNT(ComputeSanitizerProfiler, artifactDir, sanitizerTool,
+                               runningUnderSanitizer);
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(ComputeSanitizerProfiler, artifactDir_, std::string),
       VERNIER_PINNED_MEMBER(ComputeSanitizerProfiler, sanitizerTool_, std::string),
