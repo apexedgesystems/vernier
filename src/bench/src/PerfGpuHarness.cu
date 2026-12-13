@@ -1006,8 +1006,7 @@ public:
     }
 
     for (int dev = 0; dev < deviceCount; ++dev) {
-      auto vals = deviceTimes[dev];
-      Stats stats = summarize(vals);
+      Stats stats = summarize(deviceTimes[dev]);
 
       PerfGpuResult devResult;
       devResult.deviceId = dev;
