@@ -134,17 +134,11 @@ std::string valgrindStoppedFirst(const WrapRun& run) {
   if (run.output.find("[==========]") != std::string::npos) {
     return "";
   }
-  const std::string GAVE_UP = vernier::bench::test::debugInfoGiveUp(run.log + run.output);
-  if (!GAVE_UP.empty()) {
-    return "valgrind gave up reading the probe's debug information before it ran. It printed:\n" +
-           GAVE_UP;
-  }
-  const std::string ASSERTED =
-      vernier::bench::test::readerAssertionBeforeStart(run.signaled, run.output, run.log);
-  return ASSERTED.empty() ? ""
-                          : "valgrind stopped before the probe started: an assertion failed in "
-                            "its debug-information reader. It printed:\n" +
-                                ASSERTED;
+  return vernier::bench::test::valgrindStoppedFirst(
+      run.signaled, run.output, run.log,
+      "valgrind gave up reading the probe's debug information before it ran. It printed:\n",
+      "valgrind stopped before the probe started: an assertion failed in its debug-information "
+      "reader. It printed:\n");
 }
 
 /// massif's wrap as the backend's remedy prints it, its profile in @p dir.

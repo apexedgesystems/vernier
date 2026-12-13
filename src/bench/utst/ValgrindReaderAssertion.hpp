@@ -13,7 +13,8 @@
  * log file of its own or shares a stream with the program;
  * ValgrindReaderAssertionCli.cpp gives it to checks written in CMake. Beside
  * it, the reading of the lines valgrind prints when its debug-information
- * reader gives up before the program runs.
+ * reader gives up before the program runs, and the two read together for a
+ * check's skip.
  */
 
 #include <cstddef>
@@ -156,6 +157,24 @@ inline std::string debugInfoGiveUp(const std::string& text) {
   }
   const std::size_t TO = text.find('\n', GAVE_UP);
   return text.substr(FROM, (TO == std::string::npos ? text.size() : TO) - FROM);
+}
+
+/* ----------------------------- What a Skip Quotes ----------------------------- */
+
+/**
+ * @brief Why valgrind stopped before the program started, in its own words
+ * after the caller's: @p gaveUp and debugInfoGiveUp()'s lines, read in @p log
+ * and @p output together, or else @p asserted and the line
+ * readerAssertionBeforeStart() takes. Empty for any other outcome.
+ */
+inline std::string valgrindStoppedFirst(bool killedBySignal, const std::string& output,
+                                        const std::string& log, const std::string& gaveUp = "",
+                                        const std::string& asserted = "") {
+  if (const std::string GAVE_UP = debugInfoGiveUp(log + output); !GAVE_UP.empty()) {
+    return gaveUp + GAVE_UP;
+  }
+  const std::string ASSERTED = readerAssertionBeforeStart(killedBySignal, output, log);
+  return ASSERTED.empty() ? ASSERTED : asserted + ASSERTED;
 }
 
 } // namespace test

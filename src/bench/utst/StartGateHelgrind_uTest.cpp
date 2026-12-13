@@ -61,6 +61,7 @@ using vernier::bench::test::PROBE_CYCLES;
 using vernier::bench::test::PROBE_THREADS;
 using vernier::bench::test::probeConfig;
 using vernier::bench::test::RACY_PROBE;
+using vernier::bench::test::valgrindStoppedFirst;
 
 /* ----------------------------- Constants ----------------------------- */
 
@@ -217,19 +218,6 @@ std::string reasonHelgrindCannotRun() {
 bool probePassed(const std::string& output, const std::string& name) {
   return output.find("[       OK ] " + name + "\n") != std::string::npos &&
          output.find("[  PASSED  ] 1 test.") != std::string::npos;
-}
-
-/// valgrind's own words when it stopped before a run's probe started: the two
-/// lines its debug-information reader prints when it gives up, or the line of
-/// an assertion in that reader, taken only with the evidence that the program
-/// never ran (ValgrindReaderAssertion.hpp). Empty for any other outcome, so a
-/// skip rests on valgrind's text.
-std::string valgrindStoppedFirst(const HelgrindRun& run) {
-  const std::string GAVE_UP = vernier::bench::test::debugInfoGiveUp(run.log + run.output);
-  if (!GAVE_UP.empty()) {
-    return GAVE_UP;
-  }
-  return vernier::bench::test::readerAssertionBeforeStart(run.signal != 0, run.output, run.log);
 }
 
 /// The totals of helgrind's ERROR SUMMARY line, or -1 each when the log has
@@ -398,39 +386,6 @@ const std::string STOPPED_LOG = "==7== Helgrind, a thread error detector\n"
 } // namespace
 
 /**
- * @test A run skips only where valgrind stopped before its probe started: on
- * its reader's give-up, or on its reader's assertion with valgrind killed by a
- * signal and nothing written; that line with valgrind exiting, after the
- * program wrote, or another of valgrind's assertions is not a skip
- */
-TEST(StartGateHelgrindTest, SkipsOnlyWhereValgrindStoppedBeforeTheProbe) {
-  HelgrindRun killed;
-  killed.signal = SIGSEGV;
-  killed.log = STOPPED_LOG;
-  EXPECT_EQ(valgrindStoppedFirst(killed), READER_ASSERTION);
-
-  HelgrindRun exited = killed;
-  exited.signal = 0;
-  exited.status = 1;
-  EXPECT_EQ(valgrindStoppedFirst(exited), "") << "valgrind exited";
-  HelgrindRun wrote = killed;
-  wrote.output = "Running main() from gmock_main.cc\n";
-  EXPECT_EQ(valgrindStoppedFirst(wrote), "") << "the program wrote";
-  HelgrindRun other = killed;
-  other.log = "==7== Parent PID: 6\n==7== \n\nvalgrind: m_debuginfo/debuginfo.c:1234 "
-              "(vgModuleLocal_load_one): Assertion 'di->have_dinfo' failed.\n";
-  EXPECT_EQ(valgrindStoppedFirst(other), "") << "another assertion";
-
-  HelgrindRun gaveUp;
-  gaveUp.status = 1;
-  gaveUp.log = "==7== Valgrind: debuginfo reader: Possibly corrupted debuginfo file.\n"
-               "==7== Valgrind: I can't recover.  Giving up.  Sorry.\n";
-  EXPECT_EQ(valgrindStoppedFirst(gaveUp),
-            "==7== Valgrind: debuginfo reader: Possibly corrupted debuginfo file.\n"
-            "==7== Valgrind: I can't recover.  Giving up.  Sorry.");
-}
-
-/**
  * @test The run of a valgrind killed by a signal before the probe started
  * keeps that signal, and skips quoting the assertion: a stand-in valgrind,
  * first on PATH, writes the stopped log into the file --log-file names and
@@ -460,7 +415,8 @@ TEST(StartGateHelgrindTest, ValgrindKilledBeforeTheProbeIsTheRunsSkip) {
   EXPECT_EQ(RUN.signal, SIGKILL);
   EXPECT_EQ(RUN.status, -1);
   EXPECT_EQ(RUN.output, "");
-  EXPECT_EQ(valgrindStoppedFirst(RUN), READER_ASSERTION) << RUN.log;
+  EXPECT_EQ(valgrindStoppedFirst(RUN.signal != 0, RUN.output, RUN.log), READER_ASSERTION)
+      << RUN.log;
 }
 
 /** @test Under helgrind the locked probe reports no error: the gate's flags are not reported */
@@ -479,7 +435,7 @@ TEST(StartGateHelgrindTest, GateReportsNothing) {
 
   const HelgrindRun RUN = runUnderHelgrind(LOCKED_PROBE, SCRATCH.path());
   if (RUN.output.find("[==========]") == std::string::npos) {
-    const std::string STOPPED = valgrindStoppedFirst(RUN);
+    const std::string STOPPED = valgrindStoppedFirst(RUN.signal != 0, RUN.output, RUN.log);
     if (!STOPPED.empty()) {
       GTEST_SKIP() << "valgrind stopped reading this binary's debug information before the "
                       "program ran. It printed:\n"
@@ -512,7 +468,7 @@ TEST(StartGateHelgrindTest, WorkerRaceIsStillReported) {
 
   const HelgrindRun RUN = runUnderHelgrind(RACY_PROBE, SCRATCH.path());
   if (RUN.output.find("[==========]") == std::string::npos) {
-    const std::string STOPPED = valgrindStoppedFirst(RUN);
+    const std::string STOPPED = valgrindStoppedFirst(RUN.signal != 0, RUN.output, RUN.log);
     if (!STOPPED.empty()) {
       GTEST_SKIP() << "valgrind stopped reading this binary's debug information before the "
                       "program ran. It printed:\n"

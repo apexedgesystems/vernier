@@ -2,7 +2,7 @@
  * @file ValgrindReaderAssertion_uTest.cpp
  * @brief Unit tests for ValgrindReaderAssertion.hpp: valgrind's line when an
  * assertion in its debug-information reader stopped it before the program
- * started.
+ * started, and what a skip quotes.
  *
  * Notes:
  *  - The texts are valgrind 3.18.1's, from real runs on x86-64 with a short
@@ -26,6 +26,7 @@
 #include <vector>
 
 using vernier::bench::test::readerAssertionBeforeStart;
+using vernier::bench::test::valgrindStoppedFirst;
 
 /* ----------------------------- Constants ----------------------------- */
 
@@ -220,4 +221,27 @@ TEST(ValgrindReaderAssertionTest, TheReadersGiveUpIsNotTaken) {
 
   EXPECT_TRUE(readerAssertionBeforeStart(false, "", GIVE_UP).empty());
   EXPECT_TRUE(readerAssertionBeforeStart(true, "", GIVE_UP).empty());
+}
+
+/**
+ * @test A skip quotes the reader's give-up, or its assertion with valgrind
+ * killed by a signal and nothing written, each after the caller's words; that
+ * line with valgrind exiting, after the program wrote, or another of
+ * valgrind's assertions is no skip
+ */
+TEST(ValgrindReaderAssertionTest, ASkipQuotesTheGiveUpOrTheAssertion) {
+  const std::string LOG = helgrindLogEndingWith(READER_ASSERTION);
+  const std::string GAVE_UP = "==7== Valgrind: debuginfo reader: Possibly corrupted debuginfo "
+                              "file.\n==7== Valgrind: I can't recover.  Giving up.  Sorry.";
+  const std::string OTHER = "valgrind: m_debuginfo/debuginfo.c:1234 (vgModuleLocal_load_one): "
+                            "Assertion 'di->have_dinfo' failed.";
+  const auto STOPPED = [](bool killed, const std::string& output, const std::string& log) {
+    return valgrindStoppedFirst(killed, output, log, "gave up: ", "asserted: ");
+  };
+
+  EXPECT_EQ(STOPPED(true, "", LOG), std::string("asserted: ") + READER_ASSERTION);
+  EXPECT_EQ(STOPPED(false, "", helgrindLogEndingWith(GAVE_UP)), "gave up: " + GAVE_UP);
+  EXPECT_EQ(STOPPED(false, "", LOG), "") << "valgrind exited";
+  EXPECT_EQ(STOPPED(true, "Running main() from gmock_main.cc\n", LOG), "") << "the program wrote";
+  EXPECT_EQ(STOPPED(true, "", helgrindLogEndingWith(OTHER)), "") << "another assertion";
 }
