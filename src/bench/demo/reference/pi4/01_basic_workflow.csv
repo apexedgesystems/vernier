@@ -1,3 +1,3 @@
 test,cycles,repeats,warmup,threads,msgBytes,console,nonBlocking,minLevel,wallMedian,wallP10,wallP90,wallP99,wallP999,wallMin,wallMax,wallMean,wallStddev,wallCV,callsPerSecond,stable,cvThreshold,timestamp,gitHash,hostname,platform
-BasicWorkflow.JoinV0,52,10,1,1,64,0,0,INFO,948.364,947.552,949.828,950.56,950.633,947.278,950.641,948.595,1.04541,0.00110206,1054.45,1,0.1,2026-11-28T18:54:41Z,unknown,raspberrypi,aarch64
-BasicWorkflow.JoinV1,2532,10,1,1,64,0,0,INFO,20.7437,19.7623,20.7598,20.7736,20.775,19.7548,20.7751,20.5362,0.390986,0.0190388,48207.3,1,0.1,2026-11-28T18:54:41Z,unknown,raspberrypi,aarch64
+BasicWorkflow.JoinV0,52,10,1,1,64,0,0,INFO,947.972,946.315,949.057,950.552,950.702,946.017,950.718,948.003,1.24719,0.0013156,1054.88,1,0.1,2026-12-13T22:50:28Z,unknown,raspberrypi,aarch64
+BasicWorkflow.JoinV1,2505,10,1,1,64,0,0,INFO,20.9491,20.3149,20.9945,21.0019,21.0026,19.7924,21.0027,20.7869,0.376154,0.0180957,47734.7,1,0.1,2026-12-13T22:50:28Z,unknown,raspberrypi,aarch64
