@@ -194,7 +194,7 @@ repos:
 
       - id: make-no-program-local
         name: Make files hold no program (local)
-        entry: '^(?!\s*#).*(?:(?<![\w.-])(?:python[0-9.]*\s+(?:-\w+\s+)*-c|perl|[gmn]?awk|sed)(?![\w.-])|\$\$[({]|`|\$[({][\w.-]*\$[({\w])'
+        entry: '^(?!\s*#).*(?:(?<![\w.-])(?:python[0-9.]*\s+(?:-\w+\s+)*-c|perl|[gmn]?awk|sed)(?![\w.-])|\$\$[({]|`|\$[({][\w.-]*\$[({\w]|\b(?:for|while|until)\b[^;]*;\s*do\b|(?:^\t[@+-]*|[;&|({]|\b(?:then|else|do)\b)\s*[A-Za-z_]\w*=\S*\s*(?:;|&&|\|\||$))'
         language: pygrep
         files: ^(Makefile|mk/.*\.mk)$
 

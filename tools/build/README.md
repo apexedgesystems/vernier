@@ -50,9 +50,12 @@ hold it in `Makefile` and `mk/*.mk`, line by line: one fails on a line over
 100 columns, a leading tab counted as 8; the other fails on a line that is not
 a comment and holds an inline Python (`python -c`), perl, awk or sed program,
 a command substitution or shell parameter expansion (`$$(`, `$${`, a
-backquote), or a variable name computed from another (`$(name_$(x))`). A
-guard, a test and one call (`if [ -d build ]; then ...; fi`) stays in its
-recipe.
+backquote), a shell loop (`for`, `while` or `until` with its `; do` on the
+same line), a shell variable set as a command of its own (`name=value`
+followed by `;`, `&&`, `||` or the line's end), or a variable name computed
+from another (`$(name_$(x))`). A guard, a test and one call
+(`if [ -d build ]; then ...; fi`) stays in its recipe, and so does a
+`NAME=value` that sets one command's environment.
 
 ---
 
