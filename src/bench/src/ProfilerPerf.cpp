@@ -89,85 +89,104 @@ PerfWords readPerfWords(const std::string& profileArgs) {
   return {PerfMode::STAT, profileArgs};
 }
 
-/// Why the check refuses a word of perf stat's text.
-enum class StatRefusal : std::uint8_t {
-  LAYOUT,    ///< perf prints the report in a layout the reader does not read.
-  ELSEWHERE, ///< perf writes the report where the backend does not read it.
-  COMMAND,   ///< perf runs a command.
-  TARGET,    ///< It sets what perf counts, which the backend sets to the benchmark's process.
-  SYSTEM,    ///< perf measures or changes the whole system.
-  WINDOW,    ///< It sets when perf counts, which the backend sets to the measured window.
-  NEGATION,  ///< It undoes an option the backend refuses or sets itself ("--no-pid").
-  UNKNOWN,   ///< perf stat has no option of that letter, or of that whole long name.
+/// Why the check refuses a word of perf stat's text: what the word makes perf
+/// stat do, and the hint's reason after "Drop <word>: ", or nullptr for a word
+/// perf stat does not take, whose hint says how to write one.
+struct StatRefusal {
+  const char* does;
+  const char* hint;
 };
+
+/// The reasons a word is dropped: the backend reads perf stat's default
+/// report, and has perf stat count the benchmark's process and nothing else.
+constexpr const char* READS_THE_REPORT =
+    "the backend reads perf stat's default report from its standard error; run perf stat by "
+    "hand for another layout or destination.";
+constexpr const char* COUNTS_ONLY =
+    "the backend has perf stat count the benchmark's process and do nothing else; run perf stat "
+    "by hand for more.";
+
+constexpr StatRefusal LAYOUT{
+    "makes perf stat print its report in a layout the backend does not read", READS_THE_REPORT};
+constexpr StatRefusal ELSEWHERE{
+    "makes perf stat write its report where the backend does not read it", READS_THE_REPORT};
+constexpr StatRefusal COMMAND{"makes perf stat run a command", COUNTS_ONLY};
+constexpr StatRefusal TARGET{
+    "sets what perf stat counts, which the backend sets to the benchmark's process", COUNTS_ONLY};
+constexpr StatRefusal SYSTEM{"makes perf stat measure or change the whole system", COUNTS_ONLY};
+constexpr StatRefusal WINDOW{
+    "sets when perf stat counts, which the backend sets to the measured window",
+    "the backend starts and stops perf stat's count with the measured window."};
+constexpr StatRefusal NEGATION{"undoes an option the backend refuses or sets itself", COUNTS_ONLY};
+constexpr StatRefusal UNKNOWN{"is not a perf stat option the backend knows", nullptr};
 
 /// A perf stat option, as perf 6.8's `perf stat -h` names it.
 struct StatOption {
-  char shortName;                     ///< Its letter, or 0.
-  const char* longName;               ///< Its long name, without the dashes.
-  bool takesValue;                    ///< Its value is required (as the next word, or attached).
-  std::optional<StatRefusal> refused; ///< Why --profile-args may not give it, or none.
+  char shortName;             ///< Its letter, or 0.
+  const char* longName;       ///< Its long name, without the dashes.
+  bool takesValue;            ///< Its value is required (as the next word, or attached).
+  const StatRefusal* refused; ///< Why --profile-args may not give it, or nullptr.
 };
 
 /// Every option perf 6.8's `perf stat -h` lists. No long name here is
 /// another's "no-" form.
 constexpr std::array<StatOption, 56> STAT_OPTIONS = {{
-    {'x', "field-separator", true, StatRefusal::LAYOUT},
-    {'I', "interval-print", true, StatRefusal::LAYOUT},
-    {0, "interval-count", true, StatRefusal::LAYOUT},
-    {0, "interval-clear", false, StatRefusal::LAYOUT},
-    {0, "per-thread", false, StatRefusal::LAYOUT},
-    {'j', "json-output", false, StatRefusal::LAYOUT},
-    {0, "metric-only", false, StatRefusal::LAYOUT},
-    {'A', "no-aggr", false, StatRefusal::LAYOUT},
-    {0, "no-merge", false, StatRefusal::LAYOUT},
-    {0, "per-core", false, StatRefusal::LAYOUT},
-    {0, "per-socket", false, StatRefusal::LAYOUT},
-    {0, "per-die", false, StatRefusal::LAYOUT},
-    {0, "per-node", false, StatRefusal::LAYOUT},
-    {0, "per-cache", false, StatRefusal::LAYOUT},
-    {0, "quiet", false, StatRefusal::LAYOUT},
-    {'r', "repeat", true, StatRefusal::LAYOUT},
-    {'o', "output", true, StatRefusal::ELSEWHERE},
-    {0, "append", false, StatRefusal::ELSEWHERE},
-    {0, "log-fd", true, StatRefusal::ELSEWHERE},
-    {0, "pre", true, StatRefusal::COMMAND},
-    {0, "post", true, StatRefusal::COMMAND},
-    {'p', "pid", true, StatRefusal::TARGET},
-    {'t', "tid", true, StatRefusal::TARGET},
-    {'a', "all-cpus", false, StatRefusal::TARGET},
-    {'C', "cpu", true, StatRefusal::TARGET},
-    {'G', "cgroup", true, StatRefusal::TARGET},
-    {0, "for-each-cgroup", true, StatRefusal::TARGET},
-    {0, "iostat", false, StatRefusal::SYSTEM},
-    {0, "smi-cost", false, StatRefusal::SYSTEM},
-    {'S', "sync", false, StatRefusal::SYSTEM},
-    {0, "control", true, StatRefusal::WINDOW},
-    {0, "timeout", true, StatRefusal::WINDOW},
-    {'B', "big-num", false, std::nullopt},
-    {'D', "delay", true, std::nullopt},
-    {'d', "detailed", false, std::nullopt},
-    {'e', "event", true, std::nullopt},
-    {'i', "no-inherit", false, std::nullopt},
-    {'M', "metrics", true, std::nullopt},
-    {'n', "null", false, std::nullopt},
-    {'T', "transaction", false, std::nullopt},
-    {'v', "verbose", false, std::nullopt},
-    {0, "all-kernel", false, std::nullopt},
-    {0, "all-user", false, std::nullopt},
-    {0, "cputype", true, std::nullopt},
-    {0, "filter", true, std::nullopt},
-    {0, "hybrid-merge", false, std::nullopt},
-    {0, "metric-no-group", false, std::nullopt},
-    {0, "metric-no-merge", false, std::nullopt},
-    {0, "metric-no-threshold", false, std::nullopt},
-    {0, "no-csv-summary", false, std::nullopt},
-    {0, "percore-show-thread", false, std::nullopt},
-    {0, "scale", false, std::nullopt},
-    {0, "summary", false, std::nullopt},
-    {0, "table", false, std::nullopt},
-    {0, "td-level", true, std::nullopt},
-    {0, "topdown", false, std::nullopt},
+    {'x', "field-separator", true, &LAYOUT},
+    {'I', "interval-print", true, &LAYOUT},
+    {0, "interval-count", true, &LAYOUT},
+    {0, "interval-clear", false, &LAYOUT},
+    {0, "per-thread", false, &LAYOUT},
+    {'j', "json-output", false, &LAYOUT},
+    {0, "metric-only", false, &LAYOUT},
+    {'A', "no-aggr", false, &LAYOUT},
+    {0, "no-merge", false, &LAYOUT},
+    {0, "per-core", false, &LAYOUT},
+    {0, "per-socket", false, &LAYOUT},
+    {0, "per-die", false, &LAYOUT},
+    {0, "per-node", false, &LAYOUT},
+    {0, "per-cache", false, &LAYOUT},
+    {0, "quiet", false, &LAYOUT},
+    {'r', "repeat", true, &LAYOUT},
+    {'o', "output", true, &ELSEWHERE},
+    {0, "append", false, &ELSEWHERE},
+    {0, "log-fd", true, &ELSEWHERE},
+    {0, "pre", true, &COMMAND},
+    {0, "post", true, &COMMAND},
+    {'p', "pid", true, &TARGET},
+    {'t', "tid", true, &TARGET},
+    {'a', "all-cpus", false, &TARGET},
+    {'C', "cpu", true, &TARGET},
+    {'G', "cgroup", true, &TARGET},
+    {0, "for-each-cgroup", true, &TARGET},
+    {0, "iostat", false, &SYSTEM},
+    {0, "smi-cost", false, &SYSTEM},
+    {'S', "sync", false, &SYSTEM},
+    {0, "control", true, &WINDOW},
+    {0, "timeout", true, &WINDOW},
+    {'B', "big-num", false, nullptr},
+    {'D', "delay", true, nullptr},
+    {'d', "detailed", false, nullptr},
+    {'e', "event", true, nullptr},
+    {'i', "no-inherit", false, nullptr},
+    {'M', "metrics", true, nullptr},
+    {'n', "null", false, nullptr},
+    {'T', "transaction", false, nullptr},
+    {'v', "verbose", false, nullptr},
+    {0, "all-kernel", false, nullptr},
+    {0, "all-user", false, nullptr},
+    {0, "cputype", true, nullptr},
+    {0, "filter", true, nullptr},
+    {0, "hybrid-merge", false, nullptr},
+    {0, "metric-no-group", false, nullptr},
+    {0, "metric-no-merge", false, nullptr},
+    {0, "metric-no-threshold", false, nullptr},
+    {0, "no-csv-summary", false, nullptr},
+    {0, "percore-show-thread", false, nullptr},
+    {0, "scale", false, nullptr},
+    {0, "summary", false, nullptr},
+    {0, "table", false, nullptr},
+    {0, "td-level", true, nullptr},
+    {0, "topdown", false, nullptr},
 }};
 
 /// The option of the letter @p letter, or nullptr.
@@ -226,15 +245,15 @@ std::vector<std::string> statWords(const std::string& text) {
  * being that value; an option that takes a value and has none attached takes
  * the next word.
  */
-std::optional<std::pair<std::string, StatRefusal>>
+std::optional<std::pair<std::string, const StatRefusal*>>
 refusedStatOption(const std::vector<std::string>& words) {
   for (std::size_t i = 0; i < words.size(); ++i) {
     const std::string& WORD = words[i];
     if (WORD == "--") {
-      return std::pair{WORD, StatRefusal::COMMAND};
+      return std::pair{WORD, &COMMAND};
     }
     if (WORD.size() < 2 || WORD[0] != '-') {
-      return std::pair{"'" + WORD + "'", StatRefusal::COMMAND};
+      return std::pair{"'" + WORD + "'", &COMMAND};
     }
     if (WORD.rfind("--", 0) == 0) {
       const std::size_t EQUALS = WORD.find('=');
@@ -242,16 +261,16 @@ refusedStatOption(const std::vector<std::string>& words) {
           WORD.substr(2, EQUALS == std::string::npos ? std::string::npos : EQUALS - 2);
       const LongName NAMED = longOptionNamed(NAME);
       if (NAMED.option == nullptr) {
-        return std::pair{"--" + NAME, StatRefusal::UNKNOWN};
+        return std::pair{"--" + NAME, &UNKNOWN};
       }
       if (NAMED.negated && NAMED.option->refused) {
-        return std::pair{"--" + NAME, StatRefusal::NEGATION};
+        return std::pair{"--" + NAME, &NEGATION};
       }
       if (NAMED.negated) {
         continue;
       }
       if (NAMED.option->refused) {
-        return std::pair{"--" + NAME, *NAMED.option->refused};
+        return std::pair{"--" + NAME, NAMED.option->refused};
       }
       if (NAMED.option->takesValue && EQUALS == std::string::npos) {
         ++i;
@@ -261,10 +280,10 @@ refusedStatOption(const std::vector<std::string>& words) {
     for (std::size_t at = 1; at < WORD.size(); ++at) {
       const StatOption* OPTION = statOptionLettered(WORD[at]);
       if (OPTION == nullptr) {
-        return std::pair{std::string{'-', WORD[at]}, StatRefusal::UNKNOWN};
+        return std::pair{std::string{'-', WORD[at]}, &UNKNOWN};
       }
       if (OPTION->refused) {
-        return std::pair{std::string{'-', WORD[at]}, *OPTION->refused};
+        return std::pair{std::string{'-', WORD[at]}, OPTION->refused};
       }
       if (OPTION->takesValue) {
         i += at + 1 == WORD.size() ? 1 : 0;
@@ -276,54 +295,13 @@ refusedStatOption(const std::vector<std::string>& words) {
 }
 
 /** @brief The check's answer to a word refusedStatOption() refuses, as it names it. */
-ReadinessResult refusedStatText(const std::string& name, StatRefusal why) {
-  const std::string COUNT_ONLY =
-      "Drop " + name +
-      ": the backend has perf stat count the benchmark's process and do nothing else; run perf "
-      "stat by hand for more.";
-  const std::string REPORT = "Drop " + name +
-                             ": the backend reads perf stat's default report from its standard "
-                             "error; run perf stat by hand for another layout or destination.";
-  std::string does;
-  std::string hint;
-  switch (why) {
-  case StatRefusal::LAYOUT:
-    does = "makes perf stat print its report in a layout the backend does not read";
-    hint = REPORT;
-    break;
-  case StatRefusal::ELSEWHERE:
-    does = "makes perf stat write its report where the backend does not read it";
-    hint = REPORT;
-    break;
-  case StatRefusal::COMMAND:
-    does = "makes perf stat run a command";
-    hint = COUNT_ONLY;
-    break;
-  case StatRefusal::TARGET:
-    does = "sets what perf stat counts, which the backend sets to the benchmark's process";
-    hint = COUNT_ONLY;
-    break;
-  case StatRefusal::SYSTEM:
-    does = "makes perf stat measure or change the whole system";
-    hint = COUNT_ONLY;
-    break;
-  case StatRefusal::WINDOW:
-    does = "sets when perf stat counts, which the backend sets to the measured window";
-    hint = "Drop " + name +
-           ": the backend starts and stops perf stat's count with the measured "
-           "window.";
-    break;
-  case StatRefusal::NEGATION:
-    does = "undoes an option the backend refuses or sets itself";
-    hint = COUNT_ONLY;
-    break;
-  case StatRefusal::UNKNOWN:
-    does = "is not a perf stat option the backend knows";
-    hint = "Write perf stat's options as perf stat -h lists them, a long one by its whole name: "
-           "perf stat takes a shortened name for the option it begins.";
-    break;
-  }
-  return readinessResult(ReadinessCause::CONFIGURATION, name + " in --profile-args " + does, hint);
+ReadinessResult refusedStatText(const std::string& name, const StatRefusal& why) {
+  return readinessResult(
+      ReadinessCause::CONFIGURATION, name + " in --profile-args " + why.does,
+      why.hint != nullptr
+          ? "Drop " + name + ": " + why.hint
+          : "Write perf stat's options as perf stat -h lists them, a long one by its whole name: "
+            "perf stat takes a shortened name for the option it begins.");
 }
 
 bool containsAny(const std::string& text, std::initializer_list<const char*> needles) {
@@ -520,7 +498,7 @@ ReadinessResult checkPerfRequest(const ReadinessRequest& request, const Readines
   const std::vector<std::string> STAT_WORDS =
       plan->mode == PerfMode::STAT ? statWords(request.profileArgs) : std::vector<std::string>{};
   if (const auto REFUSED = refusedStatOption(STAT_WORDS)) {
-    return refusedStatText(REFUSED->first, REFUSED->second);
+    return refusedStatText(REFUSED->first, *REFUSED->second);
   }
   const auto TOOL = resolveExecutable("perf", ctx);
   if (!TOOL) {
