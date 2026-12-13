@@ -282,7 +282,7 @@ TEST_F(CuptiCollectorDecision, ARefusedEnableIsStated) {
 /**
  * @test A failed flush leaves the window without stats, though it delivered
  *       records, names the result, and ends collection with it as the reason
- *       (TheDetachFollowsEveryNamedResult: the window's detach comes last)
+ *       (EachProblemIsNamedBeforeTheDetach: the window's detach comes last)
  */
 TEST_F(CuptiCollectorDecision, AFailedFlushEmptiesTheWindow) {
   deliverLaunches();
@@ -940,36 +940,6 @@ TEST_F(CuptiCollectorDecision, AKindThatStaysOnEndsTheCounters) {
 }
 
 /**
- * @test Each problem that leaves a window's records incomplete leaves it
- *       without counters, as it leaves it without kernel stats
- */
-TEST_F(CuptiCollectorDecision, IncompleteRecordsLeaveNoCounters) {
-  struct Case {
-    const char* name;
-    void (*set)();
-  };
-  const Case CASES[] = {
-      {"a failed flush", [] { fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN; }},
-      {"dropped records", [] { fake_cupti::behaviour().droppedPerFlush = 2; }},
-      {"an uncounted drop",
-       [] { fake_cupti::behaviour().droppedCountResult = CUPTI_ERROR_UNKNOWN; }},
-      {"a walk ended early", [] { failWalkAfter(1); }},
-  };
-  for (const Case& c : CASES) {
-    fake_cupti::reset();
-    forgetEndsOfCollection(); // the failed flush ends collection for the process
-    deliverLaunches();
-    deliverUnifiedMemory();
-    c.set();
-    AskingCollector asking;
-    window(asking.collector);
-    EXPECT_FALSE(asking.collector.windowProblem().empty()) << c.name;
-    EXPECT_FALSE(asking.collector.unifiedMemory().has_value()) << c.name;
-    EXPECT_EQ(asking.collector.stats().kernelLaunches, 0U) << c.name;
-  }
-}
-
-/**
  * @test A transfer that ends before it starts leaves the window without
  *       counters and kernel stats, and says so: its time would wrap
  */
@@ -1059,50 +1029,69 @@ TEST_F(CuptiCollectorDecision, ResetClearsTheCounters) {
 /* ----------------------------- The Detach Comes Last ----------------------------- */
 
 /**
- * @test Whatever CUPTI refuses or fails in a window, the collector names it,
- *       with CUPTI's name for the result, before the window's detach, which
- *       stays the window's last CUPTI call: no CUPTI call follows it (a
- *       refused kernel kind: ARefusedEnableIsStated)
+ * @test Whatever CUPTI refuses or fails in a window, asked for the counters or
+ *       not, the collector names it (CUPTI's name for the result, or the
+ *       records CUPTI dropped) before the window's detach, which stays the
+ *       window's last CUPTI call: no CUPTI call follows it (a refused kernel
+ *       kind: ARefusedEnableIsStated). A problem that leaves the window's
+ *       records incomplete leaves it without counters and kernel stats
  */
-TEST_F(CuptiCollectorDecision, TheDetachFollowsEveryNamedResult) {
+TEST_F(CuptiCollectorDecision, EachProblemIsNamedBeforeTheDetach) {
+  enum Counters { OFF = 1, ON = 2, BOTH = OFF | ON };
   struct Case {
     const char* name;
-    bool counters;
+    int counters;    ///< Its windows: counters not asked (OFF), asked (ON), or one of each
+    bool incomplete; ///< Records left incomplete: no counters, no kernel stats
     void (*set)();
+    const char* named = "(CUPTI_ERROR_"; ///< What the collector's words hold
   };
   const Case CASES[] = {
-      {"a failed flush", false, [] { fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN; }},
-      {"an uncounted drop", false,
+      {"a failed flush", BOTH, true,
+       [] { fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN; }},
+      {"dropped records", ON, true, [] { fake_cupti::behaviour().droppedPerFlush = 2; },
+       "CUPTI dropped 2 activity records"},
+      {"an uncounted drop", BOTH, true,
        [] { fake_cupti::behaviour().droppedCountResult = CUPTI_ERROR_UNKNOWN; }},
-      {"a walk ended early", false, [] { failWalkAfter(1); }},
-      {"a kernel kind that stays on", false,
+      {"a walk ended early", BOTH, true, [] { failWalkAfter(1); }},
+      {"a kernel kind that stays on", OFF, false,
        [] { fake_cupti::behaviour().disableResult = CUPTI_ERROR_UNKNOWN; }},
-      {"a refused configuration", true,
+      {"a refused configuration", ON, false,
        [] { fake_cupti::behaviour().configureResult = CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED; }},
-      {"a refused counters kind", true,
+      {"a refused counters kind", ON, false,
        [] { fake_cupti::behaviour().unifiedMemoryEnableResult = CUPTI_ERROR_NOT_READY; }},
-      {"counters that stay on", true,
+      {"counters that stay on", ON, false,
        [] { fake_cupti::behaviour().unifiedMemoryDisableResult = CUPTI_ERROR_UNKNOWN; }},
   };
   for (const Case& c : CASES) {
-    fake_cupti::reset();
-    forgetEndsOfCollection(); // a failed flush or a stuck kind ends collection or the counters
-    deliverLaunches();
-    deliverUnifiedMemory();
-    c.set();
-    CuptiCollector collector;
-    collector.collectUnifiedMemory(c.counters);
-    window(collector);
-    std::string named = collector.windowProblem() + collector.unavailableReason() +
-                        collector.unifiedMemoryRefusal();
-    {
-      const std::lock_guard<std::mutex> GUARD(vernier::bench::aggregator().mtx);
-      named += vernier::bench::aggregator().unifiedMemoryStuck;
+    for (const bool COUNTERS : {false, true}) {
+      if ((c.counters & (COUNTERS ? ON : OFF)) == 0) {
+        continue;
+      }
+      const std::string WHAT = std::string(c.name) + (COUNTERS ? ", counters asked" : "");
+      fake_cupti::reset();
+      forgetEndsOfCollection(); // a failed flush or a stuck kind ends collection or the counters
+      deliverLaunches();
+      deliverUnifiedMemory();
+      c.set();
+      CuptiCollector collector;
+      collector.collectUnifiedMemory(COUNTERS);
+      window(collector);
+      std::string named = collector.windowProblem() + collector.unavailableReason() +
+                          collector.unifiedMemoryRefusal();
+      {
+        const std::lock_guard<std::mutex> GUARD(vernier::bench::aggregator().mtx);
+        named += vernier::bench::aggregator().unifiedMemoryStuck;
+      }
+      EXPECT_NE(named.find(c.named), std::string::npos) << WHAT << ": " << named;
+      ASSERT_FALSE(fake_cupti::calls().log.empty()) << WHAT;
+      EXPECT_EQ(fake_cupti::calls().log.back(), "finalize") << WHAT;
+      EXPECT_EQ(fake_cupti::calls().finalizes, 1) << WHAT;
+      EXPECT_EQ(fake_cupti::calls().detachedCalls, 0) << WHAT << ": a CUPTI call after the detach";
+      if (c.incomplete) {
+        EXPECT_FALSE(collector.windowProblem().empty()) << WHAT;
+        EXPECT_FALSE(collector.unifiedMemory().has_value()) << WHAT;
+        EXPECT_EQ(collector.stats().kernelLaunches, 0U) << WHAT;
+      }
     }
-    EXPECT_NE(named.find("(CUPTI_ERROR_"), std::string::npos) << c.name << ": nothing named";
-    ASSERT_FALSE(fake_cupti::calls().log.empty()) << c.name;
-    EXPECT_EQ(fake_cupti::calls().log.back(), "finalize") << c.name;
-    EXPECT_EQ(fake_cupti::calls().finalizes, 1) << c.name;
-    EXPECT_EQ(fake_cupti::calls().detachedCalls, 0) << c.name << ": a CUPTI call after the detach";
   }
 }
