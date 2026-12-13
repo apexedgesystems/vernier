@@ -9,40 +9,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **`BENCH_ABI_VERSION` is 9: GPU stats members nothing read are removed**
-  -- **Action needed:** rebuild every benchmark against these headers (one
-  built with earlier ones stops at start-up), and drop any use of
-  `GpuDeviceInfo`'s `totalMemoryMB`, `smCount`, `maxThreadsPerSM`,
-  `clockRateMHz`, `memoryClockRateMHz` and `memoryBusWidthBits`;
-  `OccupancyMetrics`' `limitingFactor`, its `LimitingFactor`, and `gridSize`
-  (the grid of the caller's own `withLaunchConfig()`, which the harness no
-  longer reads); `ClockSpeedProfile`'s `memClockMHzStart` and
-  `memClockMHzEnd`; `PowerThermalProfile`'s `avgPowerDrawW()` and
-  `temperatureDeltaC()` (arithmetic over its start and end fields, which
-  stay; the CSV's `temperatureDeltaC` cell stays, filled only from readings at
-  both ends); `CuptiKernelStats::firstKernelName`; `MultiGpuMetrics`'
-  `scalingEfficiency` (always 0), `p2pEnabled` and `scalingQuality()`;
-  `GpuStats`' `kernelTimeMedianUs`, `transferTimeMedianUs` and
-  `totalTimeMedianUs` (the result's `kernelTimeUs`, `transferTimeUs` and
-  `totalTimeUs` hold the same medians) and `memoryBandwidthUtilization()`
-  (`transfers.bandwidthGBs()` over a peak the caller gives);
-  `UnifiedMemoryProfile`'s `isThrashing()` and
-  `migrationOverheadPct()` (`thrashingEvents` is CUPTI's report); and the
-  macros `PERF_GPU_THROUGHPUT`, `PERF_GPU_LATENCY` and `PERF_GPU_BANDWIDTH`
-  (use `PERF_GPU_TEST`). The harness no longer asks the CUDA runtime for a
-  device's clocks and memory bus, or NVML for the memory clock.
-- **`bench run --profile nsight` exports its report once** -- its first
-  `nsys stats` summary exports the report anew and the other three read that
-  export, `profile.sqlite` beside the report, where each of the four exported
-  the report again.
-- **`bench nsight-parse`'s CSV names the report file of each row, and its
-  Nsight Compute values are in base units** -- **Action needed:** the CSV has
-  a `file` column after `report`, the report file the row was read from, and
-  its Nsight Compute rows hold `minimum`, `maximum` and `average` in each
-  metric's base unit (`ncu --print-units base`: `ns`, `hz`, `byte` and so on),
-  where they held ncu's display units and thousands separators. A script that
-  reads the CSV by column position, or that scales ncu's values, needs
-  updating.
+- **Breaking:** `BENCH_ABI_VERSION` is 9: `GpuStats` and the types it holds
+  lose the members nothing in vernier read, and `PERF_GPU_THROUGHPUT`,
+  `PERF_GPU_LATENCY` and `PERF_GPU_BANDWIDTH` are removed. Rebuild every
+  benchmark against these headers, write `PERF_GPU_TEST` in place of those
+  three macros, and drop any use of a removed member.
+  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -117,6 +89,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (building a GPU case or a `CuptiCollector` throws `std::invalid_argument`).
   With an Nsight version that does not export those session variables, set
   `VERNIER_DISABLE_CUPTI=1` when wrapping.
+  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **Demo 03 profiles the shared join example** --
   `BenchDemo_03_GperfProfiler` measures the two `join` versions, one test
   each, instead of a bubble sort a Release build inlined out of every profile.
@@ -372,12 +345,15 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `src/bench/demo/reference/thor/19_cupti_kernel_metrics.csv`.
 - **`bench nsight-parse` replaces the Python `nsight-parse`** -- it reads
   Nsight Compute reports with `ncu --import` and Nsight Systems reports through
-  a private export of each into the same CSV of its own, which `bench summary`,
-  `bench compare` and `bench-plot` do not accept, and exits 1, naming the input,
-  when a requested input could not be read, still writing the rows it did read
-  (a summary with no data is a warning; `--timeout` bounds each tool command).
-  Scripts put `bench` in front and drop the word `parse`; one that relied on
-  exit 0 after a failed read now sees 1.
+  a private export of each into the same CSV of its own (a `file` column after
+  `report`, and ncu's values as plain numbers in base units), which
+  `bench summary`, `bench compare` and `bench-plot` do not accept, and exits 1,
+  naming the input, when a requested input could not be read, still writing the
+  rows it did read (a summary with no data is a warning; `--timeout` bounds each
+  tool command). Scripts put `bench` in front and drop the word `parse`; one
+  that reads the CSV by column position or scales ncu's values needs updating,
+  and one that relied on exit 0 after a failed read now sees 1.
+  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - `make cuda-check` builds every CUDA target and runs the GPU unit tests that
   need no device, and `make verify` runs it beside every other pull-request
   lane, the AddressSanitizer selection included.
@@ -395,43 +371,17 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
-- **Launches after a CUPTI window run without CUPTI** -- the GPU harness's
-  collector attaches CUPTI when a window starts and detaches it when it stops
-  (`cuptiFinalize()`), where it registered at a case's construction and stayed
-  attached, so CUPTI's host cost reached every later launch: on the Jetson AGX
-  Thor a 16 x 256 store read 2.32 us a launch after a window against 2.29 us
-  without CUPTI, where it read 2.86. A window's attach and detach take about
-  10.5 and 2.4 ms there (medians), outside the timed repeats.
-- **`bench run --profile nsight` warns when nsys skips a summary** -- one
-  warning per summary for which nsys printed a `SKIPPED:` line, as it does for
-  a capture that holds no CUDA data, naming the summary, the report, nsys's
-  line and the troubleshooting step; the run's exit status does not change.
-- **`cudaKernelMultiGpu()` refuses a device count the process does not have**
-  -- `cudaKernelMultiGpu(n).measure()` with `n` outside 1 to the devices
-  present throws `std::invalid_argument` before any hook, where it measured on
-  device 0 or published nothing; a device a worker cannot make current fails
-  the measurement.
-- **A multi-GPU row names its first device** -- its `gpuModel` and
-  `computeCapability` are those of its first device, whose time the row
-  reports, where they were empty and `0.0`.
-- **The `occupancy` cell counts warps and the shared-memory reserve as the CUDA
-  runtime does** -- it falls to the runtime's figure for block sizes not a
-  multiple of 32 and for launches dynamic shared memory limits.
-- **`deviceId` names the measured device** -- it is filled on plain GPU rows
-  with the device the measurement ran on, and empty instead of -1 on multi-GPU
-  rows.
-- **A process opens NVML once per GPU** -- where each GPU case initialized and
-  shut it down.
-- **The CUPTI stand-down line is printed once per process** -- the GPU
-  harness's line saying the in-process CUPTI collector is off for the run
-  (inside an Nsight session, or with `VERNIER_DISABLE_CUPTI=1`) comes at the
-  first kernel measurement, where every kernel measurement printed it.
-- **`bench nsight-parse` reads a report whose name holds commas** -- an Nsight
-  Systems report whose name, or whose temporary directory's name, holds
-  commas: nsys's `Processing [...]` line is not taken for the CSV header.
-- **`bench nsight-parse` writes ncu's values as plain numbers in any locale**
-  -- it runs `ncu --import` in the C numeric locale, where a locale that groups
-  thousands, such as en_US, put separators in them.
+- `cudaKernelMultiGpu()` throws `std::invalid_argument` for a device count
+  outside 1 to the number of devices the process sees, and a multi-GPU
+  measurement fails when one of its devices cannot be made current.
+  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+- GPU rows name the device they measured: a single-device row's `deviceId`
+  holds its device, and a multi-GPU row's `gpuModel` and `computeCapability`
+  are its first device's, whose time it reports, with `deviceId` empty
+  instead of -1. ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+- The `occupancy` cell no longer overstates occupancy for block sizes that are
+  not a multiple of 32 or for launches that dynamic shared memory limits.
+  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **The CSV schema is described once, with the columns the file has** -- in
   the API reference, in the writer's order with `wallP99` and `wallP999`, the
   row names and when a cell is empty.
@@ -600,11 +550,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **A wrapped `bench run` checks this run's output after exit** -- a wrap
   folder that cannot be created stops the run before anything starts, and the
   run fails when the wrap wrote no output or an empty one, or when an
-  `nsys stats` summary fails or hangs (the report is kept). **Action needed:**
+  `nsys stats` summary fails or hangs (the report is kept); it warns when nsys
+  skips a summary. **Action needed:**
   a rerun into the same `--profile-output-dir` first removes that wrap's files
   from the previous run in `<binary>.<tool>/` (for example `callgrind.out` or
   `run.zst`); copy them first to keep them
   ([tools README](tools/README.md#run---execute-benchmark-binary)).
+  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **`contentionRun`'s start gate stays out of helgrind's reports** -- the
   gate that releases a contention test's threads together spins on two atomic
   flags, which helgrind reported as data races whenever it checked a contention
@@ -973,7 +925,7 @@ matches the benchmark's headers. Exiting.` The ABI version and the size of
   and ncu capture only a process they start, so the backend starts no tool.
   Start the benchmark under `bench run --profile nsight|ncu`, which also writes
   nsys's summary reports, or under the command a run without a session prints
-  when it fails.
+  when it fails. ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **A GPU test's profiler window closes when its measurement ends** -- every
   `PerfGpuCase` measurement, `cpuBaseline()` included, runs the profiler's
   before and after hooks around that measurement alone, so a test's NVTX range
@@ -1128,7 +1080,8 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - GPU timings no longer carry CUPTI's record keeping: the `cupti*` cells come
   from an untimed batch after the timed repeats, and `cuptiKernelLaunches`
   counts its launches.
-  ([#75](https://github.com/apexedgesystems/vernier/pull/75))
+  ([#75](https://github.com/apexedgesystems/vernier/pull/75),
+  [#79](https://github.com/apexedgesystems/vernier/pull/79))
 - GPU measurements leave incomplete or stale CUPTI results empty and report why.
   ([#75](https://github.com/apexedgesystems/vernier/pull/75))
 - Refused CUDA launches fail GPU measurements and warmup; worker errors reach
