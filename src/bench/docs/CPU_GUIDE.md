@@ -1205,8 +1205,8 @@ auto result = perf.throughputLoop([&] {
 ```cpp
 auto result = perf.throughputLoop([&] { work(); }, "test");
 
-// Automatic validation with adaptive thresholds
-EXPECT_STABLE_CV_CPU(result, perf.config());
+// Automatic validation with adaptive thresholds (recommendedCVThreshold())
+EXPECT_TRUE(result.stable);
 
 // Or manual check
 EXPECT_LT(result.stats.cv, 0.10) << "High jitter detected";

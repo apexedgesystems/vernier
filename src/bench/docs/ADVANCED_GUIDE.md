@@ -205,10 +205,9 @@ auto result = perf.throughputLoop([&] {
 
 ### TEST_P
 
-A parameterized perf test is a GoogleTest `TEST_P` (`PERF_TEST_P` and
-`PERF_TEST_F`, aliases of `TEST_P` and `TEST_F`, are deprecated). It needs
-what any `TEST_P` needs: a fixture derived from
-`::testing::TestWithParam<T>` and an `INSTANTIATE_TEST_SUITE_P` for its values.
+A parameterized perf test is a GoogleTest `TEST_P`. It needs what any
+`TEST_P` needs: a fixture derived from `::testing::TestWithParam<T>` and an
+`INSTANTIATE_TEST_SUITE_P` for its values.
 `PERF_GUARD` works inside it when every value runs with the global
 configuration. To give each value a configuration of its own, build the
 `PerfCase` yourself and attach the profiler hooks to it:
@@ -796,7 +795,7 @@ int main(int argc, char** argv) {
   auto& cfg = vernier::bench::detail::perfConfigSingleton();
   vernier::bench::parsePerfFlags(cfg, &argc, argv);
 
-  // 3. Keep the configuration where the deprecated globalPerfConfig() reads it
+  // 3. Make the parsed configuration the one globalPerfConfig() returns
   vernier::bench::detail::mainPerfConfig.store(&cfg, std::memory_order_release);
 
   // 4. Install CSV listener

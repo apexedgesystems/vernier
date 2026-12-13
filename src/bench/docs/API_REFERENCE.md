@@ -81,7 +81,6 @@ in a `.cu` file that also includes `PerfGpu.hpp` and ends with
 ```cpp
 PERF_TEST(SuiteName, TestName)           // General performance test
 PERF_THROUGHPUT(SuiteName, TestName)     // Throughput measurement
-PERF_LATENCY(SuiteName, TestName)        // Deprecated: use PERF_TEST
 PERF_CONTENTION(SuiteName, TestName)     // Multi-threaded test
 
 PERF_GUARD(varName)                   // Create scoped PerfCase
@@ -382,9 +381,6 @@ EXPECT_TRUE(result.stable) << "CV% " << result.stats.cv * 100.0 << " over "
 // Manual threshold
 EXPECT_LT(result.stats.cv, 0.10) << "High jitter";
 ```
-
-`EXPECT_STABLE_CV_CPU(result, cfg)` and `EXPECT_STABLE_CV(result, cfg)` are
-deprecated: use `EXPECT_TRUE(result.stable)`.
 
 - **Automatic thresholds** (`recommendedCVThreshold()`):
   - <64B: 20% (tiny payloads)
@@ -1059,9 +1055,6 @@ std::printf("Test run: %s on %s (%s) [%s]\n",
             timestamp.c_str(), hostname.c_str(),
             platform.c_str(), gitHash.c_str());
 ```
-
-`captureMetadata(bool)` is deprecated: call `captureMetadata()`, or the four
-functions above for values taken at the call.
 
 ### Timing Utilities
 
