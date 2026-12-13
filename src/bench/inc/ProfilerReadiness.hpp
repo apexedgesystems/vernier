@@ -24,8 +24,10 @@
  *
  * Where readiness applies: a profiler is created, and its request checked,
  * only for cases built with the profiler guard (UB_PERF_GUARD / PERF_GUARD),
- * makePerfCaseWithProfiler or attachProfilerHooks. A bare PerfCase never
- * reaches the registry, so --profile does nothing for it.
+ * makePerfCaseWithProfiler or attachProfilerHooks, and for a backend's
+ * profiler a case builds itself with its constructor or factory
+ * (ProfilerRegistry::decideFor()). A bare PerfCase never reaches the
+ * registry, so --profile does nothing for it.
  *
  * Threading: the value types are immutable once built; the free functions
  * are reentrant; ReadinessMemo may be used from several threads. Nothing here

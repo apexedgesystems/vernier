@@ -594,8 +594,8 @@ int ProfilerRegistry::printDoctor(const PerfConfig& cfg) const {
   }
   std::fprintf(stdout,
                "\n  Each row checks one backend's default mode for this user and environment.\n"
-               "  A run checks its own --profile request when its profiler is created, and\n"
-               "  only cases built with the profiler guard create one. Add --profile <name>\n"
+               "  A run checks its own --profile request when its profiler is created, by\n"
+               "  the profiler guard or by a case that builds one itself. Add --profile <name>\n"
                "  [--profile-args <args>] to --profile-check to check one request.\n"
                "  --require accepts only [OK]; a run may proceed with a [WARN] caveat.\n\n");
   return fails;

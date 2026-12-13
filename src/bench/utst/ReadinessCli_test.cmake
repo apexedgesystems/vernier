@@ -268,7 +268,9 @@ if (CASE STREQUAL "DoctorLabel")
     "${doctor_OUT}" "=== Profiler Backend Doctor (default mode of each backend) ==="
     "doctor header"
   )
-  expect_has("${doctor_OUT}" "only cases built with the profiler guard create one" "doctor footer")
+  expect_has(
+    "${doctor_OUT}" "the profiler guard or by a case that builds one itself" "doctor footer"
+  )
   expect_not("${doctor_OUT}" "Selected request" "plain doctor")
 
 elseif (CASE STREQUAL "DoctorJsonKeys")

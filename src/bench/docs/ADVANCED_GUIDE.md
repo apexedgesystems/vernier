@@ -483,8 +483,10 @@ call of its own.
 **Which cases get a profiler:** only the cases that create one, through
 `PERF_GUARD` (`UB_PERF_GUARD`), `makePerfCaseWithProfiler()` or
 `attachProfilerHooks()`, and on the GPU `PERF_GPU_GUARD` or
-`attachGpuProfilerHooks()`. A case built with `PERF_GUARD_NOPROFILE`, or a
-bare `PerfCase`, gets none.
+`attachGpuProfilerHooks()`, or by building a backend's profiler themselves
+with its constructor or factory (`makePerfProfiler()`, for example), which
+takes the same decision. A case built with `PERF_GUARD_NOPROFILE`, or a bare
+`PerfCase`, gets none.
 
 **What happens if omitted** (on a `PerfCase` you construct): the test runs, but
 `--profile` attaches no profiler to it: the backend does nothing around its

@@ -643,7 +643,7 @@ TEST(ProfilerReadinessRouting, DoctorLabelsRowsAndDecidesAfresh) {
       << OUT;
   EXPECT_NE(OUT.find("Each row checks one backend's default mode for this user and environment."),
             std::string::npos);
-  EXPECT_NE(OUT.find("only cases built with the profiler guard create one"), std::string::npos);
+  EXPECT_NE(OUT.find("the profiler guard or by a case that builds one itself"), std::string::npos);
   EXPECT_NE(OUT.find("[WARN] " + backend.name()), std::string::npos) << OUT;
   EXPECT_EQ(OUT.find("Selected request"), std::string::npos);
   EXPECT_EQ(backend.calls()->checks.load(), 2) << "the doctor decides afresh every time";

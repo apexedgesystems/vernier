@@ -262,10 +262,10 @@ public:
    * reads "a profile" otherwise. An unknown `--profile` name fails here even
    * when no case asked for a profiler.
    * When `--profile` was given, tests ran, nothing failed and no case created
-   * a profiler (only cases built with the profiler guard create one), it says
-   * that nothing was profiled, or, under `bench run`'s wrap of that tool, that
-   * the wrap still recorded the whole process. PERF_MAIN() and PERF_GPU_MAIN()
-   * return its result; a benchmark with its own main() calls it the same way.
+   * a profiler, it says that nothing was profiled, or, under `bench run`'s
+   * wrap of that tool, that the wrap still recorded the whole process.
+   * PERF_MAIN() and PERF_GPU_MAIN() return its result; a benchmark with its
+   * own main() calls it the same way.
    */
   int finishRun(const PerfConfig& cfg, int testStatus, int testsRun) const;
 
