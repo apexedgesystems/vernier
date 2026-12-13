@@ -608,10 +608,10 @@ name, per CUDA call, per kind of copy), not one per launch; after its first
 eight columns come the summaries' own. Its first rows:
 
 ```
-source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
-nsys,cuda_gpu_kern_sum,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,1398336,22923.5,100.0,,,,41024,,22560.0,,22496,,,2368.2,
-nsys,cuda_api_sum,cudaMalloc,2,85281991,42640995.5,77.5,,,,85192112,,42640995.5,,89879,,,60176366.0,
-nsys,cuda_api_sum,cudaStreamSynchronize,61,16914373,277284.8,15.4,,,,311861,,279342.0,,97408,,,24080.6,
+source,report,file,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
+nsys,cuda_gpu_kern_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,1398336,22923.5,100.0,,,,41024,,22560.0,,22496,,,2368.2,
+nsys,cuda_api_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,cudaMalloc,2,85281991,42640995.5,77.5,,,,85192112,,42640995.5,,89879,,,60176366.0,
+nsys,cuda_api_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,cudaStreamSynchronize,61,16914373,277284.8,15.4,,,,311861,,279342.0,,97408,,,24080.6,
 ...
 ```
 
@@ -627,13 +627,13 @@ bench nsight-parse bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/ --csv ncu_metr
 the occupancy rows of the two shapes:
 
 ```
-source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,average,block_size,cc,device,grid_size,host_name,invocations,maximum,metric_name,metric_unit,minimum,process_id,process_name,section_name
+source,report,file,kernel,instances,time_total_ns,time_avg_ns,time_pct,average,block_size,cc,device,grid_size,host_name,invocations,maximum,metric_name,metric_unit,minimum,process_id,process_name,section_name
 ...
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,100.00,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,100.00,Theoretical Occupancy,%,100.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,77.16,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,78.56,Achieved Occupancy,%,76.53,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,100.00,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,100.00,Theoretical Occupancy,%,100.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,77.16,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,78.56,Achieved Occupancy,%,76.53,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
 ...
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,50.00,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,50.00,Theoretical Occupancy,%,50.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,29.16,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,29.93,Achieved Occupancy,%,28.54,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,50.00,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,50.00,Theoretical Occupancy,%,50.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,29.16,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,29.93,Achieved Occupancy,%,28.54,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
 ...
 ```
 
