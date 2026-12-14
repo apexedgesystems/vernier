@@ -779,10 +779,10 @@ Three things check what this page shows, and all fail loudly:
   sudo chown -R "$(id -u):$(id -g)" build
   ```
 
-  Run so on this rig, ctest selects eleven tests, the check and the ten that
-  hold its reading of ncu's CSV and its verdict to logs ncu printed, and all
-  eleven pass; the check's line in `LastTest.log` gives each launch's loads,
-  wavefronts and conflicts.
+  Run so on this rig, ctest selects thirteen tests, the check and the twelve
+  that hold its reading of ncu's CSV and its verdict to logs ncu printed, and
+  all thirteen pass; the check's line in `LastTest.log` gives each launch's
+  loads, wavefronts and conflicts.
 
   A run that fails keeps the check's temporary directory,
   `vernier-demo-gpu03-` followed by six random characters, with ncu's CSV and
@@ -814,8 +814,8 @@ ctest --test-dir build -L demo
 ```
 
 Run so on this rig as your user, with `TMPDIR` set to a folder of your own
-(`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), it selects 177 tests:
-171 pass, 5 skip and 1 fails. The five skips are this page's check (ncu's
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), it selects 179 tests:
+173 pass, 5 skip and 1 fails. The five skips are this page's check (ncu's
 refusal, above); the two jemalloc checks, because the jemalloc this rig
 preloads is built without profiling; the bpftrace write count, because this
 rig's kernel has no `syscalls:sys_enter_write` tracepoint; and the RAPL energy
@@ -824,8 +824,7 @@ check, which reads Intel's energy registers. The failure is
 [rig page](../../docs/rigs/RIG_THOR_AGX.md)). Run without that `TMPDIR` while
 `/tmp/nvidia` is root's, as a root `ncu` run such as the one above can leave
 it, `NvtxRanges.RecordedByNsightSystems` skips as well, because `nsys` cannot
-write there ([walkthrough 13](13_NVTX_ANNOTATION.md#if-it-does-not-match)):
-170 pass, 6 skip and 1 fails.
+write there ([walkthrough 13](13_NVTX_ANNOTATION.md#if-it-does-not-match)).
 
 The demo's timing tests are not registered: what they measure belongs to the
 machine they run on.
