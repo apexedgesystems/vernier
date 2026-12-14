@@ -171,21 +171,27 @@ def load_csv(path: Path) -> pd.DataFrame:
     """Load and validate a benchmark CSV file, read as `bench summary` reads
     it, refusing it as `bench summary` refuses it.
 
-    A file that cannot be read or is not UTF-8 (`read_text`), lacks a column
-    of `REQUIRED_COLUMNS`, has a row whose test name is empty or only
-    whitespace (naming the line the row starts on), or has no row, stops the
-    command with one line naming the file and the reason. A column the header
-    names twice is read from its last place; a row with more fields than the
-    header has the rest left unread, and one with fewer, the columns it lacks
-    empty. Only an empty field is missing: text that pandas takes for a
-    missing value by default (`NA`, `nan`, `NULL`, `None`, ...) stays text, so
-    a test of that name keeps it and a timing cell holding it is damaged, not
-    empty. A NUL is kept in a name and in the text of `TEXT_COLUMNS`, and a
-    number's cell holding one holds no number. The columns of `TEXT_COLUMNS`
+    A file that cannot be read or is not UTF-8 (`read_text`), names a column
+    more than once in its header, lacks a column of `REQUIRED_COLUMNS`, has a
+    row whose test name is empty or only whitespace (naming the line the row
+    starts on), or has no row, stops the command with one line naming the
+    file and the reason. A row with more fields than the header has the rest
+    left unread, and one with fewer, the columns it lacks empty. Only an empty
+    field is missing: text that pandas takes for a missing value by default
+    (`NA`, `nan`, `NULL`, `None`, ...) stays text, so a test of that name
+    keeps it and a timing cell holding it is damaged, not empty. A NUL is kept
+    in a name and in the text of `TEXT_COLUMNS`, and a number's cell holding
+    one holds no number. The columns of `TEXT_COLUMNS`
     are read as text, those of `PLOTTED_OTHER_NUMBERS` as numbers, and
     `OTHER_NUMBERS_OF_THEIR_KIND` is added for `untimed_rows`.
     """
     header, records, stand_in = records_of(read_text(path))
+    named = set()
+    for name in header:
+        if name in named:
+            why = f"column '{name}' appears more than once in the header"
+            refuse(path, why.replace(stand_in, "\x00"))
+        named.add(name)
     for column in REQUIRED_COLUMNS:
         if column not in header:
             refuse(path, f"missing required column '{column}'")

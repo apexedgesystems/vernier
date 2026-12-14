@@ -2424,6 +2424,7 @@ fn format_command(launch: &[OsString], args: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fixture_rows;
     use super::*;
 
     /// @test Each way a benchmark can end maps to one report; success to none.
@@ -3298,30 +3299,6 @@ mod tests {
     /// One row of the shared route table, split on tabs, with `-` read as empty.
     fn table_rows(kind: &str) -> Vec<Vec<String>> {
         fixture_rows("profile_routes.tsv", kind)
-    }
-
-    /// The rows of @p kind in the shared table @p file, split on tabs, with
-    /// `-` read as empty.
-    fn fixture_rows(file: &str, kind: &str) -> Vec<Vec<String>> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(file);
-        let text = fs::read_to_string(&path).expect("the shared table");
-        text.lines()
-            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-            .map(|l| {
-                l.split('\t')
-                    .map(|f| {
-                        if f == "-" {
-                            String::new()
-                        } else {
-                            f.to_string()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .filter(|fields| fields[0] == kind)
-            .collect()
     }
 
     /// @test Every alias, route, refusal and the profile-failed status match

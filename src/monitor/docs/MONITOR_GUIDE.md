@@ -110,7 +110,7 @@ file, 4096-slot queue. Set the variables to change them.
 | `VERNIER_MONITOR_DISABLE=1`          | disable, whatever `VERNIER_MONITOR` says              |
 | `VERNIER_MONITOR_FILE=/tmp/run.vmon` | add the file sink with this path                      |
 | `VERNIER_MONITOR_CONSOLE=WARNING`    | console minimum level; `off` removes the console sink |
-| `VERNIER_MONITOR_QUEUE=8192`         | ring-buffer capacity (rounded up to a power of two)   |
+| `VERNIER_MONITOR_QUEUE=8192`         | capacity, rounded up to a power of two; at most 2^20  |
 
 `VERNIER_MONITOR` and `VERNIER_MONITOR_DISABLE` treat `0`, `false`, `off`,
 `no` and an empty value as false and any other value as true. The
@@ -192,8 +192,10 @@ does one at `CRITICAL`.
 
 ## Output
 
-The end-of-run summary table groups samples by tag + scope. The shipped
-example, [`MonitorEnvVarExample.cpp`](../examples/MonitorEnvVarExample.cpp),
+The end-of-run summary table groups samples by tag, scope and kind, so a
+counter (`(c)`) or gauge (`(g)`) sharing a scope's name has a row of its own.
+The shipped example,
+[`MonitorEnvVarExample.cpp`](../examples/MonitorEnvVarExample.cpp),
 run with breaches and the summary on the console:
 
 ```bash
@@ -217,6 +219,11 @@ durations, in milliseconds, and how many breached its threshold. A counter's
 row, marked `(c)`, gives the number of increments in `Calls` and their sum in
 `Max`. A gauge's row, marked `(g)`, gives the median, 99th percentile and
 largest of its readings, in the gauge's own unit.
+
+Each row keeps its first 4096 values exactly. Past them it keeps a histogram
+of 64 buckets per power of two instead, so its memory stops growing with the
+run: its median and P99 are then within 1/128 of the exact values, and its
+`Calls`, a counter's sum, `Max` and `Breaches` stay exact.
 
 `stop()` writes it to stderr when the console sink is configured, after
 the queue has been drained: `Total samples` counts every sample the

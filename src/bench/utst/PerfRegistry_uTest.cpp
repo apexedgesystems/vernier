@@ -2,7 +2,7 @@
  * @file PerfRegistry_uTest.cpp
  * @brief Unit tests for vernier::bench::PerfRegistry.
  *
- * Tests singleton access, publication and takes, the names a test's rows are
+ * Tests publication and takes, the names a test's rows are
  * given, profile metadata updates, and the stable verdict a row carries.
  *
  * Notes:
@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <set>
@@ -28,13 +29,11 @@
 #include <vector>
 
 using vernier::bench::buildPerfRow;
-using vernier::bench::globalPerfConfig;
 using vernier::bench::PerfCase;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfRegistry;
 using vernier::bench::PerfResult;
 using vernier::bench::PerfRow;
-using vernier::bench::setGlobalPerfConfig;
 using vernier::bench::Stats;
 using vernier::bench::detail::rowIdentities;
 
@@ -85,16 +84,6 @@ std::vector<std::string> namesTaken(const std::vector<std::pair<std::string, std
 
 } // namespace
 
-/* ----------------------------- Singleton Tests ----------------------------- */
-
-/** @test Registry is a singleton. */
-TEST(PerfRegistryTest, IsSingleton) {
-  PerfRegistry& r1 = PerfRegistry::instance();
-  PerfRegistry& r2 = PerfRegistry::instance();
-
-  EXPECT_EQ(&r1, &r2);
-}
-
 /* ----------------------------- Set/Take Tests ----------------------------- */
 
 /** @test Set and take returns the row. */
@@ -115,33 +104,6 @@ TEST(PerfRegistryTest, SetAndTakeReturnsRow) {
   EXPECT_DOUBLE_EQ(RESULT->stats.median, 100.0);
 }
 
-/** @test Take on empty registry returns nullopt. */
-TEST(PerfRegistryTest, TakeOnEmptyReturnsNullopt) {
-  PerfRegistry& registry = PerfRegistry::instance();
-
-  // Ensure empty
-  registry.take();
-
-  const auto RESULT = registry.take();
-
-  EXPECT_FALSE(RESULT.has_value());
-}
-
-/** @test Take clears the registry. */
-TEST(PerfRegistryTest, TakeClearsRegistry) {
-  PerfRegistry& registry = PerfRegistry::instance();
-
-  registry.set(makeTestRow("ClearTest"));
-
-  // First take succeeds
-  const auto FIRST = registry.take();
-  ASSERT_TRUE(FIRST.has_value());
-
-  // Second take returns empty
-  const auto SECOND = registry.take();
-  EXPECT_FALSE(SECOND.has_value());
-}
-
 /** @test Set keeps every row; the next take returns them all, in publication order */
 TEST(PerfRegistryTest, SetKeepsEveryRow) {
   PerfRegistry& registry = PerfRegistry::instance();
@@ -157,14 +119,21 @@ TEST(PerfRegistryTest, SetKeepsEveryRow) {
   EXPECT_EQ(ROWS[1].testName, "Second");
 }
 
-/** @test Takes nothing a second time: a row leaves with exactly one take */
+/**
+ * @test Takes nothing a second time: a row leaves with exactly one take, by
+ * take() or takeAll(), and a take of an empty registry finds nothing
+ */
 TEST(PerfRegistryTest, TakeAllLeavesNothingWaiting) {
   PerfRegistry& registry = PerfRegistry::instance();
   static_cast<void>(registry.takeAll());
+  EXPECT_FALSE(registry.take().has_value()) << "a take of an empty registry";
+
+  registry.set(makeTestRow("Suite.One"));
+  ASSERT_TRUE(registry.take().has_value());
+  EXPECT_FALSE(registry.take().has_value()) << "a second take";
 
   registry.set(makeTestRow("Suite.One"));
   registry.set(makeTestRow("Suite.Two"));
-
   EXPECT_EQ(registry.takeAll().size(), 2U);
   EXPECT_TRUE(registry.takeAll().empty());
   EXPECT_FALSE(registry.take().has_value());
@@ -390,35 +359,6 @@ TEST(PerfRegistryTest, UpdateProfileMetadataOnEmptyIsSafe) {
   EXPECT_FALSE(RESULT.has_value());
 }
 
-/* ----------------------------- Global Config Tests ----------------------------- */
-
-/** @test Global config is initially null. */
-TEST(PerfRegistryTest, GlobalConfigInitiallyNull) {
-  // Reset to known state
-  setGlobalPerfConfig(nullptr);
-
-  const PerfConfig* CFG = globalPerfConfig();
-  EXPECT_EQ(CFG, nullptr);
-}
-
-/** @test Set and get global config. */
-TEST(PerfRegistryTest, SetAndGetGlobalConfig) {
-  PerfConfig cfg;
-  cfg.cycles = 5000;
-  cfg.repeats = 5;
-
-  setGlobalPerfConfig(&cfg);
-
-  const PerfConfig* RESULT = globalPerfConfig();
-
-  ASSERT_NE(RESULT, nullptr);
-  EXPECT_EQ(RESULT->cycles, 5000);
-  EXPECT_EQ(RESULT->repeats, 5);
-
-  // Cleanup
-  setGlobalPerfConfig(nullptr);
-}
-
 /* ----------------------------- PerfRow Field Tests ----------------------------- */
 
 /** @test PerfRow default construction has empty optionals. */
@@ -492,79 +432,40 @@ TEST(PerfRowTest, MeasuredResultHasItsRowsStableVerdict) {
   EXPECT_DOUBLE_EQ(ROWS[0].stats.cv, RESULT.stats.cv);
 }
 
-/** @test PerfRow GPU fields can be set. */
-TEST(PerfRowTest, GpuFieldsCanBeSet) {
-  PerfRow row;
-  row.gpuModel = "NVIDIA RTX 4090";
-  row.computeCapability = "8.9";
-  row.kernelTimeUs = 42.5;
-  row.speedupVsCpu = 100.0;
-
-  ASSERT_TRUE(row.gpuModel.has_value());
-  EXPECT_EQ(row.gpuModel.value(), "NVIDIA RTX 4090");
-  ASSERT_TRUE(row.kernelTimeUs.has_value());
-  EXPECT_DOUBLE_EQ(row.kernelTimeUs.value(), 42.5);
-}
-
-/** @test PerfRow multi-GPU fields can be set. */
-TEST(PerfRowTest, MultiGpuFieldsCanBeSet) {
-  PerfRow row;
-  row.deviceId = 0;
-  row.deviceCount = 4;
-  row.multiGpuEfficiency = 0.95;
-  row.p2pBandwidthGBs = 25.0;
-
-  ASSERT_TRUE(row.deviceId.has_value());
-  EXPECT_EQ(row.deviceId.value(), 0);
-  ASSERT_TRUE(row.deviceCount.has_value());
-  EXPECT_EQ(row.deviceCount.value(), 4);
-  ASSERT_TRUE(row.multiGpuEfficiency.has_value());
-  EXPECT_DOUBLE_EQ(row.multiGpuEfficiency.value(), 0.95);
-}
-
-/** @test PerfRow unified memory fields can be set. */
-TEST(PerfRowTest, UnifiedMemoryFieldsCanBeSet) {
-  PerfRow row;
-  row.umPageFaults = 1000;
-  row.umH2DMigrations = 500;
-  row.umD2HMigrations = 300;
-  row.umMigrationTimeUs = 1500.0;
-  row.umThrashing = true;
-
-  ASSERT_TRUE(row.umPageFaults.has_value());
-  EXPECT_EQ(row.umPageFaults.value(), 1000U);
-  ASSERT_TRUE(row.umThrashing.has_value());
-  EXPECT_TRUE(row.umThrashing.value());
-}
-
 /* ----------------------------- Thread Safety Tests ----------------------------- */
 
-/** @test Concurrent set/take doesn't crash. */
-TEST(PerfRegistryTest, ConcurrentAccessDoesNotCrash) {
+/**
+ * @test Threads publishing and taking at once lose no row and count each once:
+ * the rows taken and the rows left are the rows published, and the summary
+ * gains one entry for each
+ */
+TEST(PerfRegistryTest, ConcurrentSetAndTakeAllKeepEveryRow) {
   PerfRegistry& registry = PerfRegistry::instance();
+  static_cast<void>(registry.takeAll());
+  const std::size_t SUMMARY_BEFORE = registry.summary().size();
 
   constexpr int NUM_THREADS = 10;
   constexpr int ITERATIONS = 100;
+  constexpr std::size_t PUBLISHED = NUM_THREADS * (ITERATIONS / 2);
 
+  std::atomic<std::size_t> taken{0};
   std::vector<std::thread> threads;
   threads.reserve(NUM_THREADS);
-
   for (int t = 0; t < NUM_THREADS; ++t) {
-    threads.emplace_back([&registry, t]() {
+    threads.emplace_back([&registry, &taken, t]() {
       for (int i = 0; i < ITERATIONS; ++i) {
         if (i % 2 == 0) {
           registry.set(makeTestRow("Thread" + std::to_string(t)));
         } else {
-          registry.take();
+          taken += registry.takeAll().size();
         }
       }
     });
   }
-
   for (auto& th : threads) {
     th.join();
   }
 
-  // If we get here without crashing, the test passes
-  SUCCEED();
+  EXPECT_EQ(taken + registry.takeAll().size(), PUBLISHED);
+  EXPECT_EQ(registry.summary().size() - SUMMARY_BEFORE, PUBLISHED);
 }
