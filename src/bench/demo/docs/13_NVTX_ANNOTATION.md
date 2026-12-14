@@ -546,6 +546,11 @@ medians, 628.9 and 668.0 us, sit at the low end of the fifteen runs' 628.9 to
   measurement, and for two measurements in one test, and unless a measurement
   that fails, on the GPU or the CPU, closes its range before the error reaches
   the caller and leaves the next measurement a range of its own.
+  Two more cases hold this page's macros to what they name, through the same
+  stand-in, which records marks too: two nested `BENCH_NVTX_SCOPE`s push and
+  pop in order on the calling thread, each range pushed where its scope is
+  declared and the inner one popped where its scope ends; `BENCH_NVTX_MARK`
+  emits one mark of its name, on the calling thread, and no range.
 - The example's unit tests hold `G1` to the CPU loop's answers.
 
 All of them are registered with `ctest`, the range tests under the `nsight`
@@ -556,8 +561,8 @@ ctest --test-dir build -L nsight
 ```
 
 On this rig, with `TMPDIR` set to a folder of your own
-(`TMPDIR=$(mktemp -d) ctest --test-dir build -L nsight`), it selects 32 tests,
-and all 32 pass: the check, the seven cases of `TestBenchNsightRange`, and 24
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L nsight`), it selects 34 tests,
+and all 34 pass: the check, the nine cases of `TestBenchNsightRange`, and 24
 entries for `NsysCsvTest`, `NsysReportTest`, `NvtxTraceTest` and
 `NsysCaptureTest`. Without that `TMPDIR`, while `/tmp/nvidia` is root's, the
 check skips instead ([If It Does Not Match](#if-it-does-not-match)).
