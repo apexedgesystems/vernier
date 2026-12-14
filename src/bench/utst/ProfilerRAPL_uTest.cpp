@@ -1013,9 +1013,12 @@ TEST_F(RaplCaptureTest, NsightComputeLeavesTheEnergyPerCallOut) {
     }
   };
   // Whether ncu profiles the process is one answer for the process
-  // (profiledByNcu()): each is looked at in a process of its own.
+  // (profiledByNcu()): each is looked at in a process of its own. Each child
+  // runs the test again, the fixture included, and ends without destructors:
+  // the folder its fixture makes goes under dir_, which this process removes.
   const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
   GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const vernier::bench::test::ScopedEnv CHILD_TMPDIR("TMPDIR", dir_.path());
   for (const bool UNDER_NCU : {false, true}) {
     EXPECT_EXIT(
         {

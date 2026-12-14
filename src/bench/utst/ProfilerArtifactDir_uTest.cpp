@@ -131,6 +131,9 @@ protected:
       const std::string& dir) const {
     const std::string SAVED = GTEST_FLAG_GET(death_test_style);
     GTEST_FLAG_SET(death_test_style, "threadsafe");
+    // The child runs the test again, SetUp included, and ends without
+    // TearDown: the folder it makes goes under root_, which TearDown removes.
+    const vernier::bench::test::ScopedEnv CHILD_TMPDIR("TMPDIR", root_.string());
     EXPECT_EXIT(
         {
           ProfilerRegistry::instance().registerReadinessBackend(

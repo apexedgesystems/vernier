@@ -19,6 +19,7 @@
 #include "src/bench/inc/Profiler.hpp"
 #include "src/bench/inc/ProfilerReadiness.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/ScopedEnv.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
@@ -127,8 +128,10 @@ protected:
     global_.nonBlocking = false;
     global_.minLevel = "INFO";
 
-    path_ = "/tmp/vernier_listener_" + std::to_string(::getpid()) + "_" +
-            ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".csv";
+    path_ = (std::filesystem::temp_directory_path() /
+             ("vernier_listener_" + std::to_string(::getpid()) + "_" +
+              ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".csv"))
+                .string();
     (void)PerfRegistry::instance().take();
   }
 
@@ -608,6 +611,12 @@ TEST_F(CsvListenerTest, NsightComputeLeavesACasesTimingCellsEmpty) {
   };
   // Whether ncu profiles the process is one answer for the process
   // (profiledByNcu()): each session is looked at in a process of its own.
+  // Each child runs the test again, SetUp included, and ends without
+  // TearDown: the file it writes goes under CHILDREN, which this process
+  // removes.
+  const vernier::bench::test::FakeToolDir CHILDREN;
+  ASSERT_TRUE(CHILDREN.ok());
+  const ScopedEnv CHILD_TMPDIR("TMPDIR", CHILDREN.path());
   const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   for (const auto& session : SESSIONS) {
