@@ -101,7 +101,7 @@ generate-code=arch=compute_110,code=[compute_110,sm_110]"
 ```
 
 On this rig a first build at `-j4`, the Rust CLI included, takes about five
-and a half minutes. `ctest --test-dir build` runs 1,227 tests here: each one
+and a half minutes. `ctest --test-dir build` runs 1,331 tests here: each one
 passes or skips saying why, except walkthrough 16's off-CPU check (see
 [Rig-Specific Behavior](#5-rig-specific-behavior)).
 
@@ -201,7 +201,7 @@ Expected on this rig, the binary's readiness section above it left out:
 ```
 === Profiler Backend Doctor (default mode of each backend) ===
 
-  [FAIL] bpftrace   unsupported: script 'write_latency': /tmp/vernier_probe_fjqgvy/probe0.bt:1-18: ERROR: tracepoint not found: syscalls:sys_enter_write
+  [FAIL] bpftrace   unsupported: script 'write_latency': /tmp/vernier_probe_UhZ0jE/probe0.bt:1-18: ERROR: tracepoint not found: syscalls:sys_enter_write
              The kernel lacks a probe the script uses (bpftrace's message names it), or tracefs is not mounted: mount -t tracefs tracefs /sys/kernel/tracing.
   [OK]   callgrind  valgrind starts callgrind (probe: /usr/bin/valgrind --tool=callgrind --callgrind-out-file=/dev/null /bin/true)
   [WARN] compute-sanitizer unverified: /usr/local/cuda/bin/compute-sanitizer runs here (Version 2025.3.1.0 (build 36400806) (public-release)); whether its memcheck checks the benchmark's kernels is not checked before the run
@@ -214,7 +214,7 @@ Expected on this rig, the binary's readiness section above it left out:
   [OK]   memcheck   valgrind starts memcheck (probe: /usr/bin/valgrind --tool=memcheck --leak-check=full --error-exitcode=0 --log-file=/dev/null /bin/true)
   [WARN] ncu        unverified: /usr/local/cuda/bin/ncu runs here (Version 2025.3.1.0 (build 36398880) (public-release)); no row of the run is timed: its timing cells stay empty, as ncu's instrumentation adds to what the benchmark measures; whether it captures the benchmark's GPU work is not checked before the run; the driver gives GPU performance counters to root only (RmProfilingAdminOnly: 1 in /proc/driver/nvidia/params), and this process is not root
   [WARN] nsight     unverified: /usr/local/cuda/bin/nsys runs here (NVIDIA Nsight Systems version 2025.3.2.474-253236389321v0); whether it captures the benchmark's GPU work is not checked before the run
-  [OK]   offcpu     the off-CPU script, with a 5 s self-exit added, stayed running for the 1500 ms start grace through sudo -n (BENCH_SUDO=1) and stopped on SIGINT through sudo -n kill (probe with /usr/bin/bpftrace), and a copy with unbuffered output armed on this process's arm thread (pid 611091, thread 611206); not checked: the grant for the run's own command (/usr/bin/bpftrace -B none -e <the off-CPU script> <benchmark pid>), SIGTERM and SIGKILL through sudo, and the run's capture
+  [OK]   offcpu     the off-CPU script, with a 5 s self-exit added, stayed running for the 1500 ms start grace through sudo -n (BENCH_SUDO=1) and stopped on SIGINT through sudo -n kill (probe with /usr/bin/bpftrace), and a copy with unbuffered output armed on this process's arm thread (pid 484525, thread 484643); not checked: the grant for the run's own command (/usr/bin/bpftrace -B none -e <the off-CPU script> <benchmark pid>), SIGTERM and SIGKILL through sudo, and the run's capture
   [OK]   perf       perf stat counted cpu-cycles,instructions,branches,branch-misses,cache-misses on this process (probe with /usr/local/bin/perf); kernel.perf_event_paranoid=2 limits this user to user-space events
   [FAIL] rapl       unsupported: rapl reads Intel's RAPL energy registers, and /proc/cpuinfo names no CPU vendor here
   [FAIL] rocprof    missing: rocprof not found on PATH
@@ -223,8 +223,8 @@ Expected on this rig, the binary's readiness section above it left out:
   15 backend(s), 4 fail.
 
   Each row checks one backend's default mode for this user and environment.
-  A run checks its own --profile request when its profiler is created, and
-  only cases built with the profiler guard create one. Add --profile <name>
+  A run checks its own --profile request when its profiler is created, by
+  the profiler guard or by a case that builds one itself. Add --profile <name>
   [--profile-args <args>] to --profile-check to check one request.
   --require accepts only [OK]; a run may proceed with a [WARN] caveat.
 ```
