@@ -239,8 +239,9 @@ land a few percent outside any range stated here.
 | copies / kernel in one round trip  | 6.48 (6.39 to 6.77, clocks locked)                                                                                           | depends on what moving the bytes costs there                |
 | absolute times                     | 184.2 / 154.4 / 20.6 us                                                                                                      | will differ                                                 |
 
-The demo fails if the copies stop costing 2.5 times the kernel or the kernel
-stops beating the loop by 3x.
+The demo fails if the copies stop costing 2.5 times the kernel, if the kernel
+stops beating the loop by 3x, or if the `y` a GPU test computes is not
+`a*x + y` applied once per call.
 
 ## If It Does Not Match
 

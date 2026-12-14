@@ -111,7 +111,7 @@ source build/.env          # puts the bench CLI on PATH
 ```
 
 On this rig a first build at `-j4`, the Rust CLI's crates fetched and built
-included, takes about 22 minutes. `ctest --test-dir build` runs 1,115 tests
+included, takes about 22 minutes. `ctest --test-dir build` runs 1,123 tests
 here: each one passes or skips saying why.
 
 ## 4. Running a Measurement

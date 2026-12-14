@@ -29,6 +29,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -52,7 +55,6 @@ template <typename T> struct Reading {
 /** @brief What one end of a measured window read. */
 struct Sample {
   Reading<int> smClockMHz;
-  Reading<int> memClockMHz;
   Reading<double> powerDrawW;
   Reading<int> temperatureC;
 };
@@ -138,8 +140,6 @@ inline void fillProfiles(const WindowReadings& w, ClockSpeedProfile& clocks,
                          PowerThermalProfile& powerThermal) {
   clocks.smClockMHzStart = w.start.smClockMHz.value.value_or(0);
   clocks.smClockMHzEnd = w.end.smClockMHz.value.value_or(0);
-  clocks.memClockMHzStart = w.start.memClockMHz.value.value_or(0);
-  clocks.memClockMHzEnd = w.end.memClockMHz.value.value_or(0);
   clocks.boostClockMHz = w.maxSmClockMHz.value.value_or(0);
   powerThermal.powerDrawWStart = w.start.powerDrawW.value.value_or(0.0);
   powerThermal.powerDrawWEnd = w.end.powerDrawW.value.value_or(0.0);
@@ -293,7 +293,7 @@ inline std::string uuidText(const char* bytes) {
 }
 
 /**
- * @brief NVML opened for one device, for the life of a GPU test case.
+ * @brief NVML opened for one device, for as long as the session lives.
  *
  * Opening checks each step and keeps the reason when it cannot sample; each
  * reading keeps NVML's result.
@@ -374,16 +374,13 @@ public:
   }
 
 private:
-  /** @brief One end's readings: SM and memory clocks, power draw and GPU temperature. */
+  /** @brief One end's readings: SM clock, power draw and GPU temperature. */
   [[nodiscard]] Sample sample() const {
     Sample s;
 #if COMPAT_NVML_AVAILABLE
     unsigned smClock = 0;
     const nvmlReturn_t SM_CLOCK = nvmlDeviceGetClockInfo(device_, NVML_CLOCK_SM, &smClock);
     s.smClockMHz = reading(SM_CLOCK, static_cast<int>(smClock));
-    unsigned memClock = 0;
-    const nvmlReturn_t MEM_CLOCK = nvmlDeviceGetClockInfo(device_, NVML_CLOCK_MEM, &memClock);
-    s.memClockMHz = reading(MEM_CLOCK, static_cast<int>(memClock));
     // NVML reports milliwatts.
     unsigned powerMw = 0;
     const nvmlReturn_t POWER = nvmlDeviceGetPowerUsage(device_, &powerMw);
@@ -434,6 +431,26 @@ private:
   bool ready_ = false; ///< The device's handle was found
   std::string reason_; ///< Why the session samples nothing
 };
+
+/**
+ * @brief The process's NVML session for the device @p uuid: opened at its
+ *        first request and kept until the process exits, so every GPU case
+ *        of one device opens NVML once. A request with @p capture false gets
+ *        a session of its own that opens nothing.
+ */
+inline std::shared_ptr<const Session> processSession(bool capture, const std::string& uuid) {
+  if (!capture) {
+    return std::make_shared<const Session>(false, uuid);
+  }
+  static std::mutex mutex;
+  static std::map<std::string, std::shared_ptr<const Session>> sessions;
+  const std::lock_guard<std::mutex> LOCK(mutex);
+  std::shared_ptr<const Session>& session = sessions[uuid];
+  if (!session) {
+    session = std::make_shared<const Session>(true, uuid);
+  }
+  return session;
+}
 
 } // namespace nvml_telemetry
 } // namespace bench

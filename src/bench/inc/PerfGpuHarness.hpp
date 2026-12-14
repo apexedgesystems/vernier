@@ -36,7 +36,7 @@ struct PerfGpuResult {
   double callsPerSecond{};
   double speedupVsCpu{}; ///< CPU baseline / this result; 0 when there is no baseline to use
   std::string label;
-  int deviceId{-1}; // device tracking
+  int deviceId{-1}; ///< The CUDA device the measurement ran on
 };
 
 struct MultiGpuResult {
@@ -64,6 +64,13 @@ public:
 
   inline CudaKernelBuilder& withHostToDevice(const void* src, void* dst, size_t bytes);
   inline CudaKernelBuilder& withDeviceToHost(const void* src, void* dst, size_t bytes);
+
+  /**
+   * @brief The launch shape the callable launches with, for the occupancy
+   *        estimate (GpuStats::occupancy, the CSV's occupancy cell): the block
+   *        and the dynamic shared memory each block declares are read, the
+   *        grid is not. Without it the occupancy stays empty.
+   */
   inline CudaKernelBuilder& withLaunchConfig(dim3 grid, dim3 block, size_t sharedMemBytes = 0);
 
   /**
@@ -117,6 +124,11 @@ public:
   inline MultiGpuKernelBuilder(PerfGpuCaseImpl* impl, int deviceCount, MultiGpuKernelFn kernel,
                                std::string label);
 
+  /**
+   * @brief The launch shape each device's callable launches with, for each
+   *        device's occupancy estimate, as CudaKernelBuilder::withLaunchConfig()
+   *        reads it: the block and the dynamic shared memory, not the grid.
+   */
   inline MultiGpuKernelBuilder& withLaunchConfig(dim3 grid, dim3 block, size_t sharedMemBytes = 0);
 
   /**
@@ -125,11 +137,11 @@ public:
    *        kernel.
    *
    * A pair cudaDeviceCanAccessPeer() reports as unable is skipped, as is one
-   * it cannot answer for (an id that names no device); access an earlier
-   * measurement enabled stays enabled, and a pair whose enable fails stays
-   * without access while the other pairs are still enabled. None of these
-   * answers is left for the caller's next cudaGetLastError(), and nothing
-   * throws. The caller's current device is current again afterwards.
+   * it cannot answer for; access an earlier measurement enabled stays
+   * enabled, and a pair whose enable fails stays without access while the
+   * other pairs are still enabled. None of these answers is left for the
+   * caller's next cudaGetLastError(), and nothing throws. The caller's
+   * current device is current again afterwards.
    */
   inline MultiGpuKernelBuilder& withP2PAccess();
 
@@ -152,10 +164,13 @@ public:
   /**
    * @brief Measure every device in a thread of its own and publish the row.
    *
-   * An error in a device's thread (a launch the runtime refused, a CUDA call
-   * that failed) ends that device's measurement. Once every thread has ended,
-   * the first such error, by device, is rethrown here, no row is published
-   * and the after hook does not run.
+   * Throws std::invalid_argument, before the before hook and with nothing
+   * run, when the device count is below 1 or above the CUDA devices this
+   * process sees. An error in a device's thread (its device that cannot be
+   * made current, a launch the runtime refused, a CUDA call that failed) ends
+   * that device's measurement. Once every thread has ended, the first such
+   * error, by device, is rethrown here, no row is published and the after
+   * hook does not run.
    */
   MultiGpuResult measure();
 
@@ -230,10 +245,11 @@ public:
   CudaKernelBuilder cudaKernel(KernelFn kernel, std::string label = "cuda_kernel");
 
   /**
-   * @brief A measurement across @p deviceCount devices, run by the builder's
-   *        measure(): @p kernel gets each device's id and a stream of that
-   *        device to launch on, a blocking stream, under cudaKernel()'s
-   *        contract.
+   * @brief A measurement across @p deviceCount devices, ids 0 to
+   *        deviceCount - 1 of the ones this process sees, run by the
+   *        builder's measure(): @p kernel gets each device's id and a stream
+   *        of that device to launch on, a blocking stream, under
+   *        cudaKernel()'s contract.
    */
   MultiGpuKernelBuilder cudaKernelMultiGpu(int deviceCount, MultiGpuKernelFn kernel,
                                            std::string label = "multi_gpu_kernel");
@@ -269,10 +285,10 @@ public:
    * gets the measurement's own. attachGpuProfilerHooks() installs the
    * profiler's abortMeasure() here.
    *
-   * @note Compatibility: a benchmark built with this header needs a library
-   * that has this member, which attachGpuProfilerHooks() (inline, below)
-   * calls; one built with an earlier header behaves as before on a library
-   * that has it: no abort hook is installed.
+   * @note attachGpuProfilerHooks() (inline, below) calls it, so a benchmark
+   * built with this header needs a library that has it; the start-up check
+   * (PerfAbi.hpp) stops a benchmark on a library built from another
+   * BENCH_ABI_VERSION.
    */
   void setAbortMeasureHook(AbortHook h);
 

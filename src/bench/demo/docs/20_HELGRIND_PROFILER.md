@@ -765,7 +765,7 @@ ctest --test-dir build -L demo
 ```
 
 On this rig `-L helgrind` selects 20 tests, and all pass. `-L demo` selects
-161: 157 pass and four skip, each saying why: the two jemalloc checks, because
+163: 159 pass and four skip, each saying why: the two jemalloc checks, because
 the jemalloc loaded is built without profiling; the RAPL check, which needs an
 Intel CPU; and the Compute Sanitizer helper's run under the tool, which is not
 on `PATH`. The racy probe of the harness's test,

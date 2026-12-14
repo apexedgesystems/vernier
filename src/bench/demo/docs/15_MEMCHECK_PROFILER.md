@@ -704,7 +704,7 @@ An ordinary test run includes all of them:
 ctest --test-dir build -L demo
 ```
 
-On this rig the label selects 161 tests: 157 pass and four skip, each saying
+On this rig the label selects 163 tests: 159 pass and four skip, each saying
 why: the two jemalloc checks, because the jemalloc loaded is built without
 profiling; the RAPL check, which needs an Intel CPU; and the Compute Sanitizer
 helper's run under the tool, which is not on `PATH`. `Memcheck.FindsTheOffByOne`

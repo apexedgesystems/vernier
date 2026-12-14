@@ -56,9 +56,9 @@ constexpr float Y_VALUE = 0.5F;                  ///< Every element of y at the 
  *
  * The walkthrough's claim is that transfers dominate a round trip of this
  * shape, so the test fails where they stop dominating, not where a machine is
- * noisy. Reference rig (Jetson AGX Thor, Release): 6.52 to 6.82 over sixteen
+ * noisy. Reference rig (Jetson AGX Thor, Release): 6.39 to 6.77 over sixteen
  * runs with the clocks locked per the rig document; a discrete GPU over PCIe,
- * 294 to 305 over three runs. The lowest of these readings is 2.61 times the
+ * 294 to 305 over three runs. The lowest of these readings is 2.56 times the
  * bound.
  */
 constexpr double MIN_TRANSFER_TO_KERNEL = 2.5;
@@ -68,10 +68,10 @@ constexpr double MIN_TRANSFER_TO_KERNEL = 2.5;
  *
  * The bound states the direction the demo teaches, not the reference rig's
  * figure, which depends on the memory system and on whether the clocks are
- * pinned. Reference rig: 8.89x to 9.17x over sixteen runs with the clocks
- * locked, 8.54x to 9.06x over six with them left to the governor; a discrete
+ * pinned. Reference rig: 8.75x to 9.34x over sixteen runs with the clocks
+ * locked, 8.86x to 9.03x over six with them left to the governor; a discrete
  * GPU over PCIe, roughly 29x to 31x over three runs. The lowest reading is
- * 2.85 times the bound.
+ * 2.92 times the bound.
  */
 constexpr double MIN_KERNEL_ONLY_SPEEDUP = 3.0;
 
@@ -80,6 +80,19 @@ constexpr double MIN_KERNEL_ONLY_SPEEDUP = 3.0;
 /** @brief The answer a*x + y after @p calls calls, for the constants above. */
 double expectedAfter(std::size_t calls) {
   return static_cast<double>(Y_VALUE) + static_cast<double>(calls) * A * X_VALUE;
+}
+
+/**
+ * @brief Index of the first element of @p y that is not @p want, to the
+ *        tolerance the CPU loop's check allows; -1 when every element is.
+ */
+long firstNotEqual(const std::vector<float>& y, double want) {
+  for (std::size_t i = 0; i < y.size(); ++i) {
+    if (std::fabs(static_cast<double>(y[i]) - want) > 1e-3 * want) {
+      return static_cast<long>(i);
+    }
+  }
+  return -1;
 }
 
 /** @brief Device buffers for one measurement, freed however the test leaves. */
@@ -149,7 +162,7 @@ PERF_GPU_COMPARISON(GpuBasicWorkflow, CpuBaseline) {
  * device-to-host leg separately, and the wall columns report one round trip.
  * On a rig whose CPU and GPU share DRAM the transfers are memory-to-memory
  * copies and still dominate; on a discrete GPU they cross PCIe and dominate
- * by more.
+ * by more. The y each repeat copies back is the answer of the timed calls.
  */
 PERF_GPU_COMPARISON(GpuBasicWorkflow, GpuWithTransfers) {
   PERF_GPU_GUARD(perf);
@@ -186,13 +199,24 @@ PERF_GPU_COMPARISON(GpuBasicWorkflow, GpuWithTransfers) {
       << "transfers no longer dominate a round trip on this machine";
   EXPECT_EQ(RESULT.stats.transfers.h2dBytes, 2 * BYTES);
   EXPECT_EQ(RESULT.stats.transfers.d2hBytes, BYTES);
+
+  // What the timed calls computed: each repeat copied y in, added a*x to it
+  // once a call and copied it back, so every element of the host's y holds
+  // the scalar applied once per timed call. The warmup's calls and the CUPTI
+  // batch's run on the device's copy alone, before and after the repeats.
+  const std::size_t TIMED_CALLS =
+      static_cast<std::size_t>(perf.cycles()) * static_cast<std::size_t>(perf.repeats());
+  const long OFF = firstNotEqual(y, expectedAfter(TIMED_CALLS));
+  EXPECT_EQ(OFF, -1) << "y[" << OFF << "] is " << y[static_cast<std::size_t>(OFF)] << " after "
+                     << TIMED_CALLS << " timed calls, not " << expectedAfter(TIMED_CALLS);
 }
 
 /**
  * @test The kernel alone: what the GPU does once the data is already there.
  *
  * No transfer is declared, so nothing but the launches is timed and the wall
- * time is the kernel time.
+ * time is the kernel time. The y left on the device is the answer of every
+ * call, the warmup's and the CUPTI batch's included.
  */
 PERF_GPU_COMPARISON(GpuBasicWorkflow, GpuKernelOnly) {
   PERF_GPU_GUARD(perf);
@@ -208,8 +232,10 @@ PERF_GPU_COMPARISON(GpuBasicWorkflow, GpuKernelOnly) {
   const dim3 BLOCK(BLOCK_SIZE);
   const dim3 GRID(static_cast<unsigned>((N + BLOCK_SIZE - 1) / BLOCK_SIZE));
 
+  std::size_t calls = 0;
   const auto LAUNCH = [&](cudaStream_t s) {
     ubd::launchSaxpy(A, device.x(), device.y(), N, BLOCK_SIZE, s);
+    ++calls;
   };
   perf.cudaWarmup(LAUNCH);
 
@@ -219,6 +245,14 @@ PERF_GPU_COMPARISON(GpuBasicWorkflow, GpuKernelOnly) {
   // Nothing was copied, so nothing was booked as transfer time.
   EXPECT_DOUBLE_EQ(RESULT.transferTimeUs, 0.0);
   EXPECT_DOUBLE_EQ(RESULT.totalTimeUs, RESULT.kernelTimeUs);
+
+  // What every call computed: all of them added a*x to the device's y, which
+  // nothing copied, so each element holds the scalar applied once per call.
+  ASSERT_GT(calls, 0U);
+  ASSERT_EQ(cudaMemcpy(y.data(), device.y(), BYTES, cudaMemcpyDeviceToHost), cudaSuccess);
+  const long OFF = firstNotEqual(y, expectedAfter(calls));
+  EXPECT_EQ(OFF, -1) << "y[" << OFF << "] is " << y[static_cast<std::size_t>(OFF)] << " after "
+                     << calls << " calls, not " << expectedAfter(calls);
 
   // The effect this test demonstrates. The speedup needs the CpuBaseline test
   // of this suite to have run in this process; a filtered run has no baseline

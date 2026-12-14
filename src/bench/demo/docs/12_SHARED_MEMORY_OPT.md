@@ -316,7 +316,7 @@ directory written `...`:
 [----------] Global test environment set-up.
 [----------] 3 tests from SharedMemoryOpt
 [ RUN      ] SharedMemoryOpt.NaiveGlobalMemory
-==PROF== Connected to process 622877 (.../build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt)
+==PROF== Connected to process 61200 (.../build/bin/ptests/BenchDemo_Gpu_03_SharedMemoryOpt)
 ==PROF== Profiling "transposeNaive" - 0: 0%....50%....100% - 31 passes
 ...
 [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
@@ -324,25 +324,21 @@ directory written `...`:
 [gpu] NVML reported no SM clock, maximum SM clock, power draw, power limit or GPU temperature (Not Supported): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
 [bench] Nsight Compute (ncu) profiles this process, and its instrumentation adds to what host timers and CUDA events measure, so no measurement is timed: every row's wallMedian, wallP10, wallP90, wallP99, wallP999, wallMin, wallMax, wallMean, wallStddev, wallCV, callsPerSecond and stable cells stay empty, and so do a GPU row's kernelTimeUs, transferTimeUs, speedupVsCpu, memBandwidthGBs, multiGpuEfficiency and p2pBandwidthGBs. ncu's own measurements are in its report.
 [SharedMemoryOpt.NaiveGlobalMemory]  not timed: Nsight Compute (ncu) profiles this process
-[       OK ] SharedMemoryOpt.NaiveGlobalMemory (20374 ms)
+[       OK ] SharedMemoryOpt.NaiveGlobalMemory (20328 ms)
 [ RUN      ] SharedMemoryOpt.SharedWithBankConflicts
 ==PROF== Profiling "transposeSharedConflict" - 14: 0%....50%....100% - 31 passes
 ...
-[gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
-...
 [SharedMemoryOpt.SharedWithBankConflicts]  not timed: Nsight Compute (ncu) profiles this process
-[       OK ] SharedMemoryOpt.SharedWithBankConflicts (15470 ms)
+[       OK ] SharedMemoryOpt.SharedWithBankConflicts (15494 ms)
 [ RUN      ] SharedMemoryOpt.SharedPadded
 ==PROF== Profiling "transposeSharedPadded" - 28: 0%....50%....100% - 31 passes
 ...
-[gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
-...
 [SharedMemoryOpt.SharedPadded]  not timed: Nsight Compute (ncu) profiles this process
-[       OK ] SharedMemoryOpt.SharedPadded (15316 ms)
-[----------] 3 tests from SharedMemoryOpt (51161 ms total)
+[       OK ] SharedMemoryOpt.SharedPadded (15229 ms)
+[----------] 3 tests from SharedMemoryOpt (51053 ms total)
 
 [----------] Global test environment tear-down
-[==========] 3 tests from 1 test suite ran. (51161 ms total)
+[==========] 3 tests from 1 test suite ran. (51053 ms total)
 [  PASSED  ] 3 tests.
 
 =========================================================================================
@@ -353,7 +349,7 @@ SharedMemoryOpt.SharedWithBankConflicts             -       -           -  NOT T
 SharedMemoryOpt.SharedPadded                        -       -           -  NOT TIMED
 -----------------------------------------------------------------------------------------
 3 tests | 0 stable | 0 unstable | 3 not timed
-==PROF== Disconnected from process 622877
+==PROF== Disconnected from process 61200
 ==PROF== Report: .../shared_memory_opt.ncu-rep
 ```
 
@@ -689,7 +685,7 @@ noisiest measurement on this page.
 
 - **`ncu` runs for minutes.** It replays every launch, 31 passes each with
   Step 3's sections and metrics, about 1.1 s per launch here (Step 3's tiled
-  and padded tests, 14 launches each, took 15.5 and 15.3 s). Keep
+  and padded tests, 14 launches each, took 15.5 and 15.2 s). Keep
   `--cycles 3 --repeats 1`; the default 10,000 cycles per repeat would take
   hours per kernel.
 
@@ -783,10 +779,10 @@ Three things check what this page shows, and all fail loudly:
   sudo chown -R "$(id -u):$(id -g)" build
   ```
 
-  Run so on this rig, ctest selects eleven tests, the check and the ten that
-  hold its reading of ncu's CSV and its verdict to logs ncu printed, and all
-  eleven pass; the check's line in `LastTest.log` gives each launch's loads,
-  wavefronts and conflicts.
+  Run so on this rig, ctest selects thirteen tests, the check and the twelve
+  that hold its reading of ncu's CSV and its verdict to logs ncu printed, and
+  all thirteen pass; the check's line in `LastTest.log` gives each launch's
+  loads, wavefronts and conflicts.
 
   A run that fails keeps the check's temporary directory,
   `vernier-demo-gpu03-` followed by six random characters, with ncu's CSV and
@@ -818,8 +814,8 @@ ctest --test-dir build -L demo
 ```
 
 Run so on this rig as your user, with `TMPDIR` set to a folder of your own
-(`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), it selects 177 tests:
-171 pass, 5 skip and 1 fails. The five skips are this page's check (ncu's
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), it selects 179 tests:
+173 pass, 5 skip and 1 fails. The five skips are this page's check (ncu's
 refusal, above); the two jemalloc checks, because the jemalloc this rig
 preloads is built without profiling; the bpftrace write count, because this
 rig's kernel has no `syscalls:sys_enter_write` tracepoint; and the RAPL energy
@@ -828,8 +824,7 @@ check, which reads Intel's energy registers. The failure is
 [rig page](../../docs/rigs/RIG_THOR_AGX.md)). Run without that `TMPDIR` while
 `/tmp/nvidia` is root's, as a root `ncu` run such as the one above can leave
 it, `NvtxRanges.RecordedByNsightSystems` skips as well, because `nsys` cannot
-write there ([walkthrough 13](13_NVTX_ANNOTATION.md#if-it-does-not-match)):
-170 pass, 6 skip and 1 fails.
+write there ([walkthrough 13](13_NVTX_ANNOTATION.md#if-it-does-not-match)).
 
 The demo's timing tests are not registered: what they measure belongs to the
 machine they run on.
