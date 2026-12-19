@@ -182,7 +182,11 @@ monitor.setThreshold("decode", decoder.id, 5000);  // before start()
 ```
 
 `start()` freezes the thresholds into the table the recording path reads,
-so a threshold set afterwards applies only to a later `start()`.
+so a threshold set afterwards applies only to a later `start()`. A scope is
+known by the first 31 characters of its name, as a sample keeps it: a longer
+name finds its threshold, and a threshold set for a name alike in those 31
+characters replaces the one set before, as one set again for the same name
+does.
 
 When a scope exceeds its threshold, the sample is flagged as
 `THRESHOLD_BREACH`, and the console sink writes a line for it at once,

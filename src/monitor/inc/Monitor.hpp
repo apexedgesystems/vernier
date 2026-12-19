@@ -249,6 +249,9 @@ public:
    * @brief Set a threshold (in microseconds) for a scope+id combo.
    *
    * If a scope duration exceeds this, it is flagged as THRESHOLD_BREACH.
+   * A scope is known by the first sizeof(Sample::scope) - 1 characters of its
+   * name, as a sample keeps it: a threshold set for a name alike in those
+   * replaces the one set before, as one set again for the same name does.
    * MUST be called before start(). Thresholds are frozen into an immutable
    * table at start() time so the hot path is lock-free and allocation-free;
    * a threshold set while the monitor is stopped applies from the next
@@ -294,8 +297,11 @@ public:
   [[nodiscard]] const MonitorSummary& summary() const noexcept { return summary_; }
 
 private:
+  /// "scope/tagId", the scope cut to the characters a sample keeps of it.
   [[nodiscard]] static std::string makeThresholdKey(const char* scopeName, std::uint16_t tagId) {
-    return std::string(scopeName ? scopeName : "") + "/" + std::to_string(tagId);
+    std::string key(scopeName ? scopeName : "");
+    key.resize(std::min(key.size(), sizeof(Sample::scope) - 1));
+    return key + "/" + std::to_string(tagId);
   }
 
   /// RT-safe: one acquire load, then a scan of an immutable table. No lock, no

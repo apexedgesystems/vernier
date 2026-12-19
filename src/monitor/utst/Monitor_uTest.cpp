@@ -342,6 +342,52 @@ TEST(MonitorTest, ThresholdMatchesLongScopeName) {
 }
 
 /**
+ * @test Two names alike in the 31 characters a scope keeps have one threshold:
+ * the one set later holds for both, whichever name was set first, and one set
+ * while the monitor is stopped holds from the next start()
+ */
+TEST(MonitorTest, LaterThresholdHoldsForNamesAlikeInTheKeptCharacters) {
+  const std::string KEPT = "pipeline_stage_decode_and_valid"; // 31 characters
+  ASSERT_EQ(KEPT.size(), 31U);
+  const std::string A = KEPT + "A";
+  const std::string Z = KEPT + "Z";
+  const MonitorTag TAG("alias", 21);
+  const auto BREACHES = [&KEPT](const Monitor& mon) {
+    const auto& ENTRIES = mon.summary().entries();
+    const auto IT = ENTRIES.find("alias/21::" + KEPT);
+    return IT == ENTRIES.end() ? std::uint64_t{99} : IT->second.breaches;
+  };
+
+  // 2 ms, then 5 ms: 3 ms on each name breaches neither.
+  for (const bool A_FIRST : {true, false}) {
+    MonitorConfig cfg;
+    cfg.sinks = SINK_NONE;
+    Monitor mon(cfg);
+    mon.setThreshold((A_FIRST ? A : Z).c_str(), 21, 2000);
+    mon.setThreshold((A_FIRST ? Z : A).c_str(), 21, 5000);
+    mon.start();
+    mon.recordScope(A.c_str(), TAG, 0, 3000000);
+    mon.recordScope(Z.c_str(), TAG, 0, 3000000);
+    mon.stop();
+    EXPECT_EQ(BREACHES(mon), 0U) << (A_FIRST ? "A set first" : "Z set first");
+  }
+
+  // 5 ms for one run, then 2 ms set while stopped: only the second run's 3 ms breaches.
+  MonitorConfig cfg;
+  cfg.sinks = SINK_NONE;
+  Monitor mon(cfg);
+  mon.setThreshold(A.c_str(), 21, 5000);
+  mon.start();
+  mon.recordScope(Z.c_str(), TAG, 0, 3000000);
+  mon.stop();
+  mon.setThreshold(Z.c_str(), 21, 2000);
+  mon.start();
+  mon.recordScope(A.c_str(), TAG, 0, 3000000);
+  mon.stop();
+  EXPECT_EQ(BREACHES(mon), 1U);
+}
+
+/**
  * @test Each start() begins a fresh file: after two runs to one path, the file
  * holds the second run's record alone, and a file there before the first run
  * holds neither its own text nor that run's
