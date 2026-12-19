@@ -23,7 +23,7 @@ counts every instruction it executes, and charges each one to the function and
 the source line it came from. It also reconstructs which function called which,
 to add up what a call costs including everything it calls. The counts do not
 depend on how busy the machine is or which core the program runs on. The price
-is speed: on this rig the profiled calls ran about 54 and 90 times slower than
+is speed: on this rig the profiled calls ran about 52 and 95 times slower than
 natively (step 2). And an instruction count is not a time: it says nothing about
 waiting for memory, which a timing includes.
 
@@ -75,32 +75,32 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from CallgrindProfiler
 [ RUN      ] CallgrindProfiler.JoinV0
-[target-time] 50.000 ms -> cycles=52 (calibrated 946.8160 us/call, batch of 2)
-[CallgrindProfiler.JoinV0]  952.663 us/call  CV=0.1%  ~1.0K calls/s  (p10=952.025 p90=953.255 sd=0.625)
-[       OK ] CallgrindProfiler.JoinV0 (513 ms)
+[target-time] 50.000 ms -> cycles=50 (calibrated 999.5930 us/call, batch of 2)
+[CallgrindProfiler.JoinV0]  1000.290 us/call  CV=0.1%  ~1000 calls/s  (p10=1000.079 p90=1002.368 sd=0.891)
+[       OK ] CallgrindProfiler.JoinV0 (518 ms)
 [ RUN      ] CallgrindProfiler.JoinV1
-[target-time] 50.000 ms -> cycles=2446 (calibrated 20.4389 us/call, batch of 64)
-[CallgrindProfiler.JoinV1]  20.812 us/call  CV=2.9%  ~48.0K calls/s  (p10=19.606 p90=20.845 sd=0.582)
-[       OK ] CallgrindProfiler.JoinV1 (500 ms)
-[----------] 2 tests from CallgrindProfiler (1014 ms total)
+[target-time] 50.000 ms -> cycles=2615 (calibrated 19.1148 us/call, batch of 64)
+[CallgrindProfiler.JoinV1]  18.858 us/call  CV=2.0%  ~53.0K calls/s  (p10=18.824 p90=19.774 sd=0.374)
+[       OK ] CallgrindProfiler.JoinV1 (501 ms)
+[----------] 2 tests from CallgrindProfiler (1019 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1014 ms total)
+[==========] 2 tests from 1 test suite ran. (1020 ms total)
 [  PASSED  ] 2 tests.
 
 ==========================================================================
 Test                       Median (us)     CV%     Calls/s  Status
 --------------------------------------------------------------------------
-CallgrindProfiler.JoinV0       952.663    0.1%        1.0K  OK
-CallgrindProfiler.JoinV1        20.812    2.9%       48.0K  OK
+CallgrindProfiler.JoinV0      1000.290    0.1%        1000  OK
+CallgrindProfiler.JoinV1        18.858    2.0%       53.0K  OK
 --------------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-V0 takes 952.7 us per call and V1 20.8 us, 46 times less, against
-repeat-to-repeat spreads (`CV`) of 0.1% and 2.9%. Across seven runs of this
-command on this rig, V0's median ranged from 944.4 to 999.8 us and V1's from
-19.6 to 21.0 us, and the ratio from 45.1x to 50.4x. That range describes those
+V0 takes 1,000.3 us per call and V1 18.9 us, 53 times less, against
+repeat-to-repeat spreads (`CV`) of 0.1% and 2.0%. Across seven runs of this
+command on this rig, V0's median ranged from 963.6 to 1,026.2 us and V1's from
+18.8 to 20.0 us, and the ratio from 49.7x to 53.4x. That range describes those
 runs; it is not a bound a run has to meet, and another run can land outside it.
 
 ## Step 2: Count the Instructions
@@ -116,34 +116,34 @@ Captured output, trimmed where marked:
 Running: valgrind --tool=callgrind --fair-sched=try --callgrind-out-file=bench-out/BenchDemo_07_CallgrindProfiler.callgrind/callgrind.out ./build/bin/ptests/BenchDemo_07_CallgrindProfiler --cycles 10 --repeats 1 --profile callgrind
 ...
 [ RUN      ] CallgrindProfiler.JoinV0
-[CallgrindProfiler.JoinV0]  51114.622 us/call  CV=0.0%  ~20 calls/s  (p10=51114.622 p90=51114.622 sd=0.000)
+[CallgrindProfiler.JoinV0]  51932.897 us/call  CV=0.0%  ~19 calls/s  (p10=51932.897 p90=51932.897 sd=0.000)
 
 === Callgrind Profile ===
 Output: bench-out/BenchDemo_07_CallgrindProfiler.callgrind
    bench run checks the profile after valgrind has written it
 
-[       OK ] CallgrindProfiler.JoinV0 (1058 ms)
+[       OK ] CallgrindProfiler.JoinV0 (1074 ms)
 [ RUN      ] CallgrindProfiler.JoinV1
-[CallgrindProfiler.JoinV1]  1869.869 us/call  CV=0.0%  ~535 calls/s  (p10=1869.869 p90=1869.869 sd=0.000)
+[CallgrindProfiler.JoinV1]  1791.224 us/call  CV=0.0%  ~558 calls/s  (p10=1791.224 p90=1791.224 sd=0.000)
 ...
-==189634== Events    : Ir
-==189634== Collected : 31146602
-==189634==
-==189634== I   refs:      31,146,602
-[bench] callgrind wrote bench-out/BenchDemo_07_CallgrindProfiler.callgrind/callgrind.out (498543 bytes)
+==295654== Events    : Ir
+==295654== Collected : 31133603
+==295654==
+==295654== I   refs:      31,133,603
+[bench] callgrind wrote bench-out/BenchDemo_07_CallgrindProfiler.callgrind/callgrind.out (501783 bytes)
 ```
 
 `bench run` put `valgrind --tool=callgrind` in front of the binary and told the
 benchmark where the profile goes, so the backend reports that folder after each
 measured test: one file for the whole run, written when the process exits.
-valgrind's own lines follow: this run executed 31,146,602 instructions. The
+valgrind's own lines follow: this run executed 31,133,603 instructions. The
 last line is `bench run`'s, after valgrind exited: it checks that the profile
 was written and names its size, and fails the run when it was not.
 
 `--cycles 10 --repeats 1` because a count needs no repeats to average: the same
 work counts the same when you run it again (step 5). It also keeps the run
-short. Under callgrind V0 took 51,114.6 us per call against 952.7 us natively,
-54 times slower, and V1 90 times slower; at that speed the default of 10,000
+short. Under callgrind V0 took 51,932.9 us per call against 1,000.3 us natively,
+52 times slower, and V1 95 times slower; at that speed the default of 10,000
 calls per repeat would take almost nine minutes per repeat of V0. Each test
 calls its version twelve times: once to check the answer, once to warm up
 (`--warmup` defaults to 1) and the ten measured calls.
@@ -159,27 +159,26 @@ instructions each executed itself (its self count, callees excluded). Captured
 output, from the program's total to the first lines of that list:
 
 ```
-31,146,602 (100.0%)  PROGRAM TOTALS
+31,133,603 (100.0%)  PROGRAM TOTALS
 
 --------------------------------------------------------------------------------
 Ir                   file:function
 --------------------------------------------------------------------------------
-11,831,637 (37.99%)  ./string/../sysdeps/aarch64/multiarch/../memcpy.S:__GI_memcpy [/usr/lib/aarch64-linux-gnu/libc.so.6]
- 2,793,182 ( 8.97%)  ./malloc/./malloc/malloc.c:_int_malloc'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
- 2,331,729 ( 7.49%)  ./malloc/./malloc/malloc.c:_int_malloc [/usr/lib/aarch64-linux-gnu/libc.so.6]
+11,830,481 (38.00%)  ./string/../sysdeps/aarch64/multiarch/../memcpy.S:__GI_memcpy [/usr/lib/aarch64-linux-gnu/libc.so.6]
+ 2,789,838 ( 8.96%)  ./malloc/./malloc/malloc.c:_int_malloc'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
+ 2,330,570 ( 7.49%)  ./malloc/./malloc/malloc.c:_int_malloc [/usr/lib/aarch64-linux-gnu/libc.so.6]
+ 1,566,773 ( 5.03%)  ./malloc/./malloc/malloc.c:free'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
  1,133,746 ( 3.64%)  ./malloc/./malloc/malloc.c:_int_free_merge_chunk [/usr/lib/aarch64-linux-gnu/libc.so.6]
- 1,052,160 ( 3.38%)  ./malloc/./malloc/malloc.c:malloc [/usr/lib/aarch64-linux-gnu/libc.so.6]
-   804,168 ( 2.58%)  ./malloc/./malloc/malloc.c:free'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
-   787,712 ( 2.53%)  ???:unlink_chunk.isra.0 [/usr/lib/aarch64-linux-gnu/libc.so.6]
-   785,074 ( 2.52%)  ./elf/./elf/dl-lookup.c:do_lookup_x'2 [/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1]
-   771,664 ( 2.48%)  ???:free'2
+ 1,049,945 ( 3.37%)  ./malloc/./malloc/malloc.c:malloc [/usr/lib/aarch64-linux-gnu/libc.so.6]
+   788,949 ( 2.53%)  ./elf/./elf/dl-lookup.c:do_lookup_x'2 [/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1]
+   787,171 ( 2.53%)  ./malloc/./malloc/malloc.c:unlink_chunk.isra.0 [/usr/lib/aarch64-linux-gnu/libc.so.6]
    734,556 ( 2.36%)  ./malloc/./malloc/malloc.c:_int_free_create_chunk [/usr/lib/aarch64-linux-gnu/libc.so.6]
    695,758 ( 2.23%)  /usr/include/c++/14/bits/char_traits.h:vernier::bench::demo::joinV0(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char)'2 [.../build/bin/ptests/BenchDemo_07_CallgrindProfiler]
 ...
 ```
 
-The run's instructions are copying and allocating: `memcpy` executed 37.99% of
-them, and the functions of glibc's allocator together 37.0% (the list continues
+The run's instructions are copying and allocating: `memcpy` executed 38.00% of
+them, and the functions of glibc's allocator together 36.9% (the list continues
 past the lines shown). That is V0's work: its twelve calls, at step 4's count
 per call, come to 82% of the run, and each one copies the string joined so far
 once per part, allocating a new one each time. The column is `Ir`, instructions
@@ -216,16 +215,17 @@ line of `char_traits.h`:
 -- Auto-annotated source: /usr/include/c++/14/bits/char_traits.h
 ...
 1,236,228 ( 3.97%)      return static_cast<char_type*>(__builtin_memcpy(__s1, __s2, __n));
-  193,536 ( 0.62%)  => ./string/../sysdeps/aarch64/multiarch/../memcpy.S:__GI_memcpy (12,000x)
+14,967,686,569 (48075.7%)  => /usr/include/c++/14/bits/basic_string.h:vernier::bench::demo::joinV0(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char)'2 (11,964x)
+5,705,616 (18.33%)  => ./string/../sysdeps/aarch64/multiarch/../memcpy.S:__GI_memcpy (11,964x)
 ```
 
-The first number is the line's own count. The line starting with `=>` is a call
+The first number is the line's own count. A line starting with `=>` is a call
 made from that line, with what the call cost including everything it called,
-and the number of calls: here `memcpy`, 12,000 times, once per part in each of
-the twelve calls of `joinV0`. These lines come from callgrind's reconstruction
-of calls and returns, and on this board that reconstruction is wrong for this
-program elsewhere in the report. It has the last line of the string's
-`_M_mutate` calling `joinV0` 11,952 times:
+and the number of calls: here `memcpy`, 11,964 times, and `joinV0`, 11,964
+times at 48075.7% of the program. These lines come from callgrind's
+reconstruction of calls and returns, and on this board that reconstruction is
+wrong for this program, on this line and elsewhere in the report. It has the
+last line of the string's `_M_mutate` calling `joinV0` 11,952 times:
 
 ```
 -- Auto-annotated source: /usr/include/c++/14/bits/basic_string.tcc
@@ -234,11 +234,11 @@ program elsewhere in the report. It has the last line of the string's
      .                        size_type __len2)
 ...
 11,964 ( 0.04%)      }
-14,939,803,240 (47966.1%)  => /usr/include/c++/14/bits/char_traits.h:vernier::bench::demo::joinV0(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char)'2 (11,952x)
-25,537,088 (81.99%)  => /usr/include/c++/14/bits/char_traits.h:vernier::bench::demo::joinV0(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12x)
+14,939,801,415 (47986.1%)  => /usr/include/c++/14/bits/char_traits.h:vernier::bench::demo::joinV0(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char)'2 (11,952x)
+25,536,982 (82.02%)  => /usr/include/c++/14/bits/char_traits.h:vernier::bench::demo::joinV0(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, char) (12x)
 ```
 
-A call cannot cost 47966.1% of the program it is part of, and the run called
+A call cannot cost 47986.1% of the program it is part of, and the run called
 `joinV0` twelve times; summed over the whole profile, `joinV0` is credited with
 47,952 calls. The profile also shows functions as `free'2` and
 `operator new'2` (`'2` is callgrind's mark for a function it believes is
@@ -266,11 +266,11 @@ Note: Google Test filter = JoinInstructionCounts.UnderCallgrind
 [----------] 1 test from JoinInstructionCounts
 [ RUN      ] JoinInstructionCounts.UnderCallgrind
 [JoinInstructionCounts]  V0 2128633.0 instr/call  V1 63576.0 instr/call  33.5x  second run: identical
-[       OK ] JoinInstructionCounts.UnderCallgrind (2775 ms)
-[----------] 1 test from JoinInstructionCounts (2775 ms total)
+[       OK ] JoinInstructionCounts.UnderCallgrind (2795 ms)
+[----------] 1 test from JoinInstructionCounts (2795 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (2775 ms total)
+[==========] 1 test from 1 test suite ran. (2795 ms total)
 [  PASSED  ] 1 test.
 ```
 
@@ -283,8 +283,8 @@ same in both, and cancel. It repeats the 10-call runs and requires the same
 totals.
 
 The fix removed 97% of the instructions and 98% of the time: step 1 measured
-46 times less time for 33.5 times fewer instructions, so V0's instructions take
-longer on average than V1's, 0.45 ns against 0.33 ns on this rig. The
+53 times less time for 33.5 times fewer instructions, so V0's instructions take
+longer on average than V1's, 0.47 ns against 0.30 ns on this rig. The
 instruction count says how much work the code does; the timing still has to say
 what that work costs.
 
@@ -309,65 +309,46 @@ Captured output of the `diff`:
 ---
 > Profile data file 'bench-out/BenchDemo_07_CallgrindProfiler.callgrind/callgrind.out' (creator: callgrind-3.24.0)
 7c7
-< Timerange: Basic block 0 - 5942491
+< Timerange: Basic block 0 - 5938297
 ---
-> Timerange: Basic block 0 - 5942433
+> Timerange: Basic block 0 - 5938301
 9c9
-< Profiled target:  ./build/bin/ptests/BenchDemo_07_CallgrindProfiler --cycles 10 --repeats 1 --profile callgrind (PID 189634, part 1)
+< Profiled target:  ./build/bin/ptests/BenchDemo_07_CallgrindProfiler --cycles 10 --repeats 1 --profile callgrind (PID 295654, part 1)
 ---
-> Profiled target:  ./build/bin/ptests/BenchDemo_07_CallgrindProfiler --cycles 10 --repeats 1 --profile callgrind (PID 189896, part 1)
+> Profiled target:  ./build/bin/ptests/BenchDemo_07_CallgrindProfiler --cycles 10 --repeats 1 --profile callgrind (PID 295706, part 1)
 21c21
-< 31,146,602 (100.0%)  PROGRAM TOTALS
+< 31,133,603 (100.0%)  PROGRAM TOTALS
 ---
-> 31,146,331 (100.0%)  PROGRAM TOTALS
-30c30
-<  1,052,160 ( 3.38%)  ./malloc/./malloc/malloc.c:malloc [/usr/lib/aarch64-linux-gnu/libc.so.6]
+> 31,133,548 (100.0%)  PROGRAM TOTALS
+31c31
+<  1,049,945 ( 3.37%)  ./malloc/./malloc/malloc.c:malloc [/usr/lib/aarch64-linux-gnu/libc.so.6]
 ---
->  1,052,160 ( 3.38%)  ./malloc/./malloc/malloc.c:malloc
-37c37
-<    636,973 ( 2.05%)  ./malloc/./malloc/malloc.c:_int_free_chunk [/usr/lib/aarch64-linux-gnu/libc.so.6]
+>  1,049,945 ( 3.37%)  ./malloc/./malloc/malloc.c:malloc
+57c57
+<    100,435 ( 0.32%)  ???:malloc
 ---
->    636,973 ( 2.05%)  ???:_int_free_chunk [/usr/lib/aarch64-linux-gnu/libc.so.6]
-46c46
-<    173,760 ( 0.56%)  ./malloc/./malloc/malloc.c:_int_free_maybe_consolidate.part.0 [/usr/lib/aarch64-linux-gnu/libc.so.6]
----
->    173,760 ( 0.56%)  ???:_int_free_maybe_consolidate.part.0 [/usr/lib/aarch64-linux-gnu/libc.so.6]
-58c58
-<    100,535 ( 0.32%)  ???:malloc
----
->    100,535 ( 0.32%)  ???:malloc [/usr/lib/aarch64-linux-gnu/libc.so.6]
-77c77
-<     35,459 ( 0.11%)  ./string/../sysdeps/aarch64/strrchr.S:rindex [/usr/lib/aarch64-linux-gnu/libc.so.6]
----
->     35,470 ( 0.11%)  ./string/../sysdeps/aarch64/strrchr.S:rindex [/usr/lib/aarch64-linux-gnu/libc.so.6]
-90c90
-<     21,428 ( 0.07%)  ./string/../sysdeps/aarch64/multiarch/../strlen.S:__GI_strlen [/usr/lib/aarch64-linux-gnu/libc.so.6]
----
->     21,432 ( 0.07%)  ./string/../sysdeps/aarch64/multiarch/../strlen.S:__GI_strlen [/usr/lib/aarch64-linux-gnu/libc.so.6]
-141d140
-<      6,372 ( 0.02%)  ./stdio-common/./stdio-common/printf_fp.c:__printf_fp_buffer_1.isra.0'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
-142a142
->      6,308 ( 0.02%)  ./stdio-common/./stdio-common/printf_fp.c:__printf_fp_buffer_1.isra.0'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
-174a175
->      3,850 ( 0.01%)  ./stdio-common/./stdio-common/printf_fp.c:hack_digit'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
-177d177
-<      3,792 ( 0.01%)  ./stdio-common/./stdio-common/printf_fp.c:hack_digit'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
+>    100,435 ( 0.32%)  ???:malloc [/usr/lib/aarch64-linux-gnu/libc.so.6]
+138a139
+>      6,494 ( 0.02%)  ./stdio-common/./stdio-common/printf_fp.c:__printf_fp_buffer_1.isra.0'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
+140d140
+<      6,388 ( 0.02%)  ./stdio-common/./stdio-common/printf_fp.c:__printf_fp_buffer_1.isra.0'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
+169a170
+>      3,974 ( 0.01%)  ./stdio-common/./stdio-common/printf_fp.c:hack_digit'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
+174d174
+<      3,844 ( 0.01%)  ./stdio-common/./stdio-common/printf_fp.c:hack_digit'2 [/usr/lib/aarch64-linux-gnu/libc.so.6]
 ```
 
-Four functions in the two lists counted different numbers of instructions (the
+Two functions in the two lists counted different numbers of instructions (the
 lists stop at 99% of the total, the report's `Thresholds` line):
 `__printf_fp_buffer_1` and `hack_digit`, glibc formatting a floating-point
-number, `rindex`, by 11, and `strlen`, by 4. The harness prints the times it
-measured, and different times take different arithmetic to print. Every other
-line that differs counts the same in both runs, and names another source file
-or library for it: two of the allocator's functions appear with `malloc.c` in
-one run and `???` in the other, and of `malloc`'s two lines it is the other
-that names the C library. Compared by function name over the whole of both
-profiles, ten functions differ: four of glibc's number-formatting functions,
-`rindex`, `strlen`, three atomic operations (`__aarch64_cas4_acq`,
-`__aarch64_cas4_rel` and `__aarch64_cas8_acq`) and code at an address without
-a name, 421 instructions of 31.1 million between them. `memcpy`, the allocator
-and the join functions count the same.
+number. The harness prints the times it measured, and different times take
+different arithmetic to print. The other two lines of the lists that differ
+are `malloc`'s, and count the same in both runs: each run names the C library
+on a different one of them. Compared by function name over the whole of both
+profiles, seven functions differ: four of glibc's number-formatting functions,
+two atomic operations (`__aarch64_cas4_rel` and `__aarch64_cas8_acq`) and code
+at an address without a name, 551 instructions of 31.1 million between them.
+`memcpy`, the allocator and the join functions count the same.
 
 That is why step 4's check counts a worker that measures and prints no time,
 and why it can require identical totals. It also runs valgrind with
@@ -383,9 +364,9 @@ that hint, and the same total three times with it.
 | V0 / V1 instructions per call (step 4)    | 33.5x: 2,128,633 against 63,576                                | same direction; the ratio depends on the compiler, its options and the CPU  |
 | the same count, run again                 | identical                                                      | identical for the same binary, machine, environment and working directory   |
 | where V0's instructions go (step 3)       | `memcpy` 38%, glibc's allocator 37%                            | the same functions; the shares depend on the C library and CPU              |
-| a profile run again (step 5)              | join functions and allocator: identical; setup and probes vary | the same                                                                    |
-| V0 / V1 time (step 1)                     | 46x here; 45.1x to 50.4x over seven runs                       | tens of times in an optimized build                                         |
-| slowdown under callgrind                  | 54x (V0) and 90x (V1)                                          | tens of times                                                               |
+| a profile run again (step 5)              | the join functions and allocator: identical; seven others vary | the same                                                                    |
+| V0 / V1 time (step 1)                     | 53x here; 49.7x to 53.4x over seven runs                       | tens of times in an optimized build                                         |
+| slowdown under callgrind                  | 52x (V0) and 95x (V1)                                          | tens of times                                                               |
 | call graph (`=>` lines, inclusive, calls) | wrong for this program                                         | check it against the calls the program makes before reading inclusive costs |
 
 The counts are exact for this binary: a different compiler, C library or CPU
@@ -419,8 +400,8 @@ valgrind's callgrind runs the process, and valgrind does not run this one`,
   Under that command the benchmark switches counting on only around each
   measured window, so the profile holds the measured calls and the harness's
   work around them and not the rest of the process: for `JoinV0` alone
-  (`--gtest_filter=CallgrindProfiler.JoinV0`), 21,348,746 instructions for its
-  ten measured calls, and 10,671 fewer with `--profile-test-timeout 0`: the
+  (`--gtest_filter=CallgrindProfiler.JoinV0`), 21,298,468 instructions for its
+  ten measured calls, and 10,152 fewer with `--profile-test-timeout 0`: the
   watchdog's arming falls inside the window, most of it the dynamic linker
   binding the functions it calls for the first time.
 
@@ -466,8 +447,8 @@ Captured output, for step 1's `run1.csv`:
 
 Test                          Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-CallgrindProfiler.JoinV0     978.98000     952.66300   -26.31700     -2.7%      0.1%      0.1%  neutral
-CallgrindProfiler.JoinV1      19.99810      20.81220    +0.81410     +4.1%      0.9%      2.9%  neutral
+CallgrindProfiler.JoinV0    1004.08000    1000.29000    -3.79000     -0.4%      0.2%      0.1%  neutral
+CallgrindProfiler.JoinV1      18.81710      18.85780    +0.04070     +0.2%      0.5%      2.0%  neutral
 
   2 neutral
 
@@ -479,14 +460,15 @@ CallgrindProfiler.JoinV1      19.99810      20.81220    +0.81410     +4.1%      
 The reference is a run of step 1's command by the same binary on this board,
 and both CSVs' `hostname` column records the board's host name, `raspberrypi`.
 The labels compare each median change with the 5% threshold: V0's median moved
-by 2.7% in the faster direction and V1's by 4.1% in the slower one, both less
+by 0.4% in the faster direction and V1's by 0.2% in the slower one, both less
 than that, so both rows are `neutral`. That is all the label says: the two runs
-are the same binary on the same board. Both rows moved by more than their own
-spread (the `Base CV` and `Cand CV` columns, 0.1% to 2.9%): a fresh process
-measures a little differently, and over the seven runs V0's median moved by
-5.9% and V1's by 7.2%, as walkthrough 01 shows at length for its own runs. A timing moves
-between runs; step 4's instruction counts do not, and neither do step 5's for
-the join functions and the allocator.
+are the same binary on the same board. V0's row moved by more than its own
+spread (the `Base CV` and `Cand CV` columns, 0.2% and 0.1%), and V1's by less
+(0.5% and 2.0%). A fresh process measures a little differently: over the seven
+runs V0's median moved by 6.5% and V1's by 6.4%, as walkthrough 01 shows at
+length for its own runs. A timing moves between runs; step 4's instruction
+counts do not, and neither do step 5's for the join functions and the
+allocator.
 
 ## What Keeps This Page True
 
