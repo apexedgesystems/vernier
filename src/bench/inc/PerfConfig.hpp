@@ -214,10 +214,12 @@ inline bool isUnclaimedOption(std::string_view arg) {
 
 /**
  * @brief Whether a `--csv` path earns the container warning: inside a
- * container (@p inContainer), a file outside the mounted workspace, under
- * `/home/` or `/workspace`, stays in the container's filesystem and goes with
- * it. A relative @p path is resolved against @p workingDir, and the path is
- * normalised (`.` and `..` folded, no link followed) before it is judged.
+ * container (@p inContainer), a file outside the mounted workspace, the
+ * directory `/home` or `/workspace` and what is below it, stays in the
+ * container's filesystem and goes with it. A relative @p path is resolved
+ * against @p workingDir, and the path is normalised (`.` and `..` folded, no
+ * link followed) before its leading directory is judged, so a sibling such
+ * as `/workspace-old` is outside.
  */
 inline bool warnsOfContainerCsv(bool inContainer, std::string_view path,
                                 std::string_view workingDir) {
@@ -226,8 +228,11 @@ inline bool warnsOfContainerCsv(bool inContainer, std::string_view path,
   }
   const std::string WHERE =
       (std::filesystem::path(workingDir) / std::filesystem::path(path)).lexically_normal().string();
-  const bool IN_WORKSPACE = WHERE.rfind("/home/", 0) == 0 || WHERE.rfind("/workspace", 0) == 0;
-  return !IN_WORKSPACE;
+  const auto IN = [&WHERE](std::string_view dir) {
+    return WHERE.compare(0, dir.size(), dir) == 0 &&
+           (WHERE.size() == dir.size() || WHERE[dir.size()] == '/');
+  };
+  return !IN("/home") && !IN("/workspace");
 }
 
 /**

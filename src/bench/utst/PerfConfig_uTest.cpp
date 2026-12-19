@@ -619,7 +619,8 @@ TEST(PerfConfigTest, MultipleFlagsParsedTogether) {
 /**
  * @test The container warning follows where a --csv path resolves: a
  * relative path is judged from the working directory, a path is normalised
- * first, and outside a container nothing warns
+ * first, the mount is matched as a whole directory (a sibling such as
+ * /workspace-old warns), and outside a container nothing warns
  */
 TEST(PerfConfigTest, CsvContainerWarningFollowsTheResolvedPath) {
   using vernier::bench::detail::warnsOfContainerCsv;
@@ -636,6 +637,11 @@ TEST(PerfConfigTest, CsvContainerWarningFollowsTheResolvedPath) {
       {"rows.csv", "/tmp", true},
       {"../../tmp/rows.csv", "/home/dev", true},
       {"/home/../tmp/rows.csv", "/home/dev", true},
+      {"/workspace/out/rows.csv", "/tmp", false},
+      {"/workspace-old/rows.csv", "/tmp", true},
+      {"/workspace2/out.csv", "/workspace", true},
+      {"rows.csv", "/workspace-old", true},
+      {"../workspace2/rows.csv", "/workspace/repo/..", true},
   };
   for (const Case& c : CASES) {
     SCOPED_TRACE(std::string(c.path) + " from " + c.workingDir);
