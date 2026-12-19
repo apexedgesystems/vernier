@@ -164,7 +164,10 @@ TEST(MonitorQueueTest, SingleThreadWrapsThreeLaps) {
   wrapThreeLaps(q);
 }
 
-/** @test At its least size, two cells, a queue asked for one keeps its order and drops the same way */
+/**
+ * @test At its least size, two cells, a queue asked for one keeps its order and
+ * drops the same way
+ */
 TEST(MonitorQueueTest, LeastSizeKeepsOrderAndDrops) {
   MonitorQueue q(1, 1);
   // Checked first: with one cell, a second push would take the unread

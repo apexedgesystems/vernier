@@ -218,7 +218,10 @@ A scope's row gives the median, the 99th percentile and the largest of its
 durations, in milliseconds, and how many breached its threshold. A counter's
 row, marked `(c)`, gives the number of increments in `Calls` and their sum in
 `Max`. A gauge's row, marked `(g)`, gives the median, 99th percentile and
-largest of its readings, in the gauge's own unit.
+largest of its readings, in the gauge's own unit. A scope whose own name ends
+in a space and `(c)`, `(g)` or `(s)` has a space and `(s)` after it, in the
+table and in its `summary().entries()` key, so it is never taken for another
+row.
 
 Each row keeps its first 4096 values exactly. Past them it keeps a histogram
 of 64 buckets per power of two instead, so its memory stops growing with the

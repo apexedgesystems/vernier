@@ -1181,7 +1181,10 @@ TEST(MonitorTest, QueueHasAtLeastTheMinimum) {
   }
 }
 
-/** @test A configured capacity whose round-up no std::size_t holds is refused when the monitor is made */
+/**
+ * @test A configured capacity whose round-up no std::size_t holds is refused
+ * when the monitor is made
+ */
 TEST(MonitorTest, OversizedQueueConfigurationIsRefused) {
   MonitorConfig cfg;
   cfg.sinks = SINK_NONE;

@@ -356,3 +356,94 @@ TEST(MonitorSummaryTest, KindsWithOneNameStaySeparate) {
   EXPECT_DOUBLE_EQ(SCOPE.median(), 275.0);
   EXPECT_EQ(SCOPE.breaches, 1u);
 }
+
+namespace {
+
+/** @brief A sample of @p kind named @p scope under the tag io/1: 1 ms, or the value 42. */
+Sample namedSample(const char* scope, SampleKind kind) {
+  Sample s;
+  s.tag = MonitorTag("io", 1);
+  std::strncpy(s.scope, scope, sizeof(s.scope) - 1);
+  s.kind = kind;
+  s.durationNs = 1000000;
+  s.value = 42.0;
+  return s;
+}
+
+} // namespace
+
+/**
+ * @test A scope named as a counter's or a gauge's row is printed keeps a row of
+ * its own, in either order and after a copy: its key ends in ` (s)`, and the
+ * counter's or gauge's row holds that kind's samples alone
+ */
+TEST(MonitorSummaryTest, ScopeNamedLikeAKindsRowKeepsItsOwnRow) {
+  for (const SampleKind KIND : {SampleKind::COUNTER, SampleKind::GAUGE}) {
+    const std::string MARK = KIND == SampleKind::COUNTER ? " (c)" : " (g)";
+    const Sample SCOPE = namedSample(("frames" + MARK).c_str(), SampleKind::SCOPE);
+    const Sample OTHER = namedSample("frames", KIND);
+    for (const bool SCOPE_FIRST : {true, false}) {
+      SCOPED_TRACE(MARK + (SCOPE_FIRST ? ", the scope first" : ", the scope second"));
+      MonitorSummary summary;
+      summary.record(SCOPE_FIRST ? SCOPE : OTHER);
+      summary.record(SCOPE_FIRST ? OTHER : SCOPE);
+      MonitorSummary copy = summary;
+      copy.record(OTHER);
+      copy.record(SCOPE);
+
+      for (const auto* rows : {&summary, &copy}) {
+        const std::uint64_t EACH = rows == &summary ? 1 : 2;
+        ASSERT_EQ(rows->entries().size(), 2u);
+        const ScopeStats& NAMED = rows->entries().at("io/1::frames" + MARK + " (s)");
+        EXPECT_EQ(NAMED.kind, SampleKind::SCOPE);
+        EXPECT_EQ(NAMED.count, EACH);
+        EXPECT_DOUBLE_EQ(NAMED.sum, static_cast<double>(EACH)); // 1 ms each
+        const ScopeStats& KINDS = rows->entries().at("io/1::frames" + MARK);
+        EXPECT_EQ(KINDS.kind, KIND);
+        EXPECT_EQ(KINDS.count, EACH);
+        EXPECT_DOUBLE_EQ(KINDS.sum, 42.0 * static_cast<double>(EACH));
+      }
+    }
+  }
+}
+
+/**
+ * @test The table prints each row under the name its key ends in: a scope whose
+ * name ends in ` (c)`, ` (g)` or ` (s)` with ` (s)` after it, any other scope
+ * as it is, a counter with ` (c)` and a gauge with ` (g)`
+ */
+TEST(MonitorSummaryTest, TablePrintsEachRowUnderItsKeysName) {
+  MonitorSummary summary;
+  summary.record(namedSample("frames", SampleKind::SCOPE));
+  summary.record(namedSample("frames", SampleKind::COUNTER));
+  summary.record(namedSample("frames", SampleKind::GAUGE));
+  summary.record(namedSample("frames (c)", SampleKind::SCOPE));
+  summary.record(namedSample("frames (g)", SampleKind::SCOPE));
+  summary.record(namedSample("frames (c) (s)", SampleKind::THRESHOLD_BREACH));
+
+  std::vector<std::string> keys;
+  for (const auto& [KEY, ROW] : summary.entries()) {
+    keys.push_back(KEY);
+  }
+  EXPECT_EQ(keys, (std::vector<std::string>{"io/1::frames", "io/1::frames (c)",
+                                            "io/1::frames (c) (s)", "io/1::frames (c) (s) (s)",
+                                            "io/1::frames (g)", "io/1::frames (g) (s)"}));
+
+  ::testing::internal::CaptureStderr();
+  summary.print(1000000000, 6, 0);
+  const std::string TABLE = ::testing::internal::GetCapturedStderr();
+  std::string lines; // the table with each run of spaces made one
+  for (const char C : TABLE) {
+    if (C != ' ' || (!lines.empty() && lines.back() != ' ')) {
+      lines += C;
+    }
+  }
+  for (const char* LINE : {"io/1 frames 1 1.000 ms 1.000 ms 1.000 ms 0",
+                           "io/1 frames (c) 1 - - 42 -", "io/1 frames (g) 1 42.000 42.000 42.000 -",
+                           "io/1 frames (c) (s) 1 1.000 ms 1.000 ms 1.000 ms 0",
+                           "io/1 frames (g) (s) 1 1.000 ms 1.000 ms 1.000 ms 0",
+                           "io/1 frames (c) (s) (s) 1 1.000 ms 1.000 ms 1.000 ms 1"}) {
+    EXPECT_NE(lines.find("\n" + std::string(LINE) + "\n"), std::string::npos) << LINE << " in\n"
+                                                                              << TABLE;
+  }
+}

@@ -211,19 +211,19 @@ public:
                  "--------");
 
     for (const auto& [KEY, S] : entries_) {
+      const std::string NAME = shownName(S.scope, S.kind);
       if (S.kind == SampleKind::GAUGE) {
         std::fprintf(stderr, "%-20s %-24s %8lu %10.3f %10.3f %10.3f %8s\n", S.label.c_str(),
-                     (S.scope + " (g)").c_str(), static_cast<unsigned long>(S.count), S.median(),
-                     S.p99(), S.maxVal, "-");
+                     NAME.c_str(), static_cast<unsigned long>(S.count), S.median(), S.p99(),
+                     S.maxVal, "-");
       } else if (S.kind == SampleKind::COUNTER) {
         std::fprintf(stderr, "%-20s %-24s %8lu %10s %10s %10.0f %8s\n", S.label.c_str(),
-                     (S.scope + " (c)").c_str(), static_cast<unsigned long>(S.count), "-", "-",
-                     S.sum, "-");
+                     NAME.c_str(), static_cast<unsigned long>(S.count), "-", "-", S.sum, "-");
       } else {
         char breachStr[16];
         std::snprintf(breachStr, sizeof(breachStr), "%lu", static_cast<unsigned long>(S.breaches));
         std::fprintf(stderr, "%-20s %-24s %8lu %8.3f ms %8.3f ms %8.3f ms %8s\n", S.label.c_str(),
-                     S.scope.c_str(), static_cast<unsigned long>(S.count), S.median(), S.p99(),
+                     NAME.c_str(), static_cast<unsigned long>(S.count), S.median(), S.p99(),
                      S.maxVal, breachStr);
       }
     }
@@ -243,14 +243,34 @@ public:
 
   /**
    * @brief The rows, keyed `tag/id::scope`: a counter's key ends ` (c)` and a
-   * gauge's ` (g)`, as the printed table names them, so each kind of one name
-   * has a row of its own.
+   * gauge's ` (g)`, and a scope's whose name ends in one of those or in ` (s)`
+   * ends ` (s)` after it, as the printed table names them, so each kind of
+   * one name has a row of its own.
    * @return Const reference to the entries map.
    * @note RT-safe: No allocation.
    */
   [[nodiscard]] const auto& entries() const { return entries_; }
 
 private:
+  /// A row's name as its key ends and the table prints it: a counter's scope
+  /// and ` (c)`, a gauge's and ` (g)`, any other scope as it is unless it
+  /// ends in one of those marks or ` (s)`, which takes ` (s)` after it.
+  [[nodiscard]] static std::string shownName(const std::string& scope, SampleKind kind) {
+    if (kind == SampleKind::COUNTER) {
+      return scope + " (c)";
+    }
+    if (kind == SampleKind::GAUGE) {
+      return scope + " (g)";
+    }
+    for (const char* const MARK : {" (c)", " (g)", " (s)"}) {
+      const std::size_t LENGTH = std::strlen(MARK);
+      if (scope.size() >= LENGTH && scope.compare(scope.size() - LENGTH, LENGTH, MARK) == 0) {
+        return scope + " (s)";
+      }
+    }
+    return scope;
+  }
+
   /// A row's identity as a sample carries it: the tag's name and id, the
   /// scope and the kind's class (a scope and its breaches are one class).
   struct RowKey {
@@ -308,13 +328,12 @@ private:
 
   /**
    * @brief The row of a sample whose key the index does not hold yet: its
-   * string key built once, named as the printed table names it (a counter's
-   * ` (c)`, a gauge's ` (g)`), and indexed.
+   * string key built once, named as the printed table names it (shownName()),
+   * and indexed.
    */
   ScopeStats& addRow(const RowKey& key, const Sample& sample) {
-    const char* const KIND = key.kindClass == 1 ? " (c)" : key.kindClass == 2 ? " (g)" : "";
     const std::string LABEL = std::string(key.tag) + "/" + std::to_string(key.id);
-    ScopeStats& stats = entries_[LABEL + "::" + key.scope + KIND];
+    ScopeStats& stats = entries_[LABEL + "::" + shownName(key.scope, sample.kind)];
     if (stats.count == 0) {
       stats.label = LABEL;
       stats.scope = key.scope;
