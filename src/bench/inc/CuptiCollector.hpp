@@ -183,7 +183,9 @@ public:
    * CUDA's error (windowProblem()), read back so that no later CUDA call
    * reports it; its kinds are switched off and its buffers flushed as on any
    * stop; collection ends for the process; and CUPTI is not detached: it stays
-   * attached, with nothing switched on, and no later window attaches it.
+   * attached, with nothing switched on, and no later window attaches it. A
+   * failed flush ends the window the same way: no stats, collection ended,
+   * CUPTI not detached.
    */
   void stop();
 

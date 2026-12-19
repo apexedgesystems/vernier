@@ -282,7 +282,7 @@ TEST_F(CuptiCollectorDecision, ARefusedEnableIsStated) {
 /**
  * @test A failed flush leaves the window without stats, though it delivered
  *       records, names the result, and ends collection with it as the reason
- *       (EachProblemIsNamedBeforeTheDetach: the window's detach comes last)
+ *       (AFailedFlushLeavesCuptiAttached: the window does not detach)
  */
 TEST_F(CuptiCollectorDecision, AFailedFlushEmptiesTheWindow) {
   deliverLaunches();
@@ -300,11 +300,11 @@ TEST_F(CuptiCollectorDecision, AFailedFlushEmptiesTheWindow) {
 
 /**
  * @test After a flush that failed and kept its buffer back, nothing of that
- *       window reaches a later one: when CUPTI hands the kept buffer over late,
- *       at the window's detach, its records are not read; collection ends and
- *       says why, the collector's next window collects nothing and asks CUPTI
- *       nothing, and a collector built after it (as the next GPU case builds
- *       one) is unavailable for the same reason and registers nothing
+ *       window reaches a later one: no detach or later flush has CUPTI hand
+ *       the kept buffer over; collection ends and says why, the collector's
+ *       next window collects nothing and asks CUPTI nothing, and a collector
+ *       built after it (as the next GPU case builds one) is unavailable for
+ *       the same reason and registers nothing
  */
 TEST_F(CuptiCollectorDecision, AFailedFlushLeavesNothingStale) {
   const std::string FAILED = "CUPTI failed to flush its activity buffers (CUPTI_ERROR_UNKNOWN)";
@@ -317,8 +317,8 @@ TEST_F(CuptiCollectorDecision, AFailedFlushLeavesNothingStale) {
   EXPECT_EQ(collector.stats().kernelLaunches, 0U);
   EXPECT_FALSE(collector.isAvailable());
   EXPECT_EQ(collector.unavailableReason(), FAILED);
-  EXPECT_EQ(fake_cupti::heldBuffer().buffer, nullptr)
-      << "the detach did not hand the kept buffer over";
+  EXPECT_NE(fake_cupti::heldBuffer().buffer, nullptr)
+      << "a call after the failed flush had CUPTI hand the kept buffer over";
   EXPECT_TRUE(fake_cupti::calls().walkEnds.empty())
       << "a buffer CUPTI handed over after the failed flush was read";
 
@@ -550,22 +550,46 @@ TEST_F(CuptiCollectorDecision, ARefusedDetachEndsCollection) {
 }
 
 /**
- * @test A window whose flush fails and whose detach CUPTI then refuses keeps
- *       the first reason, the flush's, for the collector and for one built
- *       after it
+ * @test A window whose flush fails does not detach CUPTI, which asks for the
+ *       flush first: the window stops with CUPTI attached and nothing switched
+ *       on. The flush's failure is the reason, for the collector and for one
+ *       built after it, which attaches nothing
  */
-TEST_F(CuptiCollectorDecision, TheFirstEndOfCollectionStaysItsReason) {
+TEST_F(CuptiCollectorDecision, AFailedFlushLeavesCuptiAttached) {
   const std::string FAILED = "CUPTI failed to flush its activity buffers (CUPTI_ERROR_UNKNOWN)";
   deliverLaunches();
   fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN;
-  fake_cupti::behaviour().finalizeResult = CUPTI_ERROR_UNKNOWN;
   CuptiCollector collector;
   window(collector);
-  EXPECT_EQ(fake_cupti::calls().finalizes, 1);
+  EXPECT_EQ(fake_cupti::calls().finalizes, 0) << "the window detached after its failed flush";
+  EXPECT_EQ(
+      fake_cupti::calls().log,
+      (std::vector<std::string>{"register", "enable 10", "synchronize", "flush", "disable 10"}));
   EXPECT_EQ(collector.unavailableReason(), FAILED);
   CuptiCollector next;
   window(next);
   EXPECT_EQ(next.unavailableReason(), FAILED);
+  EXPECT_EQ(fake_cupti::calls().registrations, 1) << "a collector built later attached";
+}
+
+/**
+ * @test After a flush that succeeded, a window that ended collection still
+ *       detaches: one whose kernel records did not switch off detaches, and
+ *       when CUPTI refuses that detach the first reason, the disable's, stays
+ *       the reason for the collector and for one built after it
+ */
+TEST_F(CuptiCollectorDecision, TheFirstEndOfCollectionStaysItsReason) {
+  const std::string STUCK = "CUPTI did not stop recording kernel activity (CUPTI_ERROR_UNKNOWN)";
+  deliverLaunches();
+  fake_cupti::behaviour().disableResult = CUPTI_ERROR_UNKNOWN;
+  fake_cupti::behaviour().finalizeResult = CUPTI_ERROR_UNKNOWN;
+  CuptiCollector collector;
+  window(collector);
+  EXPECT_EQ(fake_cupti::calls().finalizes, 1);
+  EXPECT_EQ(collector.unavailableReason(), STUCK);
+  CuptiCollector next;
+  window(next);
+  EXPECT_EQ(next.unavailableReason(), STUCK);
 }
 
 /* ----------------------------- Device Work Before the Detach ----------------------------- */
@@ -1033,8 +1057,9 @@ TEST_F(CuptiCollectorDecision, ResetClearsTheCounters) {
  *       not, the collector names it (CUPTI's name for the result, or the
  *       records CUPTI dropped) before the window's detach, which stays the
  *       window's last CUPTI call: no CUPTI call follows it (a refused kernel
- *       kind: ARefusedEnableIsStated). A problem that leaves the window's
- *       records incomplete leaves it without counters and kernel stats
+ *       kind: ARefusedEnableIsStated). After a failed flush the window does
+ *       not detach. A problem that leaves the window's records incomplete
+ *       leaves it without counters and kernel stats
  */
 TEST_F(CuptiCollectorDecision, EachProblemIsNamedBeforeTheDetach) {
   enum Counters { OFF = 1, ON = 2, BOTH = OFF | ON };
@@ -1044,10 +1069,11 @@ TEST_F(CuptiCollectorDecision, EachProblemIsNamedBeforeTheDetach) {
     bool incomplete; ///< Records left incomplete: no counters, no kernel stats
     void (*set)();
     const char* named = "(CUPTI_ERROR_"; ///< What the collector's words hold
+    bool detaches = true;                ///< The window detaches CUPTI
   };
   const Case CASES[] = {
       {"a failed flush", BOTH, true,
-       [] { fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN; }},
+       [] { fake_cupti::behaviour().flushResult = CUPTI_ERROR_UNKNOWN; }, "(CUPTI_ERROR_", false},
       {"dropped records", ON, true, [] { fake_cupti::behaviour().droppedPerFlush = 2; },
        "CUPTI dropped 2 activity records"},
       {"an uncounted drop", BOTH, true,
@@ -1084,8 +1110,8 @@ TEST_F(CuptiCollectorDecision, EachProblemIsNamedBeforeTheDetach) {
       }
       EXPECT_NE(named.find(c.named), std::string::npos) << WHAT << ": " << named;
       ASSERT_FALSE(fake_cupti::calls().log.empty()) << WHAT;
-      EXPECT_EQ(fake_cupti::calls().log.back(), "finalize") << WHAT;
-      EXPECT_EQ(fake_cupti::calls().finalizes, 1) << WHAT;
+      EXPECT_EQ(fake_cupti::calls().log.back() == "finalize", c.detaches) << WHAT;
+      EXPECT_EQ(fake_cupti::calls().finalizes, c.detaches ? 1 : 0) << WHAT;
       EXPECT_EQ(fake_cupti::calls().detachedCalls, 0) << WHAT << ": a CUPTI call after the detach";
       if (c.incomplete) {
         EXPECT_FALSE(collector.windowProblem().empty()) << WHAT;

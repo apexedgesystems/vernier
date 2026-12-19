@@ -735,9 +735,10 @@ void CuptiCollector::stop() {
   }
 
   // The detach, also after a window that ended collection, so that CUPTI
-  // stays attached to no later launch; none after unfinished work (the
-  // header's stop()). A refusal ends collection; the records are already read.
-  if (UNFINISHED.empty()) {
+  // stays attached to no later launch; none after unfinished work or a
+  // failed flush (the header's stop()). A refusal ends collection; the
+  // records are already read.
+  if (UNFINISHED.empty() && FLUSHED == CUPTI_SUCCESS) {
     const std::string NOT_DETACHED = detach();
     if (!NOT_DETACHED.empty() && available_) {
       available_ = false;
