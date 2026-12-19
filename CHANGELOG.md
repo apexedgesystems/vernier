@@ -392,8 +392,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - A CPU row's `warmup` cell in the CSV counts the `warmup()` calls made for
   that row, 0 when none ran.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
-- `PerfCase` throws `std::invalid_argument`, naming the case, when a
-  measurement is given fewer than one repeat or cycle, before it measures.
+- `PerfCase` throws `std::invalid_argument`, naming the case, for fewer than
+  one repeat before a measurement calls anything, and for fewer than one cycle
+  once the cycles are set, after a `--target-time` calibration where there is
+  one, before the timed repeats.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `bench summary`, `bench compare` and `bench-plot` exit 1 on a CSV whose
   header names a column twice, naming the column and the file.
