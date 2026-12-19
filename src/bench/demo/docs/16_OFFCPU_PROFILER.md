@@ -113,10 +113,10 @@ stopped it with SIGINT; then as a copy that must report a sleep of a thread
 the check starts, under that thread's id and the benchmark's process id
 (thread 176145 of process 175999 here): the check that a capture can see the
 benchmark's threads. On this rig, with the governor pinned, the doctor took
-9.7 to 9.8 s in each of five runs. Adding `--profile offcpu` to the
+8.3 to 8.4 s in each of five runs. Adding `--profile offcpu` to the
 benchmark's own `--profile-check`, as `bench doctor` does with its own
 `--profile offcpu`, checks offcpu once more, for the selected request, so the
-script runs four times: the doctor then took 12.6 s in each of two runs,
+script runs four times: the doctor then took 11.1 s in each of two runs,
 2.8 s more, the time of one offcpu check. A run checks once, before its first
 capture.
 
@@ -601,16 +601,17 @@ CPU, which only the off-CPU capture shows.
 | the test's own thread                              | 605.9 to 651.7 ms with the lock, 202.1 to 242.9 ms with nothing shared: about the measured time                            | follows the measured time                                                                                                                     |
 | the sampler                                        | 69 to 85 samples on the coarse lock over six runs, 57 and 56 with nothing shared; the join's functions on top              | the same shape where gperftools samples every thread; the counts depend on the machine                                                        |
 | step 1: the lock's time per call over no sharing's | 3.1x here; 2.86x to 3.08x over twelve runs                                                                                 | the same direction wherever each thread has a core; how far depends on the machine                                                            |
-| the doctor                                         | 9.7 to 9.8 s; 2.8 s more with `--profile offcpu`                                                                           | depends on how quickly bpftrace starts                                                                                                        |
+| the doctor                                         | 8.3 to 8.4 s; 2.8 s more with `--profile offcpu`                                                                           | depends on how quickly bpftrace starts                                                                                                        |
 | absolute times                                     | 21.7 and 7.0 us per call in step 1; 20.2 to 22.0 and 6.6 to 7.7 us over twelve runs                                        | will differ                                                                                                                                   |
 
-The ranges describe one set of runs on this rig, with the governor pinned:
-twelve runs of step 1's command, step 1's own and the reference among them;
-eleven of each capture command, steps 2 and 4 among them, ten of them in
-rounds after a run of step 1's command; six of step 5's sampler command and
-two of its no-sharing form; and five runs of the doctor, and two with
-`--profile offcpu`. They describe those runs; they are not a bound a run has
-to meet, and another run of the same command can land outside them.
+The ranges describe two sets of runs on this rig, with the governor pinned.
+One holds twelve runs of step 1's command, step 1's own and the reference
+among them; eleven of each capture command, steps 2 and 4 among them, ten of
+them in rounds after a run of step 1's command; and six of step 5's sampler
+command and two of its no-sharing form. The other holds five runs of the
+doctor, and two with `--profile offcpu`. They describe those runs; they are
+not a bound a run has to meet, and another run of the same command can land
+outside them.
 
 ## If It Does Not Match
 
