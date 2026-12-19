@@ -451,6 +451,7 @@ vernier/
   tools/
     rust/                     bench CLI (Rust) -- analysis, doctor, run, gpu-*
     py/                       bench-plot CLI (Python)
+    build/                    Programs the Make lanes and workflows call, with their tests
 ```
 
 ---

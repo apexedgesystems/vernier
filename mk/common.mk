@@ -32,10 +32,13 @@ LLVM_VER ?= 21
 # Default build directory (native debug)
 BUILD_DIR ?= build/native-linux-debug
 
-# Project version (extracted from CMakeLists.txt)
-PROJECT_VERSION := $(shell sed -n 's/.*VERSION \([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' \
-  CMakeLists.txt | head -1)
+# Project version: the first VERSION x.y.z in CMakeLists.txt, project()'s
+PROJECT_VERSION := $(word 2,$(shell grep -m1 -oE 'VERSION [0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt))
 export PROJECT_VERSION
+
+# The build tools the targets call (tools/build/README.md), by absolute path, as
+# a recipe calls one from inside a build tree
+BUILD_TOOLS := $(CURDIR)/tools/build
 
 # ------------------------------------------------------------------------------
 # Logging Utilities

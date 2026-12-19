@@ -1,0 +1,142 @@
+{
+  "tests": 8,
+  "failures": 1,
+  "disabled": 1,
+  "errors": 0,
+  "timestamp": "2026-11-28T00:05:29Z",
+  "time": "15.000s",
+  "name": "AllTests",
+  "testsuites": [
+    {
+      "name": "CsvOpenFailureDeathTest",
+      "tests": 3,
+      "failures": 0,
+      "disabled": 1,
+      "errors": 0,
+      "timestamp": "2026-11-28T00:05:29Z",
+      "time": "1.278s",
+      "testsuite": [
+        {
+          "name": "AMissingDirectoryStopsTheRun",
+          "file": "\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
+          "line": 1009,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-11-28T00:05:29Z",
+          "time": "0.044s",
+          "classname": "CsvOpenFailureDeathTest"
+        },
+        {
+          "name": "ADirectoryAsThePathStopsTheRun",
+          "file": "\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
+          "line": 1021,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-11-28T00:05:29Z",
+          "time": "1.234s",
+          "classname": "CsvOpenFailureDeathTest"
+        },
+        {
+          "name": "DISABLED_KeepsItsTime",
+          "file": "\/workspace\/src\/bench\/utst\/PerfListener_uTest.cpp",
+          "line": 1040,
+          "status": "NOTRUN",
+          "result": "SUPPRESSED",
+          "timestamp": "1970-01-01T00:00:00Z",
+          "time": "0s",
+          "classname": "CsvOpenFailureDeathTest"
+        }
+      ]
+    },
+    {
+      "name": "GperfCheckTest",
+      "tests": 3,
+      "failures": 1,
+      "disabled": 0,
+      "errors": 0,
+      "timestamp": "2026-11-28T00:05:29Z",
+      "time": "0.003s",
+      "testsuite": [
+        {
+          "name": "SkipsWithoutTheAnalyzer",
+          "file": "\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
+          "line": 210,
+          "status": "RUN",
+          "result": "SKIPPED",
+          "timestamp": "2026-11-28T00:05:29Z",
+          "time": "0s",
+          "classname": "GperfCheckTest"
+        },
+        {
+          "name": "FailsOnPurpose",
+          "file": "\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
+          "line": 230,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-11-28T00:05:29Z",
+          "time": "0.001s",
+          "classname": "GperfCheckTest",
+          "failures": [
+            {
+              "failure": "ProfilerGperf_uTest.cpp:231\nExpected: \"name\": \"Shadow\", \"time\": \"9.000s\", \"classname\": \"Shadow\"\n",
+              "type": ""
+            }
+          ]
+        },
+        {
+          "name": "TakesTwoMilliseconds",
+          "file": "\/workspace\/src\/bench\/utst\/ProfilerGperf_uTest.cpp",
+          "line": 250,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-11-28T00:05:29Z",
+          "time": "0.002s",
+          "classname": "GperfCheckTest"
+        }
+      ]
+    },
+    {
+      "name": "ReadinessFixtureRun",
+      "tests": 1,
+      "failures": 0,
+      "disabled": 0,
+      "errors": 0,
+      "timestamp": "2026-11-28T00:05:29Z",
+      "time": "12.346s",
+      "testsuite": [
+        {
+          "name": "GperfHeapCapture",
+          "file": "\/workspace\/src\/bench\/utst\/ReadinessFixtureRun_uTest.cpp",
+          "line": 88,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-11-28T00:05:29Z",
+          "time": "12.345s",
+          "classname": "ReadinessFixtureRun"
+        }
+      ]
+    },
+    {
+      "name": "SizesTest\/BufferSizesTest",
+      "tests": 1,
+      "failures": 0,
+      "disabled": 0,
+      "errors": 0,
+      "timestamp": "2026-11-28T00:05:29Z",
+      "time": "2.500s",
+      "testsuite": [
+        {
+          "name": "FitsTheBuffer\/0",
+          "value_param": "4",
+          "file": "\/workspace\/src\/bench\/utst\/PerfStats_uTest.cpp",
+          "line": 300,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-11-28T00:05:29Z",
+          "time": "2.500s",
+          "classname": "SizesTest\/BufferSizesTest"
+        }
+      ]
+    }
+  ]
+}
