@@ -111,7 +111,7 @@ source build/.env          # puts the bench CLI on PATH
 ```
 
 On this rig a first build at `-j4`, the Rust CLI's crates fetched and built
-included, takes about 22 minutes. `ctest --test-dir build` runs 1,115 tests
+included, takes about 22 minutes. `ctest --test-dir build` runs 1,219 tests
 here: each one passes or skips saying why.
 
 ## 4. Running a Measurement
@@ -149,7 +149,7 @@ vcgencmd get_throttled                    # unchanged, or distrust the run
   fan; this rig, with its heat sink, read 24 C at rest and at most 37 C after
   the walkthroughs' runs.
 - **Valgrind tools.** On this board the walkthroughs' profiled calls ran
-  2.1 and 6.2 times as long under massif, 54 and 90 times under callgrind,
+  2.1 and 6.1 times as long under massif, 54 and 90 times under callgrind,
   about 116 times under memcheck and hundreds of times under helgrind
   (walkthroughs [14](../../demo/docs/14_MASSIF_PROFILER.md),
   [07](../../demo/docs/07_CALLGRIND_PROFILER.md),
