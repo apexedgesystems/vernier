@@ -757,7 +757,7 @@ PERF_GPU_TEST(MyKernel, MultiGpu) {
   // Benchmark across all GPUs
   auto result = perf.cudaKernelMultiGpu(DEVICE_COUNT,
     [&](int dev, cudaStream_t s) {
-      // This lambda runs once per device (in parallel)
+      // Called once per cycle of each repeat, on each device's own thread
       myKernel<<<grid, block, 0, s>>>(d_data[dev], N);
     }, "multi_gpu_kernel")
     .withLaunchConfig(grid, block)
