@@ -225,7 +225,8 @@ row, marked `(c)`, gives the number of increments in `Calls` and their sum in
 largest of its readings, in the gauge's own unit. A scope whose own name ends
 in a space and `(c)`, `(g)` or `(s)` has a space and `(s)` after it, in the
 table and in its `summary().entries()` key, so it is never taken for another
-row.
+row. In both, a tag's name is written with a backslash as `\\` and a colon
+after a colon as `\:`, so a tag holding `::` is never taken for another tag.
 
 Each row keeps its first 4096 values exactly. Past them it keeps a histogram
 of 64 buckets per power of two instead, so its memory stops growing with the

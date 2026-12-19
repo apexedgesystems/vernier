@@ -17,7 +17,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   keep a counter, a gauge and a scope of one name in rows of their own. Code
   that reads a counter's or a gauge's row by key ends the key with a space and
   `(c)` or `(g)`; a scope whose name ends in one of those, or in a space and
-  `(s)`, has a space and `(s)` after it.
+  `(s)`, has a space and `(s)` after it, and a tag's backslash is written `\\`
+  and a colon after a colon `\:`.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - **Breaking:** `MonitorFileSink` starts its file afresh at each `start()` of
   a monitor, so the file holds one run's records. Give each run its own path

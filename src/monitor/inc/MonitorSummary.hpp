@@ -43,7 +43,7 @@ namespace monitor {
  * much. The count, the sum, the maximum and the breaches stay exact.
  */
 struct ScopeStats {
-  std::string label; ///< "tag_name/id"
+  std::string label; ///< "tag/id", a backslash in the tag as `\\` and a colon after a colon as `\:`
   std::string scope; ///< scope name
   SampleKind kind{SampleKind::SCOPE};
   std::uint64_t count{0};
@@ -253,8 +253,10 @@ public:
   /**
    * @brief The rows, keyed `tag/id::scope`: a counter's key ends ` (c)` and a
    * gauge's ` (g)`, and a scope's whose name ends in one of those or in ` (s)`
-   * ends ` (s)` after it, as the printed table names them, so each kind of
-   * one name has a row of its own.
+   * ends ` (s)` after it, as the printed table names them. The tag is written
+   * as its row's label writes it, a backslash as `\\` and a colon after a
+   * colon as `\:`, so a key's first `::` ends the id. Each row has a key of
+   * its own.
    * @return Const reference to the entries map.
    * @note RT-safe: No allocation.
    */
@@ -278,6 +280,20 @@ private:
       }
     }
     return scope;
+  }
+
+  /// A tag's name as a row's key and label write it: a backslash as `\\` and a
+  /// colon that follows a colon as `\:`, so it never holds the `::` that ends
+  /// a key's `tag/id`. A name with neither stays as it is.
+  [[nodiscard]] static std::string writtenTag(const char* tag) {
+    std::string written;
+    for (const char* at = tag; *at != '\0'; ++at) {
+      if (*at == '\\' || (*at == ':' && at != tag && at[-1] == ':')) {
+        written += '\\';
+      }
+      written += *at;
+    }
+    return written;
   }
 
   /// A row's identity as a sample carries it: the tag's name and id, the
@@ -341,7 +357,7 @@ private:
    * and indexed.
    */
   ScopeStats& addRow(const RowKey& key, const Sample& sample) {
-    const std::string LABEL = std::string(key.tag) + "/" + std::to_string(key.id);
+    const std::string LABEL = writtenTag(key.tag) + "/" + std::to_string(key.id);
     ScopeStats& stats = entries_[LABEL + "::" + shownName(key.scope, sample.kind)];
     if (stats.count == 0) {
       stats.label = LABEL;

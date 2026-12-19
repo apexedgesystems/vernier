@@ -487,3 +487,75 @@ TEST(MonitorSummaryTest, TablePrintsEachRowUnderItsKeysName) {
                                                                               << TABLE;
   }
 }
+
+namespace {
+
+/** @brief A scope sample of @p ms milliseconds named @p scope under the tag @p tag / @p id. */
+Sample taggedScope(const char* tag, std::uint16_t id, const char* scope, std::uint64_t ms) {
+  Sample s;
+  s.tag = MonitorTag(tag, id);
+  std::strncpy(s.scope, scope, sizeof(s.scope) - 1);
+  s.kind = SampleKind::SCOPE;
+  s.durationNs = ms * 1000000;
+  return s;
+}
+
+} // namespace
+
+/**
+ * @test A tag whose name holds a key's `::` keeps a row of its own, in either
+ * order and after a copy: its key and label write a colon after a colon as
+ * `\:`, so tag a/1 with scope b/2::c and tag a/1::b/2 with scope c differ
+ */
+TEST(MonitorSummaryTest, TagHoldingTheKeysSeparatorKeepsItsOwnRow) {
+  const Sample PLAIN = taggedScope("a", 1, "b/2::c", 1);
+  const Sample HOLDING = taggedScope("a/1::b", 2, "c", 3);
+  for (const bool PLAIN_FIRST : {true, false}) {
+    SCOPED_TRACE(PLAIN_FIRST ? "tag a first" : "tag a second");
+    MonitorSummary summary;
+    summary.record(PLAIN_FIRST ? PLAIN : HOLDING);
+    summary.record(PLAIN_FIRST ? HOLDING : PLAIN);
+    MonitorSummary copy = summary;
+    copy.record(HOLDING);
+    copy.record(PLAIN);
+
+    for (const auto* rows : {&summary, &copy}) {
+      const std::uint64_t EACH = rows == &summary ? 1 : 2;
+      ASSERT_EQ(rows->entries().size(), 2u);
+      const ScopeStats& A = rows->entries().at("a/1::b/2::c");
+      EXPECT_EQ(A.label, "a/1");
+      EXPECT_EQ(A.count, EACH);
+      EXPECT_DOUBLE_EQ(A.sum, 1.0 * static_cast<double>(EACH));
+      const ScopeStats& B = rows->entries().at("a/1:\\:b/2::c");
+      EXPECT_EQ(B.label, "a/1:\\:b/2");
+      EXPECT_EQ(B.count, EACH);
+      EXPECT_DOUBLE_EQ(B.sum, 3.0 * static_cast<double>(EACH));
+    }
+  }
+}
+
+/**
+ * @test A tag holding a backslash keeps a row apart from the tag whose key it
+ * reads as, since a backslash is written `\\`: a:\:b apart from a::b, and
+ * a:\:\:b apart from a:::b
+ */
+TEST(MonitorSummaryTest, TagHoldingABackslashKeepsItsOwnRow) {
+  const struct {
+    const char* colons;
+    const char* colonsKey;
+    const char* backslashes;
+    const char* backslashesKey;
+  } PAIRS[] = {{"a::b", "a:\\:b/1::s", "a:\\:b", "a:\\\\:b/1::s"},
+               {"a:::b", "a:\\:\\:b/1::s", "a:\\:\\:b", "a:\\\\:\\\\:b/1::s"}};
+  for (const auto& PAIR : PAIRS) {
+    SCOPED_TRACE(PAIR.colons);
+    MonitorSummary summary;
+    summary.record(taggedScope(PAIR.colons, 1, "s", 1));
+    summary.record(taggedScope(PAIR.backslashes, 1, "s", 3));
+    ASSERT_EQ(summary.entries().size(), 2u);
+    ASSERT_EQ(summary.entries().count(PAIR.colonsKey), 1u);
+    ASSERT_EQ(summary.entries().count(PAIR.backslashesKey), 1u);
+    EXPECT_DOUBLE_EQ(summary.entries().at(PAIR.colonsKey).sum, 1.0);
+    EXPECT_DOUBLE_EQ(summary.entries().at(PAIR.backslashesKey).sum, 3.0);
+  }
+}
