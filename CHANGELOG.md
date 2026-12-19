@@ -26,8 +26,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** The monitor summary's `ScopeStats` drops `minVal`, and keeps a
   row's values exactly up to 4096 (`values`) and as a histogram past them
   (`buckets`), so the row's memory stops growing. Code that read `minVal`
-  keeps the minimum itself; past 4096 values `values` is empty, and `median()`
-  and `p99()` are within 1/128 of the exact values.
+  keeps the minimum itself; past 4096 values `values` is empty, and `p99()`
+  and `median()` are within 1/128 of the exact values of normal size, but a
+  median whose two middle values lie either side of zero only within 1/256 of
+  their magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule

@@ -225,8 +225,14 @@ row.
 
 Each row keeps its first 4096 values exactly. Past them it keeps a histogram
 of 64 buckets per power of two instead, so its memory stops growing with the
-run: its median and P99 are then within 1/128 of the exact values, and its
-`Calls`, a counter's sum, `Max` and `Breaches` stay exact.
+run. Its P99, and its median when the count is odd, are then within 1/128 of
+the exact values. When the count is even the median is the mean of the two
+middle values, each within 1/128 of its own: so within 1/128 of the exact
+median when the two do not lie either side of zero, and when they do, only
+within 1/256 of their two magnitudes added (2049 readings each of -1 and
+1.0078125 give 0, where the exact median is 1/256). A subnormal value, below
+about 2.2e-308, can be off by twice as much. The row's `Calls`, a counter's
+sum, `Max` and `Breaches` stay exact.
 
 `stop()` writes it to stderr when the console sink is configured, after
 the queue has been drained: `Total samples` counts every sample the

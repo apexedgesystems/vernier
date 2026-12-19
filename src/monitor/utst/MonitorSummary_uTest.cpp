@@ -197,6 +197,26 @@ TEST(ScopeStatsTest, NegativeValuesKeepTheirOrderPastTheCap) {
 }
 
 /**
+ * @test Past the cap an even count's median whose two middle values lie either
+ * side of zero is within 1/256 of their magnitudes added, and has no bound
+ * relative to itself: 2049 readings each of -1 and 1.0078125 give 0 where the
+ * exact median is 1/256. P99, one rank's value, stays within 1/128
+ */
+TEST(ScopeStatsTest, MedianAcrossZeroIsWithinItsMiddleValuesSizes) {
+  ScopeStats stats;
+  for (int i = 0; i < 2049; ++i) {
+    stats.record(-1.0, false);
+    stats.record(1.0078125, false);
+  }
+  ASSERT_TRUE(stats.values.empty());
+  const double EXACT = (-1.0 + 1.0078125) / 2.0; // 1/256
+  EXPECT_EQ(stats.median(), 0.0);
+  EXPECT_LE(std::fabs(stats.median() - EXACT), (1.0 + 1.0078125) / 256.0);
+  EXPECT_GT(std::fabs(stats.median() - EXACT), EXACT / 128.0);
+  EXPECT_NEAR(stats.p99(), 1.0078125, 1.0078125 / 128.0);
+}
+
+/**
  * @test The mean of two middle values whose sum is past the largest double is
  * finite, kept and bucketed: two readings of 1e308 give 1e308, and 5000
  * readings of -1e308 a median within 1/128 of it

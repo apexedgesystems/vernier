@@ -32,9 +32,15 @@ namespace monitor {
  * A row keeps its first EXACT_VALUES values exactly. Past that it keeps a
  * histogram instead, SUB_BUCKETS buckets per power of two, positive and
  * negative values apart and zeros counted alone, so its memory stops growing
- * with the count: a median or P99 is then a bucket's midpoint, within
- * 1/(2 x SUB_BUCKETS), 1/128, of the exact value. The count, the sum, the
- * maximum and the breaches stay exact.
+ * with the count. A rank is then still exact, and the value at a rank is its
+ * bucket's midpoint, within 1/(2 x SUB_BUCKETS), 1/128, of the exact value
+ * there: P99 and an odd count's median are each one rank's value. An even
+ * count's median is the mean of two, a and b, so it is within
+ * (|a| + |b|)/256 of the exact median, apart from the rounding of the mean:
+ * within 1/128 of it when a and b do not lie either side of zero, and when
+ * they do, within that absolute bound only, however near zero the exact
+ * median is. A subnormal value, below about 2.2e-308, can be off by twice as
+ * much. The count, the sum, the maximum and the breaches stay exact.
  */
 struct ScopeStats {
   std::string label; ///< "tag_name/id"
