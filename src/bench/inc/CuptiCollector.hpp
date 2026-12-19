@@ -109,8 +109,8 @@ public:
    *         of its start() or stop() calls has since found collection
    *         impossible. A start() of any collector of the process whose
    *         callbacks CUPTI refused, or a stop() whose device work CUDA did
-   *         not finish, whose kernel records did not switch off, whose flush
-   *         failed or whose detach CUPTI refused, ends
+   *         not finish or could not wait for, whose kernel records did not
+   *         switch off, whose flush failed or whose detach CUPTI refused, ends
    *         collection for all of them (CUPTI's buffers and records are the
    *         process's, so what CUPTI still holds or records would reach a
    *         later window); a collector built before that still reads true
@@ -124,7 +124,8 @@ public:
    *         a phrase a message can quote (this build has no CUPTI; the
    *         collector stood down; CUPTI refused to record kernel activity; in
    *         a window of this collector or of an earlier one in the process,
-   *         CUDA did not finish the window's work, with CUDA's name for the
+   *         CUDA did not finish the window's work or could not wait for it,
+   *         with the device in a window over several and CUDA's name for the
    *         error, CUPTI refused the collector's callbacks, did not stop
    *         recording kernel activity, failed to flush its activity buffers,
    *         with CUPTI's name for the result, or did not detach, with the
@@ -171,21 +172,32 @@ public:
   void start();
 
   /**
-   * Stop collection: wait for the current device's work
-   * (cudaDeviceSynchronize()), flush the activity buffers, then switch off
-   * the kinds the window switched on (switched off before the flush, the
+   * Start a window whose launches run on devices 0 to @p deviceCount - 1, as
+   * start() does; its stop() waits for each of those devices' work, not the
+   * current device's alone. Below 1, start().
+   */
+  void start(int deviceCount);
+
+  /**
+   * Stop collection: wait for the window's work (cudaDeviceSynchronize()):
+   * the current device's, or, for a window started over several devices
+   * (start(int)), each one's, made current in turn, a device that fails
+   * keeping none of the others from theirs, and the device current before
+   * made current again. Then flush the activity buffers, switch off the
+   * kinds the window switched on (switched off before the flush, the
    * unified-memory kind loses the window's device-side records), aggregate
    * into stats() and unifiedMemory(), and detach CUPTI (cuptiFinalize(), the
    * window's last CUPTI call). CUPTI asks that a detach made outside a CUDA
    * call come after the work it recorded has finished and its buffers are
    * flushed; a window an exception ended may still have launches running.
-   * When CUDA does not finish the work, the window has no stats and names
-   * CUDA's error (windowProblem()), read back so that no later CUDA call
-   * reports it; its kinds are switched off and its buffers flushed as on any
-   * stop; collection ends for the process; and CUPTI is not detached: it stays
-   * attached, with nothing switched on, and no later window attaches it. A
-   * failed flush ends the window the same way: no stats, collection ended,
-   * CUPTI not detached.
+   * When CUDA does not finish the work, or a device cannot be made current to
+   * wait for it, the window has no stats and names CUDA's error, and the
+   * device in a window over several (windowProblem()), read back so that no
+   * later CUDA call reports it; its kinds are switched off and its buffers
+   * flushed as on any stop; collection ends for the process; and CUPTI is not
+   * detached: it stays attached, with nothing switched on, and no later
+   * window attaches it. A failed flush ends the window the same way: no
+   * stats, collection ended, CUPTI not detached.
    */
   void stop();
 
@@ -222,7 +234,8 @@ public:
   /**
    * @return What kept the last start/stop window's records from being
    *         complete, as a phrase a message can quote (CUDA did not finish
-   *         the window's work, with CUDA's name for the error; the flush
+   *         the window's work or could not wait for it, with the device in a
+   *         window over several and CUDA's name for the error; the flush
    *         failed; CUPTI dropped records or could not count them; CUPTI
    *         could not read all of its records, with its error's name; CUPTI
    *         recorded a unified-memory transfer that ends before it starts),

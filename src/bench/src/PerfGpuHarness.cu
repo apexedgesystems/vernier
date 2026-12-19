@@ -928,16 +928,19 @@ public:
     // every device's records), opened only under the request, recording the
     // counters alone (a multi-GPU row has no kernel-record cells, and kernel
     // records would add CUPTI's host time to every timed launch), and the
-    // request answered as a kernel measurement answers it.
+    // request answered as a kernel measurement answers it. Its stop waits
+    // for each device's work before it flushes and detaches.
     const bool UM_WINDOW = gpuCfg_.captureUnifiedMemory && !cuptiYields_;
     if (UM_WINDOW) {
       cupti_.collectKernelRecords(false);
       cupti_.collectUnifiedMemory(true);
-      cupti_.start();
+      cupti_.start(deviceCount);
     }
-    // Stating the request, sizing the results or starting the first worker
-    // can throw before the window's stop below; the window then stops here,
-    // so this case's next window counts only its own records.
+    // Stating the request, sizing the results, starting a worker or a
+    // worker's error, rethrown below, can end the measurement before the
+    // window's stop below, a worker's launches possibly still running; the
+    // window then stops here, so this case's next window counts only its own
+    // records.
     const CuptiWindowCloser CLOSE_ON_EXIT(cupti_);
     const bool UM_RECORDED = gpuCfg_.captureUnifiedMemory &&
                              stateUnifiedMemoryRequest(gpuCfg_, cupti_, gpuCfg_.deviceId);

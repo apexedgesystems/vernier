@@ -20,7 +20,10 @@
  * cuptiActivityRegisterCallbacks, cuptiActivityEnable, cuptiActivityDisable
  * and cuptiFinalize this file defines: the order shows which launches a window
  * spanned, and that none ran while CUPTI attached or detached, with no clock.
- * Without a device every test skips.
+ * The cases on a multi-GPU window's stop trace, through the recorder, its
+ * waits for each device's work and the cuptiActivityFlushAll and
+ * cuptiFinalize this file defines, in order. Without a device every test
+ * skips.
  *
  * Each test uses a test-name prefix of its own where process-wide state is
  * involved (the per-suite CPU baseline, the probe backend's call log), so the
@@ -1365,11 +1368,13 @@ template <typename Fn> Fn nextCupti(const char* name) {
 } // namespace
 
 // The program's cuptiActivityRegisterCallbacks, cuptiActivityEnable,
-// cuptiActivityDisable and cuptiFinalize. libbench_cuda imports them from
-// libcupti, and the dynamic linker binds an import to the program's own
-// definition before any library's, so the collector's calls arrive here;
-// each is noted while a CuptiSteps records and passed on to libcupti's. The
-// harness has no hook for this.
+// cuptiActivityDisable, cuptiActivityFlushAll and cuptiFinalize. libbench_cuda
+// imports them from libcupti, and the dynamic linker binds an import to the
+// program's own definition before any library's, so the collector's calls
+// arrive here and are passed on to libcupti's: the attach, the kinds and the
+// detach are noted while a CuptiSteps records, and the flush and the detach
+// in the recorder's trace, among its CUDA calls. The harness has no hook for
+// this.
 extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
 cuptiActivityRegisterCallbacks(CUpti_BuffersCallbackRequestFunc requested,
                                CUpti_BuffersCallbackCompleteFunc completed) {
@@ -1396,10 +1401,19 @@ cuptiActivityDisable(CUpti_ActivityKind kind) {
   return REAL(kind);
 }
 
+extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
+cuptiActivityFlushAll(uint32_t flag) {
+  using Fn = CUptiResult(CUPTIAPI*)(uint32_t);
+  static const Fn REAL = nextCupti<Fn>("cuptiActivityFlushAll");
+  vernier::bench::test::traceCall("cuptiActivityFlushAll");
+  return REAL(flag);
+}
+
 extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI cuptiFinalize() {
   using Fn = CUptiResult(CUPTIAPI*)();
   static const Fn REAL = nextCupti<Fn>("cuptiFinalize");
   noteCuptiStep("finalize");
+  vernier::bench::test::traceCall("cuptiFinalize");
   return REAL();
 }
 
@@ -3978,15 +3992,16 @@ private:
 } // namespace
 
 /**
- * @test The recorder forwards each of its seventeen calls to the symbol the
- *       harness's call is linked to. Once the harness has run all seventeen (a
- *       case with a high-priority stream and one with a plain one, each made
- *       and ended while recording, and a case timing a peer copy with peer
- *       access asked for, twice, the second finding access enabled, under the
- *       emulated second device), each call's definition is exported under a
- *       symbol, its forward looked that same symbol up, this process resolves
- *       it to the recorder, and the definition the forward found is that
- *       symbol in another file. Its lines name the toolkit the run exercised
+ * @test The recorder forwards each of its eighteen calls to the symbol the
+ *       harness's call is linked to. Once all eighteen have run (a case with
+ *       a high-priority stream and one with a plain one, each made and ended
+ *       while recording, a case timing a peer copy with peer access asked
+ *       for, twice, the second finding access enabled, under the emulated
+ *       second device, and a wait for the device's work), each call's
+ *       definition is exported under a symbol, its forward looked that same
+ *       symbol up, this process resolves it to the recorder, and the
+ *       definition the forward found is that symbol in another file. Its lines
+ *       name the toolkit the run exercised
  */
 TEST_F(PerfGpuHarnessTest, CudaHandleRecorderForwardsTheSymbolTheHarnessCalls) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -4019,9 +4034,10 @@ TEST_F(PerfGpuHarnessTest, CudaHandleRecorderForwardsTheSymbolTheHarnessCalls) {
     EXPECT_EQ(COPIED.allocationsMade, 4);
     EXPECT_EQ(COPIED.refusedCalls, 0);
   }
+  ASSERT_EQ(cudaDeviceSynchronize(), cudaSuccess);
 
   const std::vector<bt::CudaForwardedCall> CALLS = bt::cudaHandleRecorderForwarding();
-  ASSERT_EQ(CALLS.size(), 17U);
+  ASSERT_EQ(CALLS.size(), 18U);
   for (const bt::CudaForwardedCall& CALL : CALLS) {
     SCOPED_TRACE(CALL.api);
     std::printf("[recorder] CUDART_VERSION %d: %s is %s, forwarded to %s in %s\n", CUDART_VERSION,
@@ -4177,6 +4193,186 @@ TEST_F(PerfGpuHarnessTest, AFailingMultiGpuWorkerIsJoinedAndRethrown) {
   EXPECT_EQ(COUNTS.eventsLeft, 0);
   EXPECT_EQ(log.calls, "b") << "the after hook ran for a failed measurement";
   EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value());
+}
+
+/* ----------------------------- A Multi-GPU Window's Teardown ----------------------------- */
+
+namespace {
+
+/// How long device 1's launch spins: still running when its worker throws
+/// and its stream is destroyed.
+constexpr unsigned long long PENDING_SPIN_NS = 20'000'000;
+
+/// What device 1's worker throws once its launch is enqueued.
+constexpr const char* THROWN_AFTER_LAUNCH = "device 1's callable threw after its launch";
+
+/**
+ * @brief A multi-GPU callable: on device 1, a spin of PENDING_SPIN_NS
+ *        enqueued on the device's stream, then THROWN_AFTER_LAUNCH thrown; on
+ *        device 0, nothing.
+ */
+void throwAfterLaunchOnDeviceOne(int deviceId, cudaStream_t stream) {
+  if (deviceId == 1) {
+    spinKernel<<<1, 1, 0, stream>>>(PENDING_SPIN_NS);
+    throw std::runtime_error(THROWN_AFTER_LAUNCH);
+  }
+}
+
+/**
+ * @brief The recorder's trace of a window's teardown so far: each wait for a
+ *        device's work (cudaDeviceSynchronize, with the device current then,
+ *        and its error if it failed), the flush (cuptiActivityFlushAll) and
+ *        the detach (cuptiFinalize), in order.
+ */
+std::vector<std::string> teardownCalls() {
+  std::vector<std::string> calls;
+  for (const std::string& line : bt::cudaHandleTrace()) {
+    if (line.rfind("cudaDeviceSynchronize", 0) == 0 || line.rfind("cupti", 0) == 0) {
+      calls.push_back(line);
+    }
+  }
+  return calls;
+}
+
+/** @brief A two-device window's teardown: device 0's work, device 1's, the flush, the detach. */
+std::vector<std::string> twoDeviceTeardown() {
+  return {"cudaDeviceSynchronize with 0 current", "cudaDeviceSynchronize with 1 current",
+          "cuptiActivityFlushAll", "cuptiFinalize"};
+}
+
+/**
+ * @brief Why this test cannot watch a two-device window's teardown here, in
+ *        the recorder's or the collector's words; empty when it can.
+ */
+std::string teardownUnwatchable() {
+  if (!bt::cudaHandleRecorderAvailable()) {
+    return bt::cudaHandleRecorderUnavailableReason();
+  }
+  return unifiedMemoryRefusedHere();
+}
+
+/**
+ * @brief Measures throwAfterLaunchOnDeviceOne() over two devices under
+ *        --capture-um, device 0 the caller's and the recorder's emulated
+ *        device 1 failing its first wait; writes to stderr what the caller
+ *        caught, the window's teardown and a later collector's reason, then
+ *        one line of what the test expects of them; and exits 0.
+ */
+[[noreturn]] void reportAFailedWait(const ub::PerfConfig& cfg) {
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  ub::PerfGpuCase perf{uniqueSuite("GpuWaitFails") + ".MultiGpu", cfg};
+  std::string what;
+  std::vector<std::string> teardown;
+  cudaError_t left = cudaSuccess;
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::PeerSynchronize, bt::CudaDevices::EmulatedPeer);
+    const CallerDevice CALLER(0);
+    what = runtimeErrorOf([&] {
+      static_cast<void>(perf.cudaKernelMultiGpu(2, throwAfterLaunchOnDeviceOne).measure());
+    });
+    teardown = teardownCalls();
+    left = cudaGetLastError();
+  }
+  const ub::CuptiCollector LATER(false);
+  const std::vector<std::string> WAITED = {
+      "cudaDeviceSynchronize with 0 current",
+      "cudaDeviceSynchronize with 1 current -> cudaErrorIllegalAddress", "cuptiActivityFlushAll"};
+  const std::string ENDED =
+      "CUDA did not finish the window's work on device 1 (cudaErrorIllegalAddress)";
+  std::fprintf(stderr, "caught: %s\n", what.c_str());
+  for (const std::string& line : teardown) {
+    std::fprintf(stderr, "teardown: %s\n", line.c_str());
+  }
+  std::fprintf(stderr, "later collector: %s\n", LATER.unavailableReason().c_str());
+  const auto DETACHES = std::count(teardown.begin(), teardown.end(), "cuptiFinalize");
+  std::fprintf(stderr, "caught=%d waited=%d detached=%ld ended=%d errorLeft=%d\n",
+               what == THROWN_AFTER_LAUNCH, teardown == WAITED, static_cast<long>(DETACHES),
+               LATER.unavailableReason() == ENDED, left != cudaSuccess);
+  std::exit(0);
+}
+
+} // namespace
+
+/**
+ * @test Under --capture-um, a two-device measurement's window waits for each
+ *       device's work before its flush and its detach: with the recorder's
+ *       emulated device 1 current in the caller, the window's stop waits with
+ *       device 0 current, then with device 1 current, then flushes, then
+ *       detaches, and device 1 is current again after. Skipped where the
+ *       recorder cannot run, the collector does not collect or the device
+ *       records no counters
+ */
+TEST_F(PerfGpuHarnessTest, AMultiGpuWindowWaitsForEachDeviceBeforeItsDetach) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  ub::PerfGpuCase perf{uniqueSuite("GpuWindowTeardown") + ".MultiGpu", cfg_};
+  ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
+  const CallerDevice CALLER(1);
+
+  static_cast<void>(perf.cudaKernelMultiGpu(2, noKernel).measure());
+  static_cast<void>(lastRow());
+  EXPECT_EQ(currentDevice(), 1) << "the caller's device is not current again";
+  EXPECT_EQ(teardownCalls(), twoDeviceTeardown());
+  EXPECT_EQ(recording.stop().refusedCalls, 0);
+}
+
+/**
+ * @test Under --capture-um, a two-device measurement whose device-1 worker
+ *       throws once it enqueued a launch that still runs: with device 0 the
+ *       caller's, the window's stop, reached through that exception, still
+ *       waits for device 0's work, then device 1's, before its flush and its
+ *       detach; the worker's exception is the one the caller sees, device 0
+ *       is current again, no row is published, and collection goes on.
+ *       Skipped as the case above
+ */
+TEST_F(PerfGpuHarnessTest, AWorkerThatThrowsAfterItsLaunchIsWaitedForBeforeTheDetach) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  ub::PerfGpuCase perf{uniqueSuite("GpuWorkerThrowsAfterLaunch") + ".MultiGpu", cfg_};
+  ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
+  const CallerDevice CALLER(0);
+
+  const std::string WHAT = runtimeErrorOf([&] {
+    static_cast<void>(perf.cudaKernelMultiGpu(2, throwAfterLaunchOnDeviceOne).measure());
+  });
+  EXPECT_EQ(WHAT, THROWN_AFTER_LAUNCH) << "the worker's exception did not reach the caller";
+  EXPECT_EQ(currentDevice(), 0) << "the caller's device is not current again";
+  EXPECT_EQ(teardownCalls(), twoDeviceTeardown());
+  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value());
+  EXPECT_EQ(recording.stop().refusedCalls, 0);
+  const ub::CuptiCollector LATER(false);
+  EXPECT_TRUE(LATER.isAvailable()) << LATER.unavailableReason();
+}
+
+/**
+ * @test Under --capture-um, a two-device measurement whose device-1 worker
+ *       throws once it enqueued a launch, and whose wait for device 1's work
+ *       fails (the recorder's PeerSynchronize): the worker's exception is the
+ *       one the caller sees; the window waits for device 0, then for device
+ *       1, which fails, flushes, and does not detach; the wait's error is read
+ *       back; and collection ends for the process, a later collector naming
+ *       device 1 and CUDA's error. In a child process, as collection, once
+ *       ended, stays ended for the process. Skipped as the cases above
+ */
+TEST_F(PerfGpuHarnessDeathTest, ADeviceWhoseWorkIsNotFinishedEndsCollectionWithoutTheDetach) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(reportAFailedWait(cfg_), ::testing::ExitedWithCode(0),
+              "caught=1 waited=1 detached=0 ended=1 errorLeft=0");
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 
 /**

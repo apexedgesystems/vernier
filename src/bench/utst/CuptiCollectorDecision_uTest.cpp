@@ -5,7 +5,8 @@
  *        (one value of each kind here; every spelling of the grammar is
  *        ProfilerEnv_uTest.cpp's to test). Each window attaches CUPTI first,
  *        registering the callbacks before it switches anything on, waits for
- *        the device's work before its flush, and detaches it last
+ *        the device's work (each device's, in a window over several) before
+ *        its flush, and detaches it last
  *        (cuptiFinalize()); the constructor and the time between windows make
  *        no CUPTI call. And it checks what CUPTI and CUDA answer: a refusal
  *        leaves it unavailable with the reason, a refused attach or detach, or
@@ -642,6 +643,102 @@ TEST_F(CuptiCollectorDecision, ASynchronizeThatFailsEndsCollectionAndLeavesCupti
   window(failing);
   EXPECT_EQ(failing.windowProblem(), UNFINISHED);
   EXPECT_EQ(failing.unavailableReason(), UNFINISHED);
+}
+
+/**
+ * @test A window over two devices waits for each one's work before its flush,
+ *       device 0 then device 1, each made current for its wait, and makes the
+ *       caller's device current again before the flush and the detach. The
+ *       caller's device here is 1, so a wait for the current device's work
+ *       alone does not pass
+ */
+TEST_F(CuptiCollectorDecision, AWindowOverTwoDevicesWaitsForEachBeforeItsFlush) {
+  deliverLaunches();
+  fake_cupti::currentDevice() = 1;
+  CuptiCollector collector;
+  collector.start(2);
+  collector.stop();
+  EXPECT_EQ(
+      fake_cupti::calls().log,
+      (std::vector<std::string>{"register", "enable 10", "device 0", "synchronize", "device 1",
+                                "synchronize", "device 1", "flush", "disable 10", "finalize"}));
+  EXPECT_EQ(fake_cupti::currentDevice(), 1) << "the caller's device is not current again";
+  EXPECT_TRUE(collector.isAvailable()) << collector.unavailableReason();
+  EXPECT_EQ(collector.stats().kernelLaunches, LAUNCHES);
+}
+
+namespace {
+
+/** @brief A wait over two devices that cannot be completed, and what the window says. */
+struct FailedWait {
+  const char* what;               ///< The failure, for the test's messages
+  int failingDevice;              ///< The device whose switch or synchronize fails; -1, each
+  int getDeviceResult;            ///< cudaGetDevice
+  int setDeviceResult;            ///< cudaSetDevice, to the failing device
+  int synchronizeResult;          ///< cudaDeviceSynchronize, on the failing device
+  std::vector<std::string> waits; ///< The calls between "enable 10" and "flush"
+  const char* reason;             ///< windowProblem() and unavailableReason()
+};
+
+} // namespace
+
+/**
+ * @test A window over two devices whose wait cannot be completed (each
+ *       device's work not finished, device 1 not made current, the current
+ *       device not named) ends as a window whose work CUDA did not finish:
+ *       each error is read back, the devices after a failure are still waited
+ *       for, the caller's device is current again, the window flushes, has no
+ *       stats, names the first failure, ends collection and does not detach
+ */
+TEST_F(CuptiCollectorDecision, AWaitThatFailsOnADeviceEndsCollectionWithoutTheDetach) {
+  const std::vector<FailedWait> CASES = {
+      {"each device's work not finished",
+       -1,
+       cudaSuccess,
+       cudaSuccess,
+       cudaErrorIllegalAddress,
+       {"device 0", "synchronize", "last error", "device 1", "synchronize", "last error",
+        "device 0"},
+       "CUDA did not finish the window's work on device 0 (cudaErrorIllegalAddress)"},
+      {"device 1 not made current",
+       1,
+       cudaSuccess,
+       cudaErrorDevicesUnavailable,
+       cudaSuccess,
+       {"device 0", "synchronize", "device 1", "last error", "device 0"},
+       "CUDA could not wait for the window's work on device 1 (cudaErrorDevicesUnavailable)"},
+      {"the current device not named",
+       -1,
+       cudaErrorDevicesUnavailable,
+       cudaSuccess,
+       cudaSuccess,
+       {"last error"},
+       "CUDA could not wait for the window's work (cudaErrorDevicesUnavailable)"},
+  };
+  for (const FailedWait& c : CASES) {
+    SCOPED_TRACE(c.what);
+    fake_cupti::reset();
+    forgetEndsOfCollection();
+    deliverLaunches();
+    fake_cupti::behaviour().failingDevice = c.failingDevice;
+    fake_cupti::behaviour().getDeviceResult = c.getDeviceResult;
+    fake_cupti::behaviour().setDeviceResult = c.setDeviceResult;
+    fake_cupti::behaviour().synchronizeResult = c.synchronizeResult;
+    CuptiCollector collector;
+    collector.start(2);
+    collector.stop();
+    std::vector<std::string> expected = {"register", "enable 10"};
+    expected.insert(expected.end(), c.waits.begin(), c.waits.end());
+    expected.insert(expected.end(), {"flush", "disable 10"});
+    EXPECT_EQ(fake_cupti::calls().log, expected);
+    EXPECT_EQ(fake_cupti::waitingCudaError(), cudaSuccess) << "an error was left waiting";
+    EXPECT_EQ(fake_cupti::currentDevice(), 0) << "the caller's device is not current again";
+    EXPECT_EQ(collector.windowProblem(), c.reason);
+    EXPECT_EQ(collector.stats().kernelLaunches, 0U);
+    EXPECT_FALSE(collector.isAvailable());
+    EXPECT_EQ(collector.unavailableReason(), c.reason);
+    EXPECT_EQ(CuptiCollector().unavailableReason(), c.reason) << "collection did not end";
+  }
 }
 
 /* ----------------------------- Record Walk ----------------------------- */

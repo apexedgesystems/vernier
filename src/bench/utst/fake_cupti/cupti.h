@@ -23,10 +23,12 @@
  * again. Any CUPTI call attaches CUPTI to the process, so every call
  * other than a registration made while CUPTI is not attached (before any
  * call, or after an accepted detach) is counted: each attaches CUPTI outside
- * a window. The two CUDA runtime calls the collector makes around a detach,
- * the synchronize and the reading of the error a failed one leaves, are
- * cuda_runtime.h's, beside this file: they join this call log, and their
- * behaviour and the error waiting for cudaGetLastError() are kept here.
+ * a window. The CUDA runtime calls the collector makes around a detach (the
+ * device current asked for and made current, the synchronize, and the
+ * reading of the error a failed call leaves) are cuda_runtime.h's, beside
+ * this file: a switch and the last two join this call log, and their
+ * behaviour, the current device and the error waiting for cudaGetLastError()
+ * are kept here.
  *
  * Checked against CUPTI 13.1 (CUPTI_API_VERSION 130100, CUDA 13.1, driver
  * 580.178.04, an RTX 5000 Ada laptop GPU): each result below has CUPTI's value
@@ -147,8 +149,8 @@ struct Calls {
   std::vector<CUpti_ActivityKind> disabled; ///< Kinds asked of cuptiActivityDisable, in order
   std::vector<CUpti_ActivityUnifiedMemoryCounterConfig> configuration; ///< The last one asked for
   std::vector<CUptiResult> walkEnds; ///< cuptiActivityGetNextRecord answers with no record
-  /// "register", "enable 10", "configure", "synchronize", "last error", "flush",
-  /// "disable 25", "finalize", ...
+  /// "register", "enable 10", "configure", "device 1", "synchronize", "last
+  /// error", "flush", "disable 25", "finalize", ...
   std::vector<std::string> log;
 };
 
@@ -170,9 +172,14 @@ struct Behaviour {
   CUptiResult configureResult = CUPTI_SUCCESS;    ///< cuptiActivityConfigureUnifiedMemoryCounter
   CUptiResult unifiedMemoryEnableResult = CUPTI_SUCCESS;  ///< ...Enable, the unified-memory kind
   CUptiResult unifiedMemoryDisableResult = CUPTI_SUCCESS; ///< ...Disable, the unified-memory kind
-  /// cudaDeviceSynchronize (cuda_runtime.h's stand-in): a cudaError_t value,
-  /// cudaSuccess (0) by default.
+  /// cudaDeviceSynchronize, cudaSetDevice and cudaGetDevice (cuda_runtime.h's
+  /// stand-ins): cudaError_t values, cudaSuccess (0) by default.
   int synchronizeResult = 0;
+  int setDeviceResult = 0;
+  int getDeviceResult = 0;
+  /// The one device whose synchronize answers synchronizeResult and whose
+  /// switch answers setDeviceResult; -1: every device's.
+  int failingDevice = -1;
   /// Kernel records one flush delivers, in this order, each with its own
   /// registers and shared memory, whether or not a kernel kind is on:
   /// the collector must read them only in a window that switched one on.
@@ -266,6 +273,12 @@ inline int& waitingCudaError() {
   return error;
 }
 
+/** @brief The device current in the calling thread (cuda_runtime.h's stand-in): 0 until set. */
+inline int& currentDevice() {
+  static int device = 0;
+  return device;
+}
+
 /**
  * @brief Notes one call: counted in detachedCalls when it is not a
  *        registration and CUPTI is not attached; CUPTI is attached after it.
@@ -294,7 +307,8 @@ inline void handOverHeldBuffer() {
 
 /**
  * @brief No call counted, the default behaviour, no callbacks, nothing dropped
- *        or held, CUPTI not attached and no CUDA error waiting.
+ *        or held, CUPTI not attached, device 0 current and no CUDA error
+ *        waiting.
  */
 inline void reset() {
   calls() = {};
@@ -306,6 +320,7 @@ inline void reset() {
   std::free(heldBuffer().buffer);
   heldBuffer() = {};
   attached() = false;
+  currentDevice() = 0;
   waitingCudaError() = 0;
 }
 

@@ -195,16 +195,18 @@ target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 # skip without one): component tests, labelled rig. Its CudaHandleRecorder.cpp
 # defines, in the program, the CUDA runtime calls that choose, pair and
 # describe devices, make and release streams, events and device memory,
-# record, copy and time on them, and read the last error: libbench_cuda's
-# calls reach them before libcudart's, so a test can count what the harness
-# makes, fail one step, and let the one GPU stand in for two.
+# record, copy and time on them, wait for a device's work, and read the last
+# error: libbench_cuda's calls reach them before libcudart's, so a test can
+# count what the harness makes, fail one step, and let the one GPU stand in
+# for two.
 # PerfGpuHarness_uTest.cu defines pthread_create the same way, to fail a
 # worker's start, except under the address or the thread sanitizer, whose
 # runtime intercepts pthread_create itself: WORKER_START_SANITIZER names the
 # build's sanitizer there, the program defines none and that test skips. It
 # defines cuptiActivityRegisterCallbacks, cuptiActivityEnable,
-# cuptiActivityDisable and cuptiFinalize the same way, to note when the
-# collector attaches CUPTI, switches its activity kinds and detaches it.
+# cuptiActivityDisable, cuptiActivityFlushAll and cuptiFinalize the same way,
+# to note when the collector attaches CUPTI, switches its activity kinds,
+# flushes and detaches it.
 # TestBenchNsight: the Nsight backend, and the backends the registry builds
 # for the GPU names once libbench_cuda's registrations replace libbench's;
 # they live in libbench_cuda but make no CUDA call, so they need the toolkit
@@ -212,7 +214,7 @@ target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 # ------------------------------------------------------------------------------
 
 if (TARGET bench_cuda)
-  # Its four CUPTI definitions are exported by name: linked with gold or lld,
+  # Its five CUPTI definitions are exported by name: linked with gold or lld,
   # the program leaves them out of its dynamic symbols (mold and bfd export
   # them), and libbench_cuda's calls then reach libcupti's, unobserved.
   vernier_add_gtest(
@@ -229,6 +231,7 @@ if (TARGET bench_cuda)
     cuptiActivityRegisterCallbacks
     cuptiActivityEnable
     cuptiActivityDisable
+    cuptiActivityFlushAll
     cuptiFinalize
     LABELS
     benchmarking

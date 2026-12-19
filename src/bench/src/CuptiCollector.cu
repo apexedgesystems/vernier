@@ -266,20 +266,55 @@ std::string detach() {
 }
 
 /**
- * @brief Waits for the current device's work (cudaDeviceSynchronize()), first
- *        in CuptiCollector::stop(), which says why. A failure is read back
- *        from cudaGetLastError(), so that no later CUDA call reports it as its
- *        own.
- * @return Empty when the work finished; otherwise why the window's records,
- *         and collection, end.
+ * @brief @p what, the device when @p device is one, and CUDA's name for
+ *        @p error, which is read back from cudaGetLastError() so that no
+ *        later CUDA call reports it as its own.
  */
-std::string finishDeviceWork() {
-  const cudaError_t FINISHED = cudaDeviceSynchronize();
-  if (FINISHED == cudaSuccess) {
-    return {};
-  }
+std::string unfinished(const char* what, int device, cudaError_t error) {
   static_cast<void>(cudaGetLastError());
-  return std::string("CUDA did not finish the window's work (") + cudaGetErrorName(FINISHED) + ")";
+  return std::string(what) + (device < 0 ? "" : " on device " + std::to_string(device)) + " (" +
+         cudaGetErrorName(error) + ")";
+}
+
+/**
+ * @brief Waits for the window's work (cudaDeviceSynchronize()), first in
+ *        CuptiCollector::stop(), which says why: the current device's when
+ *        @p devices is 0; otherwise each of devices 0 to @p devices - 1 made
+ *        current in turn for its wait, a device that fails keeping none of
+ *        the others from theirs, and the device current before made current
+ *        again. Each failure is read back from cudaGetLastError().
+ * @return Empty when the work finished; otherwise the first failure: why the
+ *         window's records, and collection, end.
+ */
+std::string finishDeviceWork(int devices) {
+  constexpr const char* NOT_FINISHED = "CUDA did not finish the window's work";
+  constexpr const char* NOT_WAITED = "CUDA could not wait for the window's work";
+  if (devices == 0) {
+    const cudaError_t FINISHED = cudaDeviceSynchronize();
+    return (FINISHED == cudaSuccess) ? std::string() : unfinished(NOT_FINISHED, -1, FINISHED);
+  }
+  int caller = 0;
+  const cudaError_t NAMED = cudaGetDevice(&caller);
+  if (NAMED != cudaSuccess) {
+    return unfinished(NOT_WAITED, -1, NAMED);
+  }
+  std::string first;
+  for (int device = 0; device < devices; ++device) {
+    std::string failed;
+    const cudaError_t SWITCHED = cudaSetDevice(device);
+    if (SWITCHED != cudaSuccess) {
+      failed = unfinished(NOT_WAITED, device, SWITCHED);
+    } else if (const cudaError_t FINISHED = cudaDeviceSynchronize(); FINISHED != cudaSuccess) {
+      failed = unfinished(NOT_FINISHED, device, FINISHED);
+    }
+    if (first.empty()) {
+      first = failed;
+    }
+  }
+  // It was current before, so it can be again; a failure would be left for
+  // the next CUDA call to report.
+  static_cast<void>(cudaSetDevice(caller));
+  return first;
 }
 
 /** @brief CUPTI's name for @p result, or its number when CUPTI gives none. */
@@ -413,6 +448,7 @@ struct CuptiCollector::Impl {
   bool unifiedMemoryRunning{false}; ///< This window switched the counters' kind on
   std::string unifiedMemoryRefusal; ///< Why the last window that was to record them did not
   std::optional<UnifiedMemoryProfile> unifiedMemory; ///< The last window's counters
+  int windowDevices{0}; ///< start(int)'s devices, each waited for at stop(); 0, the current one
 
 #if VERNIER_HAS_CUPTI
   /**
@@ -522,11 +558,14 @@ const std::string& CuptiCollector::unifiedMemoryRefusal() const noexcept {
 
 const std::string& CuptiCollector::windowProblem() const noexcept { return impl_->windowProblem; }
 
-void CuptiCollector::start() {
+void CuptiCollector::start() { start(0); }
+
+void CuptiCollector::start(int deviceCount) {
   if (running_)
     return;
   // A new window: nothing of the last one carries over, also when this one
   // collects nothing.
+  impl_->windowDevices = (deviceCount > 0) ? deviceCount : 0;
   stats_ = {};
   impl_->windowProblem.clear();
   impl_->unifiedMemory.reset();
@@ -597,8 +636,8 @@ void CuptiCollector::stop() {
     return;
 
 #if VERNIER_HAS_CUPTI
-  // In the order the header gives: the device's work first.
-  const std::string UNFINISHED = finishDeviceWork();
+  // In the order the header gives: the window's work first.
+  const std::string UNFINISHED = finishDeviceWork(impl_->windowDevices);
 
   // 1 = force: partly filled buffers are handed over too. The flush comes
   // before either kind is switched off: switched off first, the
