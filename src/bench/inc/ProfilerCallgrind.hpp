@@ -29,7 +29,7 @@
  * Trade-offs vs sampling profilers:
  *  - Pro: Deterministic, no sampling noise, 1 repeat is sufficient
  *  - Con: much slower execution (instruction-level simulation), by a factor
- *    that depends on the code: 54 and 90 times for the join example's two
+ *    that depends on the code: 52 and 95 times for the join example's two
  *    versions on a Raspberry Pi 4 (walkthrough 07)
  *  - Best for: A/B optimization comparison, finding exact instruction hotspots
  *  - Not for: Real-time profiling, measuring wall-clock time
