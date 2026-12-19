@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""List a lane's slowest tests, information only.
+
+    lane-report.py slowest COUNT [--ctest-log LOG]... [REPORT]...
+
+Prints "slowest COUNT tests (information only):" and a line for each of the
+COUNT slowest tests in the CTest logs' result lines and the GoogleTest JSON
+reports, its time in seconds and its name, slowest first. A file it cannot
+read, or a report that is not a GoogleTest JSON report, is named on standard
+error and skipped; a COUNT that is not a whole number lists none.
+
+Exit status: 0 whatever it finds; 2 on a usage error.
+"""
+
+import argparse
+import json
+import os
+import re
+import signal
+import sys
+
+# A CTest result line, and what awk splits its fields on.
+RESULT_LINE = re.compile(rb"^ *[0-9]+/[0-9]+ Test +#[0-9]+: ")
+FIELD_BREAK = re.compile(rb"[ \t\n]+")
+
+# The decimal number at the start of a field, as awk reads a field when it
+# prints it as a number. Anything else reads as 0.
+_NUMBER = re.compile(rb"[ \t\n\v\f\r]*[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+# A whole number of tests.
+_COUNT = re.compile(r"[0-9]+")
+
+JSON_ESCAPES = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "/": "\\/",
+    "\b": "\\b",
+    "\t": "\\t",
+    "\n": "\\n",
+    "\f": "\\f",
+    "\r": "\\r",
+}
+
+
+def field_number(field):
+    """Return the value at the start of a field, as awk reads it for printf."""
+    match = _NUMBER.match(field)
+    return float(match.group()) if match else 0.0
+
+
+def listing_line(seconds, name):
+    """A test's line, its time as awk's printf "%8.2f" prints it."""
+    return b"  %8.2f s  " % seconds + name + b"\n"
+
+
+def ctest_times(text):
+    """Return a listing line for each result line of a CTest log."""
+    lines = []
+    for line in text.split(b"\n"):
+        if not RESULT_LINE.match(line):
+            continue
+        fields = FIELD_BREAK.split(line.strip(b" \t\n"))
+        name = fields[3] if len(fields) > 3 else b""
+        lines.append(listing_line(field_number(fields[-2]), name))
+    return lines
+
+
+def report_times(report):
+    """Return a listing line for each test of a GoogleTest JSON report."""
+    lines = []
+    for suite in report["testsuites"]:
+        for test in suite["testsuite"]:
+            # A time is written "0.044s": its number is read from the start.
+            seconds = field_number(test["time"].encode("utf-8", "surrogateescape"))
+            name = "%s.%s" % (as_written(test["classname"]), as_written(test["name"]))
+            lines.append(listing_line(seconds, name.encode("utf-8", "surrogateescape")))
+    return lines
+
+
+def as_written(value):
+    """A report's string as GoogleTest's JSON writes it, up to its first quote.
+
+    GoogleTest escapes a backslash, a quote and a slash with a backslash, and a
+    control character as \\u00XX.
+    """
+    text = "".join(JSON_ESCAPES.get(c, "\\u%04X" % ord(c) if c < " " else c) for c in value)
+    return text.split('"', 1)[0]
+
+
+def slowest_first(lines):
+    """Order listing lines as sort -rn does: by the time printed, then by bytes, both
+    reversed."""
+    return sorted(lines, key=lambda line: (float(line.split()[0]), line), reverse=True)
+
+
+def read_file(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError as error:
+        print("lane-report: cannot read %s: %s" % (path, error.strerror), file=sys.stderr)
+        return None
+
+
+def slowest(count, ctest_logs, reports):
+    lines = []
+    for path in reports:
+        data = read_file(path)
+        if data is None:
+            continue
+        try:
+            lines.extend(report_times(json.loads(data.decode("utf-8", "surrogateescape"))))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            # Not JSON, or not shaped as GoogleTest writes a report: the report
+            # is skipped whole, as the listing is information only.
+            print("lane-report: %s is not a JSON report" % path, file=sys.stderr)
+    for path in ctest_logs:
+        data = read_file(path)
+        if data is not None:
+            lines.extend(ctest_times(data))
+    out = sys.stdout.buffer
+    out.write(b"slowest " + os.fsencode(count) + b" tests (information only):\n")
+    if _COUNT.fullmatch(count):
+        out.writelines(slowest_first(lines)[: int(count)])
+    else:
+        out.flush()
+        print("lane-report: %r is not a whole number of tests" % count, file=sys.stderr)
+    out.flush()
+    return 0
+
+
+def parse(argv):
+    summary, usage, details = __doc__.split("\n\n", 2)
+    parser = argparse.ArgumentParser(
+        prog="lane-report.py",
+        usage="\n       ".join(line.strip() for line in usage.splitlines()),
+        description=summary + "\n\n" + details,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    command = argv[0] if argv else None
+    parser.add_argument("command", choices=("slowest",), metavar="ACTION")
+    if command == "slowest":
+        parser.add_argument("count", metavar="COUNT", help="how many tests to list")
+        parser.add_argument(
+            "--ctest-log", action="append", default=[], metavar="LOG", help="a CTest log to read"
+        )
+        parser.add_argument("reports", nargs="*", metavar="REPORT", help="a GoogleTest report")
+        # Reports may come before or after the logs. COUNT is the word after
+        # slowest whatever it starts with: argparse reads a stand-in word in its
+        # place, so a count that reads as an option lists no test.
+        count = argv[1:2]
+        args = parser.parse_intermixed_args(argv[:1] + ["COUNT"] * len(count) + argv[2:])
+        args.count = count[0]
+        return args
+    return parser.parse_args(argv)
+
+
+def main(argv):
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    args = parse(argv)
+    return slowest(args.count, args.ctest_log, args.reports)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -30,7 +30,8 @@ coverage: prep
 	$(call log,coverage,Building)
 	@cd "$(BUILD_DIR)" && ninja -j$(NUM_JOBS)
 	$(call log,coverage,Running coverage tests)
-	@cd "$(BUILD_DIR)" && $(call with_lib_path,ctest -L Coverage -j1 --no-tests=ignore --output-on-failure) || true
+	@cd "$(BUILD_DIR)" && $(call with_lib_path,ctest -L Coverage -j1 --no-tests=ignore \
+	  --output-on-failure) || true
 	$(call log,coverage,Generating reports)
 	@cmake --build "$(BUILD_DIR)" --target coverage-report
 
