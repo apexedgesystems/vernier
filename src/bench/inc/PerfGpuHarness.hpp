@@ -106,7 +106,6 @@ private:
   std::string label_;
   std::vector<Transfer> h2d_;
   std::vector<Transfer> d2h_;
-  dim3 grid_{};
   dim3 block_{};
   size_t sharedMemBytes_ = 0;
   bool hasLaunchConfig_ = false;
@@ -179,7 +178,6 @@ private:
   int deviceCount_;
   MultiGpuKernelFn kernel_;
   std::string label_;
-  dim3 grid_{};
   dim3 block_{};
   size_t sharedMemBytes_ = 0;
   bool hasLaunchConfig_ = false;
@@ -321,9 +319,8 @@ inline CudaKernelBuilder& CudaKernelBuilder::withDeviceToHost(const void* src, v
   return *this;
 }
 
-inline CudaKernelBuilder& CudaKernelBuilder::withLaunchConfig(dim3 grid, dim3 block,
+inline CudaKernelBuilder& CudaKernelBuilder::withLaunchConfig(dim3 /*grid*/, dim3 block,
                                                               size_t sharedMemBytes) {
-  grid_ = grid;
   block_ = block;
   sharedMemBytes_ = sharedMemBytes;
   hasLaunchConfig_ = true;
@@ -340,9 +337,8 @@ inline MultiGpuKernelBuilder::MultiGpuKernelBuilder(PerfGpuCaseImpl* impl, int d
     : impl_(impl), deviceCount_(deviceCount), kernel_(std::move(kernel)), label_(std::move(label)) {
 }
 
-inline MultiGpuKernelBuilder& MultiGpuKernelBuilder::withLaunchConfig(dim3 grid, dim3 block,
+inline MultiGpuKernelBuilder& MultiGpuKernelBuilder::withLaunchConfig(dim3 /*grid*/, dim3 block,
                                                                       size_t sharedMemBytes) {
-  grid_ = grid;
   block_ = block;
   sharedMemBytes_ = sharedMemBytes;
   hasLaunchConfig_ = true;

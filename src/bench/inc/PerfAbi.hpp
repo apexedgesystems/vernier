@@ -65,10 +65,12 @@ namespace bench {
 /// Version of the layout shared with the bench libraries. Raise it for every
 /// change to the members of PerfConfig, Stats, PerfGpuConfig, of a struct the
 /// libraries hand back (GpuStats, PerfGpuResult, MultiGpuResult, PerfRow), of
-/// the PerfRegistry both sides publish rows through, or of a profiler class
-/// these headers declare (a benchmark may construct one itself, in storage of
-/// the size its headers give, through a constructor libbench runs): added
-/// (also at the end), removed, reordered or retyped; and for every change to
+/// the PerfRegistry both sides publish rows through, of a GPU kernel builder
+/// (CudaKernelBuilder, MultiGpuKernelBuilder: header code sets its members,
+/// libbench_cuda's measure() reads them), or of a profiler class these
+/// headers declare (a benchmark may construct one itself, in storage of the
+/// size its headers give, through a constructor libbench runs): added (also
+/// at the end), removed, reordered or retyped; and for every change to
 /// Profiler's virtual functions, which no compared size shows.
 /// 3: Profiler::abortMeasure(). 4: JemallocProfiler's members;
 /// OffCpuProfiler's outcome member.
@@ -79,7 +81,7 @@ namespace bench {
 /// 8: GperfProfiler's members, the same whatever headers a benchmark sees.
 /// 9: GpuStats and five of its structs (GpuDeviceInfo, OccupancyMetrics,
 /// ClockSpeedProfile, CuptiKernelStats, MultiGpuMetrics) lose members nothing
-/// read.
+/// read, and both GPU kernel builders the grid they kept.
 inline constexpr std::uint32_t BENCH_ABI_VERSION = 9;
 
 /// Exit status of a process ended by a failed check.
