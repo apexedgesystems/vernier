@@ -111,9 +111,9 @@ side, so remove the directory when switching between them.
 - Statistical analysis: median, percentiles, CV%, adaptive stability detection
 - Memory bandwidth analysis with efficiency calculations
 - Multi-threaded contention benchmarking with synchronized start gates
-- Semantic test macros (PERF_THROUGHPUT, PERF_LATENCY, PERF_CONTENTION,
-  PERF_TAIL, PERF_ALLOC, PERF_IO, PERF_RAMP): aliases of PERF_TEST whose names
-  state a test's intent
+- Semantic test macros (PERF_THROUGHPUT, PERF_CONTENTION, PERF_TAIL,
+  PERF_ALLOC, PERF_IO, PERF_RAMP): aliases of PERF_TEST whose names state a
+  test's intent
 - CLI tools for analysis, comparison, regression detection, visualization,
   doctor / profile-all / profile-summarize orchestration, project-level
   defaults via `.bench.yaml`

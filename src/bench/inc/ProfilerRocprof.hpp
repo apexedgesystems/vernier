@@ -49,11 +49,17 @@ struct RocprofPlan final : ReadinessPlan {
 
 /* ----------------------------- RocprofProfiler ----------------------------- */
 
+/**
+ * @brief rocprof's profiler. rocprof records the whole process and writes its
+ * reports where its -o option points, which this process cannot see: the
+ * profiler names no folder (artifactDir() is empty) and creates none, and the
+ * measurement hooks have nothing to do.
+ */
 class RocprofProfiler final : public Profiler {
 public:
   /**
    * @brief Decide the request now and report it as the registry does: one
-   * that cannot run fails the run and creates no folder.
+   * that cannot run fails the run.
    */
   RocprofProfiler(const PerfConfig& cfg, std::string testName);
 
@@ -66,14 +72,8 @@ public:
   std::string toolName() const noexcept override { return "rocprof"; }
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
-  void beforeMeasure() override;
-  void afterMeasure(const Stats& s) override;
-
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
-  std::shared_ptr<const RocprofPlan> plan_;
 };
 
 /* --------------------------------- API --------------------------------- */
@@ -99,7 +99,10 @@ std::optional<ReadinessResult> parseRocprofMode(const std::string& profileArgs,
  */
 ReadinessResult checkRocprofRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
 
-/** @brief Factory: decides the request when the profiler is constructed. */
+/**
+ * @brief Factory: the profiler takes the run's decision for the request when
+ * it is constructed (ProfilerRegistry::decideFor()).
+ */
 std::unique_ptr<Profiler> makeRocprofProfiler(const PerfConfig& cfg, const std::string& testName);
 
 } // namespace bench

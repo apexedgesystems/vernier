@@ -37,6 +37,13 @@
 #                <not supported>, as perf on the Pi reports branches:u
 #   unconfirmed  answers SIGINT in record mode by writing its data file, but
 #                not perf's "Captured and wrote" line that confirms it
+# FAKE_PERF_FDS, when set, names a file every invocation appends to before
+# it does anything else: a "perf <arguments> pid=<pid>" line, then one line
+# per descriptor it holds, "<fd> -> <what it names>", as /proc/<pid>/fd lists
+# them. Three of them are the listing's own: from 10 up, the script and the
+# standard output the shell sets aside while it writes the list; and, at the
+# lowest free number, the directory the list is read from, whose entry then
+# names the pipe that reads each entry's target.
 # In record mode the data file holds the bytes of the file FAKE_PERF_DATA
 # names, when it is set, and a line of text otherwise. With --threads among
 # its arguments it writes the output as perf 6.8 does in that mode, a
@@ -46,6 +53,14 @@
 
 PATH=/usr/bin:/bin
 export PATH
+if [ -n "${FAKE_PERF_FDS:-}" ] && [ -z "${FAKE_PERF_RESTORED:-}" ]; then
+  {
+    printf 'perf %s pid=%s\n' "$*" "$$"
+    for fd in "/proc/$$/fd"/*; do
+      printf '%s -> %s\n' "${fd##*/}" "$(readlink "$fd")"
+    done
+  } >>"$FAKE_PERF_FDS"
+fi
 if [ -n "${FAKE_LOG:-}" ] && [ -z "${FAKE_PERF_RESTORED:-}" ]; then
   printf 'perf %s %s pid=%s\n' "$0" "$*" "$$" >>"$FAKE_LOG"
 fi

@@ -1,17 +1,20 @@
 /**
  * @file ProfilerEnv_uTest.cpp
  * @brief Unit tests for profiler_env helpers: externalWrapTool(),
- *        nsightSessionTool(), cuptiDecision(), cuptiMustYield() and the
- *        privilege helpers kept for compatibility.
+ *        nsightSessionTool(), cuptiDecision(), cuptiMustYield(),
+ *        isRunningUnderValgrind() and the privilege helpers kept for
+ *        compatibility.
  *
- * The helpers read process environment variables, so each test scrubs or
- * overrides the variables it touches via an RAII guard to stay
+ * The helpers read process environment variables, so each test clears or
+ * sets the variables it touches through ScopedEnvCleared or ScopedEnv
+ * (ScopedEnv.hpp), which restore each one's previous state, to stay
  * order-independent. The forms that take a ReadinessContext are given a
  * snapshot built in the test instead. The privilege helpers run fake tools
  * (ReadinessFixtures.hpp) found through an overridden PATH.
  */
 
 #include "src/bench/inc/ProfilerEnv.hpp"
+#include "src/bench/inc/ValgrindTool.hpp"
 
 #include "src/bench/utst/ReadinessFixtures.hpp"
 
@@ -22,17 +25,16 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <fstream>
 #include <map>
-#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
-using vernier::bench::EnvBool;
 using vernier::bench::EnvReport;
-using vernier::bench::parseEnvBool;
 using vernier::bench::ReadinessCause;
 using vernier::bench::ReadinessContext;
 using vernier::bench::ReadinessResult;
@@ -42,50 +44,10 @@ using vernier::bench::profiler_env::cuptiDecision;
 using vernier::bench::profiler_env::cuptiMustYield;
 using vernier::bench::profiler_env::externalWrapTool;
 using vernier::bench::profiler_env::nsightSessionTool;
+using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::ScopedEnvCleared;
 
 namespace {
-
-/** @brief Unsets the given variables on construction and destruction. */
-class EnvScrub {
-public:
-  explicit EnvScrub(std::initializer_list<const char*> names) : names_(names.begin(), names.end()) {
-    for (const auto& n : names_) {
-      ::unsetenv(n.c_str());
-    }
-  }
-  ~EnvScrub() {
-    for (const auto& n : names_) {
-      ::unsetenv(n.c_str());
-    }
-  }
-
-private:
-  std::vector<std::string> names_;
-};
-
-/** @brief Sets one variable for the scope and restores its previous state. */
-class EnvOverride {
-public:
-  EnvOverride(const char* name, const std::string& value) : name_(name) {
-    if (const char* old = std::getenv(name)) {
-      old_ = old;
-    }
-    ::setenv(name, value.c_str(), 1);
-  }
-  ~EnvOverride() {
-    if (old_) {
-      ::setenv(name_.c_str(), old_->c_str(), 1);
-    } else {
-      ::unsetenv(name_.c_str());
-    }
-  }
-  EnvOverride(const EnvOverride&) = delete;
-  EnvOverride& operator=(const EnvOverride&) = delete;
-
-private:
-  std::string name_;
-  std::optional<std::string> old_;
-};
 
 /** @brief A snapshot of this process whose environment is exactly @p env. */
 ReadinessContext snapshot(std::map<std::string, std::string> env) {
@@ -94,28 +56,28 @@ ReadinessContext snapshot(std::map<std::string, std::string> env) {
 
 /** @test Without the env var, externalWrapTool() is empty. */
 TEST(ProfilerEnv, ExternalWrapToolDefaultsEmpty) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP"};
   EXPECT_TRUE(externalWrapTool().empty());
 }
 
 /** @test externalWrapTool() returns the env var verbatim. */
 TEST(ProfilerEnv, ExternalWrapToolReadsEnv) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP"};
   ::setenv("VERNIER_EXTERNAL_WRAP", "nsight", 1);
   EXPECT_EQ(externalWrapTool(), "nsight");
 }
 
 /** @test Without a wrap or a session variable, no Nsight tool runs this process. */
 TEST(ProfilerEnv, NsightSessionToolEmptyWithoutASession) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "NSYS_PROFILING_SESSION_ID",
+                         "NV_NSIGHT_INJECTION_PORT_BASE"};
   EXPECT_EQ(nsightSessionTool(), "");
 }
 
 /** @test The runner's nsys or ncu wrap names the tool; any other wrap names none. */
 TEST(ProfilerEnv, NsightSessionToolReadsTheRunnersWrap) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "NSYS_PROFILING_SESSION_ID",
+                         "NV_NSIGHT_INJECTION_PORT_BASE"};
   ::setenv("VERNIER_EXTERNAL_WRAP", "nsight", 1);
   EXPECT_EQ(nsightSessionTool(), "nsys");
   ::setenv("VERNIER_EXTERNAL_WRAP", "nsys", 1);
@@ -128,8 +90,8 @@ TEST(ProfilerEnv, NsightSessionToolReadsTheRunnersWrap) {
 
 /** @test A wrap typed by hand is recognised from the variable each tool exports. */
 TEST(ProfilerEnv, NsightSessionToolRecognisesAHandTypedWrap) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "NSYS_PROFILING_SESSION_ID",
+                         "NV_NSIGHT_INJECTION_PORT_BASE"};
   ::setenv("NSYS_PROFILING_SESSION_ID", "1017521", 1);
   EXPECT_EQ(nsightSessionTool(), "nsys");
   ::unsetenv("NSYS_PROFILING_SESSION_ID");
@@ -139,23 +101,26 @@ TEST(ProfilerEnv, NsightSessionToolRecognisesAHandTypedWrap) {
 
 /** @test Without a session or the override, CUPTI stays on. */
 TEST(ProfilerEnv, CuptiOnByDefault) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   EXPECT_FALSE(cuptiMustYield());
 }
 
 /** @test A CUDA injection library alone is not an Nsight session. */
 TEST(ProfilerEnv, CuptiIgnoresAGenericInjection) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   ::setenv("CUDA_INJECTION64_PATH", "/opt/tool/libToolsInjection64.so", 1);
   EXPECT_FALSE(cuptiMustYield());
 }
 
 /** @test The runner's nsys or ncu wrap forces the yield, under each spelling. */
 TEST(ProfilerEnv, CuptiYieldsToExternalWrap) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   for (const char* tool : {"nsight", "nsys", "ncu"}) {
     ::setenv("VERNIER_EXTERNAL_WRAP", tool, 1);
     EXPECT_TRUE(cuptiMustYield()) << "VERNIER_EXTERNAL_WRAP=" << tool;
@@ -167,8 +132,9 @@ TEST(ProfilerEnv, CuptiYieldsToExternalWrap) {
 
 /** @test A session typed by hand forces the yield: nsys's and ncu's variables. */
 TEST(ProfilerEnv, CuptiYieldsToAHandTypedSession) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   ::setenv("NSYS_PROFILING_SESSION_ID", "1017521", 1);
   EXPECT_TRUE(cuptiMustYield());
   ::unsetenv("NSYS_PROFILING_SESSION_ID");
@@ -178,8 +144,9 @@ TEST(ProfilerEnv, CuptiYieldsToAHandTypedSession) {
 
 /** @test No false spelling keeps CUPTI on inside a session, hand-typed or the runner's. */
 TEST(ProfilerEnv, CuptiDisableFalseDoesNotOverrideASession) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   for (const char* value : {"0", "false", "FALSE", "no", "No", "off", "OFF", ""}) {
     ::setenv("VERNIER_DISABLE_CUPTI", value, 1);
     ::setenv("NSYS_PROFILING_SESSION_ID", "1017521", 1);
@@ -191,12 +158,19 @@ TEST(ProfilerEnv, CuptiDisableFalseDoesNotOverrideASession) {
   }
 }
 
+// The deprecated privilege helpers still ship: the cases from here to the
+// matching pop check them.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 /** @test BENCH_SUDO truthy parsing (only meaningful for non-root runs). */
 TEST(ProfilerEnv, BenchSudoActiveParsesEnv) {
   if (::geteuid() == 0) {
     GTEST_SKIP() << "benchSudoActive is defined false for root";
   }
-  EnvScrub scrub{"BENCH_SUDO"};
+  ScopedEnvCleared scrub{"BENCH_SUDO"};
   EXPECT_FALSE(vernier::bench::profiler_env::benchSudoActive());
   ::setenv("BENCH_SUDO", "1", 1);
   EXPECT_TRUE(vernier::bench::profiler_env::benchSudoActive());
@@ -257,8 +231,8 @@ TEST(ProfilerEnv, SudoKillDeliversThroughResolvedTools) {
   (void)::pthread_sigmask(SIG_SETMASK, &saved, nullptr);
   ASSERT_GE(CHILD, 0);
   {
-    EnvOverride path("PATH", dir.path());
-    EnvOverride log("FAKE_LOG", dir.logPath());
+    ScopedEnv path("PATH", dir.path());
+    ScopedEnv log("FAKE_LOG", dir.logPath());
     EXPECT_TRUE(vernier::bench::profiler_env::sudoKill(CHILD, SIGTERM));
   }
   int status = 0;
@@ -285,13 +259,13 @@ TEST(ProfilerEnv, BpftraceAttachViableNeedsNoTimeout) {
   ASSERT_TRUE(dir.ok());
   const std::string BPFTRACE = dir.install("fake_bpftrace.sh", "bpftrace");
   dir.install("fake_sudo.sh", "sudo");
-  EnvOverride path("PATH", dir.path()); // holds no timeout(1)
-  EnvOverride log("FAKE_LOG", dir.logPath());
+  ScopedEnv path("PATH", dir.path()); // holds no timeout(1)
+  ScopedEnv log("FAKE_LOG", dir.logPath());
   EXPECT_TRUE(vernier::bench::profiler_env::bpftraceAttachViable(false)) << dir.log();
   EXPECT_TRUE(vernier::bench::profiler_env::bpftraceAttachViable(true)) << dir.log();
   EXPECT_EQ(dir.logLines("sudo -n -- " + BPFTRACE + " -e ").size(), 1U) << dir.log();
   {
-    EnvOverride failing("FAKE_BPFTRACE_MODE", "eperm");
+    ScopedEnv failing("FAKE_BPFTRACE_MODE", "eperm");
     EXPECT_FALSE(vernier::bench::profiler_env::bpftraceAttachViable(false));
   }
 }
@@ -302,67 +276,110 @@ TEST(ProfilerEnv, SudoBpftraceUsableRunsTheVersion) {
   ASSERT_TRUE(dir.ok());
   const std::string BPFTRACE = dir.install("fake_bpftrace.sh", "bpftrace");
   dir.install("fake_sudo.sh", "sudo");
-  EnvOverride path("PATH", dir.path());
-  EnvOverride log("FAKE_LOG", dir.logPath());
+  ScopedEnv path("PATH", dir.path());
+  ScopedEnv log("FAKE_LOG", dir.logPath());
   EXPECT_TRUE(vernier::bench::profiler_env::sudoBpftraceUsable());
   EXPECT_EQ(dir.logLines("sudo"),
             (std::vector<std::string>{"sudo -n -- " + BPFTRACE + " --version"}));
-  EnvOverride refused("FAKE_SUDO_DENY", "--version");
+  ScopedEnv refused("FAKE_SUDO_DENY", "--version");
   EXPECT_FALSE(vernier::bench::profiler_env::sudoBpftraceUsable());
 }
 
-/** @test processAlive: our own pid is alive; a just-reaped child is not. */
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+/**
+ * @test Only valgrind's preload in this process's memory map says valgrind
+ *       runs it: a RUNNING_ON_VALGRIND variable, which valgrind never sets,
+ *       says nothing.
+ */
+TEST(ProfilerEnv, RunningOnValgrindVariableIsNotValgrind) {
+  std::ifstream maps("/proc/self/maps");
+  std::ostringstream text;
+  text << maps.rdbuf();
+  const bool UNDER_VALGRIND =
+      vernier::bench::valgrind_tool::identityFromMaps(text.str()).underValgrind;
+  ScopedEnv variable("RUNNING_ON_VALGRIND", "1");
+  EXPECT_EQ(vernier::bench::profiler_env::isRunningUnderValgrind(), UNDER_VALGRIND);
+}
+
+// processAlive() is deprecated and still ships: this case checks it.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
+/**
+ * @test processAlive: our own pid is alive; a child that has ended reads alive
+ *       until it is reaped, and not once it is.
+ */
 TEST(ProfilerEnv, ProcessAliveBasics) {
   EXPECT_TRUE(vernier::bench::profiler_env::processAlive(::getpid()));
-}
-
-/** @test Every true spelling of VERNIER_DISABLE_CUPTI, in any case, disables CUPTI. */
-TEST(ProfilerEnv, CuptiDisableAcceptsEveryTrueSpelling) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
-  for (const char* value : {"1", "true", "TRUE", "True", "yes", "YES", "Yes", "on", "ON", "On"}) {
-    ::setenv("VERNIER_DISABLE_CUPTI", value, 1);
-    EXPECT_TRUE(cuptiDecision().error.empty()) << value;
-    EXPECT_TRUE(cuptiMustYield()) << "VERNIER_DISABLE_CUPTI='" << value << "'";
+  const pid_t CHILD = ::fork();
+  ASSERT_GE(CHILD, 0);
+  if (CHILD == 0) {
+    ::_exit(0);
   }
+  siginfo_t ended{};
+  ASSERT_EQ(::waitid(P_PID, static_cast<id_t>(CHILD), &ended, WEXITED | WNOWAIT), 0);
+  EXPECT_TRUE(vernier::bench::profiler_env::processAlive(CHILD)) << "ended, not yet reaped";
+  int status = 0;
+  ASSERT_EQ(::waitpid(CHILD, &status, 0), CHILD);
+  EXPECT_FALSE(vernier::bench::profiler_env::processAlive(CHILD)) << "reaped";
 }
 
-/** @test Every false spelling, in any case, and the empty value leave CUPTI on. */
-TEST(ProfilerEnv, CuptiDisableAcceptsEveryFalseSpelling) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
-  for (const char* value :
-       {"0", "false", "FALSE", "False", "no", "NO", "No", "off", "OFF", "Off", ""}) {
-    ::setenv("VERNIER_DISABLE_CUPTI", value, 1);
-    EXPECT_TRUE(cuptiDecision().error.empty()) << value;
-    EXPECT_FALSE(cuptiMustYield()) << "VERNIER_DISABLE_CUPTI='" << value << "'";
-  }
-}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
-/** @test Any other value is a configuration error naming the value and the accepted ones. */
-TEST(ProfilerEnv, CuptiDisableRejectsAnyOtherValue) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
-  for (const std::string VALUE : {"2", "-1", "maybe", "disable", "truee", "y", "n", " 1", "1 "}) {
-    ::setenv("VERNIER_DISABLE_CUPTI", VALUE.c_str(), 1);
-    const vernier::bench::profiler_env::CuptiDecision DECISION = cuptiDecision();
-    EXPECT_EQ(DECISION.error, "VERNIER_DISABLE_CUPTI='" + VALUE + "' is not a boolean");
-    EXPECT_NE(DECISION.remedy.find("1, true, yes or on"), std::string::npos) << DECISION.remedy;
-    EXPECT_NE(DECISION.remedy.find("0, false, no, off or an empty value"), std::string::npos)
-        << DECISION.remedy;
-    try {
-      (void)cuptiMustYield();
-      ADD_FAILURE() << "VERNIER_DISABLE_CUPTI='" << VALUE << "' was accepted";
-    } catch (const std::invalid_argument& e) {
-      EXPECT_EQ(std::string(e.what()), "configuration: " + DECISION.error + ". " + DECISION.remedy);
+/**
+ * @test Each spelling of VERNIER_DISABLE_CUPTI is decided as its row says: a true
+ *       spelling, in any case, turns CUPTI off; a false spelling or the empty value
+ *       leaves it on; any other value is a configuration error naming the value and
+ *       the accepted ones; unset is no override
+ */
+TEST(ProfilerEnv, CuptiDisableDecidesEachSpellingAsListed) {
+  enum class Want { OFF, ON, INVALID };
+  const struct {
+    const char* value;
+    Want want;
+  } ROWS[] = {
+      {"1", Want::OFF},           {"true", Want::OFF},       {"TRUE", Want::OFF},
+      {"True", Want::OFF},        {"yes", Want::OFF},        {"YES", Want::OFF},
+      {"Yes", Want::OFF},         {"on", Want::OFF},         {"ON", Want::OFF},
+      {"On", Want::OFF},          {"0", Want::ON},           {"false", Want::ON},
+      {"FALSE", Want::ON},        {"False", Want::ON},       {"no", Want::ON},
+      {"NO", Want::ON},           {"No", Want::ON},          {"off", Want::ON},
+      {"OFF", Want::ON},          {"Off", Want::ON},         {"", Want::ON},
+      {"2", Want::INVALID},       {"-1", Want::INVALID},     {"maybe", Want::INVALID},
+      {"disable", Want::INVALID}, {"enable", Want::INVALID}, {"truee", Want::INVALID},
+      {"y", Want::INVALID},       {"n", Want::INVALID},      {" 1", Want::INVALID},
+      {"1 ", Want::INVALID},      {"\toff", Want::INVALID},
+  };
+  for (const auto& row : ROWS) {
+    const std::string VALUE = row.value;
+    const CuptiDecision DECISION = cuptiDecision(snapshot({{"VERNIER_DISABLE_CUPTI", VALUE}}));
+    if (row.want == Want::INVALID) {
+      EXPECT_EQ(DECISION.error, "VERNIER_DISABLE_CUPTI='" + VALUE + "' is not a boolean");
+      EXPECT_NE(DECISION.remedy.find("1, true, yes or on"), std::string::npos) << DECISION.remedy;
+      EXPECT_NE(DECISION.remedy.find("0, false, no, off or an empty value"), std::string::npos)
+          << DECISION.remedy;
+    } else {
+      EXPECT_EQ(DECISION.error, "") << "'" << VALUE << "'";
+      EXPECT_EQ(DECISION.yields, row.want == Want::OFF) << "'" << VALUE << "'";
     }
   }
+  const CuptiDecision UNSET = cuptiDecision(snapshot({}));
+  EXPECT_FALSE(UNSET.yields) << "unset is no override";
+  EXPECT_EQ(UNSET.error, "");
 }
 
 /** @test An invalid value is an error inside a session too: never a silent yield. */
 TEST(ProfilerEnv, CuptiDisableInvalidInsideASessionIsStillAnError) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   ::setenv("NSYS_PROFILING_SESSION_ID", "1017521", 1);
   ::setenv("VERNIER_DISABLE_CUPTI", "maybe", 1);
   EXPECT_FALSE(cuptiDecision().error.empty());
@@ -371,8 +388,9 @@ TEST(ProfilerEnv, CuptiDisableInvalidInsideASessionIsStillAnError) {
 
 /** @test The decision reads the snapshot it is given, not the live environment */
 TEST(ProfilerEnv, CuptiDecisionReadsTheSnapshotItIsGiven) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   ::setenv("VERNIER_DISABLE_CUPTI", "maybe", 1);
   const CuptiDecision CLEAN = cuptiDecision(snapshot({}));
   EXPECT_EQ(CLEAN.error, "") << "the live value was read";
@@ -385,40 +403,11 @@ TEST(ProfilerEnv, CuptiDecisionReadsTheSnapshotItIsGiven) {
             "VERNIER_DISABLE_CUPTI='maybe' is not a boolean");
 }
 
-/** @test Each value is decided as parseEnvBool() reads it: true yields, false not, invalid errs */
-TEST(ProfilerEnv, CuptiDecisionReadsEachValueAsTheSharedParser) {
-  const std::string VALUES[] = {"1",     "true",  "TRUE", "yes", "Yes",    "on",  "ON", "0",
-                                "false", "False", "no",   "NO",  "off",    "Off", "",   "2",
-                                "-1",    "maybe", "y",    "n",   "enable", " 1",  "1 ", "\toff"};
-  for (const std::string& value : VALUES) {
-    const CuptiDecision DECISION = cuptiDecision(snapshot({{"VERNIER_DISABLE_CUPTI", value}}));
-    switch (parseEnvBool(value)) {
-    case EnvBool::TRUE_VALUE:
-      EXPECT_TRUE(DECISION.yields) << "'" << value << "'";
-      EXPECT_EQ(DECISION.error, "") << "'" << value << "'";
-      break;
-    case EnvBool::FALSE_VALUE:
-      EXPECT_FALSE(DECISION.yields) << "'" << value << "'";
-      EXPECT_EQ(DECISION.error, "") << "'" << value << "'";
-      break;
-    case EnvBool::INVALID:
-      EXPECT_EQ(DECISION.error, "VERNIER_DISABLE_CUPTI='" + value + "' is not a boolean");
-      EXPECT_NE(DECISION.remedy, "") << "'" << value << "'";
-      break;
-    case EnvBool::ABSENT:
-      ADD_FAILURE() << "parseEnvBool read the set value '" << value << "' as unset";
-      break;
-    }
-  }
-  const CuptiDecision UNSET = cuptiDecision(snapshot({}));
-  EXPECT_FALSE(UNSET.yields) << "unset is no override";
-  EXPECT_EQ(UNSET.error, "");
-}
-
 /** @test The session comes from the snapshot, for the tool's name and for the decision */
 TEST(ProfilerEnv, CuptiDecisionTakesTheSessionFromTheSnapshot) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   ::setenv("VERNIER_EXTERNAL_WRAP", "ncu", 1);
   ::setenv("NSYS_PROFILING_SESSION_ID", "1017521", 1);
   EXPECT_EQ(nsightSessionTool(snapshot({})), "") << "the live session was read";
@@ -450,8 +439,9 @@ TEST(ProfilerEnv, CuptiDecisionTakesTheSessionFromTheSnapshot) {
  *       builds from the same decision: a readiness row and the run say the same words
  */
 TEST(ProfilerEnv, CuptiRuntimeErrorIsTheConfigurationReport) {
-  EnvScrub scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI", "NSYS_PROFILING_SESSION_ID",
-                 "NV_NSIGHT_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH"};
+  ScopedEnvCleared scrub{"VERNIER_EXTERNAL_WRAP", "VERNIER_DISABLE_CUPTI",
+                         "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                         "CUDA_INJECTION64_PATH"};
   ::setenv("VERNIER_DISABLE_CUPTI", "maybe", 1);
   const CuptiDecision DECISION = cuptiDecision();
   ASSERT_NE(DECISION.error, "");

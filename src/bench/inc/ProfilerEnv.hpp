@@ -8,7 +8,9 @@
  * Docker / valgrind / binary-on-PATH detection logic stays consistent
  * across backends. All functions are header-only. Several read the
  * filesystem (container marker files, /proc/1/cgroup, /proc/self/maps), one
- * runs a shell command, and resolveArtifactDir() creates directories.
+ * runs a shell command, and resolveArtifactDir() creates directories;
+ * caseArtifactDir(), which takes a backend's folder through it, is the only
+ * one that reports a failure.
  */
 
 #include <cstdio>
@@ -28,6 +30,7 @@
 #include <unistd.h>
 
 #include "src/bench/inc/ProfilerReadiness.hpp" // policy and probes the helpers delegate to
+#include "src/bench/inc/ProfilerRegistry.hpp"  // where a case's folder failure is reported
 
 namespace vernier {
 namespace bench {
@@ -39,8 +42,10 @@ namespace profiler_env {
  * @brief Return true if @p binaryName resolves to an executable on PATH.
  *
  * Uses `command -v` rather than spawning the binary itself.
+ * @deprecated Use resolveExecutable(name, ReadinessContext::capture()).
  */
-inline bool isOnPath(const char* binaryName) {
+[[deprecated("use resolveExecutable(name, ReadinessContext::capture())")]] inline bool
+isOnPath(const char* binaryName) {
   char buf[256];
   std::snprintf(buf, sizeof(buf), "command -v %s >/dev/null 2>&1", binaryName);
   return std::system(buf) == 0;
@@ -101,12 +106,9 @@ inline bool isInContainer() {
  * @brief True when the process is being executed by valgrind.
  *
  * The signal is a vgpreload_* library in /proc/self/maps, which valgrind
- * maps into every process it runs. A RUNNING_ON_VALGRIND environment variable
- * is also taken as true; valgrind itself does not set one.
+ * maps into every process it runs.
  */
 inline bool isRunningUnderValgrind() {
-  if (std::getenv("RUNNING_ON_VALGRIND") != nullptr)
-    return true;
   std::FILE* fp = std::fopen("/proc/self/maps", "r");
   if (!fp)
     return false;
@@ -213,6 +215,18 @@ inline bool isRunningUnderComputeSanitizer() {
   return mapsShowComputeSanitizer(maps);
 }
 
+/* ----------------------------- canonicalToolName ----------------------------- */
+
+/**
+ * @brief The backend a profiler's name means: `nsys`, what the tool is
+ * called outside this library, is the `nsight` backend (it runs nsys and
+ * pairs with ncu); every other name is its own. The registry, a wrap's
+ * name and a session's tool all read the alias from here.
+ */
+inline std::string canonicalToolName(const std::string& name) {
+  return name == "nsys" ? std::string{"nsight"} : name;
+}
+
 /* ----------------------------- externalWrapTool ----------------------------- */
 
 /**
@@ -244,7 +258,7 @@ inline std::string externalWrapTool() {
  */
 inline std::string nsightSessionTool(const ReadinessContext& ctx) {
   const std::string WRAP = ctx.get("VERNIER_EXTERNAL_WRAP").value_or("");
-  if (WRAP == "nsight" || WRAP == "nsys") {
+  if (canonicalToolName(WRAP) == "nsight") {
     return ctx.get("NV_NSIGHT_INJECTION_PORT_BASE") ? "ncu" : "nsys";
   }
   if (WRAP == "ncu") {
@@ -274,6 +288,31 @@ inline std::string nsightSessionTool() { return nsightSessionTool(ReadinessConte
 inline std::string externalWrapDir() {
   const char* v = std::getenv("VERNIER_EXTERNAL_WRAP_DIR");
   return (v != nullptr) ? std::string{v} : std::string{};
+}
+
+/**
+ * @brief True when the runner wrapped this process with the tool of the
+ * backend @p backend: VERNIER_EXTERNAL_WRAP names it, by that name or by
+ * another for the same backend (canonicalToolName()). False for an empty
+ * @p backend.
+ */
+inline bool runnerWraps(const std::string& backend) {
+  return !backend.empty() && canonicalToolName(externalWrapTool()) == canonicalToolName(backend);
+}
+
+/**
+ * @brief The folder a backend whose tool records the whole process names for
+ * a case; this process creates none.
+ *
+ * Under the runner's wrap of the backend's tool (runnerWraps()) the data is
+ * in the runner's folder (externalWrapDir()). Under a wrap started by hand
+ * the tool writes where its own output option says, which this process
+ * cannot see: "" then, and the CSV's profileDir cell is empty. A backend that
+ * can read where its tool writes (jemalloc's dump prefix) names that folder
+ * itself.
+ */
+inline std::string wholeProcessArtifactDir(const std::string& backend) {
+  return runnerWraps(backend) ? externalWrapDir() : std::string{};
 }
 
 /**
@@ -317,27 +356,116 @@ inline std::string artifactDirName(std::string_view testName, std::string_view s
  * when this process owns it.
  *
  * A folder is named after what its data covers:
- *  - the runner wrapped this process with @p profileTool: the data covers the
- *    whole process and lives in the runner's folder (externalWrapDir()). No
- *    per-test folder is created. Returns "" when the runner did not say where.
+ *  - the runner wrapped this process with @p profileTool (runnerWraps()): the
+ *    data covers the whole process and lives in the runner's folder
+ *    (externalWrapDir()). No per-test folder is created. Returns "" when the
+ *    runner did not say where.
  *  - otherwise: `<artifactRoot or .>/<artifactDirName(testName, suffix)>`,
  *    created here.
  *
+ * A backend whose tool records the whole process takes
+ * wholeProcessArtifactDir() instead: under a wrap started by hand this rule
+ * would create a folder its tool never writes into.
+ *
  * @param profileTool  The `--profile` value this backend was selected by.
  * @param suffix       Folder suffix without the dot, e.g. "gperf".
+ * @param[out] ec      Why the folder this process owns could not be created;
+ *                     cleared when it exists, and for the runner's folder. The
+ *                     path is returned either way.
  * @note NOT RT-safe (filesystem, heap allocation).
  */
 inline std::string resolveArtifactDir(const std::string& profileTool,
                                       const std::string& artifactRoot, std::string_view testName,
-                                      std::string_view suffix) {
-  if (!profileTool.empty() && externalWrapTool() == profileTool) {
+                                      std::string_view suffix, std::error_code& ec) {
+  ec.clear();
+  if (runnerWraps(profileTool)) {
     return externalWrapDir();
   }
   const std::string ROOT = artifactRoot.empty() ? std::string{"."} : artifactRoot;
   std::string dir = ROOT + "/" + artifactDirName(testName, suffix);
-  std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   return dir;
+}
+
+/**
+ * @brief resolveArtifactDir() without the reason: the folder may be missing.
+ * A backend takes its folder with caseArtifactDir(), which reports one it
+ * cannot create.
+ */
+inline std::string resolveArtifactDir(const std::string& profileTool,
+                                      const std::string& artifactRoot, std::string_view testName,
+                                      std::string_view suffix) {
+  std::error_code ec;
+  return resolveArtifactDir(profileTool, artifactRoot, testName, suffix, ec);
+}
+
+/**
+ * @brief The failure of a case whose artifact folder @p dir could not be
+ * created for @p reason: "cannot create the artifact folder <dir>: <reason>"
+ * at the collection stage, with the remedy to choose a --profile-output-dir
+ * this user can create folders in. Every backend reports such a folder with
+ * this result, so the run gives one reason for it whatever the backend.
+ */
+inline ReadinessResult artifactFolderFailure(const std::string& dir,
+                                             const std::error_code& reason) {
+  return readinessResult(ReadinessCause::UNUSABLE,
+                         "cannot create the artifact folder " + dir + ": " + reason.message(),
+                         "Choose a --profile-output-dir this user can create folders in.");
+}
+
+/**
+ * @brief The folder the profiler of the backend @p backend writes into for
+ * the case @p testName: resolveArtifactDir() under the backend's own name,
+ * so that the runner's wrap of the backend's tool is what decides, whatever
+ * the configuration's `--profile` names, with a folder it cannot create
+ * reported as that case's failure.
+ *
+ * @return The folder as resolveArtifactDir() gives it ("" for the runner's
+ *         folder when the runner did not say where); std::nullopt when this
+ *         process owns the folder and could not create it, once
+ *         artifactFolderFailure() has been reported for @p backend and
+ *         @p testName (ProfilerRegistry::reportFailure()): the run then fails,
+ *         and the profiler collects nothing for the case and names no folder.
+ * @note NOT RT-safe (filesystem, heap allocation, may print).
+ */
+inline std::optional<std::string> caseArtifactDir(const std::string& backend,
+                                                  const std::string& artifactRoot,
+                                                  const std::string& testName,
+                                                  std::string_view suffix) {
+  std::error_code ec;
+  std::string dir = resolveArtifactDir(backend, artifactRoot, testName, suffix, ec);
+  if (!ec) {
+    return dir;
+  }
+  ProfilerRegistry::instance().reportFailure(backend, testName, artifactFolderFailure(dir, ec));
+  return std::nullopt;
+}
+
+/**
+ * @brief The folder of the @p window-th measured window of the case
+ * @p testName, counted from 1: caseArtifactDir() with @p suffix for the
+ * first, and with "<suffix>.<window>" for each one after it, the sibling
+ * `<case>.<tool>.<n>/`, created when that window starts.
+ *
+ * A case that measures once keeps its one folder; one that measures again
+ * gets a folder per window, so no window's report replaces another's and each
+ * row names its own window's folder. A case's folder name ends in the tool's
+ * name and a window's in its number, so no case's folder is another case's
+ * window's. Under the runner's wrap every window's is the runner's folder.
+ *
+ * @return As caseArtifactDir(): std::nullopt once a folder that cannot be
+ *         created has been reported as the case's failure.
+ * @note NOT RT-safe (filesystem, heap allocation, may print).
+ */
+inline std::optional<std::string> windowArtifactDir(const std::string& backend,
+                                                    const std::string& artifactRoot,
+                                                    const std::string& testName,
+                                                    std::string_view suffix, unsigned window) {
+  if (window <= 1) {
+    return caseArtifactDir(backend, artifactRoot, testName, suffix);
+  }
+  return caseArtifactDir(backend, artifactRoot, testName,
+                         std::string{suffix} + "." + std::to_string(window));
 }
 
 /* ----------------------------- cuptiDecision ----------------------------- */
@@ -422,8 +550,11 @@ inline bool cuptiMustYield() {
  * Pairs with a scoped sudoers grant (bpftrace + kill) so kernel-probe
  * backends work from unprivileged test runs -- the tests and their artifacts
  * stay owned by the user; only the probe tooling elevates.
+ * @deprecated Use decidePrivilege(ReadinessContext::capture()).
  */
-inline bool benchSudoActive() {
+[[deprecated(
+    "use decidePrivilege(ReadinessContext::capture()): its route is SCOPED_SUDO")]] inline bool
+benchSudoActive() {
   return decidePrivilege(ReadinessContext::capture()).route == PrivilegeRoute::SCOPED_SUDO;
 }
 
@@ -437,8 +568,10 @@ inline bool benchSudoActive() {
  * Proves that one invocation only: a grant restricted to other arguments can
  * refuse an attach this allows. The bpftrace and offcpu backends decide with
  * their readiness checks, which attach the selected script instead.
+ * @deprecated Use checkBpftraceRequest(), which attaches the selected script.
  */
-inline bool sudoBpftraceUsable() {
+[[deprecated("use checkBpftraceRequest(), which attaches the selected script")]] inline bool
+sudoBpftraceUsable() {
   const ReadinessContext CTX = ReadinessContext::capture();
   const auto SUDO = resolveExecutable("sudo", CTX);
   const auto TOOL = resolveExecutable("bpftrace", CTX);
@@ -466,8 +599,10 @@ inline bool sudoBpftraceUsable() {
  * still shipping every sched tracepoint, and a kprobe-based check
  * reports a false negative on exactly the targets where the backends
  * work fine.
+ * @deprecated Use checkBpftraceRequest(), which attaches the selected script.
  */
-inline bool bpftraceAttachViable(bool viaSudo) {
+[[deprecated("use checkBpftraceRequest(), which attaches the selected script")]] inline bool
+bpftraceAttachViable(bool viaSudo) {
   const ReadinessContext CTX = ReadinessContext::capture();
   const auto TOOL = resolveExecutable("bpftrace", CTX);
   if (!TOOL || !TOOL->executable) {
@@ -492,8 +627,12 @@ inline bool bpftraceAttachViable(bool viaSudo) {
 /**
  * @brief True when @p pid exists -- including root children an unprivileged
  * caller cannot signal (kill(pid, 0) failing with EPERM still means alive).
+ * A child that has ended and not yet been reaped reads alive.
+ * @deprecated Use OwnedHelper, which starts a helper and says whether it runs
+ * (running()).
  */
-inline bool processAlive(pid_t pid) {
+[[deprecated("use OwnedHelper, which starts a helper and says whether it runs")]] inline bool
+processAlive(pid_t pid) {
   if (::kill(pid, 0) == 0)
     return true;
   return errno == EPERM;
@@ -510,8 +649,9 @@ inline bool processAlive(pid_t pid) {
  * test signals its own fork. Signaling the monitor's child directly
  * sidesteps the relay: if @p child has exactly one living child of its
  * own, that grandchild is the tracer.
+ * @deprecated Use childProcesses().
  */
-inline pid_t tracerPid(pid_t child) {
+[[deprecated("use childProcesses()")]] inline pid_t tracerPid(pid_t child) {
   const std::vector<pid_t> CHILDREN = childProcesses(child);
   return CHILDREN.size() == 1 ? CHILDREN.front() : child;
 }
@@ -527,8 +667,11 @@ inline pid_t tracerPid(pid_t child) {
  * SIGINT-triggered END-block flush. @return true when delivery is proven:
  * false when it was refused, and when the sudo kill's exit status could not
  * be read, which proves neither (OwnedHelper::stop() tells the two apart).
+ * @deprecated Use OwnedHelper::stop(), with a HelperStopPolicy on the sudo
+ * route.
  */
-inline bool sudoKill(pid_t pid, int sig) {
+[[deprecated("use OwnedHelper::stop(), with a HelperStopPolicy on the sudo route")]] inline bool
+sudoKill(pid_t pid, int sig) {
   if (::geteuid() == 0)
     return ::kill(pid, sig) == 0;
   const ReadinessContext CTX = ReadinessContext::capture();

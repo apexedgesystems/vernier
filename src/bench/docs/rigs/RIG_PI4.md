@@ -111,7 +111,7 @@ source build/.env          # puts the bench CLI on PATH
 ```
 
 On this rig a first build at `-j4`, the Rust CLI's crates fetched and built
-included, takes about 22 minutes. `ctest --test-dir build` runs 1,115 tests
+included, takes about 22 minutes. `ctest --test-dir build` runs 1,219 tests
 here: each one passes or skips saying why.
 
 ## 4. Running a Measurement
@@ -149,8 +149,8 @@ vcgencmd get_throttled                    # unchanged, or distrust the run
   fan; this rig, with its heat sink, read 24 C at rest and at most 37 C after
   the walkthroughs' runs.
 - **Valgrind tools.** On this board the walkthroughs' profiled calls ran
-  2.1 and 6.2 times as long under massif, 54 and 90 times under callgrind,
-  about 116 times under memcheck and hundreds of times under helgrind
+  2.1 and 6.1 times as long under massif, 52 and 95 times under callgrind,
+  about 123 times under memcheck and hundreds of times under helgrind
   (walkthroughs [14](../../demo/docs/14_MASSIF_PROFILER.md),
   [07](../../demo/docs/07_CALLGRIND_PROFILER.md),
   [15](../../demo/docs/15_MEMCHECK_PROFILER.md) and
@@ -208,7 +208,7 @@ Expected on this rig, the binary's readiness section above it left out:
              Install the CUDA toolkit's Nsight Compute (ncu), or add its bin folder (for example /usr/local/cuda/bin) to PATH.
   [FAIL] nsight     missing: nsys not found on PATH
              Install the CUDA toolkit's Nsight Systems (nsys), or add its bin folder (for example /usr/local/cuda/bin) to PATH.
-  [OK]   offcpu     the off-CPU script, with a 5 s self-exit added, stayed running for the 1500 ms start grace through sudo -n (BENCH_SUDO=1) and stopped on SIGINT through sudo -n kill (probe with /usr/bin/bpftrace), and a copy with unbuffered output armed on this process's arm thread (pid 169295, thread 169396); not checked: the grant for the run's own command (/usr/bin/bpftrace -B none -e <the off-CPU script> <benchmark pid>), SIGTERM and SIGKILL through sudo, and the run's capture
+  [OK]   offcpu     the off-CPU script, with a 5 s self-exit added, stayed running for the 1500 ms start grace through sudo -n (BENCH_SUDO=1) and stopped on SIGINT through sudo -n kill (probe with /usr/bin/bpftrace), and a copy with unbuffered output armed on this process's arm thread (pid 122127, thread 122228); not checked: the grant for the run's own command (/usr/bin/bpftrace -B none -e <the off-CPU script> <benchmark pid>), SIGTERM and SIGKILL through sudo, and the run's capture
   [WARN] perf       perf stat counts this process, but branches:u <not supported> here; those columns stay empty; kernel.perf_event_paranoid=2 limits this user to user-space events
   [FAIL] rapl       unsupported: rapl reads Intel's RAPL energy registers, and /proc/cpuinfo names no CPU vendor here
   [FAIL] rocprof    missing: rocprof not found on PATH
@@ -217,8 +217,8 @@ Expected on this rig, the binary's readiness section above it left out:
   15 backend(s), 6 fail.
 
   Each row checks one backend's default mode for this user and environment.
-  A run checks its own --profile request when its profiler is created, and
-  only cases built with the profiler guard create one. Add --profile <name>
+  A run checks its own --profile request when its profiler is created, by
+  the profiler guard or by a case that builds one itself. Add --profile <name>
   [--profile-args <args>] to --profile-check to check one request.
   --require accepts only [OK]; a run may proceed with a [WARN] caveat.
 ```

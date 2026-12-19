@@ -2,7 +2,7 @@
 #define VERNIER_SCOPEDENV_HPP
 /**
  * @file ScopedEnv.hpp
- * @brief Test helper: set or clear one process environment variable for a scope.
+ * @brief Test helpers: set or clear process environment variables for a scope.
  *
  * Shared by the bench tests: the readiness tests reach it through
  * ReadinessFixtures.hpp; the CUPTI, GPU harness and Nsight tests include it.
@@ -10,7 +10,10 @@
 
 #include <cstdlib>
 
+#include <initializer_list>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace vernier {
 namespace bench {
@@ -57,6 +60,33 @@ private:
   std::string name_;
   std::string old_;
   bool hadOld_ = false;
+};
+
+/* ----------------------------- ScopedEnvCleared ----------------------------- */
+
+/**
+ * @brief Clears several process environment variables for a scope; each one's
+ * previous state, a value or unset, is restored on destruction (one ScopedEnv
+ * per variable).
+ */
+class ScopedEnvCleared {
+public:
+  explicit ScopedEnvCleared(std::initializer_list<const char*> names) {
+    for (const char* name : names) {
+      cleared_.push_back(std::make_unique<ScopedEnv>(name, static_cast<const char*>(nullptr)));
+    }
+  }
+  /** @brief Restores the last cleared first, so a name listed twice ends as it began. */
+  ~ScopedEnvCleared() {
+    while (!cleared_.empty()) {
+      cleared_.pop_back();
+    }
+  }
+  ScopedEnvCleared(const ScopedEnvCleared&) = delete;
+  ScopedEnvCleared& operator=(const ScopedEnvCleared&) = delete;
+
+private:
+  std::vector<std::unique_ptr<ScopedEnv>> cleared_;
 };
 
 } // namespace test

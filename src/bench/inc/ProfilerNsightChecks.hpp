@@ -68,8 +68,7 @@ struct NsightSelection {
  * replay takes no selection. The words are split as `bench run` splits
  * them, and the refusal's text is the one `bench run` gives (the shared
  * route table's refuse rows hold both to it). @p selection is set from the
- * words it takes even when another is refused: the check refuses the
- * request, and a backend built directly keeps what those words select.
+ * words it takes even when another is refused.
  */
 [[nodiscard]] std::optional<ReadinessResult> parseNsightRequest(const std::string& backend,
                                                                 const std::string& profileArgs,

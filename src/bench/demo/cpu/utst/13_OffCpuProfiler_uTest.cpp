@@ -547,10 +547,14 @@ TEST(OffCpu, CapturesTheLockWait) {
                  << "), and offcpu traces only from the host's PID view: run it natively, or "
                     "in a container started with --pid=host";
   }
-  if (!vernier::bench::profiler_env::isOnPath("bpftrace")) {
+  const auto BPFTRACE =
+      vernier::bench::resolveExecutable("bpftrace", vernier::bench::ReadinessContext::capture());
+  if (!BPFTRACE || !BPFTRACE->executable) {
     GTEST_SKIP() << "bpftrace is not installed; this test captures the demo's waits with it";
   }
-  if (::geteuid() != 0 && !vernier::bench::profiler_env::isOnPath("sudo")) {
+  const auto SUDO =
+      vernier::bench::resolveExecutable("sudo", vernier::bench::ReadinessContext::capture());
+  if (::geteuid() != 0 && (!SUDO || !SUDO->executable)) {
     GTEST_SKIP() << "sudo is not installed, and this test runs bpftrace through sudo -n "
                     "(BENCH_SUDO=1) when it is not root";
   }

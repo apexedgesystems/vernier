@@ -4,7 +4,8 @@
  * request reports and how it ends.
  *
  * Each test starts ReadinessFixtureTarget (two cases built with the profiler
- * guard and one built without it), ReadinessCustomMainTarget (a benchmark
+ * guard and one built without it, and a disabled one that measures twice),
+ * ReadinessCustomMainTarget (a benchmark
  * with its own main()) or RunStatusTarget (a program linked with libbench
  * that ends as its argument says) as a user does, in a working directory of
  * its own, with PATH set to a FakeToolDir that holds only the fakes the test
@@ -58,6 +59,9 @@
 #ifndef VERNIER_READINESS_HEAP_BUILT
 #error "VERNIER_READINESS_HEAP_BUILT must be 1 when heap profiling is compiled in, else 0"
 #endif
+#ifndef UB_HAS_GPERF_CPU
+#error "UB_HAS_GPERF_CPU, a compile definition of the bench target, must be visible here"
+#endif
 
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
@@ -81,6 +85,10 @@ constexpr const char* BENCH_CLI = VERNIER_BENCH_CLI;
 
 /// Heap profiling is compiled into libbench (VERNIER_LINK_TCMALLOC=ON).
 constexpr bool HEAP_BUILT = VERNIER_READINESS_HEAP_BUILT != 0;
+
+/// gperftools' CPU profiler is compiled into libbench: the library's own
+/// answer, which every consumer of the bench target reads.
+constexpr bool GPERF_CPU_BUILT = UB_HAS_GPERF_CPU != 0;
 
 /// The fixtures are built with a sanitizer jemalloc does not profile under,
 /// as this test is: the address or thread sanitizer, whose allocator serves
@@ -325,8 +333,11 @@ protected:
     return run(args).out;
   }
 
-  /// Why gperf cannot be tested in this build (its row is not ok: gperftools
-  /// is not compiled into libbench); empty when it can.
+  /// Why gperf cannot be tested in this build: gperftools' CPU profiler is
+  /// not compiled into libbench (GPERF_CPU_BUILT); empty when it can. The
+  /// doctor's gperf row is ok exactly where it is compiled in: a row that
+  /// says otherwise fails the case, which then stops, so a regression in the
+  /// row is a failure and never a skip.
   std::string gperfUnusable() const {
     const std::string JSON = doctorJson({});
     const std::string KEY = "\"name\": \"gperf\", \"status\": \"";
@@ -335,7 +346,16 @@ protected:
         AT == std::string::npos
             ? ""
             : JSON.substr(AT + KEY.size(), JSON.find('"', AT + KEY.size()) - AT - KEY.size());
-    return STATUS == "ok" ? "" : "gperf is not usable in this build (" + STATUS + ")";
+    if (!GPERF_CPU_BUILT) {
+      EXPECT_NE(STATUS, "ok") << "the doctor's gperf row in a build without gperftools";
+      return "gperftools' CPU profiler is not compiled into libbench";
+    }
+    if (STATUS != "ok") {
+      ADD_FAILURE() << "the doctor's gperf row is '" << STATUS
+                    << "' in a build with gperftools' CPU profiler";
+      return "the doctor's gperf row is not ok";
+    }
+    return "";
   }
 
   /**
@@ -462,6 +482,44 @@ TEST_F(ReadinessFixtureRun, RocprofUnwrappedFails) {
   EXPECT_THAT(namesEndingWith(work_, ".rocprof"), IsEmpty())
       << "folders left by a run that collected nothing";
   EXPECT_EQ(dir_.log(), "") << "rocprof started by the doctor or the run (never)";
+}
+
+/* ------------------------- Wrapped Tools, by Hand ------------------------- */
+
+/**
+ * @test Under the massif wrap a run's hint prints, started by hand, the
+ * profiled cases create no folder: massif writes its profile where
+ * --massif-out-file says, and the CSV names the tool and no folder for each
+ * of them. Skips where valgrind is not installed or cannot run this build.
+ */
+TEST_F(ReadinessFixtureRun, HandStartedMassifWrapLeavesNoFolder) {
+  if (SANITIZED) {
+    GTEST_SKIP() << "valgrind does not run a sanitizer build";
+  }
+  const auto VALGRIND =
+      vernier::bench::resolveExecutable("valgrind", vernier::bench::ReadinessContext::capture());
+  if (!VALGRIND || !VALGRIND->executable) {
+    GTEST_SKIP() << "valgrind is not installed";
+  }
+  const RunResult RUN =
+      run(quick({"--tool=massif", "--fair-sched=try", "--massif-out-file=./massif.out", FIXTURE,
+                 "--profile", "massif", "--csv", "run.csv"}),
+          VALGRIND->path);
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  EXPECT_TRUE(std::filesystem::exists(work_ + "/massif.out")) << "massif's profile";
+  EXPECT_THAT(namesEndingWith(work_, ".massif"), IsEmpty()) << "folders a hand-started wrap made";
+  std::size_t profiled = 0;
+  for (const auto& row : csvRows(work_ + "/run.csv")) {
+    const std::string TEST = row.at("test");
+    if (TEST.size() >= 4 && TEST.compare(TEST.size() - 4, 4, "Bare") == 0) {
+      EXPECT_EQ(row.at("profileTool"), "") << "profileTool of the bare case";
+      continue;
+    }
+    EXPECT_EQ(row.at("profileTool"), "massif") << "profileTool of " << TEST;
+    EXPECT_EQ(row.at("profileDir"), "") << "profileDir of " << TEST;
+    ++profiled;
+  }
+  EXPECT_EQ(profiled, 2U) << "CSV rows naming massif";
 }
 
 /**
@@ -623,13 +681,19 @@ TEST_F(ReadinessFixtureRun, CustomMainReturnsTheRunStatus) {
 
 /**
  * @test The request the doctor fails because valgrind is not on PATH fails
- * the run: the notice says nothing is collected and the run will fail, the
- * run-end report repeats the doctor's message, and the run exits 4.
+ * the run as one decision: the doctor's selected row says it, in its text
+ * and its JSON, and the run's notice repeats that message and hint once for
+ * two guarded cases, says nothing is collected and the run will fail, and
+ * never calls the request unavailable on this platform; the run-end report
+ * repeats the message, and the run exits 4.
  */
 TEST_F(ReadinessFixtureRun, MissingToolFailsTheRun) {
   const std::string DOCTOR = doctorJson({"--profile", "massif"});
   const std::string MESSAGE = selectedField(DOCTOR, "message");
   EXPECT_EQ(MESSAGE, "missing: valgrind not found on PATH") << "selected message";
+  EXPECT_THAT(run({"--profile", "massif", "--profile-check"}).out,
+              HasSubstr("Selected request: --profile massif\n  [FAIL] massif     " + MESSAGE))
+      << "text selected row";
   const RunResult RUN = run(quick({"--profile", "massif"}));
   EXPECT_EQ(RUN.status, 4) << "run exit status";
   const std::string NOTICE = "[FAIL] Profiler 'massif': " + MESSAGE + "\n   " +
@@ -638,6 +702,7 @@ TEST_F(ReadinessFixtureRun, MissingToolFailsTheRun) {
                              "(exit status 4 if the tests pass).";
   EXPECT_THAT(RUN.err, HasSubstr(NOTICE)) << "run notice";
   EXPECT_EQ(countOf(RUN.err, NOTICE), 1U) << "notices for two guarded cases";
+  EXPECT_THAT(RUN.err, Not(HasSubstr("unavailable on this platform"))) << "run notice";
   EXPECT_THAT(RUN.err, HasSubstr("[profile] --profile massif failed; the run exits with status "
                                  "4:\n[profile]   massif: " +
                                  MESSAGE + "\n"))
@@ -709,6 +774,71 @@ TEST_F(ReadinessFixtureRun, ReadyPerfReportsNoFailure) {
   EXPECT_EQ(RUN.status, 0) << "run exit status";
   EXPECT_THAT(RUN.err, Not(HasSubstr("[profile]")))
       << "run-end report or notice (a profiler was created)";
+  expectOwnedAndGone("run");
+}
+
+/**
+ * @test A tool the run starts holds none of the benchmark's files: under
+ * --profile perf --csv, each perf it starts (the check's version and counter
+ * probes, and each guarded case's launch) lists the descriptors it holds as
+ * it starts, and none of them names the results file, which the benchmark
+ * holds open from before the check to its end.
+ */
+TEST_F(ReadinessFixtureRun, LaunchedToolHoldsNoResultsFile) {
+  dir_.install("fake_perf.sh", "perf");
+  const std::string LISTED = dir_.path() + "/perf.fds";
+  env_.emplace_back("FAKE_PERF_FDS=" + LISTED);
+  const RunResult RUN = run(quick({"--profile", "perf", "--csv", "results.csv"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  const std::string FDS = readText(LISTED);
+  EXPECT_EQ(countOf(FDS, "perf --version pid="), 1U) << FDS;
+  EXPECT_EQ(countOf(FDS, "perf stat -x, -e "), 1U) << "the check's counter probe\n" << FDS;
+  EXPECT_EQ(countOf(FDS, "perf stat -e "), 2U) << "one launch for each guarded case\n" << FDS;
+  EXPECT_THAT(FDS, Not(HasSubstr("results.csv"))) << FDS;
+  EXPECT_THAT(readText(work_ + "/results.csv"), HasSubstr("ReadinessFixture.First"))
+      << "the results file the benchmark held";
+  expectOwnedAndGone("run");
+}
+
+/**
+ * @test In a PERF_MAIN() benchmark the deprecated globalPerfConfig() returns
+ * the configuration PERF_MAIN() parsed.
+ */
+TEST_F(ReadinessFixtureRun, DeprecatedGlobalConfigIsTheParsedOne) {
+  const RunResult RUN =
+      run(quick({"--gtest_also_run_disabled_tests",
+                 "--gtest_filter=ReadinessFixture.DISABLED_GlobalConfigIsTheParsedOne"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+}
+
+/**
+ * @test A case that measures twice under --profile perf --csv has a row for
+ * each window, each naming its own window's folder: the case's for the
+ * first, `<case>.perf.2/` for the second, each holding the stat.txt of its
+ * own window's launch.
+ */
+TEST_F(ReadinessFixtureRun, EachRowNamesItsWindowsFolder) {
+  const std::string PERF = dir_.install("fake_perf.sh", "perf");
+  const RunResult RUN =
+      run(quick({"--profile", "perf", "--csv", "run.csv", "--gtest_also_run_disabled_tests",
+                 "--gtest_filter=ReadinessFixture.DISABLED_TwoWindows"}));
+  EXPECT_EQ(RUN.status, 0) << "run exit status";
+  const std::vector<std::string> LAUNCHES = dir_.logLines("perf " + PERF + " stat -e ");
+  ASSERT_EQ(LAUNCHES.size(), 2U) << "one launch per window\n" << dir_.log();
+  const std::string CASE = "ReadinessFixture.DISABLED_TwoWindows";
+  const std::vector<std::pair<std::string, std::string>> EXPECTED{
+      {CASE + "/first", "./" + CASE + ".perf"}, {CASE + "/second", "./" + CASE + ".perf.2"}};
+  const auto ROWS = csvRows(work_ + "/run.csv");
+  ASSERT_EQ(ROWS.size(), EXPECTED.size()) << readText(work_ + "/run.csv");
+  for (std::size_t i = 0; i < ROWS.size(); ++i) {
+    EXPECT_EQ(ROWS[i].at("test"), EXPECTED[i].first);
+    EXPECT_EQ(ROWS[i].at("profileTool"), "perf") << EXPECTED[i].first;
+    EXPECT_EQ(ROWS[i].at("profileDir"), EXPECTED[i].second) << EXPECTED[i].first;
+    const std::string PID = LAUNCHES[i].substr(LAUNCHES[i].rfind(" pid=") + 5);
+    EXPECT_THAT(readText(work_ + "/" + EXPECTED[i].second + "/stat.txt"),
+                HasSubstr("Performance counter stats for process id '" + PID + "'"))
+        << EXPECTED[i].first << "'s folder holds another window's counts";
+  }
   expectOwnedAndGone("run");
 }
 

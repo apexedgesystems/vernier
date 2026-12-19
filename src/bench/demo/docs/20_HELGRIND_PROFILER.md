@@ -70,7 +70,10 @@ it, the request is refused:
 `[FAIL] Profiler 'helgrind': missing: helgrind collects only when valgrind's helgrind runs the process, and valgrind does not run this one`,
 followed by a `valgrind --tool=helgrind` command to run the binary under. No
 folder is created, the tests run without helgrind, and when they pass the
-binary exits with status 4. `bench run`'s wrap passes valgrind no
+binary exits with status 4. Run by hand under valgrind, with
+`--profile helgrind` on the binary's own command line, the binary creates no
+folder either: the log is the file `--log-file` names, and the CSV's
+`profileDir` cell is empty. `bench run`'s wrap passes valgrind no
 `--error-exitcode`, so valgrind exits with the program's own status, and a
 `bench run` whose log reports races still exits 0: the log carries the finding.
 To fail a job on one, run valgrind yourself

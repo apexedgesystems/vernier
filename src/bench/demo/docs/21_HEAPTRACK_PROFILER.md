@@ -10,7 +10,7 @@
 A timer says how long a function takes. heaptrack says where it asks the
 allocator for memory, and how often. This walkthrough profiles the `join`
 example from [Demo 01](01_BASIC_WORKFLOW.md): on this rig `joinV0` takes about
-51 times as long as `joinV1`, and heaptrack shows how differently the two use
+58 times as long as `joinV1`, and heaptrack shows how differently the two use
 the allocator. `joinV0` calls it 1,995 times per call, `joinV1` once.
 
 ## What is heaptrack?
@@ -26,8 +26,8 @@ allocations, and by leaks.
 Its cost is paid per allocation, because each one is recorded with its call
 stack. Code that seldom allocates runs close to full speed; code that
 allocates constantly slows down in proportion. In the runs below, `joinV0`
-took 4,206 us per call under heaptrack against 995 us without it, 4.2 times
-as long, and `joinV1` 28.9 us against 19.6 us, 1.5 times. Time the code
+took 4,057 us per call under heaptrack against 1,079 us without it, 3.8 times
+as long, and `joinV1` 29.4 us against 18.6 us, 1.6 times. Time the code
 without heaptrack, and use heaptrack to count.
 
 It sees only what goes through the malloc family. Memory mapped directly with
@@ -130,31 +130,31 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from Heaptrack
 [ RUN      ] Heaptrack.JoinV0
-[target-time] 50.000 ms -> cycles=50 (calibrated 995.6930 us/call, batch of 2)
-[Heaptrack.JoinV0]  994.784 us/call  CV=0.2%  ~1.0K calls/s  (p10=994.068 p90=996.062 sd=1.993)
+[target-time] 50.000 ms -> cycles=46 (calibrated 1080.8150 us/call, batch of 2)
+[Heaptrack.JoinV0]  1079.328 us/call  CV=0.5%  ~927 calls/s  (p10=1077.867 p90=1083.784 sd=4.866)
 [       OK ] Heaptrack.JoinV0 (515 ms)
 [ RUN      ] Heaptrack.JoinV1
-[target-time] 50.000 ms -> cycles=2569 (calibrated 19.4587 us/call, batch of 64)
-[Heaptrack.JoinV1]  19.614 us/call  CV=0.2%  ~51.0K calls/s  (p10=19.552 p90=19.665 sd=0.042)
-[       OK ] Heaptrack.JoinV1 (506 ms)
-[----------] 2 tests from Heaptrack (1022 ms total)
+[target-time] 50.000 ms -> cycles=2665 (calibrated 18.7560 us/call, batch of 64)
+[Heaptrack.JoinV1]  18.649 us/call  CV=0.5%  ~53.6K calls/s  (p10=18.487 p90=18.753 sd=0.093)
+[       OK ] Heaptrack.JoinV1 (499 ms)
+[----------] 2 tests from Heaptrack (1015 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1022 ms total)
+[==========] 2 tests from 1 test suite ran. (1015 ms total)
 [  PASSED  ] 2 tests.
 
 ==================================================================
 Test               Median (us)     CV%     Calls/s  Status
 ------------------------------------------------------------------
-Heaptrack.JoinV0       994.784    0.2%        1.0K  OK
-Heaptrack.JoinV1        19.614    0.2%       51.0K  OK
+Heaptrack.JoinV0      1079.328    0.5%         927  OK
+Heaptrack.JoinV1        18.649    0.5%       53.6K  OK
 ------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
 This is Demo 01's measurement under this demo's test names: `joinV0` takes
-994.8 us per call and `joinV1` 19.6 us, 51 times less, with the spread inside
-the run (`CV`) at 0.2% for each. Nothing in these lines says why. The next
+1,079.3 us per call and `joinV1` 18.6 us, 58 times less, with the spread inside
+the run (`CV`) at 0.5% for each. Nothing in these lines says why. The next
 step asks the allocator.
 
 ## Step 2: Profile
@@ -180,21 +180,21 @@ Note: Google Test filter = Heaptrack.JoinV0
 [ RUN      ] Heaptrack.JoinV0
 [heaptrack] wrapping detected; heap profile will be written at process
 [heaptrack] exit. Artifact directory: heaptrack-v0/BenchDemo_15_HeaptrackProfiler.heaptrack
-[Heaptrack.JoinV0]  4205.795 us/call  CV=0.0%  ~238 calls/s  (p10=4205.795 p90=4205.795 sd=0.000)
-[       OK ] Heaptrack.JoinV0 (654 ms)
-[----------] 1 test from Heaptrack (656 ms total)
+[Heaptrack.JoinV0]  4057.212 us/call  CV=0.0%  ~246 calls/s  (p10=4057.212 p90=4057.212 sd=0.000)
+[       OK ] Heaptrack.JoinV0 (638 ms)
+[----------] 1 test from Heaptrack (640 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (659 ms total)
+[==========] 1 test from 1 test suite ran. (644 ms total)
 [  PASSED  ] 1 test.
 heaptrack stats:
-        allocations:            204088
+        allocations:            204091
         leaked allocations:     109
         temporary allocations:  34
 Heaptrack finished! Now run the following to investigate the data:
 
   heaptrack --analyze ".../heaptrack-v0/BenchDemo_15_HeaptrackProfiler.heaptrack/run.zst"
-[bench] heaptrack wrote heaptrack-v0/BenchDemo_15_HeaptrackProfiler.heaptrack/run.zst (60470 bytes)
+[bench] heaptrack wrote heaptrack-v0/BenchDemo_15_HeaptrackProfiler.heaptrack/run.zst (59392 bytes)
 ```
 
 The `Running:` line is the command `bench run` built. The benchmark's
@@ -208,9 +208,9 @@ its size. The recording is the only file the run writes, and
 heaptrack-v0/BenchDemo_15_HeaptrackProfiler.heaptrack/run.zst
 ```
 
-`allocations: 204088` counts the whole process: the 102 calls of `joinV0`,
+`allocations: 204091` counts the whole process: the 102 calls of `joinV0`,
 and whatever GoogleTest and the harness allocated around them. The time on
-the result line is one repeat under heaptrack, the 4.2 times from above; it
+the result line is one repeat under heaptrack, the 3.8 times from above; it
 is not a measurement of `joinV0`.
 
 ## Step 3: Read the Report
@@ -253,12 +253,12 @@ testing::Message::Message()
   and 55 from 54 other places
 
 
-total runtime: 0.68s.
-calls to allocation functions: 204088 (299688/s)
-temporary memory allocations: 35 (51/s)
-peak heap memory consumption: 162.01K
-peak RSS (including heaptrack overhead): 6.60M
-total memory leaked: 14.31K
+total runtime: 0.67s.
+calls to allocation functions: 204091 (305525/s)
+temporary memory allocations: 35 (52/s)
+peak heap memory consumption: 161.81K
+peak RSS (including heaptrack overhead): 6.72M
+total memory leaked: 14.36K
 suppressed leaks: 1.63K
 ```
 
@@ -270,7 +270,7 @@ call. The next two are three orders of magnitude down: the harness copying
 its environment, which it does among other times to decide the
 `--profile heaptrack` request and to record the run's git revision (148
 calls), and GoogleTest's own bookkeeping (55); the process total at the
-bottom, 204,088, is those three and the rest of the program together.
+bottom, 204,091, is those three and the rest of the program together.
 
 "From 6 other places" means heaptrack merged six call stacks into the entry.
 They are the two allocations inside `joinV0` -- the temporary built for
@@ -304,14 +304,14 @@ totals and `bench run`'s last line:
 ```
 Running: heaptrack -o heaptrack-v1/BenchDemo_15_HeaptrackProfiler.heaptrack/run ./build/bin/ptests/BenchDemo_15_HeaptrackProfiler --cycles 100 --repeats 1 --profile heaptrack --profile-output-dir heaptrack-v1 --gtest_filter=Heaptrack.JoinV1
 ...
-[Heaptrack.JoinV1]  28.903 us/call  CV=0.0%  ~34.6K calls/s  (p10=28.903 p90=28.903 sd=0.000)
+[Heaptrack.JoinV1]  29.412 us/call  CV=0.0%  ~34.0K calls/s  (p10=29.412 p90=29.412 sd=0.000)
 ...
 heaptrack stats:
-        allocations:            700
+        allocations:            701
         leaked allocations:     109
         temporary allocations:  136
 ...
-[bench] heaptrack wrote heaptrack-v1/BenchDemo_15_HeaptrackProfiler.heaptrack/run.zst (17164 bytes)
+[bench] heaptrack wrote heaptrack-v1/BenchDemo_15_HeaptrackProfiler.heaptrack/run.zst (17213 bytes)
 ```
 
 and of the report, cut the same way:
@@ -341,21 +341,21 @@ testing::Message::Message()
 
 
 total runtime: 0.07s.
-calls to allocation functions: 700 (9859/s)
-temporary memory allocations: 137 (1929/s)
-peak heap memory consumption: 147.08K
-peak RSS (including heaptrack overhead): 6.54M
-total memory leaked: 14.31K
+calls to allocation functions: 701 (9736/s)
+temporary memory allocations: 137 (1902/s)
+peak heap memory consumption: 146.94K
+peak RSS (including heaptrack overhead): 6.53M
+total memory leaked: 14.36K
 suppressed leaks: 1.63K
 ```
 
 `joinV1` made 102 calls to allocation functions in 102 calls: one each, the
 `reserve`. It no longer ranks first: the harness's 148 come before it and
-GoogleTest's 55 after, and the whole process made 700 allocations against
-`joinV0`'s 204,088. The reading changed the way the timing did, and for the
+GoogleTest's 55 after, and the whole process made 701 allocations against
+`joinV0`'s 204,091. The reading changed the way the timing did, and for the
 reason the report named.
 
-Both recordings report 109 leaked allocations, 14.31K: memory still held when
+Both recordings report 109 leaked allocations, 14.36K: memory still held when
 heaptrack wrote its record at exit. None of it is `joinV0`'s or `joinV1`'s,
 whose strings are freed on every call. The leak report
 (`heaptrack_print --print-leaks 1`) names who holds it, ten places at most
@@ -371,13 +371,13 @@ same from `joinV0` to `joinV1`.
 
 ## What Should Reproduce
 
-| Reading                        | On this rig                                                           | Elsewhere                                                                                    |
-| ------------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| allocations per call, `joinV0` | 1,995, in one entry whose stacks lead to `joinV0`                     | should match with the same standard library; the entries depend on what the compiler inlined |
-| allocations per call, `joinV1` | 1                                                                     | should match                                                                                 |
-| `joinV0` / `joinV1` time       | 51x here; 46x to 51x over seven runs                                  | tens of times in an optimized build                                                          |
-| time under heaptrack           | `joinV0` 4.2x, `joinV1` 1.5x its time without heaptrack               | grows with the allocation rate; depends on the machine                                       |
-| absolute times                 | 994.8 and 19.6 us/call (955 to 1037 and 19.6 to 20.8 over seven runs) | will differ                                                                                  |
+| Reading                        | On this rig                                                            | Elsewhere                                                                                    |
+| ------------------------------ | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| allocations per call, `joinV0` | 1,995, in one entry whose stacks lead to `joinV0`                      | should match with the same standard library; the entries depend on what the compiler inlined |
+| allocations per call, `joinV1` | 1                                                                      | should match                                                                                 |
+| `joinV0` / `joinV1` time       | 58x here; 45x to 58x over seven runs                                   | tens of times in an optimized build                                                          |
+| time under heaptrack           | `joinV0` 3.8x, `joinV1` 1.6x its time without heaptrack                | grows with the allocation rate; depends on the machine                                       |
+| absolute times                 | 1079.3 and 18.6 us/call (943 to 1079 and 18.6 to 21.2 over seven runs) | will differ                                                                                  |
 
 The ranges are seven runs of step 1's command, the run shown there among
 them; they describe those runs and are not a bound a run has to meet. The
@@ -448,12 +448,13 @@ bench compare src/bench/demo/reference/pi4/21_heaptrack_profiler.csv run1.csv
 Captured output, for step 1's `run1.csv`:
 
 ```
+
 Test                  Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ----------------  ------------  ------------  ----------  --------  --------  --------  ------------
-Heaptrack.JoinV0    1000.10000     994.78400    -5.31600     -0.5%      0.1%      0.2%  neutral
-Heaptrack.JoinV1      20.80110      19.61370    -1.18740     -5.7%      1.5%      0.2%  IMPROVEMENT
+Heaptrack.JoinV0     970.81700    1079.33000  +108.51300    +11.2%      0.1%      0.5%  REGRESSION
+Heaptrack.JoinV1      19.85060      18.64900    -1.20160     -6.1%      0.5%      0.5%  IMPROVEMENT
 
-  1 improvement(s)  1 neutral
+  1 regression(s)  1 improvement(s)  0 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
@@ -462,15 +463,14 @@ Heaptrack.JoinV1      20.80110      19.61370    -1.18740     -5.7%      1.5%    
 
 The reference is a run of step 1's command by the same build on this board.
 As the note under the table says, a label only compares the median change
-with the threshold: `joinV1`'s median is 5.7% below the reference's, past the
-5% threshold, so its row reads `IMPROVEMENT`, although nothing changed between
-the two runs. The reference's own `joinV1` median, 20.80 us, is above that of
-each of the seven runs of step 1's command, and against it five of the seven
-label `joinV1` `IMPROVEMENT`. The seven put `joinV0` between 4.5% below the
-reference and 3.7% above, every one `neutral`, and `joinV1` between 5.7% and
-0.1% below: read the medians and the CV columns yourself. The reference holds
-times, not allocation counts; the counts are checked by the example's unit
-tests, below.
+with the threshold: `joinV0`'s median is 11.2% above the reference's and
+`joinV1`'s 6.1% below, both past the 5% threshold, so the rows read
+`REGRESSION` and `IMPROVEMENT`, although nothing changed between the two runs.
+Against the reference, the seven runs of step 1's command put `joinV0` between
+2.8% below and 11.2% above, `REGRESSION` in one of them, and `joinV1` between
+6.2% below and 6.6% above, `IMPROVEMENT` in two and `REGRESSION` in two: read
+the medians and the CV columns yourself. The reference holds times, not
+allocation counts; the counts are checked by the example's unit tests, below.
 
 ## What Keeps This Page True
 

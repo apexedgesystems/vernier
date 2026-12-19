@@ -143,12 +143,12 @@ int defaultStopSignals() {
 }
 
 /**
- * @brief Where a forked keeper stops closing descriptors outside Linux, where
- * it has no list of them: the hard limit on open descriptors (at least 256;
- * 1 << 20, the system's default ceiling, where there is none), not the soft
- * one, which may have been lowered after a descriptor above it was opened.
- * On Linux the keeper closes a range or every listed descriptor, or reports
- * that it could not.
+ * @brief Where a forked keeper, or a child before its exec, stops closing
+ * descriptors outside Linux, where it has no list of them: the hard limit on
+ * open descriptors (at least 256; 1 << 20, the system's default ceiling,
+ * where there is none), not the soft one, which may have been lowered after a
+ * descriptor above it was opened. On Linux each closes a range or every
+ * listed descriptor, or reports that it could not.
  */
 int descriptorBound() {
   constexpr rlim_t CEILING = rlim_t{1} << 20;
@@ -189,13 +189,13 @@ int keeperIsolation() {
 #ifdef __linux__
 /**
  * @brief Close every descriptor from @p lowest up that /proc/self/fd lists,
- * whatever its number. 0 once none is left; otherwise the errno of what
- * failed: the list could not be opened or read, or a listed descriptor
- * would not close. The list is read with getdents64, which allocates
- * nothing, and again from its start after a read that closed any.
+ * whatever its number, but @p keep. 0 once none is left; otherwise the errno
+ * of what failed: the list could not be opened or read, or a listed
+ * descriptor would not close. The list is read with getdents64, which
+ * allocates nothing, and again from its start after a read that closed any.
  * Async-signal-safe.
  */
-int closeListedDescriptors(int lowest) {
+int closeListedDescriptors(int lowest, int keep) {
   const int LIST = ::open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (LIST < 0) {
     return errno;
@@ -233,7 +233,7 @@ int closeListedDescriptors(int lowest) {
           fd = fd * 10 + (*c - '0');
         }
       }
-      if (number && fd >= lowest && fd != LIST) {
+      if (number && fd >= lowest && fd != LIST && fd != keep) {
         // Linux releases the descriptor whatever close() returns, but for
         // EBADF: a listed descriptor that is still there would not close.
         if (::close(fd) == 0 || errno != EBADF) {
@@ -254,24 +254,32 @@ int closeListedDescriptors(int lowest) {
 #endif
 
 /**
- * @brief Close every descriptor from @p lowest up, whatever its number:
- * close_range where the system has it, else each one /proc/self/fd lists
- * (closeListedDescriptors). 0 when every one is closed; otherwise the errno
- * of what failed, and some may be left open. Where there is no /proc,
- * outside Linux, each one below @p bound. Async-signal-safe.
+ * @brief Close every descriptor from @p lowest up, whatever its number, but
+ * @p keep (none when it is below @p lowest): close_range where the system has
+ * it, else each one /proc/self/fd lists (closeListedDescriptors). 0 when
+ * every one is closed; otherwise the errno of what failed, and some may be
+ * left open. Where there is no /proc, outside Linux, each one below
+ * @p bound. Async-signal-safe.
  */
-int closeDescriptorsFrom(int lowest, int bound) {
+int closeDescriptorsFrom(int lowest, int bound, int keep = -1) {
 #ifdef __linux__
   (void)bound;
 #ifdef SYS_close_range
-  if (::syscall(SYS_close_range, static_cast<unsigned>(lowest), ~0U, 0U) == 0) {
+  const auto CLOSE_RANGE = [](int first, unsigned last) {
+    return ::syscall(SYS_close_range, static_cast<unsigned>(first), last, 0U) == 0;
+  };
+  if (keep < lowest ? CLOSE_RANGE(lowest, ~0U)
+                    : (keep == lowest || CLOSE_RANGE(lowest, static_cast<unsigned>(keep - 1))) &&
+                          CLOSE_RANGE(keep + 1, ~0U)) {
     return 0;
   }
 #endif
-  return closeListedDescriptors(lowest);
+  return closeListedDescriptors(lowest, keep);
 #else
   for (int fd = lowest; fd < bound; ++fd) {
-    (void)::close(fd);
+    if (fd != keep) {
+      (void)::close(fd);
+    }
   }
   return 0;
 #endif
@@ -377,7 +385,10 @@ enum KeeperReport : int {
 /** @brief How long a probe waits for its keeper's report. */
 constexpr int KEEPER_REPORT_MS = 5000;
 
-/** @brief How long a parent waits for its child's start report: the exec, or what failed. */
+/**
+ * @brief How long a parent waits for its child's start report (the exec, or
+ * what failed) where the call names no bound of its own.
+ */
 constexpr int START_REPORT_MS = 5000;
 
 /**
@@ -508,17 +519,17 @@ void writeAll(int fd, const void* data, std::size_t len) {
 }
 
 /**
- * @brief Read the child's start report from @p fd, START_REPORT_MS at the
- * most: EOF means the exec succeeded (the close-on-exec end went away); two
+ * @brief Read the child's start report from @p fd, @p boundMs at the most:
+ * EOF means the exec succeeded (the close-on-exec end went away); two
  * ints mean the step that failed and its errno. Returns true with them, or
  * with step 0 and ETIMEDOUT when nothing came in time, or the errno of a
  * poll or read that failed: then whether the child started is unknown, and
  * the caller ends it.
  */
-bool readSpawnFailure(int fd, int& step, int& err) {
+bool readSpawnFailure(int fd, int boundMs, int& step, int& err) {
   int report[2] = {0, 0};
   std::size_t got = 0;
-  const auto UNTIL = Clock::now() + std::chrono::milliseconds(START_REPORT_MS);
+  const auto UNTIL = Clock::now() + std::chrono::milliseconds(boundMs);
   while (got < sizeof(report)) {
     const auto LEFT =
         std::chrono::duration_cast<std::chrono::milliseconds>(UNTIL - Clock::now()).count();
@@ -1101,8 +1112,13 @@ std::optional<ReadinessResult> unobservedProbe(const std::string& what, const Pr
                          CHILD_STATUS_REMEDY, stage);
 }
 
-ProbeResult runBoundedProbe(const std::vector<std::string>& argvIn, int timeoutMs,
+ProbeResult runBoundedProbe(const std::vector<std::string>& argv, int timeoutMs,
                             const ReadinessContext& ctx, ProbeStreams streams) {
+  return runBoundedProbe(argv, timeoutMs, ctx, streams, START_REPORT_MS);
+}
+
+ProbeResult runBoundedProbe(const std::vector<std::string>& argvIn, int timeoutMs,
+                            const ReadinessContext& ctx, ProbeStreams streams, int startReportMs) {
   ProbeResult result;
   if (argvIn.empty() || argvIn.front().empty()) {
     result.spawnErrno = EINVAL;
@@ -1292,6 +1308,13 @@ ProbeResult runBoundedProbe(const std::vector<std::string>& argvIn, int timeoutM
       writeAll(REPORT, FAILURE, sizeof(FAILURE));
       ::_exit(127);
     }
+    // Nothing of this process's but the streams reaches the program: every
+    // other descriptor is closed but the report's end, which the exec closes.
+    if (const int NOT_CLOSED = closeDescriptorsFrom(3, DESCRIPTOR_BOUND, REPORT); NOT_CLOSED != 0) {
+      const int FAILURE[2] = {3, NOT_CLOSED};
+      writeAll(REPORT, FAILURE, sizeof(FAILURE));
+      ::_exit(127);
+    }
     ::execve(ARGV[0], ARGV.data(), ENVP.data());
     const int FAILURE[2] = {3, errno};
     writeAll(REPORT, FAILURE, sizeof(FAILURE));
@@ -1310,7 +1333,7 @@ ProbeResult runBoundedProbe(const std::vector<std::string>& argvIn, int timeoutM
 
   int step = 0;
   int execErrno = 0;
-  const bool SPAWN_FAILED = readSpawnFailure(report[0], step, execErrno);
+  const bool SPAWN_FAILED = readSpawnFailure(report[0], startReportMs, step, execErrno);
   if (SPAWN_FAILED) {
     // A failure report is no proof that anything is still this call's, and
     // neither is a report that did not come. A child that reported ends by
@@ -1580,13 +1603,6 @@ OwnedHelper::~OwnedHelper() {
   }
 }
 
-OwnedHelper::OwnedHelper(OwnedHelper&& other) noexcept
-    : policy_(std::move(other.policy_)), child_(other.child_), reaped_(other.reaped_),
-      waitStatus_(other.waitStatus_), loss_(other.loss_) {
-  other.child_ = -1;
-  other.reaped_ = true;
-}
-
 OwnedHelper& OwnedHelper::operator=(OwnedHelper&& other) noexcept {
   if (this != &other) {
     if (child_ > 0 && !reaped_) {
@@ -1682,9 +1698,15 @@ pid_t toolUnderSudo(pid_t started, const std::string& sudoPath) {
 
 bool OwnedHelper::running() { return child_ > 0 && !tryReap(child_, reaped_, waitStatus_, loss_); }
 
+HelperStart OwnedHelper::start(const std::vector<std::string>& argv, const std::string& stdoutPath,
+                               const std::string& stderrPath, int graceMs,
+                               const ReadinessContext* probeEnv) {
+  return start(argv, stdoutPath, stderrPath, graceMs, probeEnv, START_REPORT_MS);
+}
+
 HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
                                const std::string& stdoutPath, const std::string& stderrPath,
-                               int graceMs, const ReadinessContext* probeEnv) {
+                               int graceMs, const ReadinessContext* probeEnv, int startReportMs) {
   HelperStart outcome;
   if (child_ > 0 && !reaped_) {
     (void)stop();
@@ -1707,6 +1729,7 @@ HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
   const std::string OUT_PATH = stdoutPath.empty() ? std::string{"/dev/null"} : stdoutPath;
   const std::string ERR_PATH = stderrPath.empty() ? std::string{"/dev/null"} : stderrPath;
   const bool USE_ENVP = probeEnv != nullptr;
+  const int DESCRIPTOR_BOUND = descriptorBound();
 
   int report[2] = {-1, -1};
   if (!makePipe(report)) {
@@ -1723,7 +1746,8 @@ HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
   if (CHILD == 0) {
     // The start report names the step that failed: 1 and 2 the stdout and
     // stderr files, 4 stdin's /dev/null, 5 what is set up before the exec
-    // (the stop signals, the report's end, the streams), 3 the exec.
+    // (the stop signals, the report's end, the streams, the other descriptors
+    // closed), 3 the exec.
     // stop() relies on SIGINT and SIGTERM: the helper takes them at their
     // default action whatever this process inherited, or does not start.
     if (const int UNSET = defaultStopSignals(); UNSET != 0) {
@@ -1784,6 +1808,13 @@ HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
     if (ERR != STDERR_FILENO) {
       ::close(ERR);
     }
+    // Nothing of this process's but the streams reaches the helper: every
+    // other descriptor is closed but the report's end, which the exec closes.
+    if (const int NOT_CLOSED = closeDescriptorsFrom(3, DESCRIPTOR_BOUND, REPORT); NOT_CLOSED != 0) {
+      const int FAILURE[2] = {5, NOT_CLOSED};
+      writeAll(REPORT, FAILURE, sizeof(FAILURE));
+      ::_exit(127);
+    }
     if (USE_ENVP) {
       ::execve(ARGV[0], ARGV.data(), ENVP.data());
     } else {
@@ -1796,7 +1827,7 @@ HelperStart OwnedHelper::start(const std::vector<std::string>& argvIn,
   ::close(report[1]);
   int step = 0;
   int err = 0;
-  const bool FAILED = readSpawnFailure(report[0], step, err);
+  const bool FAILED = readSpawnFailure(report[0], startReportMs, step, err);
   ::close(report[0]);
   if (FAILED) {
     // A child that reported what failed ends by itself and is only reaped;

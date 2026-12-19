@@ -150,10 +150,33 @@ function (vernier_add_gtest)
   target_link_libraries(${GT_TARGET} PRIVATE ${_gtest_libs} ${GT_LINK})
 
   # Each name in EXPORT_SYMBOLS goes into the program's dynamic symbols, so a
-  # shared library the program links reaches the program's definition.
-  foreach (_symbol IN LISTS GT_EXPORT_SYMBOLS)
-    target_link_options(${GT_TARGET} PRIVATE "LINKER:--export-dynamic-symbol=${_symbol}")
-  endforeach ()
+  # shared library the program links reaches the program's definition. A
+  # linker that does not take --export-dynamic-symbol (mold 1.0.3 does not)
+  # exports every symbol of the program instead.
+  if (GT_EXPORT_SYMBOLS)
+    if (NOT DEFINED VERNIER_LINKER_EXPORTS_BY_NAME)
+      # Checked with the linker the build selected: BuildAcceleration.cmake
+      # names it in the link options (-fuse-ld=...), which a check does not
+      # inherit.
+      include(CheckLinkerFlag)
+      get_property(
+        _link_options
+        DIRECTORY
+        PROPERTY LINK_OPTIONS
+      )
+      list(FILTER _link_options INCLUDE REGEX "^-fuse-ld=")
+      list(JOIN _link_options " " _link_options)
+      string(APPEND CMAKE_EXE_LINKER_FLAGS " ${_link_options}")
+      check_linker_flag(CXX "LINKER:--export-dynamic-symbol=main" VERNIER_LINKER_EXPORTS_BY_NAME)
+    endif ()
+    if (VERNIER_LINKER_EXPORTS_BY_NAME)
+      foreach (_symbol IN LISTS GT_EXPORT_SYMBOLS)
+        target_link_options(${GT_TARGET} PRIVATE "LINKER:--export-dynamic-symbol=${_symbol}")
+      endforeach ()
+    else ()
+      set_property(TARGET ${GT_TARGET} PROPERTY ENABLE_EXPORTS ON)
+    endif ()
+  endif ()
 
   set(_out_dir "tests")
   if (GT__COMPONENT)

@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cctype>
@@ -31,6 +32,7 @@
 #include <csignal>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -222,11 +224,14 @@ bool childOfThisProcess(pid_t pid) {
 
 /**
  * @brief Kill a fake tracer that failed a test by outliving its check, when
- * it is this process's child, so a failing run leaves nothing behind.
+ * it is this process's child, and wait for it, so a failing run leaves
+ * nothing behind: a child stays a zombie until it is waited for, which no
+ * signal ends, and the fake's own children that follow it run until then.
  */
 void endIfLeft(pid_t pid) {
   if (!gone(pid) && childOfThisProcess(pid)) {
     (void)::kill(pid, SIGKILL);
+    (void)::waitpid(pid, nullptr, 0);
   }
 }
 
@@ -345,13 +350,17 @@ protected:
     return cfg;
   }
 
-  /** @brief The pids of the tracers the bpftrace windows of case @p testName launched, in order. */
+  /**
+   * @brief The pids of the tracers the bpftrace windows of case @p testName
+   * launched, in order: from its folder and its further windows' (.bpf.<n>).
+   */
   std::vector<pid_t> launchedFor(const std::string& testName) const {
+    const std::string PREFIX = "bpftrace -q -B none " + captures() + "/" + testName + ".bpf";
     std::vector<pid_t> pids;
-    for (const std::string& line :
-         dir_.logLines("bpftrace -q -B none " + captures() + "/" + testName + ".bpf/")) {
+    for (const std::string& line : dir_.logLines(PREFIX)) {
+      const char NEXT = line.size() > PREFIX.size() ? line[PREFIX.size()] : '\0';
       const auto AT = line.rfind(" pid=");
-      if (AT != std::string::npos) {
+      if ((NEXT == '/' || NEXT == '.') && AT != std::string::npos) {
         pids.push_back(static_cast<pid_t>(std::stol(line.substr(AT + 5))));
       }
     }
@@ -486,10 +495,14 @@ protected:
     return run;
   }
 
-  /** @brief The report a planned run of the script with @p stem writes for @p testName. */
-  std::string reportPath(const std::string& testName,
-                         const std::string& stem = "probe_script") const {
-    return captures() + "/" + testName + ".bpf/" + stem + ".out.text";
+  /**
+   * @brief The report a planned run of the script with @p stem writes for
+   * @p testName's @p window-th measured window.
+   */
+  std::string reportPath(const std::string& testName, const std::string& stem = "probe_script",
+                         unsigned window = 1) const {
+    return captures() + "/" + testName + ".bpf" +
+           (window > 1 ? "." + std::to_string(window) : std::string{}) + "/" + stem + ".out.text";
   }
 
   /** @brief The error output a planned run of the script with @p stem keeps for @p testName. */
@@ -827,27 +840,124 @@ TEST_F(BpfCheckTest, BpftraceSudoRouteNeedsItsHelpers) {
 }
 
 /**
- * @test PERF_BPF is read with the grammar of every boolean setting: yes or On
- * turn tracing on without --profile bpftrace, off leaves it off, and any other
- * value is a configuration error that launches nothing.
+ * @test PERF_BPF has no effect: set to any value (a true one, a false one,
+ * one that is no boolean, an empty one), the request stays ready and carries
+ * a note that it is deprecated, a caveat, after a warning of the privilege
+ * decision and after a caveat of the probe's own; unset, the request is
+ * ready and says nothing of it.
  */
-TEST_F(BpfCheckTest, BpftracePerfBpfIsABooleanSetting) {
-  for (const auto& [VALUE, ON] :
-       std::map<std::string, bool>{{"yes", true}, {"On", true}, {"off", false}}) {
+TEST_F(BpfCheckTest, BpftracePerfBpfHasNoEffect) {
+  installSudoAndKill();
+  const std::string NOTE = "PERF_BPF='1' has no effect: a bpftrace profiler captures once its "
+                           "check passes. PERF_BPF is deprecated: remove it.";
+  const ReadinessResult WARNED =
+      check("bpftrace", ctx({{"BENCH_SUDO", "0"}, {"PERF_BPF_SUDO", "1"}, {"PERF_BPF", "1"}}));
+  EXPECT_EQ(WARNED.cause, ReadinessCause::CAVEAT) << WARNED.report.message;
+  EXPECT_TRUE(WARNED.report.message.ends_with(
+      "; BENCH_SUDO=0 and PERF_BPF_SUDO=1 disagree; BENCH_SUDO wins (the probe tool runs as the "
+      "current user). PERF_BPF_SUDO is deprecated: remove it. " +
+      NOTE))
+      << WARNED.report.message;
+  const ReadinessResult PROBE_CAVEAT =
+      check("bpftrace",
+            ctx({{"BENCH_SUDO", "1"}, {"FAKE_BPFTRACE_MODE", "ignore-int"}, {"PERF_BPF", "1"}}));
+  EXPECT_EQ(PROBE_CAVEAT.cause, ReadinessCause::CAVEAT) << PROBE_CAVEAT.report.message;
+  EXPECT_EQ(PROBE_CAVEAT.report.message,
+            "the probe tracer ignored SIGINT and stopped on SIGTERM; the run's output may be "
+            "incomplete; " +
+                NOTE);
+  for (const std::string VALUE : {"off", "maybe", ""}) {
     const ReadinessResult R = check("bpftrace", ctx({{"PERF_BPF", VALUE}}));
     ASSERT_TRUE(R.collectionReady()) << "PERF_BPF='" << VALUE << "': " << R.report.message;
-    const auto PLAN = std::dynamic_pointer_cast<const BpftracePlan>(R.plan);
-    ASSERT_NE(PLAN, nullptr);
-    EXPECT_EQ(PLAN->envEnabled, ON) << "PERF_BPF='" << VALUE << "'";
+    EXPECT_EQ(R.cause, ReadinessCause::CAVEAT) << "PERF_BPF='" << VALUE << "'";
+    EXPECT_EQ(R.report.status, EnvReport::Status::Warning) << "PERF_BPF='" << VALUE << "'";
+    EXPECT_TRUE(R.report.message.ends_with(
+        "; PERF_BPF='" + VALUE +
+        "' has no effect: a bpftrace profiler captures once its check passes. PERF_BPF is "
+        "deprecated: remove it."))
+        << R.report.message;
   }
-  const std::string LOG = dir_.log();
-  const ReadinessResult INVALID = check("bpftrace", ctx({{"PERF_BPF", "maybe"}}));
-  EXPECT_EQ(INVALID.cause, ReadinessCause::CONFIGURATION);
-  EXPECT_EQ(INVALID.report.message, "configuration: PERF_BPF='maybe' is not a boolean");
-  EXPECT_EQ(INVALID.report.hint,
-            "Use 1, true, yes or on to trace with bpftrace without --profile bpftrace; 0, false, "
-            "no, off or an empty value to trace only with it.");
-  EXPECT_EQ(dir_.log(), LOG) << "a configuration error must launch nothing";
+  const ReadinessResult UNSET = check("bpftrace", ctx());
+  EXPECT_EQ(UNSET.cause, ReadinessCause::READY) << UNSET.report.message;
+  EXPECT_EQ(UNSET.report.message.find("PERF_BPF='"), std::string::npos) << UNSET.report.message;
+}
+
+/**
+ * @test A bpftrace profiler that a benchmark builds itself captures as one
+ * the profiler guard builds: with the configuration's profileTool left
+ * empty, as a direct construction leaves it, both constructors start one
+ * tracer for the script, which arms and is stopped, and the capture is
+ * ready; the one that decides for itself decides once.
+ */
+TEST_F(BpfCheckTest, BpftraceBuiltDirectlyCaptures) {
+  const ReadinessResult DECIDED = check("bpftrace", ctx());
+  ASSERT_TRUE(DECIDED.collectionReady()) << DECIDED.report.message;
+  vernier::bench::PerfConfig cfg;
+  cfg.artifactRoot = captures();
+  cfg.bpfScripts = {"probe_script"};
+  // The profiler that decides for itself reads this process's environment:
+  // it gets what ctx() gives the check.
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ScopedEnv SCRIPTS("PERF_BPF_SCRIPTS", dir_.path() + "/scripts");
+  const ScopedEnv FAKES_ONLY("PATH", dir_.path());
+  const auto RUN_LAUNCHES = [this](const std::string& testName) {
+    return dir_.logLines("bpftrace -q -B none " + captures() + "/" + testName + ".bpf/").size();
+  };
+  for (const bool PLANNED : {true, false}) {
+    const std::string TEST = PLANNED ? "Bpf.DirectPlanned" : "Bpf.DirectDecided";
+    SCOPED_TRACE(TEST);
+    const std::size_t VERSIONS = dir_.logLines("bpftrace --version").size();
+    std::optional<ReadinessResult> outcome;
+    std::string err;
+    {
+      StderrCapture captured;
+      std::unique_ptr<BpftraceProfiler> profiler =
+          PLANNED ? std::make_unique<BpftraceProfiler>(
+                        cfg, TEST, std::dynamic_pointer_cast<const BpftracePlan>(DECIDED.plan))
+                  : std::make_unique<BpftraceProfiler>(cfg, TEST);
+      profiler->beforeMeasure();
+      profiler->afterMeasure(vernier::bench::Stats{});
+      outcome = profiler->captureOutcome();
+      err = captured.text();
+    }
+    EXPECT_EQ(RUN_LAUNCHES(TEST), 1U) << dir_.log();
+    if (!outcome.has_value()) {
+      ADD_FAILURE() << "no capture outcome\n" << err;
+      continue;
+    }
+    EXPECT_EQ(outcome->cause, ReadinessCause::READY) << outcome->report.message;
+    EXPECT_EQ(dir_.logLines("bpftrace --version").size(), VERSIONS + (PLANNED ? 0U : 1U))
+        << "decisions made";
+  }
+}
+
+/**
+ * @test endMeasure() waits for the tracer's stop acknowledgement and stops
+ * it, recording nothing: afterMeasure() records the capture's outcome. A
+ * second endMeasure() changes nothing.
+ */
+TEST_F(BpfCheckTest, BpftraceEndMeasureStopsAndAfterMeasureRecords) {
+  const ReadinessResult DECIDED = check("bpftrace", ctx());
+  ASSERT_TRUE(DECIDED.collectionReady()) << DECIDED.report.message;
+  vernier::bench::PerfConfig cfg;
+  cfg.artifactRoot = captures();
+  cfg.bpfScripts = {"probe_script"};
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  StderrCapture captured;
+  BpftraceProfiler profiler(cfg, "Bpf.Ended",
+                            std::dynamic_pointer_cast<const BpftracePlan>(DECIDED.plan));
+  profiler.beforeMeasure();
+  const std::vector<pid_t> TRACERS = launchedFor("Bpf.Ended");
+  ASSERT_EQ(TRACERS.size(), 1U) << dir_.log();
+  profiler.endMeasure();
+  EXPECT_TRUE(gone(TRACERS.front())) << "the tracer still runs after endMeasure()";
+  EXPECT_FALSE(profiler.captureOutcome().has_value()) << "endMeasure() recorded the capture";
+  profiler.endMeasure();
+  profiler.afterMeasure(vernier::bench::Stats{});
+  ASSERT_TRUE(profiler.captureOutcome().has_value()) << captured.text();
+  EXPECT_EQ(profiler.captureOutcome()->cause, ReadinessCause::READY)
+      << profiler.captureOutcome()->report.message;
+  endIfLeft(TRACERS.front());
 }
 
 /** @test An invalid setting is a configuration error and launches nothing. */
@@ -1278,6 +1388,83 @@ TEST_F(BpfCheckTest, BpftraceCaptureOutcomeReadyAfterAFlushedStop) {
 }
 
 /**
+ * @test A bpftrace profiler that measures again traces each window into a
+ * folder of its own: the case's for the first, `<case>.bpf.2/` for the
+ * second, each holding the maps its own window's tracer printed (the fake's
+ * exit maps differ per window), and artifactDir() names the window begun
+ * last, so each row names its own window's folder; both captures are ready.
+ * A third window whose folder cannot be created (a file holds its name) is
+ * the case's one failure: it launches no tracer, writes nothing in the
+ * working directory and names no folder.
+ */
+TEST_F(BpfCheckTest, EachWindowKeepsItsOwnReport) {
+  ProfilerRegistry::instance().resetFailures();
+  const ReadinessResult R = check("bpftrace", ctx());
+  ASSERT_TRUE(R.collectionReady()) << R.report.message;
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "bpftrace";
+  cfg.artifactRoot = captures();
+  cfg.bpfScripts = {"probe_script"};
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  dir_.makeDirectory("captures");
+  const std::string BLOCKED = dir_.writeFile("captures/Bpf.Windows.bpf.3", "a file\n");
+  StderrCapture err;
+  std::vector<std::string> folders;
+  {
+    BpftraceProfiler profiler(cfg, "Bpf.Windows",
+                              std::dynamic_pointer_cast<const BpftracePlan>(R.plan));
+    for (int window = 1; window <= 2; ++window) {
+      const ScopedEnv MAPS("FAKE_BPFTRACE_EXIT", "@c: " + std::to_string(window));
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+      profiler.afterMeasure(vernier::bench::Stats{});
+      EXPECT_EQ(profiler.artifactDir(), folders.back()) << "the row's folder, window " << window;
+      ASSERT_TRUE(profiler.captureOutcome().has_value()) << err.text();
+      EXPECT_EQ(profiler.captureOutcome()->cause, ReadinessCause::READY)
+          << profiler.captureOutcome()->report.message;
+    }
+    // The fake logs every start, a run's launch of a script file included,
+    // wherever that file is; a window with no folder would put the run's
+    // copy and the tracer's output in the working directory.
+    const auto SCRIPT_FILES_HERE = [] {
+      std::vector<std::string> here;
+      for (const char* name :
+           {"probe_script.tmp.bt", "probe_script.out.text", "probe_script.err.txt"}) {
+        std::error_code ec;
+        if (std::filesystem::exists(name, ec)) {
+          here.emplace_back(name);
+        }
+      }
+      return here;
+    };
+    const std::size_t STARTED = dir_.logLines("bpftrace ").size();
+    const std::vector<std::string> HERE = SCRIPT_FILES_HERE();
+    profiler.beforeMeasure();
+    EXPECT_EQ(profiler.artifactDir(), "") << "a folder for the third window";
+    profiler.afterMeasure(vernier::bench::Stats{});
+    EXPECT_EQ(dir_.logLines("bpftrace ").size(), STARTED) << "a tracer for the third window\n"
+                                                          << dir_.log();
+    EXPECT_EQ(SCRIPT_FILES_HERE(), HERE) << "the third window wrote in the working directory";
+  }
+  EXPECT_EQ(folders, (std::vector<std::string>{captures() + "/Bpf.Windows.bpf",
+                                               captures() + "/Bpf.Windows.bpf.2"}));
+  for (std::size_t i = 0; i < folders.size(); ++i) {
+    const std::string OUT = fileText(folders[i] + "/probe_script.out.text");
+    EXPECT_NE(OUT.find("@c: " + std::to_string(i + 1)), std::string::npos)
+        << folders[i] << " holds another window's output:\n"
+        << OUT;
+  }
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  ProfilerRegistry::instance().resetFailures();
+  ASSERT_EQ(FAILED.size(), 1U) << err.text();
+  EXPECT_EQ(FAILED[0].test, "Bpf.Windows");
+  EXPECT_EQ(FAILED[0].result.report.message.rfind(
+                "unusable: cannot create the artifact folder " + BLOCKED + ": ", 0),
+            0U)
+      << FAILED[0].result.report.message;
+}
+
+/**
  * @test A tracer that ends by itself while the measured repeats go on is
  * reported, and its capture is incomplete.
  */
@@ -1644,9 +1831,9 @@ TEST_F(BpfCheckTest, BpftraceAbortEndsItsTracers) {
 /**
  * @test The case measures again after a window that ended by an exception:
  * while the new window measures, its own tracer is the case's only one
- * running, and its capture, its report holding the window's two
- * acknowledgements and the maps once each, is judged by itself: no failure,
- * and the row published.
+ * running, and its capture, in the case's second window's folder, its report
+ * holding the window's two acknowledgements and the maps once each, is
+ * judged by itself: no failure, and the row published.
  */
 TEST_F(BpfCheckTest, BpftraceMeasureAfterAnAbortIsItsOwnCapture) {
   const HarnessEnvironment ENV(*this);
@@ -1683,7 +1870,7 @@ TEST_F(BpfCheckTest, BpftraceMeasureAfterAnAbortIsItsOwnCapture) {
   const std::vector<ProfileFailure> FAILED = registry.failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message << "\n" << err.text();
   registry.resetFailures();
-  const std::string REPORT = fileText(reportPath("Bpf.Again"));
+  const std::string REPORT = fileText(reportPath("Bpf.Again", "probe_script", 2));
   const auto COUNT = [&REPORT](const std::string& part) {
     std::size_t n = 0;
     for (std::size_t at = REPORT.find(part); at != std::string::npos;
@@ -1708,8 +1895,9 @@ TEST_F(BpfCheckTest, BpftraceMeasureAfterAnAbortIsItsOwnCapture) {
 /**
  * @test A start over a window that ended through neither afterMeasure() nor
  * abortMeasure(), as hooks attached without the abort hook leave one, first
- * stops that window's tracer and says so: the new capture is its own
- * tracer's alone, and READY.
+ * stops that window's tracer and says so, naming that window's folder: the
+ * new capture, in the second window's folder, is its own tracer's alone, and
+ * READY.
  */
 TEST_F(BpfCheckTest, BpftraceStartOverStopsTheLeftTracerFirst) {
   const ReadinessResult R = check("bpftrace", ctx());
@@ -1737,6 +1925,11 @@ TEST_F(BpfCheckTest, BpftraceStartOverStopsTheLeftTracerFirst) {
   ASSERT_EQ(LAUNCHED.size(), 2U) << dir_.log();
   EXPECT_EQ(runningInTheSecond, std::vector<pid_t>{LAUNCHED[1]})
       << "the first window's tracer " << LAUNCHED[0] << " was still running in the second";
+  for (const char* FOLDER : {"/Bpf.Left.bpf/", "/Bpf.Left.bpf.2/"}) {
+    EXPECT_EQ(dir_.logLines("bpftrace -q -B none " + captures() + FOLDER).size(), 1U)
+        << "one window's tracer ran from " << FOLDER << "\n"
+        << dir_.log();
+  }
   ASSERT_TRUE(outcome.has_value()) << err.text();
   EXPECT_EQ(outcome->cause, ReadinessCause::READY) << outcome->report.message;
   const std::vector<ProfileFailure> FAILED = registry.failures();
@@ -2246,6 +2439,61 @@ TEST_F(BpfCheckTest, BpftraceEachScriptNeedsItsOwnAcknowledgement) {
       << NO_DATA.outcome->report.message;
   for (const pid_t PID : tracerPids(dir_)) {
     EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
+    endIfLeft(PID);
+  }
+}
+
+/**
+ * @test The check starts the probe copy of every selected script before it
+ * stops any: with a stand-in whose probe attaches only once the copies of all
+ * three scripts have started, each attaches and the request is ready, and no
+ * copy outlives the check.
+ */
+TEST_F(BpfCheckTest, BpftraceProbesOfEveryScriptRunAtOnce) {
+  dir_.writeFile("scripts/second.bt",
+                 "tracepoint:sched:sched_switch /pid == {{PID}}/ { @s = count(); }\n");
+  dir_.writeFile("scripts/third.bt",
+                 "tracepoint:sched:sched_switch /pid == {{PID}}/ { @t = count(); }\n");
+  const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+      requestFor("bpftrace", {"probe_script", "second", "third"}),
+      ctx({{"FAKE_ATTACH_WITH", "3"}}));
+  EXPECT_EQ(R.cause, ReadinessCause::READY) << R.report.message;
+  EXPECT_EQ(R.report.message,
+            "probe_script, second, third: a probe copy of each with a 5 s self-exit stayed "
+            "running for 1000 ms as the current user and stopped on SIGINT (probe with " +
+                bpftrace_ + "); not checked: the run's capture");
+  const std::vector<pid_t> PIDS = tracerPids(dir_);
+  EXPECT_EQ(PIDS.size(), 3U) << dir_.log();
+  for (const pid_t PID : PIDS) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the check";
+    endIfLeft(PID);
+  }
+}
+
+/**
+ * @test Each copy is judged by its own output, and the scripts' order picks
+ * the row: with the copies of the second and third scripts still attaching at
+ * the bound while the first's attaches, the second's is the row, unverified,
+ * and no copy outlives the check.
+ */
+TEST_F(BpfCheckTest, BpftraceEachCopyIsJudgedOnItsOwn) {
+  dir_.writeFile("scripts/second.bt",
+                 "tracepoint:sched:sched_switch /pid == {{PID}}/ { @slow_s = count(); }\n");
+  dir_.writeFile("scripts/third.bt",
+                 "tracepoint:sched:sched_switch /pid == {{PID}}/ { @slow_t = count(); }\n");
+  const ReadinessResult R = ProfilerRegistry::instance().checkRequest(
+      requestFor("bpftrace", {"probe_script", "second", "third"}),
+      ctx({{"FAKE_BPFTRACE_MODE", "slow-attach"},
+           {"FAKE_ATTACH_S", "30"},
+           {"FAKE_MODE_IN", "@slow_"}}));
+  EXPECT_EQ(R.cause, ReadinessCause::UNVERIFIED) << R.report.message;
+  EXPECT_EQ(R.report.message,
+            "unverified: script 'second': the probe tracer had not attached 5000 ms after its "
+            "start, and the check stopped it; only the run can show whether it attaches");
+  const std::vector<pid_t> PIDS = tracerPids(dir_);
+  EXPECT_EQ(PIDS.size(), 3U) << dir_.log();
+  for (const pid_t PID : PIDS) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the check";
     endIfLeft(PID);
   }
 }
@@ -2834,183 +3082,6 @@ TEST_F(BpfCheckTest, OffCpuProbeAllowedRunRefused) {
 }
 
 /**
- * @test offcpu judges its tracer's stop by the same rule as bpftrace: stacks
- * are written only when the tracer exits with status 0. One that exits 42
- * with an error at the stop, or ignores SIGINT and dies of the SIGTERM that
- * follows, is reported with how it ended, and no stacks are claimed.
- */
-TEST_F(BpfCheckTest, OffCpuStacksWrittenOnlyWhenTheTracerExitsCleanly) {
-  const ReadinessResult R = check("offcpu", ctx());
-  ASSERT_EQ(R.report.status, EnvReport::Status::Ok) << R.report.message;
-  const std::string FLUSH_ERROR =
-      runPlanned("offcpu", R, "OffCpu.FlushError", {{"FAKE_WINDOW", "flush-error"}});
-  EXPECT_NE(FLUSH_ERROR.find("[offcpu] the off-CPU script: the tracer exited with status 42 after "
-                             "SIGINT: ERROR: failed to flush report; its output may be "
-                             "incomplete\n"),
-            std::string::npos)
-      << FLUSH_ERROR;
-  EXPECT_EQ(FLUSH_ERROR.find("stacks written"), std::string::npos) << FLUSH_ERROR;
-  const std::string NOT_HANDLED =
-      runPlanned("offcpu", R, "OffCpu.TermNotHandled", {{"FAKE_BPFTRACE_MODE", "ignore-int-run"}});
-  EXPECT_NE(NOT_HANDLED.find("[offcpu] the off-CPU script: the tracer ignored SIGINT, then ended "
-                             "on signal " +
-                             std::to_string(SIGTERM) +
-                             " after SIGTERM, with nothing on its stderr; its output may be "
-                             "incomplete\n"),
-            std::string::npos)
-      << NOT_HANDLED;
-  EXPECT_EQ(NOT_HANDLED.find("stacks written"), std::string::npos) << NOT_HANDLED;
-  const std::string CLEAN =
-      runPlanned("offcpu", R, "OffCpu.CleanStop",
-                 {{"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
-  EXPECT_NE(CLEAN.find("[offcpu] stacks written to " + captures() +
-                       "/OffCpu.CleanStop.offcpu/offcpu.txt (27 sleeping switch-outs)\n"),
-            std::string::npos)
-      << CLEAN;
-  EXPECT_EQ(CLEAN.find("the tracer"), std::string::npos) << CLEAN;
-  for (const InlineCall& CALL : inlineCalls(dir_, "bpftrace")) {
-    EXPECT_TRUE(exited(CALL.pid)) << "tracer " << CALL.pid << " outlived the run";
-    endIfLeft(CALL.pid);
-  }
-}
-
-/**
- * @test offcpu claims its stacks only after a clean exit it observed: with
- * SIGCHLD ignored, or with SA_NOCLDWAIT, its tracer's status is discarded, and
- * a clean stop is reported as one whose end could not be observed, with no
- * stacks claimed, while its check, whose probe tracer's end it cannot observe
- * either, warns; with SIGCHLD at its default action the same stop claims
- * them.
- */
-TEST_F(BpfCheckTest, OffCpuStacksClaimedOnlyOnAnObservedCleanExit) {
-  using Policy = ChildReaping::Policy;
-  const ReadinessResult R = check("offcpu", ctx());
-  ASSERT_EQ(R.report.status, EnvReport::Status::Ok) << R.report.message;
-  const std::vector<std::pair<Policy, std::string>> POLICIES{
-      {Policy::IGNORED,
-       "this process ignores SIGCHLD, so the system discards its children's exit statuses"},
-      {Policy::NO_CHILD_WAIT, "this process sets SA_NOCLDWAIT for SIGCHLD, so the system "
-                              "discards its children's exit statuses"}};
-  int run = 0;
-  for (const auto& [POLICY, WHY] : POLICIES) {
-    std::string err;
-    ReadinessResult checked;
-    {
-      const ChildReaping REAPING(POLICY);
-      ASSERT_TRUE(REAPING.ok());
-      checked = check("offcpu", ctx());
-      err = runPlanned("offcpu", R, "OffCpu.Unobserved" + std::to_string(run++));
-    }
-    EXPECT_EQ(checked.cause, ReadinessCause::UNVERIFIED) << checked.report.message;
-    EXPECT_EQ(
-        checked.report.message,
-        "unverified: the off-CPU script: the probe tracer's end could not be observed: " + WHY +
-            "; a run here cannot observe its tracer's end either, so its captures will not "
-            "count as complete");
-    EXPECT_EQ(checked.report.hint,
-              "Leave SIGCHLD at its default action, without SA_NOCLDWAIT, and wait only for this "
-              "program's own children while the profiler runs, so the tracer's end can be read.");
-    EXPECT_NE(
-        err.find("[offcpu] the off-CPU script: the tracer's end could not be observed: " + WHY +
-                 "; nothing shows that it printed its maps, so its output may be "
-                 "incomplete\n"),
-        std::string::npos)
-        << err;
-    EXPECT_EQ(err.find("stacks written"), std::string::npos) << err;
-  }
-  const std::string READ = runPlanned("offcpu", R, "OffCpu.Observed",
-                                      {{"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
-  EXPECT_NE(READ.find("[offcpu] stacks written to "), std::string::npos) << READ;
-  for (const InlineCall& CALL : inlineCalls(dir_, "bpftrace")) {
-    EXPECT_TRUE(exited(CALL.pid)) << "tracer " << CALL.pid << " outlived the run";
-    endIfLeft(CALL.pid);
-  }
-}
-
-/**
- * @test An off-CPU capture that claims no stacks fails the run with its cause:
- * a tracer whose end this process could not observe (SIGCHLD ignored, or
- * SA_NOCLDWAIT) and one that exits at its start are each recorded once, for
- * their case, with what the backend printed, and the run then ends with
- * status 4 once its tests pass. The control, a tracer seen to end its stop
- * with status 0, writes its stacks, records nothing, and the run ends with
- * status 0.
- */
-TEST_F(BpfCheckTest, OffCpuCaptureWithoutStacksFailsTheRun) {
-  using Policy = ChildReaping::Policy;
-  const ReadinessResult R = check("offcpu", ctx());
-  ASSERT_EQ(R.report.status, EnvReport::Status::Ok) << R.report.message;
-  const std::string IGNORED =
-      "this process ignores SIGCHLD, so the system discards its children's exit statuses";
-  const std::string NO_WAIT = "this process sets SA_NOCLDWAIT for SIGCHLD, so the system "
-                              "discards its children's exit statuses";
-  const auto UNOBSERVED = [](const std::string& why) {
-    return "completion: unusable: the off-CPU script: the tracer's end could not be observed: " +
-           why + "; nothing shows that it printed its maps, so its output may be incomplete";
-  };
-  struct Case {
-    std::string test;
-    Policy policy;
-    std::string mode;
-    std::string message; ///< The recorded failure's message; empty for none.
-  };
-  const std::vector<Case> CASES{
-      {"OffCpu.Outcome.Clean", Policy::DEFAULT, "", ""},
-      {"OffCpu.Outcome.Ignored", Policy::IGNORED, "", UNOBSERVED(IGNORED)},
-      {"OffCpu.Outcome.NoWait", Policy::NO_CHILD_WAIT, "", UNOBSERVED(NO_WAIT)},
-      {"OffCpu.Outcome.Refused", Policy::DEFAULT, "eperm",
-       "denied: the off-CPU script could not attach as the current user: ERROR: bpftrace "
-       "currently only supports running as the root user."},
-  };
-  ProfilerRegistry& registry = ProfilerRegistry::instance();
-  vernier::bench::PerfConfig cfg;
-  cfg.profileTool = "offcpu";
-  for (const Case& C : CASES) {
-    std::map<std::string, std::string> env{
-        {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}};
-    if (!C.mode.empty()) {
-      env["FAKE_BPFTRACE_MODE"] = C.mode;
-    }
-    registry.resetFailures();
-    std::string err;
-    {
-      const ChildReaping REAPING(C.policy);
-      ASSERT_TRUE(REAPING.ok());
-      err = runPlanned("offcpu", R, C.test, env);
-    }
-    std::vector<ProfileFailure> failed;
-    int status = -1;
-    {
-      const StderrCapture QUIET;
-      failed = registry.failures();
-      status = registry.finishRun(cfg, 0, 1);
-    }
-    registry.resetFailures();
-    if (C.message.empty()) {
-      EXPECT_TRUE(failed.empty()) << C.test << ": " << failed.front().result.report.message;
-      EXPECT_EQ(status, 0) << C.test;
-      EXPECT_NE(err.find("[offcpu] stacks written to "), std::string::npos) << C.test << ":\n"
-                                                                            << err;
-      continue;
-    }
-    ASSERT_EQ(failed.size(), 1U) << C.test << ":\n" << err;
-    EXPECT_EQ(failed[0].backend, "offcpu") << C.test;
-    EXPECT_EQ(failed[0].test, C.test);
-    EXPECT_EQ(failed[0].result.report.message, C.message) << C.test;
-    EXPECT_EQ(status, 4) << C.test;
-    EXPECT_EQ(err.find("stacks written"), std::string::npos) << C.test << ":\n" << err;
-    EXPECT_NE(err.find("[FAIL] Profiler 'offcpu' (" + C.test + "): " + C.message + "\n"),
-              std::string::npos)
-        << C.test << ":\n"
-        << err;
-  }
-  for (const InlineCall& CALL : inlineCalls(dir_, "bpftrace")) {
-    EXPECT_TRUE(exited(CALL.pid)) << "tracer " << CALL.pid << " outlived the run";
-    endIfLeft(CALL.pid);
-  }
-}
-
-/**
  * @test Every stop signal refused: denied (the run's stop would be refused
  * alike), and the self-exit ends the probe within its bound; the check
  * returns only after that, with no tracer alive.
@@ -3301,10 +3372,13 @@ protected:
  * refused or ends before its arm, never arms, arms for other ids, or prints a
  * stop line first), at the completion stage once it armed (a stop line before
  * the stop, none, or one for other ids; one without its count; an end before
- * the stop, or one not seen to be status 0; an output gone or a dump cut
- * short), whose message then starts "completion: ". finishRun() ends a run
- * whose tests passed with status 4 after each; a capture with sleeps, or with
- * none, records nothing and ends it with status 0.
+ * the stop, one not seen to be status 0, whether it errs at the flush or
+ * ignores SIGINT and ends on SIGTERM, and one whose status the system
+ * discards, SIGCHLD ignored or SA_NOCLDWAIT set; an output gone or a dump cut
+ * short), whose message then starts "completion: ", each printed once as the
+ * case's failure. finishRun() ends a run whose tests passed with status 4
+ * after each; a capture with sleeps, or with none, records nothing and ends
+ * it with status 0.
  */
 TEST_F(OffCpuCaptureTest, EveryFailureFailsTheRunAtItsStage) {
   struct Case {
@@ -3339,7 +3413,10 @@ TEST_F(OffCpuCaptureTest, EveryFailureFailsTheRunAtItsStage) {
       {"OffCpu.Fails.NoCount", WITH({{"FAKE_OFFCPU_RECORDED", "none"}}), COMPLETED},
       {"OffCpu.Fails.EndBeforeStop", WITH({{"FAKE_WINDOW", "end-after-arm"}}), COMPLETED},
       {"OffCpu.Fails.Died", WITH({{"FAKE_WINDOW", "die-after-arm"}}), COMPLETED},
+      {"OffCpu.Fails.FlushError", WITH({{"FAKE_WINDOW", "flush-error"}}), COMPLETED},
+      {"OffCpu.Fails.TermNotHandled", WITH({{"FAKE_BPFTRACE_MODE", "ignore-int-run"}}), COMPLETED},
       {"OffCpu.Fails.Unobserved", WITH({}), COMPLETED, 5000, 3000, ChildReaping::Policy::IGNORED},
+      {"OffCpu.Fails.NoWait", WITH({}), COMPLETED, 5000, 3000, ChildReaping::Policy::NO_CHILD_WAIT},
       {"OffCpu.Fails.Gone", WITH({{"FAKE_WINDOW", "remove-output"}}), COMPLETED},
       {"OffCpu.Fails.Cut",
        {{"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump_cut.txt")},
@@ -3385,6 +3462,11 @@ TEST_F(OffCpuCaptureTest, EveryFailureFailsTheRunAtItsStage) {
         << failed[0].result.report.message;
     EXPECT_EQ(status, 4);
     EXPECT_EQ(captured.err.find("stacks written"), std::string::npos) << captured.err;
+    const std::string NOTICE =
+        "[FAIL] Profiler 'offcpu' (" + C.test + "): " + failed[0].result.report.message + "\n";
+    const std::size_t AT = captured.err.find(NOTICE);
+    EXPECT_NE(AT, std::string::npos) << captured.err;
+    EXPECT_EQ(captured.err.rfind(NOTICE), AT) << "the notice is printed once\n" << captured.err;
   }
 }
 
@@ -3416,6 +3498,144 @@ TEST_F(OffCpuCaptureTest, WithSleepsIsWritten) {
   EXPECT_EQ(DISARMED[1], ownThreadId()) << "the thread that stops the capture disarms it";
   EXPECT_EQ(DISARMED[2], 27);
   EXPECT_TRUE(gone(lastRunTracer())) << "the tracer outlived its capture";
+}
+
+/**
+ * @test An off-CPU profiler that measures again traces each window into a
+ * folder of its own: the case's for the first, `<case>.offcpu.2/` for the
+ * second, each holding its own window's stacks (the two dumps differ in
+ * their count), and artifactDir() names the window begun last, so each row
+ * names its own window's folder; both captures are written. The first
+ * window is left running (its after hook not called) and is judged in its
+ * own folder as the second begins. A third window whose folder cannot be
+ * created (a file holds its name) is the case's one failure: it launches no
+ * tracer and names no folder.
+ */
+TEST_F(OffCpuCaptureTest, EachWindowKeepsItsOwnStacks) {
+  ProfilerRegistry::instance().resetFailures();
+  const std::string FIRST_DUMP = offCpuFixture("offcpu_dump.txt");
+  std::string second = fileText(FIRST_DUMP);
+  const std::string ONE_BLOCK = ", proto2]: 1\n";
+  ASSERT_NE(second.find(ONE_BLOCK), std::string::npos) << "the dump holds no one-block stack";
+  second.replace(second.find(ONE_BLOCK), ONE_BLOCK.size(), ", proto2]: 4\n");
+  const std::string RECORDED = "@recorded: 27\n";
+  ASSERT_NE(second.find(RECORDED), std::string::npos) << "the dump holds no @recorded line";
+  second.replace(second.find(RECORDED), RECORDED.size(), "@recorded: 30\n");
+  const std::string SECOND_DUMP = dir_.writeFile("second_dump.txt", second);
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ReadinessResult DECIDED = decided();
+  dir_.makeDirectory("captures");
+  const std::string BLOCKED = dir_.writeFile("captures/OffCpu.Windows.offcpu.3", "a file\n");
+  StderrCapture err;
+  std::vector<std::string> folders;
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.Windows",
+                            std::dynamic_pointer_cast<const OffCpuPlan>(DECIDED.plan));
+    {
+      const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", FIRST_DUMP);
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+    }
+    {
+      const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", SECOND_DUMP);
+      profiler.beforeMeasure();
+      folders.push_back(profiler.artifactDir());
+      profiler.afterMeasure(vernier::bench::Stats{});
+      EXPECT_EQ(profiler.artifactDir(), folders.back()) << "the row's folder";
+      ASSERT_TRUE(profiler.captureOutcome().has_value()) << err.text();
+      EXPECT_EQ(profiler.captureOutcome()->cause, ReadinessCause::READY)
+          << profiler.captureOutcome()->report.message;
+    }
+    const std::size_t LAUNCHED = runLaunches(inlineCalls(dir_, "bpftrace")).size();
+    profiler.beforeMeasure();
+    EXPECT_EQ(profiler.artifactDir(), "") << "a folder for the third window";
+    profiler.afterMeasure(vernier::bench::Stats{});
+    EXPECT_EQ(runLaunches(inlineCalls(dir_, "bpftrace")).size(), LAUNCHED)
+        << "a tracer for the third window\n"
+        << dir_.log();
+  }
+  EXPECT_EQ(folders, (std::vector<std::string>{captures() + "/OffCpu.Windows.offcpu",
+                                               captures() + "/OffCpu.Windows.offcpu.2"}));
+  EXPECT_NE(err.text().find("[offcpu] stacks written to " + folders[0] +
+                            "/offcpu.txt (27 sleeping switch-outs)"),
+            std::string::npos)
+      << "the window left running was not judged in its own folder:\n"
+      << err.text();
+  const long COUNTS[] = {27, 30};
+  for (std::size_t i = 0; i < folders.size(); ++i) {
+    const std::vector<long> DISARMED =
+        ackNumbers(fileText(folders[i] + "/offcpu.txt"), "offcpu disarmed ");
+    ASSERT_EQ(DISARMED.size(), 3U) << folders[i];
+    EXPECT_EQ(DISARMED[2], COUNTS[i]) << folders[i] << " holds another window's stacks";
+  }
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  ProfilerRegistry::instance().resetFailures();
+  ASSERT_EQ(FAILED.size(), 1U) << err.text();
+  EXPECT_EQ(FAILED[0].test, "OffCpu.Windows");
+  EXPECT_EQ(FAILED[0].result.report.message.rfind(
+                "unusable: cannot create the artifact folder " + BLOCKED + ": ", 0),
+            0U)
+      << FAILED[0].result.report.message;
+}
+
+/**
+ * @test An off-CPU profiler built by the registry, by its own constructor or
+ * by its factory captures from one decision: the request is checked once
+ * for the three (one probe), and each launches one tracer and writes its
+ * stacks into its own folder.
+ */
+TEST_F(OffCpuCaptureTest, BuiltEveryWayCapturesFromOneDecision) {
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  // A profiler that decides for itself reads this process's environment: it
+  // gets what ctx() gives the check.
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ScopedEnv FAKES_ONLY("PATH", dir_.path());
+  const ScopedEnv OUTPUT("FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt"));
+  ProfilerRegistry& registry = ProfilerRegistry::instance();
+  registry.resetFailures();
+  registry.resetReadiness();
+  using Build = std::function<std::unique_ptr<vernier::bench::Profiler>(const std::string&)>;
+  const std::vector<std::pair<std::string, Build>> WAYS{
+      {"OffCpu.ByRegistry",
+       [&](const std::string& test) { return registry.make("offcpu", cfg, test); }},
+      {"OffCpu.ByConstructor",
+       [&](const std::string& test) { return std::make_unique<OffCpuProfiler>(cfg, test); }},
+      {"OffCpu.ByFactory",
+       [&](const std::string& test) { return vernier::bench::makeOffCpuProfiler(cfg, test); }}};
+  for (const auto& [TEST, BUILD] : WAYS) {
+    SCOPED_TRACE(TEST);
+    const std::string DIR = captures() + "/" + TEST + ".offcpu";
+    const std::size_t LAUNCHED = runLaunches(inlineCalls(dir_, "bpftrace")).size();
+    std::optional<ReadinessResult> outcome;
+    std::string err;
+    {
+      StderrCapture captured;
+      const std::unique_ptr<vernier::bench::Profiler> PROFILER = BUILD(TEST);
+      ASSERT_NE(PROFILER, nullptr);
+      EXPECT_EQ(PROFILER->toolName(), "offcpu");
+      EXPECT_EQ(PROFILER->artifactDir(), DIR);
+      PROFILER->beforeMeasure();
+      PROFILER->afterMeasure(vernier::bench::Stats{});
+      const auto* OFFCPU = dynamic_cast<const OffCpuProfiler*>(PROFILER.get());
+      ASSERT_NE(OFFCPU, nullptr) << "no off-CPU profiler was built";
+      outcome = OFFCPU->captureOutcome();
+      err = captured.text();
+    }
+    EXPECT_EQ(runLaunches(inlineCalls(dir_, "bpftrace")).size(), LAUNCHED + 1) << dir_.log();
+    ASSERT_TRUE(outcome.has_value()) << err;
+    EXPECT_EQ(outcome->cause, ReadinessCause::READY) << outcome->report.message;
+    EXPECT_EQ(outcome->report.message,
+              "stacks written to " + DIR + "/offcpu.txt (27 sleeping switch-outs)");
+  }
+  EXPECT_EQ(probeCalls(inlineCalls(dir_, "bpftrace")).size(), 1U) << dir_.log();
+  EXPECT_TRUE(registry.failures().empty());
+  registry.resetFailures();
+  registry.resetReadiness();
 }
 
 /**
@@ -3461,6 +3681,84 @@ TEST_F(OffCpuCaptureTest, AbortEndsTheCaptureUnpublished) {
                       captures() + "/OffCpu.Aborted.offcpu is not published\n"),
             std::string::npos)
       << TEXT;
+}
+
+/**
+ * @test endMeasure() waits for the tracer's stop acknowledgement and stops
+ * it, judging and printing nothing: afterMeasure() judges the capture and
+ * says where its stacks are. A second endMeasure() changes nothing. An
+ * abortMeasure() after endMeasure() publishes nothing and prints how that
+ * stop went, as an abortMeasure() in the window does: nothing more for a
+ * clean stop, how the tracer ended for one that exited with status 3.
+ */
+TEST_F(OffCpuCaptureTest, EndMeasureStopsAndAfterMeasureJudges) {
+  const ReadinessResult DECISION = decided();
+  vernier::bench::PerfConfig cfg;
+  cfg.profileTool = "offcpu";
+  cfg.artifactRoot = captures();
+  const ScopedEnv LOG("FAKE_LOG", dir_.logPath());
+  const ScopedEnv DUMP("FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt"));
+  const auto PLAN = std::dynamic_pointer_cast<const OffCpuPlan>(DECISION.plan);
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.Ended", PLAN);
+    StderrCapture ending;
+    profiler.beforeMeasure();
+    const pid_t TRACER = lastRunTracer();
+    profiler.endMeasure();
+    const std::string AT_THE_END = ending.text();
+    EXPECT_TRUE(gone(TRACER)) << "the tracer still runs after endMeasure()";
+    EXPECT_FALSE(profiler.captureOutcome().has_value()) << "endMeasure() judged the capture";
+    EXPECT_EQ(AT_THE_END.find("stacks written"), std::string::npos) << AT_THE_END;
+    StderrCapture judging;
+    profiler.endMeasure();
+    profiler.afterMeasure(vernier::bench::Stats{});
+    const std::string JUDGED = judging.text();
+    ASSERT_TRUE(profiler.captureOutcome().has_value()) << JUDGED;
+    const std::string OUTPUT = captures() + "/OffCpu.Ended.offcpu/offcpu.txt";
+    EXPECT_EQ(profiler.captureOutcome()->report.message,
+              "stacks written to " + OUTPUT + " (27 sleeping switch-outs)");
+    EXPECT_NE(JUDGED.find("[offcpu] stacks written to " + OUTPUT), std::string::npos) << JUDGED;
+    endIfLeft(TRACER);
+  }
+  {
+    OffCpuProfiler profiler(cfg, "OffCpu.EndedAborted", PLAN);
+    StderrCapture err;
+    profiler.beforeMeasure();
+    const pid_t TRACER = lastRunTracer();
+    profiler.endMeasure();
+    profiler.abortMeasure();
+    profiler.afterMeasure(vernier::bench::Stats{});
+    EXPECT_FALSE(profiler.captureOutcome().has_value()) << "an aborted capture was judged";
+    const std::string TEXT = err.text();
+    EXPECT_EQ(TEXT.find("stacks written to " + captures() + "/OffCpu.EndedAborted"),
+              std::string::npos)
+        << TEXT;
+    EXPECT_NE(TEXT.find("[offcpu] the measured window ended by an exception: the tracer was "
+                        "stopped, and its capture in " +
+                        captures() + "/OffCpu.EndedAborted.offcpu is not published\n"),
+              std::string::npos)
+        << TEXT;
+    EXPECT_EQ(TEXT.find("[offcpu]"), TEXT.rfind("[offcpu]")) << "more than that line:\n" << TEXT;
+    endIfLeft(TRACER);
+  }
+  {
+    const ScopedEnv BAD_STOP("FAKE_BPFTRACE_MODE", "silent-status");
+    OffCpuProfiler profiler(cfg, "OffCpu.EndedBadlyAborted", PLAN);
+    StderrCapture err;
+    profiler.beforeMeasure();
+    const pid_t TRACER = lastRunTracer();
+    profiler.endMeasure();
+    profiler.abortMeasure();
+    const std::string TEXT = err.text();
+    EXPECT_FALSE(profiler.captureOutcome().has_value()) << "an aborted capture was judged";
+    EXPECT_NE(TEXT.find("[offcpu] the off-CPU script: the tracer exited with status 3 after "
+                        "SIGINT, with nothing on its stderr; its output may be incomplete\n"),
+              std::string::npos)
+        << TEXT;
+    endIfLeft(TRACER);
+  }
+  const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
+  EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
 }
 
 /**
@@ -3561,27 +3859,51 @@ TEST_F(OffCpuCaptureTest, TracerEndingBeforeTheStopIsIncomplete) {
 /**
  * @test A tracer that does not exit 0 once stopped (bpftrace exits 0 after it
  * printed its maps) leaves the capture incomplete, whatever its output holds:
- * the shared judgment of a tracer's end says how it ended, once, and its
- * verdict is the capture's.
+ * one that exits 3 with nothing on its stderr, one that exits 42 with an
+ * error at the flush, and one that ignores SIGINT and dies of the SIGTERM
+ * that follows. The shared judgment of a tracer's end says how it ended,
+ * once, and its verdict is the capture's.
  */
 TEST_F(OffCpuCaptureTest, TracerEndingBadlyOnTheStopIsIncomplete) {
-  const Captured C = capture(decided(), "OffCpu.Bad",
-                             {{"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")},
-                              {"FAKE_BPFTRACE_MODE", "silent-status"}});
-  ASSERT_TRUE(C.outcome.has_value()) << C.err;
-  EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
-  const std::string ENDED = "the off-CPU script: the tracer exited with status 3 after SIGINT, "
-                            "with nothing on its stderr; its output may be incomplete";
-  EXPECT_EQ(C.outcome->report.message, "completion: unusable: " + ENDED);
-  EXPECT_EQ(C.outcome->report.hint,
-            "bpftrace exits with status 0 once it has printed its maps; its error output is in " +
-                C.dir + "/offcpu.err.txt.");
-  EXPECT_NE(C.err.find("[offcpu] " + ENDED + "\n"), std::string::npos) << C.err;
-  EXPECT_EQ(C.err.find("[offcpu] unusable"), std::string::npos)
-      << "the failure is printed once, by the shared judgment\n"
-      << C.err;
-  EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
-  EXPECT_NE(C.output.find("offcpu disarmed "), std::string::npos) << "the output is kept";
+  const struct {
+    std::string test;
+    std::map<std::string, std::string> env;
+    std::string ended; ///< How the judgment says the tracer ended.
+  } CASES[] = {
+      {"OffCpu.Bad",
+       {{"FAKE_BPFTRACE_MODE", "silent-status"}},
+       "the off-CPU script: the tracer exited with status 3 after SIGINT, with nothing on its "
+       "stderr; its output may be incomplete"},
+      {"OffCpu.FlushError",
+       {{"FAKE_WINDOW", "flush-error"}},
+       "the off-CPU script: the tracer exited with status 42 after SIGINT: ERROR: failed to flush "
+       "report; its output may be incomplete"},
+      {"OffCpu.TermNotHandled",
+       {{"FAKE_BPFTRACE_MODE", "ignore-int-run"}},
+       "the off-CPU script: the tracer ignored SIGINT, then ended on signal " +
+           std::to_string(SIGTERM) +
+           " after SIGTERM, with nothing on its stderr; its output may be incomplete"},
+  };
+  const ReadinessResult DECIDED = decided();
+  for (const auto& c : CASES) {
+    SCOPED_TRACE(c.test);
+    std::map<std::string, std::string> env = c.env;
+    env.emplace("FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt"));
+    const Captured C = capture(DECIDED, c.test, env);
+    ASSERT_TRUE(C.outcome.has_value()) << C.err;
+    EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
+    EXPECT_EQ(C.outcome->report.message, "completion: unusable: " + c.ended);
+    EXPECT_EQ(C.outcome->report.hint,
+              "bpftrace exits with status 0 once it has printed its maps; its error output is "
+              "in " +
+                  C.dir + "/offcpu.err.txt.");
+    EXPECT_NE(C.err.find("[offcpu] " + c.ended + "\n"), std::string::npos) << C.err;
+    EXPECT_EQ(C.err.find("[offcpu] unusable"), std::string::npos)
+        << "the failure is printed once, by the shared judgment\n"
+        << C.err;
+    EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
+    EXPECT_NE(C.output.find("offcpu armed "), std::string::npos) << "the output is kept";
+  }
 }
 
 /**
@@ -3910,34 +4232,44 @@ TEST_F(OffCpuCaptureTest, BenchmarkThreadWithTheStopsNameIsNotTheStop) {
 }
 
 /**
- * @test A stop whose end this process could not observe (it ignores
- * SIGCHLD) is no clean end, whatever the tracer printed: the shared judgment
+ * @test A stop whose end this process could not observe, because it ignores
+ * SIGCHLD or sets SA_NOCLDWAIT, is never taken for a clean one: the judgment
  * of a tracer's end says why it could not be observed, once, its verdict is
  * the capture's, and no stacks are claimed.
  */
 TEST_F(OffCpuCaptureTest, StopWhoseEndCouldNotBeObservedIsIncomplete) {
-  Captured C;
-  {
-    const ChildReaping REAPING(ChildReaping::Policy::IGNORED);
-    ASSERT_TRUE(REAPING.ok());
-    C = capture(decided(), "OffCpu.Unobserved",
-                {{"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
+  using Policy = ChildReaping::Policy;
+  const std::vector<std::pair<Policy, std::string>> CASES{
+      {Policy::IGNORED,
+       "this process ignores SIGCHLD, so the system discards its children's exit statuses"},
+      {Policy::NO_CHILD_WAIT, "this process sets SA_NOCLDWAIT for SIGCHLD, so the system "
+                              "discards its children's exit statuses"}};
+  const ReadinessResult DECIDED = decided();
+  int run = 0;
+  for (const auto& [POLICY, WHY] : CASES) {
+    SCOPED_TRACE(WHY);
+    Captured C;
+    {
+      const ChildReaping REAPING(POLICY);
+      ASSERT_TRUE(REAPING.ok());
+      C = capture(DECIDED, "OffCpu.Unobserved" + std::to_string(run++),
+                  {{"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
+    }
+    ASSERT_TRUE(C.outcome.has_value()) << C.err;
+    const std::string ENDED = "the off-CPU script: the tracer's end could not be observed: " + WHY +
+                              "; nothing shows that it printed its maps, so its output may be "
+                              "incomplete";
+    EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
+    EXPECT_EQ(C.outcome->report.message, "completion: unusable: " + ENDED);
+    EXPECT_EQ(C.outcome->report.hint,
+              "Leave SIGCHLD at its default action, without SA_NOCLDWAIT, and wait only for this "
+              "program's own children while the profiler runs, so the tracer's end can be read; "
+              "its output and error output are kept in " +
+                  C.outputPath + " and " + C.dir + "/offcpu.err.txt.");
+    EXPECT_NE(C.err.find("[offcpu] " + ENDED + "\n"), std::string::npos) << C.err;
+    EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
+    EXPECT_NE(C.output.find("offcpu disarmed "), std::string::npos) << "the output is kept";
   }
-  ASSERT_TRUE(C.outcome.has_value()) << C.err;
-  const std::string ENDED =
-      "the off-CPU script: the tracer's end could not be observed: this process ignores SIGCHLD, "
-      "so the system discards its children's exit statuses; nothing shows that it printed its "
-      "maps, so its output may be incomplete";
-  EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
-  EXPECT_EQ(C.outcome->report.message, "completion: unusable: " + ENDED);
-  EXPECT_EQ(C.outcome->report.hint,
-            "Leave SIGCHLD at its default action, without SA_NOCLDWAIT, and wait only for this "
-            "program's own children while the profiler runs, so the tracer's end can be read; its "
-            "output and error output are kept in " +
-                C.outputPath + " and " + C.dir + "/offcpu.err.txt.");
-  EXPECT_NE(C.err.find("[offcpu] " + ENDED + "\n"), std::string::npos) << C.err;
-  EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
-  EXPECT_NE(C.output.find("offcpu disarmed "), std::string::npos) << "the output is kept";
 }
 
 /**
@@ -4205,6 +4537,39 @@ TEST_F(OffCpuCaptureTest, ArmsOnAWorkerThreadAndDisarmsAtTheStop) {
     ++starts;
   }
   EXPECT_EQ(starts, 5U) << "no start is read or written outside the armed window\n" << P;
+}
+
+/**
+ * @test The check claims nothing for a probe tracer whose end it cannot
+ * observe, because this process ignores SIGCHLD or sets SA_NOCLDWAIT: the
+ * request is unverified, naming why, since a run here cannot observe its
+ * tracer's end either, and the hint says what to leave as it is.
+ */
+TEST_F(OffCpuCaptureTest, CheckThatCannotObserveItsProbeIsUnverified) {
+  using Policy = ChildReaping::Policy;
+  const std::vector<std::pair<Policy, std::string>> CASES{
+      {Policy::IGNORED,
+       "this process ignores SIGCHLD, so the system discards its children's exit statuses"},
+      {Policy::NO_CHILD_WAIT, "this process sets SA_NOCLDWAIT for SIGCHLD, so the system "
+                              "discards its children's exit statuses"}};
+  for (const auto& [POLICY, WHY] : CASES) {
+    SCOPED_TRACE(WHY);
+    ReadinessResult checked;
+    {
+      const ChildReaping REAPING(POLICY);
+      ASSERT_TRUE(REAPING.ok());
+      checked = check("offcpu", ctx());
+    }
+    EXPECT_EQ(checked.cause, ReadinessCause::UNVERIFIED) << checked.report.message;
+    EXPECT_EQ(
+        checked.report.message,
+        "unverified: the off-CPU script: the probe tracer's end could not be observed: " + WHY +
+            "; a run here cannot observe its tracer's end either, so its captures will not "
+            "count as complete");
+    EXPECT_EQ(checked.report.hint,
+              "Leave SIGCHLD at its default action, without SA_NOCLDWAIT, and wait only for this "
+              "program's own children while the profiler runs, so the tracer's end can be read.");
+  }
 }
 
 /**

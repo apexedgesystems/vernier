@@ -9,6 +9,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `BENCH_ABI_VERSION` is 9: the `Profiler` interface and the
+  layout of the harness and profiler classes change. Rebuild benchmarks, and
+  profiler backends of your own, against these headers.
+  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+- **Breaking:** `PERF_BPF` has no effect: a bpftrace profiler a benchmark
+  builds itself traces once its check passes. Remove the variable.
+  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+- Profilers that collect per measured window end it when the last measured
+  call returns, before the harness summarizes the measurement, prints its line
+  and publishes its row; a backend of your own does the same by overriding
+  `Profiler::endMeasure()`.
+  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -222,8 +234,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
     empty `<Suite.Case>.<tool>/` folder per test next to the real output in
     `bench-out/<binary>.<tool>/`, and the CSV `profileDir` column names that
     real folder instead of the empty one. Running the binary under the tool by
-    hand is unchanged: the per-test folder is created and the printed hint
-    points at it.
+    hand creates no folder either: the tool writes where the wrap's own options
+    say, and the CSV `profileDir` cell is empty (jemalloc's names the folder of
+    its dump prefix), so a script that reads the cell must accept an empty one.
   - A parameterized or typed test (GoogleTest puts `/` in its name) gets one
     flat folder in which `/` is written as `+2F` and `+` as `+2B`
     (`Sizes+2FCopy.Run+2F3.gperf/`), not a folder nested inside directories
@@ -236,13 +249,17 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
     and nsys expand `%`, jemalloc's `MALLOC_CONF` ends an option at `,`), and
     it needs no quoting in a shell. Scripts that read the nested path need the
     flat one.
-  - `--profile ncu` names its per-test folder `<Suite.Case>.ncu/` (it was
-    `.nsight`), matching `bench-out/<binary>.ncu/`. `--profile nsight` keeps
-    `.nsight` in every mode.
-  - The rocprof and compute-sanitizer hints print their folder with a leading
-    `./`, as the other backends do; the folder is the same.
+  - `--profile nsight` and `--profile ncu` create no per-test folder (one
+    was `<Suite.Case>.nsight/` for both): their report covers the whole
+    process, in `bench-out/<binary>.nsight/` or `bench-out/<binary>.ncu/`
+    under `bench run`.
+  - The rocprof and compute-sanitizer commands a refused request prints name
+    no per-test folder: rocprof's output goes to `./results.csv`, and
+    compute-sanitizer's log is named whole in the working directory.
     Default roots are unchanged: the working directory for in-process backends,
     `bench-out/` for wrapped ones.
+    ([#31](https://github.com/apexedgesystems/vernier/pull/31),
+    [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **Unknown long options produce a warning** -- a test binary given a `--option`
   that neither vernier nor GoogleTest recognizes prints one stderr line naming
   it (`[WARN] unknown option '--target-tmie': ...`); the argument is still
@@ -287,7 +304,12 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `vernier::bench::ProfilerRegistry::finishRun()` as the
   [advanced guide](src/bench/docs/ADVANCED_GUIDE.md#perf_main-macro) shows; a
   script that matched `bench run`'s `parse error` matches
-  `the benchmark exited with status`.
+  `the benchmark exited with status`; a benchmark that builds a profiler itself
+  drops a `--profile-frequency` for a backend other than gperf, and one that
+  builds a Compute Sanitizer or Nsight profiler starts under that tool or
+  through `bench run --profile compute-sanitizer`, `nsight` or `ncu`.
+  ([#63](https://github.com/apexedgesystems/vernier/pull/63),
+  [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **`--profile-check` also checks one selected request** -- given
   `--profile <name>` and that request's options, it adds a `Selected request`
   row with the report a run of the request prints, `--profile-check-json` adds
@@ -296,6 +318,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   old text header needs the new one,
   `=== Profiler Backend Doctor (default mode of each backend) ===`, and a
   backend registered without a check reports `unverified` instead of OK.
+  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **bpftrace and offcpu run as the current user unless `BENCH_SUDO=1`** --
   **Action needed:** a setup that relied on bpftrace's implicit `sudo -n` sets
   `BENCH_SUDO=1` (or `true`, `yes`, `on`). `PERF_BPF_SUDO` remains through
@@ -359,8 +382,28 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   the Rust CI job and `make verify` run it after the Rust tests.
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
 
+### Deprecated
+
+- `VERNIER_REGISTER_PROFILER_BACKEND`, `PERF_LATENCY`, `EXPECT_STABLE_CV` and
+  the other public functions and macros that nothing in vernier needs are
+  deprecated, and a backend registered with a check that takes no request
+  fails `--profile-analyze` and leaves `--bpf` unverified. Move to the
+  replacements the pull request lists before the next ABI step removes the
+  deprecated names. ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+
+### Removed
+
+- **Breaking:** `RAPLDomain` and `RAPLProfiler::isAvailable()` are removed,
+  and `profiler_env::isRunningUnderValgrind()` reads only the process's memory
+  map, not a `RUNNING_ON_VALGRIND` variable, which valgrind never sets. Check
+  RAPL with `checkRaplRequest()` and its result's `collectionReady()`.
+  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+
 ### Fixed
 
+- A profiler whose artifact folder cannot be created fails its case once,
+  naming the folder and the reason, and the run exits with status 4 if its
+  tests passed. ([#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **The CSV schema is described once, with the columns the file has** -- in
   the API reference, in the writer's order with `wallP99` and `wallP999`, the
   row names and when a cell is empty.
@@ -471,8 +514,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `bench summary`, `bench compare` and `bench doctor` say so, and `--analyze`
   is refused under ncu. **Action needed:** measure performance in a run
   without ncu, and rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 8).
-  ([#73](https://github.com/apexedgesystems/vernier/pull/73))
+  (`BENCH_ABI_VERSION` is 9).
+  ([#73](https://github.com/apexedgesystems/vernier/pull/73),
+  [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - The CSV tools keep test names as written: `bench summary` and
   `bench compare` name the line a refused row starts on, as an editor counts
   lines, and print a name of any length, `bench compare --markdown` keeps each
@@ -549,15 +593,16 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   [the capture window](src/bench/docs/BPF_SCRIPTS.md#the-capture-window));
   `wakeup_latency.bt` histograms do not compare with earlier ones, and copies of
   the bundled scripts should filter `sched_process_exit` on `tid == {{PID}}`.
-- **bpftrace finds its scripts from any directory and reads `PERF_BPF` as a
-  boolean** -- `--bpf-scripts DIR` selects another directory, `--bpf` takes a
-  path with or without `.bt` (see
-  [selecting scripts](src/bench/docs/BPF_SCRIPTS.md#selecting-scripts)), a run's
-  files land in its capture folder, and `yes` and `on` turn `PERF_BPF` on.
-  **Action needed:** a `--bpf` name containing `/` is a path from the working
-  directory, an installed library whose source tree is gone needs
-  [`--bpf-scripts`](src/bench/docs/BPF_SCRIPTS.md#scripts), and an invalid
-  `PERF_BPF` value is a configuration error, not off.
+  ([#78](https://github.com/apexedgesystems/vernier/pull/78))
+- **bpftrace finds its scripts from any directory** -- `--bpf-scripts DIR`
+  selects another directory, `--bpf` takes a path with or without `.bt` (see
+  [selecting scripts](src/bench/docs/BPF_SCRIPTS.md#selecting-scripts)), and a
+  run's files land in its capture folder. **Action needed:** a `--bpf` name
+  containing `/` is a path from the working directory, and an installed library
+  whose source tree is gone needs
+  [`--bpf-scripts`](src/bench/docs/BPF_SCRIPTS.md#scripts).
+  ([#64](https://github.com/apexedgesystems/vernier/pull/64),
+  [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **bpftrace and offcpu trust only a tracer seen to exit cleanly** -- a capture
   is complete only when its tracer is seen to exit with status 0 after the stop;
   otherwise the run says how the tracer ended or why that could not be observed,
@@ -1025,10 +1070,15 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   more than once wrote only its last measurement; now every completed
   measurement writes its own row, a case measured more than once in a test
   names its rows `<case>/<label>` (with `#n` after an empty or repeated label),
-  and a test that measures once keeps its name. **Migration:** re-record a
+  and a test that measures once keeps its name. Under perf, gperf, bpftrace or
+  offcpu each row's `profileDir` names its own measurement's folder,
+  `<Suite.Case>.<tool>.<n>/` from the second on. **Migration:** re-record a
   baseline taken from a test that measured more than once, since
-  `bench compare --fail-on-regression` reports its single old row missing, and
-  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 8).
+  `bench compare --fail-on-regression` reports its single old row missing,
+  read each row's files from its `profileDir`, and rebuild benchmarks against
+  these headers (`BENCH_ABI_VERSION` is 9).
+  ([#58](https://github.com/apexedgesystems/vernier/pull/58),
+  [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - **The end-of-run table counts rows and tests apart** -- when a test published
   more than one row the footer reads like
   `17 rows from 8 tests | 15 stable | 2 unstable`, the stable and unstable
@@ -1121,8 +1171,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   missing. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - A benchmark compiled without gperftools' headers lays out `GperfProfiler` as
   libbench does. **Action needed:** rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 8).
-  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+  (`BENCH_ABI_VERSION` is 9).
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#78](https://github.com/apexedgesystems/vernier/pull/78))
 - Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose
   benchmark failed or crashed, with the benchmark's exit status, instead of
   reporting the run as a capture.

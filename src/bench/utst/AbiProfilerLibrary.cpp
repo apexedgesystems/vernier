@@ -5,8 +5,8 @@
  * library builds for header code to call through.
  *
  * Compiled into two small shared libraries: one from this tree's headers,
- * one from a copy as they were before Profiler had its abortMeasure() slot
- * (AbiBeforeAbortSlotHeaders.cmake).
+ * one from a copy as they were before Profiler had its endMeasure() slot
+ * (AbiBeforeLastSlotHeaders.cmake).
  */
 
 #include "src/bench/inc/Profiler.hpp"

@@ -32,7 +32,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <initializer_list>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -1471,17 +1473,15 @@ private:
 ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const ReadinessContext& ctx) {
   auto plan = std::make_shared<BpftracePlan>();
   plan->context = std::make_shared<const ReadinessContext>(ctx);
-  // PERF_BPF turns tracing on without --profile bpftrace, for a profiler made
-  // directly; read with the grammar of every boolean setting.
-  const std::optional<std::string> ENABLE_RAW = ctx.get("PERF_BPF");
-  const EnvBool ENABLE = parseEnvBool(ENABLE_RAW);
-  if (ENABLE == EnvBool::INVALID) {
-    return readinessResult(ReadinessCause::CONFIGURATION,
-                           "PERF_BPF='" + *ENABLE_RAW + "' is not a boolean",
-                           "Use 1, true, yes or on to trace with bpftrace without --profile "
-                           "bpftrace; 0, false, no, off or an empty value to trace only with it.");
-  }
-  plan->envEnabled = ENABLE == EnvBool::TRUE_VALUE;
+  // PERF_BPF has no effect: a bpftrace profiler captures once its check has
+  // passed, whether the profiler guard built it or a benchmark did. Set, to
+  // any value, it is noted as deprecated beside a ready result.
+  const std::optional<std::string> PERF_BPF = ctx.get("PERF_BPF");
+  const std::string PERF_BPF_NOTE =
+      PERF_BPF ? "PERF_BPF='" + *PERF_BPF +
+                     "' has no effect: a bpftrace profiler captures once its check passes. "
+                     "PERF_BPF is deprecated: remove it."
+               : std::string{};
   const std::string SCRIPTS_DIR = scriptsDirectory(ctx);
   plan->outputDir = ctx.get("PERF_BPF_OUT").value_or("");
   plan->format = ctx.get("PERF_BPF_FMT").value_or("text");
@@ -1561,9 +1561,11 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
   // stop it with the run's first stop signal. The copy also prints its attach
   // line and exits by itself, and it lives in a private directory: the run's
   // own copy goes in a capture folder that does not exist before the run.
+  // The copies run at once, each in a directory of its own, so the check
+  // takes one copy's time whatever the number of scripts.
   const bool SUDO = plan->route.privilege.route == PrivilegeRoute::SCOPED_SUDO;
-  const ProbeScratch SCRATCH(ctx);
-  std::optional<ReadinessResult> caveat;
+  std::vector<std::unique_ptr<const ProbeScratch>> scratches;
+  std::vector<bpftrace_tool::AttachProbe> probes;
   std::string runCommands;
   for (std::size_t i = 0; i < plan->scripts.size(); ++i) {
     const std::string RUN_COMMAND =
@@ -1578,6 +1580,8 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
             bpftrace_tool::captureWindowProgram(WINDOW_LABEL, static_cast<long>(ctx.self()), 0, 0);
     copy += "\n" + bpftrace_tool::attachLineProgram();
     copy += "\ninterval:s:" + std::to_string(PROBE_SELF_EXIT_S) + " { exit(); }\n";
+    scratches.push_back(std::make_unique<const ProbeScratch>(ctx));
+    const ProbeScratch& SCRATCH = *scratches.back();
     const std::string COPY_PATH = SCRATCH.write("probe" + std::to_string(i) + ".bt", copy);
     if (COPY_PATH.empty()) {
       const std::string BASE = ctx.get("TMPDIR").value_or("");
@@ -1599,7 +1603,21 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
                           "scripts do; the backend stops it when the measured repeats end.";
     probe.graceMs = PROBE_RUN_MS;
     probe.selfExitMs = PROBE_SELF_EXIT_S * 1000;
-    auto verdict = bpftrace_tool::probeAttach(plan->route, probe, ctx, SCRATCH.path());
+    probes.push_back(std::move(probe));
+  }
+  // The first copy runs on this thread and every other on a thread of its
+  // own; their verdicts are read in the scripts' order, so the first refusal
+  // decides and the first other verdict is the caveat.
+  const auto RUN = [&](std::size_t i) {
+    return bpftrace_tool::probeAttach(plan->route, probes[i], ctx, scratches[i]->path());
+  };
+  std::vector<std::future<std::optional<ReadinessResult>>> others;
+  for (std::size_t i = 1; i < probes.size(); ++i) {
+    others.push_back(std::async(std::launch::async, RUN, i));
+  }
+  std::optional<ReadinessResult> caveat;
+  for (std::size_t i = 0; i < probes.size(); ++i) {
+    std::optional<ReadinessResult> verdict = i == 0 ? RUN(0) : others[i - 1].get();
     if (verdict && verdict->report.status == EnvReport::Status::Error) {
       // The window adds a dependency of its own: say so when it is the one
       // refused.
@@ -1633,15 +1651,20 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
                          "), SIGTERM and SIGKILL through sudo, and "
                    : std::string{}) +
              "the run's capture";
+  // What a ready result says beside it: the privilege decision's warning and
+  // a deprecated setting's note, each whole sentences.
+  std::string notes = plan->route.privilege.warning;
+  if (!PERF_BPF_NOTE.empty()) {
+    notes += (notes.empty() ? "" : " ") + PERF_BPF_NOTE;
+  }
   ReadinessResult result;
   if (caveat) {
     result = *caveat;
-    if (!plan->route.privilege.warning.empty()) {
-      result.report.message += "; " + plan->route.privilege.warning;
+    if (!notes.empty()) {
+      result.report.message += "; " + notes;
     }
-  } else if (!plan->route.privilege.warning.empty()) {
-    result =
-        readinessResult(ReadinessCause::CAVEAT, message + "; " + plan->route.privilege.warning, "");
+  } else if (!notes.empty()) {
+    result = readinessResult(ReadinessCause::CAVEAT, message + "; " + notes, "");
   } else {
     result = readinessResult(ReadinessCause::READY, message, "");
   }
@@ -1653,25 +1676,44 @@ ReadinessResult checkBpftraceRequest(const ReadinessRequest& request, const Read
 // BpftraceProfiler Implementation
 // ============================================================================
 
+namespace {
+
+/**
+ * @brief The folder the @p window-th capture (from 1) of the case @p testName
+ * goes into, created: PERF_BPF_OUT's, which every case and window shares,
+ * when it is set and no artifact root is; otherwise the window's own under
+ * the root (profiler_env::windowArtifactDir()). std::nullopt when it cannot
+ * be created, once the case's failure is reported.
+ */
+std::optional<std::string> captureFolder(const std::string& artifactRoot,
+                                         const std::string& testName, const BpftracePlan& plan,
+                                         unsigned window) {
+  if (!artifactRoot.empty() || plan.outputDir.empty()) {
+    return profiler_env::windowArtifactDir("bpftrace", artifactRoot, testName, "bpf", window);
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(plan.outputDir, ec);
+  if (ec) {
+    ProfilerRegistry::instance().reportFailure(
+        "bpftrace", testName, profiler_env::artifactFolderFailure(plan.outputDir, ec));
+    return std::nullopt;
+  }
+  return plan.outputDir;
+}
+
+} // namespace
+
 class BpftraceProfiler::Impl {
 public:
-  Impl(const PerfConfig& cfg, const std::string& testName, std::shared_ptr<const BpftracePlan> plan)
-      : plan_(std::move(plan)), testName_(testName) {
-    enabled_ = cfg.profileTool == "bpftrace" || plan_->envEnabled;
-    std::string outputDir = plan_->outputDir;
-    if (!cfg.artifactRoot.empty()) {
-      outputDir = cfg.artifactRoot + "/" + profiler_env::artifactDirName(testName, "bpf");
-    }
-    // PERF_BPF_OUT or the artifact root already fixed the folder; otherwise
-    // the shared rule names it.
-    if (outputDir.empty()) {
-      artifactDir_ = profiler_env::resolveArtifactDir(cfg.profileTool, "", testName, "bpf");
-    } else {
-      artifactDir_ = outputDir;
-      std::error_code ec;
-      std::filesystem::create_directories(artifactDir_, ec);
-    }
-  }
+  /**
+   * @p artifactDir is the folder the case's first capture goes into, already
+   * there; every other window's comes from captureFolder() under
+   * @p artifactRoot.
+   */
+  Impl(std::shared_ptr<const BpftracePlan> plan, const std::string& testName,
+       std::string artifactRoot, std::string artifactDir)
+      : plan_(std::move(plan)), testName_(testName), artifactRoot_(std::move(artifactRoot)),
+        artifactDir_(std::move(artifactDir)) {}
 
   /**
    * @brief Start the capture window's arm thread, launch every script's
@@ -1682,13 +1724,22 @@ public:
    * acknowledgements begins.
    */
   void beforeMeasure() {
-    if (!enabled_) {
-      return;
-    }
     // A window that ended through neither afterMeasure() nor abortMeasure()
     // (hooks attached without the abort hook) left its tracers: they are no
     // part of this capture.
     discardRunners("the previous measured window did not end through the profiler's hooks");
+    // Each window after the first traces into a folder of its own, so its
+    // output replaces no other window's. One that cannot be created is the
+    // case's failure, reported once: this window then starts no tracer and
+    // names no folder.
+    if (++windows_ > 1) {
+      const std::optional<std::string> DIR =
+          captureFolder(artifactRoot_, testName_, *plan_, windows_);
+      artifactDir_ = DIR.value_or("");
+      if (!DIR) {
+        return;
+      }
+    }
     const pid_t TARGET = ::getpid();
     stopTid_ = bpftrace_tool::currentThreadId();
     const bpftrace_tool::ArmThread ARM;
@@ -1726,12 +1777,14 @@ public:
   }
 
   /**
-   * @brief On the thread that started the capture: read what each armed
-   * tracer wrote during the measured repeats, then wait, as the capture
-   * window's STOP_THREAD, until every armed tracer has acknowledged the stop
-   * or ended, up to the plan's disarmWaitMs; then stop and judge each.
+   * @brief On the thread that started the capture, once the last measured
+   * call has returned: read what each armed tracer wrote during the measured
+   * repeats, then wait, as the capture window's STOP_THREAD, until every
+   * armed tracer has acknowledged the stop or ended, up to the plan's
+   * disarmWaitMs; then stop and judge each. The outcomes are recorded by
+   * afterMeasure(). A second call finds each runner done and does nothing.
    */
-  void afterMeasure() {
+  void endMeasure() {
     if (runners_.empty()) {
       return;
     }
@@ -1758,6 +1811,13 @@ public:
     }
     for (auto& runner : runners_) {
       runner->finish(TARGET, STOPPING);
+    }
+  }
+
+  /** @brief Record how each tracer's capture ended, the window ended first where it is not. */
+  void afterMeasure() {
+    endMeasure();
+    for (auto& runner : runners_) {
       record(runner->outcome());
     }
     runners_.clear();
@@ -1812,8 +1872,9 @@ private:
 
   std::shared_ptr<const BpftracePlan> plan_;
   std::string testName_; ///< The case whose capture this is, as the run's record names it.
-  bool enabled_ = false;
-  std::string artifactDir_;
+  std::string artifactRoot_;
+  std::string artifactDir_; ///< The folder of the window begun last.
+  unsigned windows_ = 0; ///< The measured windows begun, which number the folders after the first.
   std::vector<std::unique_ptr<BpfRunner>> runners_;
   long stopTid_ = -1; ///< The thread that started the capture, which the window's stop names.
   std::optional<ReadinessResult> outcome_;
@@ -1843,45 +1904,41 @@ std::shared_ptr<const BpftracePlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const BpftracePlan>(result.plan);
 }
 
-#ifdef __linux__
-/** @brief The bpftrace decision for @p cfg in a snapshot of this process. */
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "bpftrace";
-  return checkBpftraceRequest(request, CTX);
-}
-#endif
-
 } // namespace
 
-BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
+BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName) {
 #ifdef __linux__
-  // Reported as the registry reports its own decisions; a rejected request
-  // leaves no folder behind.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (!ProfilerRegistry::instance().reportDecision("bpftrace", DECISION)) {
-    return;
-  }
-  auto plan = readyPlan(DECISION);
+  // Decided as the registry decides the request, once for the run; a
+  // rejected request leaves no folder behind.
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("bpftrace", cfg));
   if (!plan) {
     return;
   }
-  impl_ = std::make_unique<Impl>(cfg_, testName_, std::move(plan));
-  artifactDir_ = impl_->artifactDir();
+  // A folder that cannot be created is the case's failure, reported once:
+  // nothing then captures for it.
+  if (auto dir = captureFolder(cfg.artifactRoot, testName, *plan, 1)) {
+    impl_ = std::make_unique<Impl>(std::move(plan), testName, cfg.artifactRoot, std::move(*dir));
+    artifactDir_ = impl_->artifactDir();
+  }
+#else
+  (void)cfg;
+  (void)testName;
 #endif
 }
 
 BpftraceProfiler::BpftraceProfiler(const PerfConfig& cfg, std::string testName,
-                                   std::shared_ptr<const BpftracePlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)) {
+                                   std::shared_ptr<const BpftracePlan> plan) {
 #ifdef __linux__
-  if (plan) {
-    impl_ = std::make_unique<Impl>(cfg_, testName_, std::move(plan));
+  if (!plan) {
+    return;
+  }
+  if (auto dir = captureFolder(cfg.artifactRoot, testName, *plan, 1)) {
+    impl_ = std::make_unique<Impl>(std::move(plan), testName, cfg.artifactRoot, std::move(*dir));
     artifactDir_ = impl_->artifactDir();
   }
 #else
+  (void)cfg;
+  (void)testName;
   (void)plan;
 #endif
 }
@@ -1902,6 +1959,21 @@ void BpftraceProfiler::beforeMeasure() {
 #ifdef __linux__
   if (impl_) {
     impl_->beforeMeasure();
+    artifactDir_ = impl_->artifactDir();
+  }
+#endif
+}
+
+void BpftraceProfiler::endMeasure() noexcept {
+#ifdef __linux__
+  if (impl_) {
+    try {
+      impl_->endMeasure();
+    } catch (...) {
+      // Out of memory while a tracer was stopped or judged: afterMeasure()
+      // records what the runners kept, and each tracer still running is
+      // stopped when its runner goes.
+    }
   }
 #endif
 }
@@ -1929,10 +2001,7 @@ void BpftraceProfiler::abortMeasure() noexcept {
 
 std::unique_ptr<Profiler> makeBpftraceProfiler(const PerfConfig& cfg, const std::string& testName) {
 #ifdef __linux__
-  const ReadinessResult DECISION = decideNow(cfg);
-  auto plan = ProfilerRegistry::instance().reportDecision("bpftrace", DECISION)
-                  ? readyPlan(DECISION)
-                  : nullptr;
+  auto plan = readyPlan(ProfilerRegistry::instance().decideFor("bpftrace", cfg));
   if (!plan) {
     return nullptr;
   }
@@ -1949,11 +2018,7 @@ namespace {
 std::unique_ptr<Profiler> makePlannedBpftraceProfiler(const PerfConfig& cfg,
                                                       const std::string& testName,
                                                       const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<BpftraceProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<BpftraceProfiler, BpftracePlan>("bpftrace", cfg, testName, result);
 }
 
 } // namespace

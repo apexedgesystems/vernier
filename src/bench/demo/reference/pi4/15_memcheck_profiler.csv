@@ -1,3 +1,3 @@
 test,cycles,repeats,warmup,threads,msgBytes,console,nonBlocking,minLevel,wallMedian,wallP10,wallP90,wallP99,wallP999,wallMin,wallMax,wallMean,wallStddev,wallCV,callsPerSecond,stable,cvThreshold,timestamp,gitHash,hostname,platform
-Memcheck.JoinV0,52,10,1,1,64,0,0,INFO,951.026,950.361,951.479,951.904,951.947,950.061,951.952,950.952,0.513642,0.000540135,1051.5,1,0.1,2026-11-28T19:00:13Z,unknown,raspberrypi,aarch64
-Memcheck.JoinV1,2515,10,1,1,64,0,0,INFO,20.965,20.3077,21.0399,21.0734,21.0768,19.9134,21.0772,20.8211,0.36035,0.0173069,47698.4,1,0.1,2026-11-28T19:00:14Z,unknown,raspberrypi,aarch64
+Memcheck.JoinV0,53,10,1,1,64,0,0,INFO,934.343,933.984,935.413,937.909,938.158,933.902,938.186,934.756,1.20126,0.00128511,1070.27,1,0.1,2026-12-14T01:15:49Z,unknown,raspberrypi,aarch64
+Memcheck.JoinV1,2494,10,1,1,64,0,0,INFO,20.7662,20.6618,20.9408,20.9897,20.9946,20.2725,20.9951,20.7507,0.180895,0.00871751,48155.1,1,0.1,2026-12-14T01:15:50Z,unknown,raspberrypi,aarch64

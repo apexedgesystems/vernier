@@ -3,7 +3,8 @@
 #
 # `--version` prints a version, or fails in mode version-fails. Any other
 # invocation is an attach (`-q [-B none] [-f json] <script>` or
-# `-e <program> [pid]`), which FAKE_BPFTRACE_MODE selects:
+# `-e <program> [pid]`), which FAKE_BPFTRACE_MODE selects; with FAKE_MODE_IN
+# set, only for a program that contains its text, any other running as ok:
 #   ok           run until signalled; a program with an interval:s:N or
 #                interval:ms:N probe (a readiness probe's self-exit) ends by
 #                itself then; one without that exits on sched_process_exit
@@ -44,7 +45,10 @@
 # prints its programs' output only once it has attached every probe. A
 # tracer still starting, or attaching (slow-attach), ends at once on SIGINT,
 # as bpftrace does before it sets its handler; once attached it ends on
-# SIGINT with status 0.
+# SIGINT with status 0. With FAKE_ATTACH_WITH=<n> a readiness probe attaches
+# only once FAKE_LOG records <n> launches with -q, its own included (30 s at
+# most): the probes of <n> scripts all attach when they run at once, and the
+# first does not when each starts after the last has stopped.
 #
 # A program that holds the capture window the backends append (a printf of
 # "<label> armed %d %d" in a program filtered on "pid == <target>", whose arm
@@ -140,6 +144,12 @@ while [ $# -gt 0 ]; do
     ;;
   esac
 done
+if [ -n "${FAKE_MODE_IN:-}" ]; then
+  case "$program" in
+  *"$FAKE_MODE_IN"*) ;;
+  *) mode=ok ;;
+  esac
+fi
 
 case "$mode" in
 eperm)
@@ -308,6 +318,14 @@ if [ "$mode" = "end-early" ]; then
 fi
 if [ "$mode" = "slow-attach" ]; then
   nap "${FAKE_ATTACH_S:-3}"
+fi
+if [ -n "${FAKE_ATTACH_WITH:-}" ] && [ -n "$attach_line" ]; then
+  waits=600
+  while [ "$waits" -gt 0 ] &&
+    [ "$(grep -c '^bpftrace -q ' "${FAKE_LOG:-/dev/null}")" -lt "$FAKE_ATTACH_WITH" ]; do
+    sleep 0.05
+    waits=$((waits - 1))
+  done
 fi
 
 # True when thread $1 of the watched process is named $2.

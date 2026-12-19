@@ -100,7 +100,9 @@ TEST(NvtxRanges, RecordedByNsightSystems) {
   GTEST_SKIP() << "this build has no NVTX headers (the CUDA toolkit's nvtx3), so the demo's "
                   "ranges and the Nsight backend's compile to nothing";
 #else
-  if (!vernier::bench::profiler_env::isOnPath("nsys")) {
+  const auto NSYS =
+      vernier::bench::resolveExecutable("nsys", vernier::bench::ReadinessContext::capture());
+  if (!NSYS || !NSYS->executable) {
     GTEST_SKIP() << "nsys is not on PATH; this test runs the demo under Nsight Systems";
   }
   int devices = 0;

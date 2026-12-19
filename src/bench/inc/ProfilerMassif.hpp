@@ -41,6 +41,11 @@ namespace bench {
 
 /* ----------------------------- MassifProfiler ----------------------------- */
 
+/**
+ * @brief Names where massif's data goes. Massif samples the whole process
+ * while valgrind runs it and writes its output file at process exit, so the
+ * measurement hooks have nothing to do.
+ */
 class MassifProfiler final : public Profiler {
 public:
   /**
@@ -58,14 +63,8 @@ public:
   std::string toolName() const noexcept override { return "massif"; }
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
-  void beforeMeasure() override;
-  void afterMeasure(const Stats& s) override;
-
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
-  std::shared_ptr<const valgrind_tool::ValgrindPlan> plan_;
 };
 
 /* --------------------------------- API --------------------------------- */

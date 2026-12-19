@@ -41,6 +41,7 @@
 #include <gtest/gtest.h>
 
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -56,6 +57,7 @@
 #include <iterator>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1004,4 +1006,75 @@ TEST(PerfWatchdogTest, ThrowingCallbackTurnsTheWatchdogOff) {
   const auto ROW = PerfRegistry::instance().take();
   ASSERT_TRUE(ROW.has_value()) << "the next case published no row";
   EXPECT_EQ(ROW->testName, "Watchdog.Next");
+}
+
+namespace {
+
+/** @brief A case under --profile whose watchdog gives the measured loop @p seconds. */
+vernier::bench::PerfConfig watchedFor(int seconds) {
+  vernier::bench::PerfConfig cfg;
+  cfg.cycles = 1;
+  cfg.repeats = 1;
+  cfg.profileTool = "perf"; // a requested profile arms the watchdog; no profiler is made here
+  cfg.profileTestTimeoutSecs = seconds;
+  return cfg;
+}
+
+} // namespace
+
+/**
+ * @test The deadline is the measured calls': an end hook that outlasts it, as
+ * a profiler's stop may, completes, and a measured callback that outlasts it
+ * still ends the process with exit status 2. Each runs in a process of its
+ * own, the two at once, so the case takes the one deadline.
+ */
+TEST(PerfWatchdogTest, EndHookOutlastingTheDeadlineCompletes) {
+  if (THREAD_SANITIZER) {
+    GTEST_SKIP() << "the thread sanitizer ends a child of a multi-threaded fork() that starts a "
+                    "thread (die_after_fork), as this child may";
+  }
+  using namespace std::chrono_literals;
+  const pid_t STOPPING = ::fork();
+  ASSERT_NE(STOPPING, -1);
+  if (STOPPING == 0) {
+    try {
+      vernier::bench::PerfCase perf{"Watchdog.SlowStop", watchedFor(1)};
+      perf.setEndMeasureHook(
+          [](const vernier::bench::PerfCase&) { std::this_thread::sleep_for(1200ms); });
+      perf.measured([] {});
+    } catch (...) {
+      std::_Exit(3);
+    }
+    std::_Exit(0);
+  }
+  EXPECT_EXIT(
+      {
+        vernier::bench::PerfCase perf("Watchdog.HungLoop", watchedFor(1));
+        perf.measured([] { std::this_thread::sleep_for(3s); });
+      },
+      ::testing::ExitedWithCode(2), "watchdog timeout: test 'Watchdog\\.HungLoop'");
+  int status = 0;
+  ASSERT_EQ(::waitpid(STOPPING, &status, 0), STOPPING);
+  EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0)
+      << "the case whose end hook outlasted the deadline ended with status " << status;
+}
+
+/**
+ * @test throughputLoop() measures through measured(): its calls run under the
+ * watchdog, and its end hook with the watchdog off.
+ */
+TEST(PerfWatchdogTest, ThroughputLoopsEndHookRunsWithTheWatchdogOff) {
+  bool inLoop = false;
+  bool inEndHook = true;
+  {
+    vernier::bench::PerfCase perf{"Watchdog.Throughput", watchedFor(30)};
+    perf.setEndMeasureHook(
+        [&](const vernier::bench::PerfCase&) { inEndHook = perf_watchdog::g_armed.load(); });
+    perf.throughputLoop([&] { inLoop = perf_watchdog::g_armed.load(); });
+  }
+  const bool ARMED = perf_watchdog::g_armed.load();
+  perf_watchdog::disarm(); // left armed, it would end this process in 30 s
+  EXPECT_TRUE(inLoop) << "the loop ran without the watchdog";
+  EXPECT_FALSE(inEndHook) << "the end hook ran under the watchdog";
+  EXPECT_FALSE(ARMED) << "the loop left the watchdog armed";
 }

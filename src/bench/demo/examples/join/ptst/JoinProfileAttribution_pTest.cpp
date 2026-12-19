@@ -84,7 +84,8 @@ PERF_TEST(GperfProfiler, ProfileAttribution) {
   if (GPERF.status == ub::EnvReport::Status::Error) {
     GTEST_SKIP() << "gperf backend unavailable: " << GPERF.message;
   }
-  if (!ub::profiler_env::isOnPath("google-pprof")) {
+  const auto PPROF = ub::resolveExecutable("google-pprof", ub::ReadinessContext::capture());
+  if (!PPROF || !PPROF->executable) {
     GTEST_SKIP() << "google-pprof is not on PATH; it reads the profiles";
   }
 

@@ -65,7 +65,9 @@ sight. `--profile-args` changes what runs: text that starts with `record` runs
 `perf record` instead and writes `perf.data` (see [Record Mode](#record-mode)),
 `mem` and `c2c` select `perf mem record` and `perf c2c record`, and any other
 text is appended to the `perf stat` command (see
-[Adding an Event](#adding-an-event)).
+[Adding an Event](#adding-an-event)). A test that measures more than once gets
+a folder for each measured window, `<Suite.Case>.perf.2/` for its second and so
+on, and each CSV row names its own window's.
 
 **Needs:** perf installed (`linux-perf` on Debian, in the rig's
 [one-time setup](../../docs/rigs/RIG_PI4.md#2-one-time-setup)), and permission

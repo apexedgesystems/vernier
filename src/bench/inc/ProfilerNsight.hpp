@@ -13,14 +13,16 @@
  *    the capture.
  *  - Without a session the request fails at its readiness check
  *    (ProfilerNsightChecks.hpp), which prints the command that captures the
- *    run, and no backend is built. A backend built directly prints that
- *    command once per test, and its measurement proceeds unprofiled.
+ *    run, and no backend is built. Built directly, by its constructor or
+ *    makeNsightProfiler(), the backend takes the run's decision for the
+ *    request (ProfilerRegistry::decideFor()): a request the run refuses fails
+ *    as a run's does, with the same report, and nothing is marked.
  *  - Each measured window is marked with an NVTX range named after the test.
  *    A window that ends by an exception pops its range at once
  *    (abortMeasure()), so what runs after the failure is outside it and the
  *    next window pushes a range of its own.
- *  - Artifact folder: `<artifactRoot>/<Suite.Case>.nsight/` (`.ncu/` for
- *    --profile ncu), or the runner's folder under `bench run`.
+ *  - Artifact folder: the runner's folder under `bench run`; none under a
+ *    wrap typed by hand, whose report goes where its -o says.
  *
  * Usage:
  *  @code{.cpp}
@@ -52,6 +54,7 @@
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/Profiler.hpp"
+#include "src/bench/inc/ProfilerReadiness.hpp"
 
 namespace vernier {
 namespace bench {
@@ -111,36 +114,48 @@ inline constexpr std::array<const char*, 11> REPLAY_METRICS = {
 
 class NsightProfiler final : public Profiler {
 public:
+  /**
+   * @brief Build from the run's decision for the request, which the registry
+   * makes and reports (ProfilerRegistry::decideFor()): one that cannot
+   * collect fails the run, names no folder and leaves the hooks with nothing
+   * to do.
+   */
   NsightProfiler(const PerfConfig& cfg, std::string testName);
+
+  /** @brief Build from a decision already made (the registry's path). */
+  NsightProfiler(const PerfConfig& cfg, std::string testName, const ReadinessResult& decision);
   ~NsightProfiler() override;
 
   std::string toolName() const noexcept override { return "nsight"; }
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
   void beforeMeasure() override;
+  /** @brief The last measured call returned: pop the window's range. */
+  void endMeasure() noexcept override;
   void afterMeasure(const Stats& s) override;
   void abortMeasure() noexcept override;
 
 private:
-  /// The command that captures this run in the selected mode, for a run no
-  /// Nsight tool started.
-  void printWrapCommand() const;
   void popRange() noexcept;
 
-  PerfConfig cfg_{};
   std::string testName_;
   std::string artifactDir_;
-  NsightMode mode_ = NsightMode::Systems;
 
   // True while the NVTX range pushed by beforeMeasure() is open, so it is
-  // popped exactly once: by afterMeasure(), by abortMeasure() when the window
-  // ends by an exception, or by the destructor.
+  // popped exactly once: by endMeasure() or afterMeasure(), by abortMeasure()
+  // when the measurement ends by an exception, or by the destructor.
   bool nvtxRangePush_ = false;
+  bool ready_ = false; ///< The decision lets collection run: a session records the process.
 };
 
 /* --------------------------------- API --------------------------------- */
 
-/** @brief Factory: creates Nsight profiler (definition in ProfilerNsight.cu). */
+/**
+ * @brief Factory: the backend for the run's decision for the request
+ * (ProfilerRegistry::decideFor()) when the decision lets collection run,
+ * which it does only under an nsys or ncu session; nullptr otherwise, once
+ * the decision has been reported and the run failed.
+ */
 std::unique_ptr<Profiler> makeNsightProfiler(const PerfConfig& cfg, const std::string& testName);
 
 } // namespace bench

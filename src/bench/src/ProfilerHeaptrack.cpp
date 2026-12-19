@@ -400,13 +400,6 @@ std::shared_ptr<const HeaptrackPlan> readyPlan(const ReadinessResult& result) {
   return std::dynamic_pointer_cast<const HeaptrackPlan>(result.plan);
 }
 
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "heaptrack";
-  return checkHeaptrackRequest(request, CTX);
-}
-
 } // namespace
 
 /* ----------------------------- Check ----------------------------- */
@@ -435,24 +428,20 @@ ReadinessResult checkHeaptrackRequestWithMaps(const ReadinessRequest& request,
 
 /* ----------------------------- HeaptrackProfiler ----------------------------- */
 
-HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string testName)
-    : cfg_(cfg), testName_(std::move(testName)) {
-  // Decided first and reported as the registry reports its own decisions; a
-  // request that cannot collect creates nothing.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (ProfilerRegistry::instance().reportDecision("heaptrack", DECISION)) {
+HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string /*testName*/) {
+  // Decided as the registry decides the request, once for the run; a request
+  // that cannot collect creates nothing.
+  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("heaptrack", cfg);
+  if (DECISION.collectionReady()) {
     plan_ = readyPlan(DECISION);
-    artifactDir_ = profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_,
-                                                    "heaptrack");
+    // The trace is where the wrap writes it: no folder is created.
+    artifactDir_ = profiler_env::wholeProcessArtifactDir("heaptrack");
   }
 }
 
-HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string testName,
+HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& /*cfg*/, std::string /*testName*/,
                                      std::shared_ptr<const HeaptrackPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "heaptrack");
-}
+    : artifactDir_(profiler_env::wholeProcessArtifactDir("heaptrack")), plan_(std::move(plan)) {}
 
 void HeaptrackProfiler::beforeMeasure() {
   if (operatorNewReplaced(mapsOf(::getpid()))) {
@@ -474,10 +463,6 @@ void HeaptrackProfiler::beforeMeasure() {
   }
 }
 
-void HeaptrackProfiler::afterMeasure(const Stats& /*s*/) {
-  // heaptrack writes its trace at process exit; nothing to do per-measure.
-}
-
 /* --------------------------------- API --------------------------------- */
 
 std::unique_ptr<Profiler> makeHeaptrackProfiler(const PerfConfig& cfg,
@@ -490,11 +475,8 @@ namespace {
 std::unique_ptr<Profiler> makePlannedHeaptrackProfiler(const PerfConfig& cfg,
                                                        const std::string& testName,
                                                        const ReadinessResult& result) {
-  auto plan = readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<HeaptrackProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<HeaptrackProfiler, HeaptrackPlan>("heaptrack", cfg, testName,
+                                                                   result);
 }
 
 } // namespace

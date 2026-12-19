@@ -185,6 +185,9 @@ protected:
     ub::ProfilerRegistry::instance().resetFailures();
   }
 
+  /** @brief A multi-GPU row measured under ncu, and what it and its console block hold. */
+  void multiGpuRowUnderNcu();
+
   /** @brief The row the harness published for the measurement just taken. */
   static ub::PerfRow lastRow() {
     auto row = ub::PerfRegistry::instance().take();
@@ -775,17 +778,27 @@ TEST_F(PerfGpuHarnessTest, BaselineAndKernelAreTwoRows) {
 
 namespace {
 
+/** @brief Rows the registry has published so far. */
+std::size_t publishedRows() { return ub::PerfRegistry::instance().summary().size(); }
+
 /** @brief What one case's hooks saw. */
 struct HookLog {
-  std::string calls;          ///< 'b' per before hook, 'a' per after hook, in call order
-  double afterMedianUs = 0.0; ///< The median the last after hook received
+  std::string calls; ///< 'b' per before hook, 'e' per end hook, 'a' per after hook, in call order
+  double afterMedianUs = 0.0;  ///< The median the last after hook received
+  std::size_t rowsAtEnd = 0;   ///< Rows published when the last end hook ran
+  std::size_t rowsAtAfter = 0; ///< Rows published when the last after hook ran
 };
 
 /** @brief Hooks that log into @p log and stamp the row, as the GPU guard's hooks do. */
 void installLoggingHooks(ub::PerfGpuCase& pc, HookLog& log) {
   pc.setBeforeMeasureHook([&log](const ub::PerfGpuCase&) { log.calls += 'b'; });
+  pc.setEndMeasureHook([&log](const ub::PerfGpuCase&) {
+    log.calls += 'e';
+    log.rowsAtEnd = publishedRows();
+  });
   pc.setAfterMeasureHook([&log](const ub::PerfGpuCase&, const ub::GpuStats& s) {
     log.calls += 'a';
+    log.rowsAtAfter = publishedRows();
     log.afterMedianUs = s.cpuStats.median;
     ub::PerfRegistry::instance().updateProfileMeta("hook-log", "hook-log-dir");
   });
@@ -807,10 +820,10 @@ std::string& probeCaptureOwner() {
 }
 
 /**
- * @brief A backend that records its hook calls, 'b' before, 'a' after, 'x'
- *        abort and 'r' for a start refused because another capture runs, and
- *        holds the process's one capture from its before hook to its after or
- *        abort hook: the registry path the GPU guard takes.
+ * @brief A backend that records its hook calls, 'b' before, 'e' end, 'a'
+ *        after, 'x' abort and 'r' for a start refused because another capture
+ *        runs, and holds the process's one capture from its before hook to its
+ *        end or abort hook: the registry path the GPU guard takes.
  */
 class GpuHookProbe final : public ub::Profiler {
 public:
@@ -825,6 +838,15 @@ public:
     }
     probeCaptureOwner() = testName_;
     probeCalls()[testName_] += 'b';
+  }
+
+  void endMeasure() noexcept override {
+    endCapture();
+    try {
+      probeCalls()[testName_] += 'e';
+    } catch (...) {
+      // Unrecorded: the missing 'e' fails the test that looks for it.
+    }
   }
 
   void afterMeasure(const ub::Stats& /*s*/) override {
@@ -851,19 +873,21 @@ private:
   std::string testName_;
 };
 
-std::unique_ptr<ub::Profiler> makeGpuHookProbe(const ub::PerfConfig& /*cfg*/,
-                                               const std::string& testName) {
-  return std::make_unique<GpuHookProbe>(testName);
+ub::ReadinessResult checkGpuHookProbe(const ub::ReadinessRequest& /*request*/,
+                                      const ub::ReadinessContext& /*ctx*/) {
+  return ub::readinessResult(ub::ReadinessCause::READY, "test backend", "");
 }
 
-ub::EnvReport checkGpuHookProbe() {
-  return ub::EnvReport{ub::EnvReport::Status::Ok, "test backend", ""};
+std::unique_ptr<ub::Profiler> makeGpuHookProbe(const ub::PerfConfig& /*cfg*/,
+                                               const std::string& testName,
+                                               const ub::ReadinessResult& /*decision*/) {
+  return std::make_unique<GpuHookProbe>(testName);
 }
 
 } // namespace
 
-VERNIER_REGISTER_PROFILER_BACKEND("gpu-hook-probe", makeGpuHookProbe, checkGpuHookProbe,
-                                  "Registered by the GPU harness unit tests only.")
+VERNIER_REGISTER_READINESS_BACKEND("gpu-hook-probe", checkGpuHookProbe, makeGpuHookProbe,
+                                   "Registered by the GPU harness unit tests only.")
 
 /**
  * @test A kernel measurement runs the before hook, then the after hook once its
@@ -878,11 +902,47 @@ TEST_F(PerfGpuHarnessTest, HooksBracketAKernelMeasurement) {
 
   const ub::PerfGpuResult RESULT = perf.cudaKernel(data.launch(), "saxpy").measure();
 
-  EXPECT_EQ(log.calls, "ba");
+  EXPECT_EQ(log.calls, "bea");
+  EXPECT_EQ(log.rowsAtAfter, log.rowsAtEnd + 1) << "the end hook ran after the row was published";
   EXPECT_DOUBLE_EQ(log.afterMedianUs, RESULT.totalTimeUs);
   const ub::PerfRow ROW = lastRow();
   ASSERT_TRUE(ROW.profileTool.has_value()) << "the after hook did not stamp the published row";
   EXPECT_EQ(*ROW.profileTool, "hook-log");
+}
+
+/**
+ * @test A kernel measurement's end hook runs once its timed launches are
+ *       done, before the launches of the untimed CUPTI batch and before the
+ *       row is published
+ */
+TEST_F(PerfGpuHarnessTest, KernelWindowEndsWithItsTimedLaunches) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuHooksEnd") + ".Kernel", cfg_};
+  const ub::PerfGpuCase::KernelFn LAUNCH = data.launch();
+  std::size_t launches = 0;
+  const ub::PerfGpuCase::KernelFn COUNTED = [&](cudaStream_t s) {
+    ++launches;
+    LAUNCH(s);
+  };
+  perf.cudaWarmup(COUNTED);
+  const std::size_t BEFORE = launches;
+  std::size_t atEnd = 0;
+  HookLog log;
+  installLoggingHooks(perf, log);
+  perf.setEndMeasureHook([&](const ub::PerfGpuCase&) {
+    atEnd = launches;
+    log.rowsAtEnd = publishedRows();
+  });
+
+  static_cast<void>(perf.cudaKernel(COUNTED, "saxpy").measure());
+
+  EXPECT_EQ(atEnd - BEFORE, static_cast<std::size_t>(cfg_.cycles * cfg_.repeats))
+      << "the window's end did not follow the timed launches alone";
+  // Where the collector collects, its batch follows the window's end.
+  const std::size_t AFTER_THE_END = launches - atEnd;
+  EXPECT_TRUE(AFTER_THE_END == 0 || AFTER_THE_END == batchCalls(cfg_.cycles)) << AFTER_THE_END;
+  EXPECT_EQ(log.rowsAtAfter, log.rowsAtEnd + 1) << "the end hook ran after the row was published";
+  static_cast<void>(lastRow());
 }
 
 /** @test A kernel builder that is never measured fires no hook */
@@ -914,7 +974,8 @@ TEST_F(PerfGpuHarnessTest, HooksBracketABaseline) {
     }
   });
 
-  EXPECT_EQ(log.calls, "ba");
+  EXPECT_EQ(log.calls, "bea");
+  EXPECT_EQ(log.rowsAtAfter, log.rowsAtEnd + 1) << "the end hook ran after the row was published";
   EXPECT_DOUBLE_EQ(log.afterMedianUs, CPU.stats.median);
   const ub::PerfRow ROW = lastRow();
   ASSERT_TRUE(ROW.profileTool.has_value()) << "the after hook did not stamp the baseline row";
@@ -936,7 +997,8 @@ TEST_F(PerfGpuHarnessTest, HooksBracketAMultiGpuMeasurement) {
       perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }).measure();
 
   ASSERT_EQ(RESULT.perDevice.size(), 1U);
-  EXPECT_EQ(log.calls, "ba");
+  EXPECT_EQ(log.calls, "bea");
+  EXPECT_EQ(log.rowsAtAfter, log.rowsAtEnd + 1) << "the end hook ran after the row was published";
   EXPECT_DOUBLE_EQ(log.afterMedianUs, RESULT.perDevice[0].stats.cpuStats.median);
   const ub::PerfRow ROW = lastRow();
   ASSERT_TRUE(ROW.profileTool.has_value()) << "the after hook did not stamp the published row";
@@ -957,7 +1019,7 @@ TEST_F(PerfGpuHarnessTest, GuardHooksStampTheRowWithTheBackend) {
 
   static_cast<void>(perf.cudaKernel(data.launch(), "saxpy").measure());
 
-  EXPECT_EQ(probeCalls()[NAME], "ba");
+  EXPECT_EQ(probeCalls()[NAME], "bea");
   const ub::PerfRow ROW = lastRow();
   ASSERT_TRUE(ROW.profileTool.has_value()) << "the backend's after hook did not stamp the row";
   EXPECT_EQ(*ROW.profileTool, "gpu-hook-probe");
@@ -1081,10 +1143,13 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheTimingCellsEmpty) {
   } SESSIONS[] = {{"VERNIER_EXTERNAL_WRAP", "ncu", false},
                   {"NV_NSIGHT_INJECTION_PORT_BASE", "49152", false},
                   {"NSYS_PROFILING_SESSION_ID", "1017521", true}};
-  for (const auto& session : SESSIONS) {
+  // Whether ncu profiles the process is one answer for the process
+  // (profiledByNcu()), taken from the first row: each session is set first,
+  // in a process of its own.
+  const auto ROW_UNDER = [&](const auto& session) {
+    const ScopedEnv SET(session.name, session.value);
     const std::string SUITE = uniqueSuite("GpuUnderSession");
     static_cast<void>(recordBaseline(SUITE, "CpuBaseline", 4));
-    const ScopedEnv SET(session.name, session.value);
     const auto [ROW, PRINTED] = measureUnderSession(cfg_, SUITE, data);
     const std::string WHAT = std::string(session.name) + "=" + session.value;
     EXPECT_EQ(ROW.timed, session.timed) << WHAT;
@@ -1101,7 +1166,19 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheTimingCellsEmpty) {
     EXPECT_TRUE(ROW.occupancy.has_value()) << WHAT;
     EXPECT_EQ(ROW.h2dBytes, std::optional<std::size_t>(SaxpyFixtureData::bytes())) << WHAT;
     EXPECT_EQ(ROW.deviceCount, std::optional<int>(1)) << WHAT;
+  };
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const auto& session : SESSIONS) {
+    EXPECT_EXIT(
+        {
+          ROW_UNDER(session);
+          std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "")
+        << session.name << "=" << session.value;
   }
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 
 /**
@@ -1110,6 +1187,19 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheTimingCellsEmpty) {
  *       is not timed
  */
 TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheMultiGpuCellsEmpty) {
+  // One answer for the process (profiledByNcu()): a process of its own.
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        multiGpuRowUnderNcu();
+        std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+      },
+      ::testing::ExitedWithCode(0), "");
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
+}
+
+void PerfGpuHarnessTest::multiGpuRowUnderNcu() {
   const YieldEnvCleared CLEARED;
   const ScopedEnv NCU("VERNIER_EXTERNAL_WRAP", "ncu");
   const std::string SUITE = uniqueSuite("GpuMultiUnderNcu");
@@ -3866,7 +3956,7 @@ TEST_F(PerfGpuHarnessTest, AMeasurementWithAnErrorWaitingIsRefused) {
 
   static_cast<void>(perf.cudaKernel(data.launch(), "saxpy").measure());
   static_cast<void>(lastRow());
-  EXPECT_EQ(log.calls, "ba");
+  EXPECT_EQ(log.calls, "bea");
 }
 
 /**
@@ -4005,7 +4095,7 @@ TEST_F(PerfGpuHarnessTest, AnExceptionalExitEndsTheProfilersCapture) {
     ub::attachGpuProfilerHooks(next, cfg);
     next.cudaWarmup(data.launch());
     static_cast<void>(next.cudaKernel(data.launch(), "saxpy").measure());
-    EXPECT_EQ(probeCalls()[NEXT], "ba") << "another case's profiler could not take the capture";
+    EXPECT_EQ(probeCalls()[NEXT], "bea") << "another case's profiler could not take the capture";
     EXPECT_TRUE(probeCaptureOwner().empty());
     const ub::PerfRow ROW = lastRow();
     ASSERT_TRUE(ROW.profileTool.has_value()) << "the after hook did not stamp the row";

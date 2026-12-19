@@ -139,9 +139,22 @@ inline void printStatsWithHints(const char* label, const Stats& s, double callsP
  * them), so neither harness times a measurement under it: a CPU case whose
  * work launches kernels is slowed as a GPU case is. Nsight Systems is not ncu.
  *
- * @note NOT RT-safe (reads the environment); called after a measurement.
+ * One answer: ncu profiles a process only when it started it, so the first
+ * call reads a snapshot of the environment and every later call returns
+ * that answer. Profiler::make() asks before it starts a profiler, as it
+ * takes the run's metadata, so a row published inside a profiler's window
+ * reads no environment. A variable that names a session, set or cleared
+ * after the first call, changes nothing in this process;
+ * profiler_env::nsightSessionTool() on a snapshot still reads it.
+ *
+ * @note NOT RT-safe on its first call (reads the environment); RT-safe after.
  */
-inline bool profiledByNcu() { return profiler_env::nsightSessionTool() == "ncu"; }
+inline bool profiledByNcu() {
+  // Magic-static initialization: the first caller decides under the
+  // compiler's init guard, and the answer is immutable afterwards.
+  static const bool UNDER_NCU = profiler_env::nsightSessionTool() == "ncu";
+  return UNDER_NCU;
+}
 
 /**
  * @brief Print the console line of a measurement the harness did not time, in
@@ -677,17 +690,12 @@ inline std::string capturePlatform() {
 }
 
 /**
- * @brief Capture all metadata at once (cached for performance).
- * @param cacheMetadata If true, capture once and reuse. If false, always fresh.
+ * @brief Capture all metadata at once: the git hash, host name and platform
+ * once per process, the timestamp at each call.
  * @return Tuple of (timestamp, gitHash, hostname, platform).
  * @note NOT RT-safe (system calls, subprocess, heap allocation).
  */
-inline std::tuple<std::string, std::string, std::string, std::string>
-captureMetadata(bool cacheMetadata = true) {
-  if (!cacheMetadata) {
-    return std::make_tuple(captureTimestamp(), captureGitHash(), captureHostname(),
-                           capturePlatform());
-  }
+inline std::tuple<std::string, std::string, std::string, std::string> captureMetadata() {
   // Magic-static initialization IS the synchronization: the first caller
   // captures under the compiler's init guard, everyone else waits, and
   // afterwards the tuple is immutable. The GPU harness publishes from worker
@@ -698,6 +706,25 @@ captureMetadata(bool cacheMetadata = true) {
       std::make_tuple(captureGitHash(), captureHostname(), capturePlatform());
   return std::make_tuple(captureTimestamp(), std::get<0>(CACHED), std::get<1>(CACHED),
                          std::get<2>(CACHED));
+}
+
+/**
+ * @brief captureMetadata(), or with @p cacheMetadata false every value taken
+ * at this call.
+ * @deprecated Call captureMetadata(); for values taken at the call, call
+ * captureTimestamp(), captureGitHash(), captureHostname() and
+ * capturePlatform().
+ * @note NOT RT-safe (system calls, subprocess, heap allocation).
+ */
+[[deprecated("call captureMetadata(); for values taken at the call, call captureTimestamp(), "
+             "captureGitHash(), captureHostname() and capturePlatform()")]] inline std::
+    tuple<std::string, std::string, std::string, std::string>
+    captureMetadata(bool cacheMetadata) {
+  if (!cacheMetadata) {
+    return std::make_tuple(captureTimestamp(), captureGitHash(), captureHostname(),
+                           capturePlatform());
+  }
+  return captureMetadata();
 }
 
 /* ----------------------------- MemoryProfile ----------------------------- */
@@ -773,7 +800,7 @@ struct PerfResult {
 inline PerfRow buildPerfRow(const std::string& testName, const PerfConfig& cfg, int actualWarmup,
                             int threadCount, const Stats& stats, double callsPerSecond,
                             std::string label = {}) {
-  auto [timestamp, gitHash, hostname, platform] = captureMetadata(/*cache=*/true);
+  auto [timestamp, gitHash, hostname, platform] = captureMetadata();
 
   const double CV_THRESHOLD = recommendedCVThreshold(cfg);
 
@@ -837,6 +864,7 @@ public:
   using BeforeHook = std::function<void(const PerfCase&)>;
   using AfterHook = std::function<void(const PerfCase&, const Stats&)>;
   using AbortHook = std::function<void(const PerfCase&)>;
+  using EndHook = std::function<void(const PerfCase&)>;
 
   PerfCase(std::string testName, PerfConfig cfg)
       : testName_(std::move(testName)), cfg_(std::move(cfg)) {}
@@ -883,9 +911,22 @@ public:
     }
   }
 
-  /** @brief Install hooks bracketing the measured phase (optional). */
+  /**
+   * @brief Install hooks bracketing the measured phase (optional): the before
+   * hook runs ahead of the first measured call, the after hook once the
+   * measurement's row is published, with its statistics.
+   */
   void setBeforeMeasureHook(BeforeHook h) { beforeHook_ = std::move(h); }
   void setAfterMeasureHook(AfterHook h) { afterHook_ = std::move(h); }
+
+  /**
+   * @brief Install the hook that ends the measured window (optional): it runs
+   * once the last measured call has returned, before anything is summarized,
+   * printed or published, so what the before hook started covers the
+   * measured calls alone. An exception it throws ends the measurement as one
+   * from the measured callback does.
+   */
+  void setEndMeasureHook(EndHook h) { endHook_ = std::move(h); }
 
   /**
    * @brief Install the hook measured() runs in place of the after hook when
@@ -909,12 +950,19 @@ public:
    *
    * Progress is printed to stderr every ~2 seconds for long-running measurements.
    *
-   * An exception from @p fn, or from starting the watchdog's thread under
-   * --profile, ends the measurement: the watchdog is turned off, the abort
-   * hook runs (attachProfilerHooks(): the profiler ends what its before hook
-   * started, without analysis), nothing is summarized or published, the after
-   * hook does not run, and the exception reaches the caller unchanged. The
-   * case can then measure again.
+   * The hooks run in this order: the before hook, the measured calls, the end
+   * hook once the last call has returned (attachProfilerHooks(): the profiler
+   * ends its collection), then the summary, the row's line and the row, and
+   * the after hook (the profiler's verdict, and the row's profile cells).
+   * The watchdog under --profile covers the measured calls alone: it is off
+   * before the end hook runs.
+   *
+   * An exception from @p fn, from the end hook, or from starting the
+   * watchdog's thread under --profile, ends the measurement: the watchdog is
+   * turned off, the abort hook runs (attachProfilerHooks(): the profiler ends
+   * what its before hook started, without analysis), nothing is summarized or
+   * published, the after hook does not run, and the exception reaches the
+   * caller unchanged. The case can then measure again.
    */
   PerfResult measured(Fn fn, std::string label = "measured") {
     if (beforeHook_) {
@@ -959,6 +1007,15 @@ public:
           showedProgress = true;
         }
       }
+      // The deadline is the measured calls': the profiler's stop in the end
+      // hook is not under it.
+      if (watchdogActive) {
+        perf_watchdog::disarm();
+      }
+      // The window ends with the last call: nothing below is in it.
+      if (endHook_) {
+        endHook_(*this);
+      }
     } catch (...) {
       // Left armed, the watchdog would end the process during a later case.
       if (showedProgress) {
@@ -975,10 +1032,6 @@ public:
 
     if (showedProgress) {
       clearProgress();
-    }
-
-    if (watchdogActive) {
-      perf_watchdog::disarm();
     }
 
     auto vals = perCall; // copy so summarize() can sort
@@ -1110,12 +1163,14 @@ public:
    * time, so it keeps its own shared state safe. Caller is free to compute extras (e.g., drop%).
    * This returns only timing stats (per-call across all operations). For drop%, derive externally.
    * Publishes its own row, which records the workers it started, named as measured() names its
-   * rows.
+   * rows. The hooks run as measured() runs them: the end hook once the last repeat's workers are
+   * joined, before the summary.
    *
-   * An exception from a worker, or a worker thread that cannot be started, ends the run as an
-   * exception from measured()'s callback ends that: the workers started are joined, the abort
-   * hook runs, nothing is summarized or published, the after hook does not run, and the first
-   * exception reaches the caller on the calling thread. The case can then measure again.
+   * An exception from a worker, from the end hook, or a worker thread that cannot be started,
+   * ends the run as an exception from measured()'s callback ends that: the workers started are
+   * joined, the abort hook runs, nothing is summarized or published, the after hook does not
+   * run, and the first exception reaches the caller on the calling thread. The case can then
+   * measure again.
    */
   PerfResult contentionRun(const std::function<void()>& worker, std::string label = "contention") {
     // Calibrates from one uncontended call; contention only lengthens the
@@ -1146,6 +1201,10 @@ public:
           lastProgressTime = now;
           showedProgress = true;
         }
+      }
+      // The window ends with the last repeat, as measured()'s does.
+      if (endHook_) {
+        endHook_(*this);
       }
     } catch (...) {
       if (showedProgress) {
@@ -1352,6 +1411,7 @@ private:
   BeforeHook beforeHook_{};
   AfterHook afterHook_{};
   AbortHook abortHook_{};
+  EndHook endHook_{};
 };
 
 } // namespace bench

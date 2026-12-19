@@ -150,16 +150,19 @@ ReadinessResult checkCallgrindRequestWithIdentity(const ReadinessRequest& reques
   return decideCallgrind(request, ctx, &identity);
 }
 
+namespace detail {
+
+ReadinessResult checkCallgrindRequestWithIdentity(const ReadinessRequest& request,
+                                                  const ReadinessContext& ctx,
+                                                  const valgrind_tool::ValgrindIdentity& identity) {
+  return decideCallgrind(request, ctx, &identity);
+}
+
+} // namespace detail
+
 /* ----------------------------- Helpers ----------------------------- */
 
 namespace {
-
-ReadinessResult decideNow(const PerfConfig& cfg) {
-  const ReadinessContext CTX = ReadinessContext::capture();
-  ReadinessRequest request = readinessRequestFor(cfg, ReadinessScope::RUNTIME, CTX);
-  request.backend = "callgrind";
-  return checkCallgrindRequest(request, CTX);
-}
 
 #ifdef __linux__
 /// Switch callgrind's instrumentation for this process on or off: with the
@@ -190,22 +193,21 @@ void switchInstrumentation(bool on) {
 
 CallgrindProfiler::CallgrindProfiler(const PerfConfig& cfg, std::string testName)
     : cfg_(cfg), testName_(std::move(testName)) {
-  // Decided first and reported as the registry reports its own decisions; a
-  // request that cannot collect creates nothing.
-  const ReadinessResult DECISION = decideNow(cfg_);
-  if (ProfilerRegistry::instance().reportDecision("callgrind", DECISION)) {
+  // Decided as the registry decides the request, once for the run; a request
+  // that cannot collect creates nothing.
+  const ReadinessResult DECISION = ProfilerRegistry::instance().decideFor("callgrind", cfg_);
+  if (DECISION.collectionReady()) {
     plan_ = valgrind_tool::readyPlan(DECISION);
-    artifactDir_ = profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_,
-                                                    "callgrind");
+    // The data is where the wrap writes it: no folder is created.
+    artifactDir_ = profiler_env::wholeProcessArtifactDir("callgrind");
   }
   applyPlan();
 }
 
 CallgrindProfiler::CallgrindProfiler(const PerfConfig& cfg, std::string testName,
                                      std::shared_ptr<const valgrind_tool::ValgrindPlan> plan)
-    : cfg_(cfg), testName_(std::move(testName)), plan_(std::move(plan)) {
-  artifactDir_ =
-      profiler_env::resolveArtifactDir(cfg_.profileTool, cfg_.artifactRoot, testName_, "callgrind");
+    : cfg_(cfg), testName_(std::move(testName)),
+      artifactDir_(profiler_env::wholeProcessArtifactDir("callgrind")), plan_(std::move(plan)) {
   applyPlan();
 }
 
@@ -223,13 +225,27 @@ void CallgrindProfiler::beforeMeasure() {
 #endif
 }
 
+// Switching off a recording that is off changes nothing, so a second call
+// leaves it as the first did.
+void CallgrindProfiler::endMeasure() noexcept {
+#ifdef __linux__
+  if (!canToggle_) {
+    return;
+  }
+  try {
+    switchInstrumentation(false);
+  } catch (...) {
+    // Out of memory building callgrind_control's command line: the recording
+    // stays on, and nothing here may end the measurement.
+  }
+#endif
+}
+
 void CallgrindProfiler::afterMeasure(const Stats& /*s*/) {
 #ifdef __linux__
+  endMeasure();
   if (!runningUnderValgrind_) {
     return; // Not wrapped at all -- nothing to do.
-  }
-  if (canToggle_) {
-    switchInstrumentation(false);
   }
 
   // Valgrind writes the profile when the process exits, to the file its
@@ -252,19 +268,9 @@ void CallgrindProfiler::afterMeasure(const Stats& /*s*/) {
 #endif
 }
 
-void CallgrindProfiler::abortMeasure() noexcept {
-#ifdef __linux__
-  if (!canToggle_) {
-    return;
-  }
-  try {
-    switchInstrumentation(false);
-  } catch (...) {
-    // Called while an exception is on its way to the caller: nothing here
-    // may replace it.
-  }
-#endif
-}
+// Switched off as endMeasure() switches it; called while an exception is on
+// its way to the caller, which endMeasure() never replaces.
+void CallgrindProfiler::abortMeasure() noexcept { endMeasure(); }
 
 /* --------------------------------- API --------------------------------- */
 
@@ -278,11 +284,8 @@ namespace {
 std::unique_ptr<Profiler> makePlannedCallgrindProfiler(const PerfConfig& cfg,
                                                        const std::string& testName,
                                                        const ReadinessResult& result) {
-  auto plan = valgrind_tool::readyPlan(result);
-  if (!plan) {
-    return nullptr;
-  }
-  return std::make_unique<CallgrindProfiler>(cfg, testName, std::move(plan));
+  return detail::plannedProfiler<CallgrindProfiler, valgrind_tool::ValgrindPlan>("callgrind", cfg,
+                                                                                 testName, result);
 }
 
 } // namespace

@@ -134,8 +134,9 @@ inline std::optional<int> parseProfileFrequency(std::string_view text) {
   return hz;
 }
 
-inline void runProfileCheck();
-inline void runProfileCheckJson();
+[[deprecated("pass the request: runProfileCheck(PerfConfig{})")]] inline void runProfileCheck();
+[[deprecated("pass the request: runProfileCheckJson(PerfConfig{})")]] inline void
+runProfileCheckJson();
 inline void runProfileCheck(const PerfConfig& cfg);
 inline void runProfileCheckJson(const PerfConfig& cfg);
 
@@ -575,6 +576,10 @@ inline std::vector<ReadinessRow> collectReadinessChecks() {
   return rows;
 }
 
+/**
+ * @brief runProfileCheck() of a PerfConfig{}.
+ * @deprecated Pass the request: runProfileCheck(PerfConfig{}).
+ */
 inline void runProfileCheck() { runProfileCheck(PerfConfig{}); }
 
 /** @brief runProfileCheck() plus the doctor's row for the request @p cfg states. */
@@ -653,14 +658,17 @@ inline std::string jsonEscape(const std::string& in) {
 }
 } // namespace detail
 
-/** @brief Machine-readable twin of runProfileCheck: one JSON document with
- *  the binary readiness rows and every backend's doctor row. Consumed by
- *  `bench doctor --json` (fleet capability records) and `--require`
- *  (profile-lane gating). */
+/**
+ * @brief runProfileCheckJson() of a PerfConfig{}.
+ * @deprecated Pass the request: runProfileCheckJson(PerfConfig{}).
+ */
 inline void runProfileCheckJson() { runProfileCheckJson(PerfConfig{}); }
 
 /**
- * @brief runProfileCheckJson() for the request @p cfg states.
+ * @brief Machine-readable twin of runProfileCheck(): one JSON document with
+ * the binary readiness rows and every backend's doctor row, for the request
+ * @p cfg states. Consumed by `bench doctor --json` (fleet capability records)
+ * and `--require` (profile-lane gating).
  *
  * `backendScope` says what the `backends` rows check: each backend's default
  * mode. With `--profile`, `selected` carries the decision for that request,

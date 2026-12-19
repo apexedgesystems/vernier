@@ -22,8 +22,9 @@ performance, not by default in CI.
   selected script, with the capture window (below, bound to no thread, so it
   never arms), a line it prints once bpftrace has attached it and a 5 s
   self-exit added, through that route until the line shows, a second at
-  least, then stops it and reports what failed; a run makes the same decision
-  before its first case. How the copy ended decides: one that ends by itself
+  least, then stops it and reports what failed; the copies of several scripts
+  run at once, so the check takes about one copy's time. A run makes the same
+  decision before its first case. How the copy ended decides: one that ends by itself
   before the stop is refused, one that ends with an error, before the stop or
   after it, is reported as a copy that fails at its start, and one still
   starting 5 s after its start (on a busy machine) is stopped and reported as

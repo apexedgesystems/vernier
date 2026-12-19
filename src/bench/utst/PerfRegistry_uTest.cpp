@@ -392,6 +392,12 @@ TEST(PerfRegistryTest, UpdateProfileMetadataOnEmptyIsSafe) {
 
 /* ----------------------------- Global Config Tests ----------------------------- */
 
+// The deprecated global configuration pair still ships: these cases check it.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 /** @test Global config is initially null. */
 TEST(PerfRegistryTest, GlobalConfigInitiallyNull) {
   // Reset to known state
@@ -418,6 +424,10 @@ TEST(PerfRegistryTest, SetAndGetGlobalConfig) {
   // Cleanup
   setGlobalPerfConfig(nullptr);
 }
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 /* ----------------------------- PerfRow Field Tests ----------------------------- */
 

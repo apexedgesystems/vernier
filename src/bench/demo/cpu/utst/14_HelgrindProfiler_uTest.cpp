@@ -111,7 +111,9 @@ TEST(Helgrind, FindsTheRace) {
   if constexpr (demo::BUILT_WITH_ASAN_OR_TSAN) {
     GTEST_SKIP() << demo::SANITIZER_UNDER_VALGRIND_REASON;
   }
-  if (!vernier::bench::profiler_env::isOnPath("valgrind")) {
+  const auto VALGRIND =
+      vernier::bench::resolveExecutable("valgrind", vernier::bench::ReadinessContext::capture());
+  if (!VALGRIND || !VALGRIND->executable) {
     GTEST_SKIP() << "valgrind is not installed; this test runs the racy case under helgrind";
   }
   const std::string DEMO = demoPath();
@@ -215,7 +217,9 @@ TEST(Helgrind, LockedTotalReportsNothing) {
   if constexpr (demo::BUILT_WITH_ASAN_OR_TSAN) {
     GTEST_SKIP() << demo::SANITIZER_UNDER_VALGRIND_REASON;
   }
-  if (!vernier::bench::profiler_env::isOnPath("valgrind")) {
+  const auto VALGRIND =
+      vernier::bench::resolveExecutable("valgrind", vernier::bench::ReadinessContext::capture());
+  if (!VALGRIND || !VALGRIND->executable) {
     GTEST_SKIP() << "valgrind is not installed; this test runs the locked case under helgrind";
   }
   // Whether contentionRun's start gate is marked is libbench's build-time

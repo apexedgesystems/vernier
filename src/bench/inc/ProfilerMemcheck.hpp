@@ -12,7 +12,7 @@
  *  - Mismatched malloc/new and free/delete
  *
  * Not a perf profiler: valgrind runs every instruction, and the slowdown
- * depends on the code (the join example's faster version took about 116 times
+ * depends on the code (the join example's faster version took about 123 times
  * as long on a Raspberry Pi 4; walkthrough 15). The value is running memcheck
  * alongside benchmarks to catch correctness regressions introduced by an
  * optimization pass.
@@ -48,6 +48,11 @@ namespace bench {
 
 /* ----------------------------- MemcheckProfiler ----------------------------- */
 
+/**
+ * @brief Names where memcheck's log goes. Memcheck checks the whole process
+ * while valgrind runs it and writes its log at process exit, so the
+ * measurement hooks have nothing to do.
+ */
 class MemcheckProfiler final : public Profiler {
 public:
   /**
@@ -65,14 +70,8 @@ public:
   std::string toolName() const noexcept override { return "memcheck"; }
   std::string artifactDir() const noexcept override { return artifactDir_; }
 
-  void beforeMeasure() override;
-  void afterMeasure(const Stats& s) override;
-
 private:
-  PerfConfig cfg_;
-  std::string testName_;
   std::string artifactDir_;
-  std::shared_ptr<const valgrind_tool::ValgrindPlan> plan_;
 };
 
 /* --------------------------------- API --------------------------------- */

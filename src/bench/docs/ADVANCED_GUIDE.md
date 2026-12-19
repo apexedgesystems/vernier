@@ -203,12 +203,11 @@ auto result = perf.throughputLoop([&] {
 
 ## Parameterized Tests
 
-### PERF_TEST_P
+### TEST_P
 
-`PERF_TEST_P(Fixture, Name)` is an alias of GoogleTest's `TEST_P`, as
-`PERF_TEST_F` is of `TEST_F` (`PerfTestMacros.hpp`), so either spelling works.
-A parameterized test needs what `TEST_P` needs: a fixture derived from
-`::testing::TestWithParam<T>` and an `INSTANTIATE_TEST_SUITE_P` for its values.
+A parameterized perf test is a GoogleTest `TEST_P`. It needs what any
+`TEST_P` needs: a fixture derived from `::testing::TestWithParam<T>` and an
+`INSTANTIATE_TEST_SUITE_P` for its values.
 `PERF_GUARD` works inside it when every value runs with the global
 configuration. To give each value a configuration of its own, build the
 `PerfCase` yourself and attach the profiler hooks to it:
@@ -221,7 +220,7 @@ protected:
   }
 };
 
-PERF_TEST_P(MyTest, Case) {  // Same as TEST_P(MyTest, Case)
+TEST_P(MyTest, Case) {
   const int size = GetParam();
 
   ub::PerfConfig cfg = getCfg();
@@ -332,7 +331,7 @@ protected:
   }
 };
 
-TEST_P(PayloadTest, Encode) {  // PERF_TEST_P(PayloadTest, Encode) is the same
+TEST_P(PayloadTest, Encode) {
   const int payloadSize = GetParam();
 
   // Custom config with parameter
@@ -467,16 +466,27 @@ call of its own.
    request that cannot gets no backend, and the run exits with status 4
    after a report of the failure (see
    [Troubleshooting](TROUBLESHOOTING.md#--profile--failed-and-exit-status-4))
-2. Starts it before the measured phase and stops it after, through the
-   PerfCase's before/after measure hooks
+2. Hooks it into the measured phase: the before hook starts it, and the end
+   hook stops it once the last measured call has returned, before the
+   harness summarizes the window, prints its line and publishes its row. The
+   after hook then judges what it collected and stamps the published row with
+   its tool and folder. A measurement that ends by an exception runs the
+   abort hook in place of the after hook: it stops the backend where the end
+   hook has not, and nothing is judged or recorded
 3. Records the tool and its artifact folder for the CSV's `profileTool` and
-   `profileDir` columns
+   `profileDir` columns: each measured window's, `<Test>.<tool>.<n>/` for a
+   case's n-th window after its first. A tool that records the whole
+   process, started by hand around the binary, writes where its own output
+   option says: the benchmark creates no folder for it and the `profileDir`
+   cell is empty, or, for jemalloc, names the folder of its dump prefix
 
 **Which cases get a profiler:** only the cases that create one, through
 `PERF_GUARD` (`UB_PERF_GUARD`), `makePerfCaseWithProfiler()` or
 `attachProfilerHooks()`, and on the GPU `PERF_GPU_GUARD` or
-`attachGpuProfilerHooks()`. A case built with `PERF_GUARD_NOPROFILE`, or a
-bare `PerfCase`, gets none.
+`attachGpuProfilerHooks()`, or by building a backend's profiler themselves
+with its constructor or factory (`makePerfProfiler()`, for example), which
+takes the same decision. A case built with `PERF_GUARD_NOPROFILE`, or a bare
+`PerfCase`, gets none.
 
 **What happens if omitted** (on a `PerfCase` you construct): the test runs, but
 `--profile` attaches no profiler to it: the backend does nothing around its
@@ -533,14 +543,14 @@ run is timed ([Using Nsight Compute](GPU_GUIDE.md#using-nsight-compute)).
 | -------------------- | ----- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `perf`               | CPU   | Hardware counters (`stat`/`record`/`mem`/`c2c`)                     | perf for the running kernel; `perf_event_paranoid` 2 or lower, or root                | `<case>.perf/stat.txt`; `perf.data` with `record`                                                                                                                                            | none seen in `stat` mode: 935.0 against 922.3 to 1,038.4 us a call, Pi 4 ([02](../demo/docs/02_PERF_PROFILER.md))               |
 | `gperf`              | CPU   | gperftools sampling (CPU; heap with `--profile-args heap`)          | libgperftools; heap mode also a build with `-DVERNIER_LINK_TCMALLOC=ON`               | `<case>.gperf/cpu.prof`; `heap.<N>.heap` in heap mode                                                                                                                                        | none seen: within the spread between runs, at 100 samples a second, Pi 4 ([03](../demo/docs/03_GPERF_PROFILER.md))              |
-| `callgrind`          | CPU   | Deterministic instruction counts                                    | valgrind, under the tool                                                              | `<binary>.callgrind/callgrind.out`                                                                                                                                                           | 54x and 90x, Pi 4 ([07](../demo/docs/07_CALLGRIND_PROFILER.md))                                                                 |
+| `callgrind`          | CPU   | Deterministic instruction counts                                    | valgrind, under the tool                                                              | `<binary>.callgrind/callgrind.out`                                                                                                                                                           | 52x and 95x, Pi 4 ([07](../demo/docs/07_CALLGRIND_PROFILER.md))                                                                 |
 | `bpftrace`           | CPU   | Kernel tracing (fsync / write latency, etc.)                        | bpftrace as root (`BENCH_SUDO=1` with a sudoers grant)                                | `<case>.bpf/<script>.out.text`                                                                                                                                                               | per traced event: about 1.6 us a `write()` under `write_latency.bt`, Pi 4 ([09](../demo/docs/09_BPFTRACE_PROFILER.md))          |
 | `rapl`               | CPU   | Package energy per call                                             | Intel CPU, msr driver, read access to `/dev/cpu/0/msr` (see below)                    | `<case>.rapl/energy.txt`                                                                                                                                                                     | two register reads a window, outside the timed calls ([08](../demo/docs/08_RAPL_PROFILER.md))                                   |
-| `massif`             | CPU   | Heap usage timeline                                                 | valgrind, under the tool                                                              | `<binary>.massif/massif.out`                                                                                                                                                                 | 2.1x and 6.2x, Pi 4 ([14](../demo/docs/14_MASSIF_PROFILER.md))                                                                  |
-| `memcheck`           | CPU   | Memory errors and leaks                                             | valgrind, under the tool                                                              | `<binary>.memcheck/memcheck.log`                                                                                                                                                             | about 116x, Pi 4 ([15](../demo/docs/15_MEMCHECK_PROFILER.md))                                                                   |
+| `massif`             | CPU   | Heap usage timeline                                                 | valgrind, under the tool                                                              | `<binary>.massif/massif.out`                                                                                                                                                                 | 2.1x and 6.1x, Pi 4 ([14](../demo/docs/14_MASSIF_PROFILER.md))                                                                  |
+| `memcheck`           | CPU   | Memory errors and leaks                                             | valgrind, under the tool                                                              | `<binary>.memcheck/memcheck.log`                                                                                                                                                             | about 123x, Pi 4 ([15](../demo/docs/15_MEMCHECK_PROFILER.md))                                                                   |
 | `helgrind`           | CPU   | Data races and lock-order violations; DRD with `--profile-args drd` | valgrind, under the tool                                                              | `<binary>.helgrind/helgrind.log`                                                                                                                                                             | hundreds of times with valgrind's fair scheduler, which `bench run` asks for, Pi 4 ([20](../demo/docs/20_HELGRIND_PROFILER.md)) |
 | `offcpu`             | CPU   | Off-CPU stack profiling                                             | bpftrace as root (`BENCH_SUDO=1` with a sudoers grant), tracefs                       | `<case>.offcpu/offcpu.txt`                                                                                                                                                                   | not measured: timed medians with and without it overlapped, Pi 4 ([16](../demo/docs/16_OFFCPU_PROFILER.md))                     |
-| `heaptrack`          | CPU   | Heap allocations and their call stacks                              | heaptrack, under the tool                                                             | `<binary>.heaptrack/run.zst` (or `run.gz`)                                                                                                                                                   | 1.5x and 4.2x, growing with the allocation rate, Pi 4 ([21](../demo/docs/21_HEAPTRACK_PROFILER.md))                             |
+| `heaptrack`          | CPU   | Heap allocations and their call stacks                              | heaptrack, under the tool                                                             | `<binary>.heaptrack/run.zst` (or `run.gz`)                                                                                                                                                   | 1.6x and 3.8x, growing with the allocation rate, Pi 4 ([21](../demo/docs/21_HEAPTRACK_PROFILER.md))                             |
 | `jemalloc`           | CPU   | jemalloc's sampling heap profiler                                   | jemalloc built with `--enable-prof`, preloaded                                        | `<binary>.jemalloc/jeprof.<pid>.<n>.f.heap`                                                                                                                                                  | 1.05x and 1.74x, growing with the bytes allocated, Pi 4 ([22](../demo/docs/22_JEMALLOC_PROFILER.md#what-sampling-costs))        |
 | `nsight` (or `nsys`) | GPU   | Nsight Systems / Compute (auto stats)                               | nsys (Systems) or ncu (the compute modes), under the tool                             | `<binary>.nsight/profile.nsys-rep` and the nsys summaries; `kernel_profile.ncu-rep` there with `--profile-args compute` or a selection, `kernel_replay.ncu-rep` with `--profile-args replay` | none seen: 3,355 against 3,432 us a call, Thor ([11](../demo/docs/11_NSIGHT_PROFILER.md))                                       |
 | `ncu`                | GPU   | Nsight Compute per-kernel counters                                  | ncu, under the tool; the GPU's performance counters, which a driver can keep for root | `<binary>.ncu/kernel_profile.ncu-rep`; `kernel_replay.ncu-rep` there with `--profile-args replay`                                                                                            | about a second a profiled launch, Thor ([11](../demo/docs/11_NSIGHT_PROFILER.md))                                               |
@@ -737,7 +747,8 @@ Quick mode may show higher coefficient of variation:
 | Normal     | <10%        | Good               |
 | Quick      | <15%        | Acceptable for dev |
 
-Use `EXPECT_STABLE_CV_CPU` - it automatically relaxes thresholds in quick mode.
+Check `result.stable`: its threshold, `recommendedCVThreshold()`, relaxes in
+quick mode.
 
 ---
 
@@ -791,8 +802,8 @@ int main(int argc, char** argv) {
   auto& cfg = vernier::bench::detail::perfConfigSingleton();
   vernier::bench::parsePerfFlags(cfg, &argc, argv);
 
-  // 3. Register global config for CSV export
-  vernier::bench::setGlobalPerfConfig(&cfg);
+  // 3. Make the parsed configuration the one globalPerfConfig() returns
+  vernier::bench::detail::mainPerfConfig.store(&cfg, std::memory_order_release);
 
   // 4. Install CSV listener
   vernier::bench::installPerfEventListener(cfg);
@@ -1171,7 +1182,7 @@ ncu-ui bench-out/test.nsight/kernel_replay.ncu-rep
 2. **Use `MemoryProfile`** for memory-bound code analysis
 3. **Set `cfg.msgBytes`** to actual payload size in parameterized tests
 4. **Use `--quick`** during development, full config for production
-5. **Check CV%** with `EXPECT_STABLE_CV_CPU` for result stability
+5. **Check CV%** with `EXPECT_TRUE(result.stable)` for result stability
 
 ### GPU Benchmarking
 
@@ -1187,8 +1198,7 @@ ncu-ui bench-out/test.nsight/kernel_replay.ncu-rep
 
 11. **Call `PERF_MAIN()`** to handle all boilerplate
 12. **Check CSV schema** to understand available metrics
-13. **Use `PERF_TEST_P` or `TEST_P` for parameterized tests** - they are the
-    same macro
+13. **Use `TEST_P` for parameterized tests**
 
 ---
 

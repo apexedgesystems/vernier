@@ -123,7 +123,9 @@ TEST(Memcheck, FindsTheOffByOne) {
   if constexpr (demo::BUILT_WITH_ASAN_OR_TSAN) {
     GTEST_SKIP() << demo::SANITIZER_UNDER_VALGRIND_REASON;
   }
-  if (!vernier::bench::profiler_env::isOnPath("valgrind")) {
+  const auto VALGRIND =
+      vernier::bench::resolveExecutable("valgrind", vernier::bench::ReadinessContext::capture());
+  if (!VALGRIND || !VALGRIND->executable) {
     GTEST_SKIP() << "valgrind is not installed; this test runs the wrong join under memcheck";
   }
 

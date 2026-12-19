@@ -687,6 +687,7 @@ TEST(GpuRegistration, WithoutCudaTheNamesAreChecked) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   dir.install("fake_nvidia_tool.sh", "nsys");
+  dir.install("fake_nvidia_tool.sh", "ncu");
   dir.install("fake_nvidia_tool.sh", "compute-sanitizer");
   auto& registry = ProfilerRegistry::instance();
   registry.resetFailures();
@@ -694,7 +695,7 @@ TEST(GpuRegistration, WithoutCudaTheNamesAreChecked) {
     EXPECT_TRUE(registry.hasBackend(NAME)) << NAME;
   }
   for (const auto& [NAME, TOOL] : std::vector<std::pair<std::string, std::string>>{
-           {"nsight", "nsight"}, {"compute-sanitizer", "compute-sanitizer"}}) {
+           {"nsight", "nsight"}, {"ncu", "nsight"}, {"compute-sanitizer", "compute-sanitizer"}}) {
     const std::string WRAP_DIR = dir.path() + "/bench-out/bench." + NAME;
     ScopedEnv wrap("VERNIER_EXTERNAL_WRAP", NAME);
     ScopedEnv wrapDir("VERNIER_EXTERNAL_WRAP_DIR", WRAP_DIR);

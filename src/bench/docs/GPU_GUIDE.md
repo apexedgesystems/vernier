@@ -1158,7 +1158,11 @@ refuses `--analyze` for a run under ncu before it starts.
 ### GPU Profiler Integration
 
 `PERF_GPU_GUARD` auto-attaches profiler hooks; whichever backend is
-selected by `--profile X` fires around the measured window. No manual
+selected by `--profile X` fires around the measured window. Its
+`endMeasure()` ends the window once the timed work is done (a kernel
+measurement's timed repeats, ahead of the untimed CUPTI batch; a multi-GPU
+measurement's devices, once joined), before anything is summarized or
+published, and its `afterMeasure()` follows the published row. No manual
 `attachGpuProfilerHooks` call required. A measurement that ends by an
 exception (a refused launch, a device's thread that failed, a callable that
 throws) calls the backend's `abortMeasure()` at once, with nothing analyzed or
@@ -1189,11 +1193,12 @@ The GPU profilers are `nsight` (or `nsys`), `ncu`, `compute-sanitizer` and
 records, needs, writes and costs.
 
 Each of these tools records a process only when it starts it. Under the tool,
-the backend stays passive and reports the tool's output as the artifact; run
-without it, the benchmark runs its tests, fails with exit status 4 when they
-pass, and prints the command that would start it under the tool.
-`bench run --profile <name>` starts it that way (for every name here but
-`rocprof`).
+the backend stays passive: under `bench run`'s wrap it names the run's
+artifact folder, and under a wrap started by hand none, since the tool writes
+where its own options say. Run without it, the benchmark runs its tests,
+fails with exit status 4 when they pass, and prints the command that would
+start it under the tool. `bench run --profile <name>` starts it that way (for
+every name here but `rocprof`).
 
 ```bash
 # Timeline profile, started by hand: nsys writes run.nsys-rep (bench run
