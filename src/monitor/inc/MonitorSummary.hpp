@@ -16,6 +16,7 @@
 #include <limits>
 #include <cstring>
 #include <map>
+#include <numeric>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -93,17 +94,19 @@ struct ScopeStats {
   [[nodiscard]] double median() const {
     if (count == 0)
       return 0.0;
+    // An even count's median is the mean of the two middle values, taken by
+    // std::midpoint(), whose sum cannot overflow.
     if (count > EXACT_VALUES) {
       if (count % 2 == 1)
         return bucketedAt(count / 2);
-      return (bucketedAt(count / 2 - 1) + bucketedAt(count / 2)) / 2.0;
+      return std::midpoint(bucketedAt(count / 2 - 1), bucketedAt(count / 2));
     }
     auto sorted = values;
     std::sort(sorted.begin(), sorted.end());
     const auto N = sorted.size();
     if (N % 2 == 1)
       return sorted[N / 2];
-    return (sorted[N / 2 - 1] + sorted[N / 2]) / 2.0;
+    return std::midpoint(sorted[N / 2 - 1], sorted[N / 2]);
   }
 
   /**

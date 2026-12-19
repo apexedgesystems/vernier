@@ -196,6 +196,26 @@ TEST(ScopeStatsTest, NegativeValuesKeepTheirOrderPastTheCap) {
   EXPECT_EQ(stats.maxVal, std::numeric_limits<double>::infinity());
 }
 
+/**
+ * @test The mean of two middle values whose sum is past the largest double is
+ * finite, kept and bucketed: two readings of 1e308 give 1e308, and 5000
+ * readings of -1e308 a median within 1/128 of it
+ */
+TEST(ScopeStatsTest, LargeMiddleValuesKeepAFiniteMedian) {
+  ScopeStats kept;
+  kept.record(1e308, false);
+  kept.record(1e308, false);
+  EXPECT_EQ(kept.median(), 1e308);
+
+  ScopeStats bucketed;
+  for (int i = 0; i < 5000; ++i) {
+    bucketed.record(-1e308, false);
+  }
+  ASSERT_TRUE(bucketed.values.empty());
+  EXPECT_TRUE(std::isfinite(bucketed.median())) << bucketed.median();
+  EXPECT_NEAR(bucketed.median(), -1e308, 1e308 / 128.0);
+}
+
 /* ----------------------------- MonitorSummary Method Tests ----------------------------- */
 
 /** @test Recording scope samples accumulates stats */
