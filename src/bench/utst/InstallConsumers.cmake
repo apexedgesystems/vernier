@@ -66,7 +66,9 @@ set_tests_properties(
 #               fails unless the device ran every launch the harness timed,
 #               and its second unless the row the first wrote names the GPU
 #               and gives its compute capability
-# A run step that runs no case fails.
+# A run step runs both cases, in that order, whatever selection the
+# environment carries: the GoogleTest variables that filter, shuffle, shard
+# or repeat cases are unset for it. A run step that runs no case fails.
 #   Cleanup     the work directory removed, whatever the outcome (left out,
 #               with -E InstallConsumerGpuCleanup -FC install_consumer_gpu,
 #               the directory stays)
@@ -163,8 +165,17 @@ if (TARGET bench_cuda)
   set_tests_properties(InstallConsumerGpuCleanup PROPERTIES FIXTURES_CLEANUP install_consumer_gpu)
   list(APPEND _gpu_steps InstallConsumerGpuCleanup)
 
-  set(_gpu_env CPATH=unset: C_INCLUDE_PATH=unset: CPLUS_INCLUDE_PATH=unset: LIBRARY_PATH=unset:
-               LD_LIBRARY_PATH=unset:
+  set(_gpu_env
+      CPATH=unset:
+      C_INCLUDE_PATH=unset:
+      CPLUS_INCLUDE_PATH=unset:
+      LIBRARY_PATH=unset:
+      LD_LIBRARY_PATH=unset:
+      GTEST_FILTER=unset:
+      GTEST_SHUFFLE=unset:
+      GTEST_TOTAL_SHARDS=unset:
+      GTEST_SHARD_INDEX=unset:
+      GTEST_REPEAT=unset:
   )
   set_tests_properties(
     ${_gpu_steps} PROPERTIES LABELS "benchmarking;install;gpu;component;rig"
