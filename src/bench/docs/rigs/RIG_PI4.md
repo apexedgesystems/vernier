@@ -149,8 +149,8 @@ vcgencmd get_throttled                    # unchanged, or distrust the run
   fan; this rig, with its heat sink, read 24 C at rest and at most 37 C after
   the walkthroughs' runs.
 - **Valgrind tools.** On this board the walkthroughs' profiled calls ran
-  2.1 and 6.1 times as long under massif, 54 and 90 times under callgrind,
-  about 116 times under memcheck and hundreds of times under helgrind
+  2.1 and 6.1 times as long under massif, 52 and 95 times under callgrind,
+  about 123 times under memcheck and hundreds of times under helgrind
   (walkthroughs [14](../../demo/docs/14_MASSIF_PROFILER.md),
   [07](../../demo/docs/07_CALLGRIND_PROFILER.md),
   [15](../../demo/docs/15_MEMCHECK_PROFILER.md) and
