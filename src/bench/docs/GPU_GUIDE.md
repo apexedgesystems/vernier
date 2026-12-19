@@ -1276,10 +1276,10 @@ memory, and launch count into the GPU CSV section on every GPU run, with no
 `--profile` flag, except where the collector cannot or must not run: a build
 without CUPTI, `VERNIER_DISABLE_CUPTI=1`, an nsys or ncu session (below),
 CUPTI refusing the collector, or a CUPTI window of the process that did not
-stop recording kernels or flush its records, which ends collection for the
-rest of the process. There the cells stay empty and the run says why,
-as it does for a test whose batch's records are not known to be complete. The
-columns:
+finish its device work, stop recording kernels, flush its records or detach,
+which ends collection for the rest of the process. There the cells stay empty
+and the run says why, as it does for a test whose batch's records are not
+known to be complete. The columns:
 
 | Column                  | Meaning                                                 |
 | ----------------------- | ------------------------------------------------------- |
