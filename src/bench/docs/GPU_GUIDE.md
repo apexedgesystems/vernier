@@ -1324,11 +1324,14 @@ without CUPTI. Under `--capture-um` the counters' window spans the timed
 repeats, so those launches run with CUPTI attached. On the Jetson AGX Thor,
 with the clocks locked, the launching thread on CPU 13 and each run a process
 of its own, a 16 x 256 store at 200 cycles measured after a CUPTI window read
-2.315 us a launch against 2.294 us with the collector stood down (medians of
-nine rounds, 0.9% apart; 0.02 to 0.07 us more in each round). There a
-window's attach took about 10.5 ms and its detach 2.4 ms (medians), outside
-the timed repeats; a window asking for the unified-memory counters also
-allocates and frees 4 KiB of managed memory after its attach, about 0.1 ms.
+2.326 us a launch against 2.269 us with the collector stood down (medians of
+nine rounds, 2.5% apart: from 0.02 us less to 0.13 us more by round, more in
+seven of the nine, where a second stood-down run of each round read from
+0.07 us less to 0.05 us more than the first). There a window's attach took
+about 10.8 ms and its stop, from the wait for the device's work to the
+detach, about 2.6 ms (medians), outside the timed repeats; a window asking for
+the unified-memory counters also allocates and frees 4 KiB of managed memory
+after its attach, about 0.1 ms.
 `GpuCollectorCost`
 ([`GpuCollectorCost_pTest.cu`](../ptst/gpu/GpuCollectorCost_pTest.cu)) takes
 these figures on another machine: the launch figures as its cases print them,
