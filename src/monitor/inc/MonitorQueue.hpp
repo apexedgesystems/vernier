@@ -16,8 +16,12 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <algorithm>
 #include <atomic>
+#include <limits>
 #include <new>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -31,13 +35,15 @@ class MonitorQueue {
 public:
   /**
    * @brief Construct a queue of @p capacity cells, rounded up to a power of 2
-   * of at least @p minimum, once.
+   * of at least @p minimum, and of 2 at least, once.
    * @param capacity Desired queue capacity.
-   * @param minimum The fewest cells, a power of 2.
+   * @param minimum The fewest cells, a power of 2; below 2, 2.
+   * @throws std::length_error, before any cell is made, when that power of 2
+   * is past the largest a std::size_t holds.
    * @note NOT RT-safe: Heap allocation during construction.
    */
   explicit MonitorQueue(std::size_t capacity, std::size_t minimum = 2)
-      : mask_{roundUpPow2(capacity, minimum) - 1}, cells_(mask_ + 1), dropped_{0} {
+      : mask_{cellsFor(capacity, minimum) - 1}, cells_(mask_ + 1), dropped_{0} {
     for (std::size_t i = 0; i < cells_.size(); ++i) {
       cells_[i].seq.store(i, std::memory_order_relaxed);
     }
@@ -134,6 +140,20 @@ private:
     std::atomic<std::size_t> seq;
     Sample data;
   };
+
+  /// The cells of a queue asked for @p capacity with @p minimum. Two at
+  /// least: in one cell a second push would take the place of a sample not
+  /// yet popped.
+  static std::size_t cellsFor(std::size_t capacity, std::size_t minimum) {
+    constexpr std::size_t LARGEST_POWER = (std::numeric_limits<std::size_t>::max() >> 1) + 1;
+    const std::size_t LEAST = std::max(minimum, std::size_t{2});
+    if (std::max(capacity, LEAST) > LARGEST_POWER) {
+      throw std::length_error("vernier::monitor: a queue of " +
+                              std::to_string(std::max(capacity, LEAST)) +
+                              " cells rounds up past the largest power of 2 a std::size_t holds");
+    }
+    return roundUpPow2(capacity, LEAST);
+  }
 
   const std::size_t mask_;
   std::vector<Cell> cells_;

@@ -59,6 +59,8 @@ public:
   /**
    * @brief Construct a monitor with the given configuration.
    * @param cfg Monitor configuration.
+   * @throws std::length_error when cfg.queueCapacity rounds up past the
+   * largest power of 2 a std::size_t holds (MonitorQueue).
    * @note NOT RT-safe: Heap allocation for queue and internal structures.
    */
   explicit Monitor(const MonitorConfig& cfg = {})

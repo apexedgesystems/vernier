@@ -28,6 +28,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1177,6 +1179,14 @@ TEST(MonitorTest, QueueHasAtLeastTheMinimum) {
     const Monitor MON(cfg);
     EXPECT_EQ(MON.queue().capacity(), CELLS) << ASKED;
   }
+}
+
+/** @test A configured capacity whose round-up no std::size_t holds is refused when the monitor is made */
+TEST(MonitorTest, OversizedQueueConfigurationIsRefused) {
+  MonitorConfig cfg;
+  cfg.sinks = SINK_NONE;
+  cfg.queueCapacity = std::numeric_limits<std::size_t>::max();
+  EXPECT_THROW(Monitor{cfg}, std::length_error);
 }
 
 /** @test Counts every sample in Total samples and the ring buffer's overflow in Dropped */

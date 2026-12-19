@@ -16,7 +16,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <limits>
+#include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using vernier::monitor::MonitorQueue;
@@ -36,6 +39,28 @@ TEST(MonitorQueueTest, CapacityRoundedUp) {
 
   const MonitorQueue Q3(2);
   EXPECT_EQ(Q3.capacity(), 2u);
+}
+
+/** @test A request for fewer than two cells gets two, whatever the minimum asked */
+TEST(MonitorQueueTest, FewerThanTwoCellsGetsTwo) {
+  for (const auto& [CAPACITY, MINIMUM] :
+       {std::pair<std::size_t, std::size_t>{1, 1}, {0, 0}, {1, 0}, {0, 1}}) {
+    const MonitorQueue Q(CAPACITY, MINIMUM);
+    EXPECT_EQ(Q.capacity(), 2u) << CAPACITY << " cells, at least " << MINIMUM;
+  }
+}
+
+/**
+ * @test A capacity whose round-up to a power of 2 no std::size_t holds is
+ * refused before the queue has a cell: SIZE_MAX, one past the largest power
+ * of 2, and such a minimum
+ */
+TEST(MonitorQueueTest, UnrepresentableCapacityIsRefused) {
+  constexpr std::size_t MOST = std::numeric_limits<std::size_t>::max();
+  constexpr std::size_t LARGEST_POWER = (MOST >> 1) + 1;
+  EXPECT_THROW(MonitorQueue{MOST}, std::length_error);
+  EXPECT_THROW(MonitorQueue{LARGEST_POWER + 1}, std::length_error);
+  EXPECT_THROW((MonitorQueue{2, LARGEST_POWER + 1}), std::length_error);
 }
 
 /* ----------------------------- MonitorQueue Method Tests ----------------------------- */
@@ -106,27 +131,46 @@ TEST(MonitorQueueTest, FifoOrder) {
   }
 }
 
-/** @test Wraps a capacity-4 queue three times in one thread: in order, full at four, empty after */
-TEST(MonitorQueueTest, SingleThreadWrapsThreeLaps) {
-  MonitorQueue q(4);
+namespace {
+
+/** @brief Wraps @p q three times in one thread: in order, full at its capacity, empty after. */
+void wrapThreeLaps(MonitorQueue& q) {
+  const std::uint64_t CELLS = q.capacity();
   std::uint64_t next = 0;
   for (int lap = 0; lap < 3; ++lap) {
-    for (std::uint64_t i = 0; i < 4; ++i) {
+    for (std::uint64_t i = 0; i < CELLS; ++i) {
       Sample s;
       s.timestampNs = next + i;
       ASSERT_TRUE(q.tryPush(s)) << "lap " << lap << ", sample " << i;
     }
-    EXPECT_FALSE(q.tryPush(Sample{})) << "lap " << lap << ": a full queue took a fifth sample";
-    for (std::uint64_t i = 0; i < 4; ++i) {
+    EXPECT_FALSE(q.tryPush(Sample{})) << "lap " << lap << ": a full queue took one more sample";
+    for (std::uint64_t i = 0; i < CELLS; ++i) {
       Sample out;
       ASSERT_TRUE(q.tryPop(out)) << "lap " << lap << ", sample " << i;
       EXPECT_EQ(out.timestampNs, next + i);
     }
     Sample out;
     EXPECT_FALSE(q.tryPop(out)) << "lap " << lap << ": an empty queue gave a sample";
-    next += 4;
+    next += CELLS;
   }
   EXPECT_EQ(q.droppedCount(), 3u); // the one refused push of each lap
+}
+
+} // namespace
+
+/** @test Wraps a capacity-4 queue three times in one thread: in order, full at four, empty after */
+TEST(MonitorQueueTest, SingleThreadWrapsThreeLaps) {
+  MonitorQueue q(4);
+  wrapThreeLaps(q);
+}
+
+/** @test At its least size, two cells, a queue asked for one keeps its order and drops the same way */
+TEST(MonitorQueueTest, LeastSizeKeepsOrderAndDrops) {
+  MonitorQueue q(1, 1);
+  // Checked first: with one cell, a second push would take the unread
+  // sample's cell, and the pop after it would wait on that cell forever.
+  ASSERT_EQ(q.capacity(), 2u);
+  wrapThreeLaps(q);
 }
 
 /* ----------------------------- Determinism Tests ----------------------------- */
