@@ -9,6 +9,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `make format-check` fails on a Make-file line over 100 columns and on the
+  common forms of an inline program.
+  ([#80](https://github.com/apexedgesystems/vernier/pull/80))
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -361,6 +364,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- `make artifacts` removes its temporary container after a failed copy.
+  ([#80](https://github.com/apexedgesystems/vernier/pull/80))
 - **The CSV schema is described once, with the columns the file has** -- in
   the API reference, in the writer's order with `wallP99` and `wallP999`, the
   row names and when a cell is empty.
@@ -715,10 +720,11 @@ heaptrack` passed. It reports
   carries six assets and no Python wheel: the wheel was built under the Python
   tools' own version, the upload list named it by the project version, and an
   unmatched upload pattern is not an error by default. The published set is
-  one list, `scripts/release-assets.txt`. After the artifact build, in tag and
-  rehearsal (`workflow_dispatch`) runs alike, the release workflow resolves it
-  for the version (`scripts/check-release-assets.sh resolve`) into a step
-  output that is both the publish step's `files` input and the input of
+  one list, `tools/build/sh/release-assets.txt`. After the artifact build, in
+  tag and rehearsal (`workflow_dispatch`) runs alike, the release workflow
+  resolves it for the version
+  (`tools/build/sh/check-release-assets.sh resolve`) into a step output that
+  is both the publish step's `files` input and the input of
   `check-release-assets.sh verify`, which names every path that is missing,
   empty or not a regular file and fails the job before the publish step. The
   publish step also sets `fail_on_unmatched_files`.
