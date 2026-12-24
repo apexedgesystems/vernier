@@ -278,7 +278,10 @@ struct GpuStats {
   memory clock at the window's start and end (`memClockMHzStart`,
   `memClockMHzEnd`), which has no CSV cell, and `cupti` the name of the
   batch's first kernel as CUPTI reports it (`firstKernelName`), empty where
-  the other CUPTI cells are.
+  the other CUPTI cells are. `powerThermal.avgPowerDrawW()` is the mean of the
+  two power readings, not an average over the window, and
+  `temperatureDeltaC()` the end's temperature minus the start's; each is 0
+  when either reading is 0 (not reported).
 - **deviceInfo**: Always present: the device's name, compute capability,
   memory (`totalMemoryMB`), SM count and threads per SM from its
   `cudaDeviceProp`, and its clock rates and memory bus width
@@ -407,6 +410,9 @@ bytes over 2,082.048 us are 6,043.5 bytes per microsecond, 6.04 GB/s.
 - Pageable host memory copies more slowly than pinned memory
   (`cudaMallocHost`)
 - A test that declares no copies has no copy rate: its cell is empty
+- `GpuStats::memoryBandwidthUtilization(peakGBs)` gives the copy rate as a
+  percentage of a peak you pass, the link's for the comparison above; 0 when
+  the peak is not above 0 or the test declares no copies
 
 ---
 
@@ -970,7 +976,9 @@ access while the bytes do not. A window that migrates nothing has zeros, which
 are observed: copies of device memory migrate nothing, and neither does a
 kernel on managed pages already on the GPU. The counters are the process's,
 so a multi-GPU measurement, which records them over its devices' launches,
-counts every device's. The counts reach the result and the CSV; the run
+counts every device's. `isThrashing()` and `migrationOverheadPct()` are
+arithmetic over the counts, not CUPTI's report. The counts reach the result
+and the CSV; the run
 prints no line for them, as for the other GPU cells.
 
 `GpuUnifiedMemory.CountersFollowTheBuffer`

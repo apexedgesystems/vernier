@@ -7,11 +7,12 @@
 include(vernier/All)
 
 # ------------------------------------------------------------------------------
-# Sources (26 files)
+# Sources (27 files)
 # ------------------------------------------------------------------------------
 
 set(UNIT_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfStats_uTest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PerfGpuStats_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfAbi_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfCase_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfMetadata_uTest.cpp"

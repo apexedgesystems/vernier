@@ -158,6 +158,26 @@ struct PowerThermalProfile {
   double powerLimitW{};    ///< Configured power limit (W)
   int temperatureCStart{}; ///< GPU core temperature at start (Celsius)
   int temperatureCEnd{};   ///< GPU core temperature at end (Celsius)
+
+  /**
+   * The mean of the start and end readings, not an average power over the
+   * window. 0 when either reading is 0 (not reported).
+   */
+  [[nodiscard]] double avgPowerDrawW() const {
+    if (powerDrawWStart == 0.0 || powerDrawWEnd == 0.0)
+      return 0.0;
+    return (powerDrawWStart + powerDrawWEnd) * 0.5;
+  }
+
+  /**
+   * Temperature delta over the measure window (positive = warmed up). 0 when
+   * either reading is 0 (not reported), as when the two are equal.
+   */
+  [[nodiscard]] int temperatureDeltaC() const {
+    if (temperatureCStart == 0 || temperatureCEnd == 0)
+      return 0;
+    return temperatureCEnd - temperatureCStart;
+  }
 };
 
 /* ----------------------------- Multi-GPU ----------------------------- */
@@ -210,6 +230,8 @@ struct P2PTransferProfile {
  *    migrating;
  *  - a thrashing record (..._THRASHING) adds one to thrashingEvents.
  * A window that migrated nothing has zero counts: observed, not missing.
+ * isThrashing() and migrationOverheadPct() are arithmetic over these counts,
+ * not CUPTI's report.
  */
 struct UnifiedMemoryProfile {
   size_t pageFaults = 0;        ///< GPU page-fault groups plus CPU page faults
@@ -219,6 +241,37 @@ struct UnifiedMemoryProfile {
   size_t thrashingEvents = 0;   ///< Thrashing records
   size_t h2dBytes = 0;          ///< Bytes moved Host->Device
   size_t d2hBytes = 0;          ///< Bytes moved Device->Host
+
+  /**
+   * @brief Whether the migrations exceed @p threshold times the page faults:
+   *        a ratio of these counts, not CUPTI's thrashing report
+   *        (thrashingEvents).
+   * @param threshold Ratio of total migrations to page faults (default: 2.0)
+   * @return True above the ratio; false without page faults
+   */
+  [[nodiscard]] bool isThrashing(double threshold = 2.0) const {
+    const size_t TOTAL_MIGRATIONS = h2dMigrations + d2hMigrations;
+    return (pageFaults > 0) && (static_cast<double>(TOTAL_MIGRATIONS) / pageFaults > threshold);
+  }
+
+  /**
+   * @brief Calculate migration overhead as percentage of kernel time.
+   *
+   * Divides the total migration time by the number of launches it spans to get
+   * per-call overhead.
+   *
+   * @param kernelTimeUs Median kernel time per call (us)
+   * @param cycles Number of launches migrationTimeUs spans (for one harness
+   *        measurement, its cycles times its repeats)
+   * @return Migration overhead percentage [0-100+]; 0 when @p kernelTimeUs
+   *         or @p cycles is not above 0
+   */
+  [[nodiscard]] double migrationOverheadPct(double kernelTimeUs, int cycles) const {
+    if (kernelTimeUs <= 0.0 || cycles <= 0)
+      return 0.0;
+    const double MIGRATION_PER_CALL = migrationTimeUs / cycles;
+    return (MIGRATION_PER_CALL / kernelTimeUs) * 100.0;
+  }
 };
 
 /* ----------------------------- GpuStats ----------------------------- */
@@ -250,6 +303,14 @@ struct GpuStats {
   /// multi-GPU measurement's device launches, not the warmup or the host code
   /// around them.
   std::optional<UnifiedMemoryProfile> unifiedMemory{};
+
+  /// The transfers' bandwidth (MemoryTransferProfile::bandwidthGBs()) as a
+  /// percentage of @p peakBandwidthGBs; 0 when the peak is not above 0 or the
+  /// measurement declared no transfer.
+  [[nodiscard]] double memoryBandwidthUtilization(double peakBandwidthGBs) const {
+    const double ACHIEVED = transfers.bandwidthGBs();
+    return (peakBandwidthGBs > 0.0) ? (100.0 * ACHIEVED / peakBandwidthGBs) : 0.0;
+  }
 };
 
 } // namespace bench
