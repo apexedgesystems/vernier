@@ -27,6 +27,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -3988,6 +3989,24 @@ std::string exitedThreadDump(std::vector<std::uintptr_t>& frames, const void* he
          "\n    std::thread::join()+36\n, main]: 2\n@offcpu_ns[1]: 5\n@recorded: 5\n";
 }
 
+/**
+ * @brief The names in @p path's folder that are its own name and more after
+ * a dot ("offcpu.txt.*"), sorted: what stands beside the file.
+ */
+std::vector<std::string> namesBeside(const std::string& path) {
+  const std::filesystem::path PATH(path);
+  const std::string PREFIX = PATH.filename().string() + ".";
+  std::vector<std::string> names;
+  for (const auto& entry : std::filesystem::directory_iterator(PATH.parent_path())) {
+    const std::string NAME = entry.path().filename().string();
+    if (NAME.rfind(PREFIX, 0) == 0) {
+      names.push_back(NAME);
+    }
+  }
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
 } // namespace
 
 /**
@@ -4033,7 +4052,49 @@ TEST_F(OffCpuCaptureTest, StackOfAnExitedThreadIsNamed) {
       << "the frames keep their indentation:\n"
       << C.output;
   EXPECT_TRUE(C.output.ends_with("\n, main]: 2\n@offcpu_ns[1]: 5\n@recorded: 5\n")) << C.output;
-  EXPECT_FALSE(std::filesystem::exists(C.outputPath + ".named")) << "the named copy is renamed";
+  EXPECT_EQ(namesBeside(C.outputPath), std::vector<std::string>{}) << "the named copy is renamed";
+}
+
+/**
+ * @test The named dump is written through a new file of its own beside the
+ * tracer's output, never through one already there: a file, or an empty
+ * folder, at offcpu.txt.named is left as it was, the stacks are named with
+ * the permissions the tracer's output had, and nothing else stays beside it.
+ */
+TEST_F(OffCpuCaptureTest, NamedDumpLeavesWhatStandsBesideIt) {
+  const auto HEAP = std::make_unique<char[]>(64);
+  std::vector<std::uintptr_t> frames;
+  const std::string DUMP = exitedThreadDump(frames, HEAP.get());
+  const std::string INPUT = dir_.writeFile("offcpu_dump_exited.txt", DUMP);
+  for (const bool FOLDER : {false, true}) {
+    const std::string TEST = FOLDER ? "OffCpu.FolderBeside" : "OffCpu.FileBeside";
+    const std::string OTHER = captures() + "/" + TEST + ".offcpu/offcpu.txt.named";
+    std::filesystem::perms tracers{};
+    const Captured C = capture(decided(), TEST, {{"FAKE_BPFTRACE_OUTPUT", INPUT}}, [&] {
+      tracers =
+          std::filesystem::status(captures() + "/" + TEST + ".offcpu/offcpu.txt").permissions();
+      if (FOLDER) {
+        ASSERT_TRUE(std::filesystem::create_directory(OTHER)) << OTHER;
+      } else {
+        std::ofstream(OTHER) << "another file\n";
+      }
+    });
+    ASSERT_TRUE(C.outcome.has_value()) << C.err;
+    EXPECT_EQ(C.outcome->report.message,
+              "stacks written to " + C.outputPath + " (5 sleeping switch-outs)")
+        << TEST;
+    EXPECT_NE(C.output.find("pthread_mutex_lock"), std::string::npos)
+        << TEST << ": the stacks are named:\n"
+        << C.output;
+    EXPECT_EQ(std::filesystem::status(C.outputPath).permissions(), tracers)
+        << TEST << ": the tracer's output had " << static_cast<unsigned>(tracers);
+    if (FOLDER) {
+      EXPECT_TRUE(std::filesystem::is_directory(OTHER)) << "the folder beside the output";
+    } else {
+      EXPECT_EQ(fileText(OTHER), "another file\n") << "the file beside the output";
+    }
+    EXPECT_EQ(namesBeside(C.outputPath), std::vector<std::string>{"offcpu.txt.named"}) << TEST;
+  }
 }
 
 /**
@@ -4062,7 +4123,7 @@ TEST_F(OffCpuCaptureTest, NamedStacksThatCannotBeWrittenLeaveTheTracersOutput) {
                                            "holds as addresses alone could not be named there: " +
                                            std::generic_category().message(EACCES));
   EXPECT_TRUE(C.output.ends_with(DUMP)) << "the tracer's output, as it wrote it:\n" << C.output;
-  EXPECT_FALSE(std::filesystem::exists(C.outputPath + ".named"));
+  EXPECT_EQ(namesBeside(C.outputPath), std::vector<std::string>{});
 }
 
 /**
@@ -4124,7 +4185,7 @@ TEST_F(OffCpuCaptureTest, NamedDumpCutShortLeavesNoCopy) {
                                            "holds as addresses alone could not be named there: " +
                                            std::generic_category().message(EFBIG));
   EXPECT_TRUE(C.output.ends_with(DUMP));
-  EXPECT_FALSE(std::filesystem::exists(C.outputPath + ".named")) << "the copy is removed";
+  EXPECT_EQ(namesBeside(C.outputPath), std::vector<std::string>{}) << "the copy is removed";
 }
 
 /**

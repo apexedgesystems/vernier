@@ -6,6 +6,7 @@
 #include "src/bench/inc/ProfilerOffCpu.hpp"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -14,6 +15,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <sstream>
@@ -357,9 +359,17 @@ std::string nameAddressOnlyStacks(const std::string& path, const std::string& du
   if (NAMED == dump) {
     return {};
   }
-  const std::string NEW_PATH = path + ".named";
-  const int FD = ::open(NEW_PATH.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  // A new file of this call's own beside the dump, never one already there,
+  // with the dump's permissions; it replaces the dump once written whole,
+  // and is removed otherwise.
+  std::string temporary = path + ".XXXXXX";
+  const int FD = ::mkostemp(temporary.data(), O_CLOEXEC);
   int error = FD < 0 ? errno : 0;
+  struct stat dumped{};
+  if (error == 0 &&
+      (::stat(path.c_str(), &dumped) != 0 || ::fchmod(FD, dumped.st_mode & 0777) != 0)) {
+    error = errno;
+  }
   for (std::size_t at = 0; error == 0 && at < NAMED.size();) {
     const ssize_t N = ::write(FD, NAMED.data() + at, NAMED.size() - at);
     if (N > 0) {
@@ -371,13 +381,15 @@ std::string nameAddressOnlyStacks(const std::string& path, const std::string& du
   if (FD >= 0 && ::close(FD) != 0 && error == 0) {
     error = errno;
   }
-  if (error == 0 && std::rename(NEW_PATH.c_str(), path.c_str()) != 0) {
+  if (error == 0 && std::rename(temporary.c_str(), path.c_str()) != 0) {
     error = errno;
   }
   if (error == 0) {
     return {};
   }
-  (void)std::remove(NEW_PATH.c_str());
+  if (FD >= 0) {
+    (void)::unlink(temporary.c_str());
+  }
   return "; the frames it holds as addresses alone could not be named there: " +
          std::generic_category().message(error);
 #else
