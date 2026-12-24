@@ -127,4 +127,5 @@ std::unique_ptr<Profiler> makePlannedMemcheckProfiler(const PerfConfig& cfg,
 
 VERNIER_REGISTER_READINESS_BACKEND("memcheck", ::vernier::bench::checkMemcheckRequest,
                                    ::vernier::bench::makePlannedMemcheckProfiler,
-                                   "apt install valgrind (memcheck is its default tool).")
+                                   "apt install valgrind (memcheck is its default tool).",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

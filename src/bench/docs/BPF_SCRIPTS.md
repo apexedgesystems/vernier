@@ -65,6 +65,20 @@ a probe the kernel lacks) starts no tracer and writes no capture folder. Two
 selected scripts whose file names match would overwrite each other's files, so
 such a request is refused before anything runs.
 
+## Settings
+
+The environment variables the bpftrace backend reads, each decided before
+anything runs:
+
+| Variable           | Values                                                                                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BENCH_SUDO`       | `1`, `true`, `yes` or `on`, in any case, runs bpftrace and its `kill` through `sudo -n`; `0`, `false`, `no`, `off` or empty does not; another value is a configuration error (see Requirements) |
+| `PERF_BPF_SUDO`    | the deprecated alias of `BENCH_SUDO` (see Requirements)                                                                                                                                         |
+| `PERF_BPF_SCRIPTS` | the scripts directory, which `--bpf-scripts` sets; empty selects the bundled one (see Scripts)                                                                                                  |
+| `PERF_BPF_FMT`     | `text` or `json`, in any case: each report is `<name>.out.text` or `<name>.out.json`; unset or empty is `text`; another value is a configuration error                                          |
+| `PERF_BPF`         | a boolean, read as `BENCH_SUDO` is: on, a `BpftraceProfiler` made directly traces without `--profile bpftrace`; another value is a configuration error                                          |
+| `PERF_BPF_OUT`     | refused when set and not empty, a configuration error: each case's capture has a folder of its own, under `--profile-output-dir` when it is given                                               |
+
 ## The capture window
 
 A run measures only while its tracers show that they see the benchmark. Each
@@ -127,8 +141,14 @@ with status 0, as bpftrace does once it has printed its maps, whatever it
 acknowledged and printed before: one that exits with another status, with an
 error or without, or dies of a stop signal it does not handle. The `[bpftrace]`
 line says how it ended and quotes the line of its error output that says why;
-a warning there does not fail a tracer that exits with status 0. A status the
-benchmark could not read is none: where the system discarded it, the capture
+a warning there does not fail a tracer that exits with status 0. The stop gives
+each tracer 4 s after SIGINT to print its maps, then 2 s after SIGTERM, which
+bpftrace answers the same way, and kills one still running. For a killed
+tracer the `[bpftrace]` line names the signals it had not ended after, says
+that its output is incomplete, and says whether that output grew during the
+stop, did not, or cannot be told because its size could not be read; output
+that grew may be maps the tracer was still printing. A status the benchmark
+could not read is none: where the system discarded it, the capture
 fails too, its files kept, and the `[bpftrace]` line says that the tracer's end
 could not be observed and why. A report that holds nothing but the two lines is
 a complete capture whose script printed no data of its own: the run says so

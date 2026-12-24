@@ -202,4 +202,4 @@ std::unique_ptr<Profiler> makePlannedRocprofProfiler(const PerfConfig& cfg,
 VERNIER_REGISTER_READINESS_BACKEND(
     "rocprof", ::vernier::bench::checkRocprofRequest, ::vernier::bench::makePlannedRocprofProfiler,
     "Install ROCm + rocprof (apt install rocprofiler on Debian/Ubuntu).", "ROCP_TOOL_LIB",
-    "ROCPROFILER_LIBRARY", "LD_PRELOAD")
+    "ROCPROFILER_LIBRARY", "LD_PRELOAD", ::vernier::bench::ScopeReading::RUNTIME_ONLY)

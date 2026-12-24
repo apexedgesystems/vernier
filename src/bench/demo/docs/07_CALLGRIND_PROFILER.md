@@ -518,7 +518,7 @@ the join functions and the allocator.
   ctest --test-dir build -L callgrind
   ```
 
-  On this rig it selects 11 tests, and every one passes. Four of them check the
+  On this rig it selects 14 tests, and every one passes. Four of them check the
   checks: two run copies of the probe and of step 4's check that abort at
   startup under valgrind, and pass only when the tests above report that abort
   as a failure; two run the window tests' driver against a stand-in valgrind,

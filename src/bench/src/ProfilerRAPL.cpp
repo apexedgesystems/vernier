@@ -578,4 +578,5 @@ std::unique_ptr<Profiler> makePlannedRaplProfiler(const PerfConfig& cfg,
 VERNIER_REGISTER_READINESS_BACKEND("rapl", ::vernier::bench::checkRaplRequest,
                                    ::vernier::bench::makePlannedRaplProfiler,
                                    "RAPL needs an Intel CPU, the msr driver's /dev/cpu/0/msr and "
-                                   "read access to it.")
+                                   "read access to it.",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

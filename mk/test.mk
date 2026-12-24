@@ -61,17 +61,22 @@ RUST_TARGET_DIR ?= $(CURDIR)/$(BUILD_DIR)/rust-test-target
 # case whose expectation depends on whether tcmalloc is linked; the default
 # tree runs the same cases without it, and everything else. make test-heap runs
 # the unit cases, TestBench's, on every pull request; make test-heap-component
-# runs the component cases, the readiness fixture runs and the command-line
-# case, each a benchmark run end to end, in the nightly workflow. The lists are
-# space-separated: gtest patterns for TestBench and for the fixture run, then
-# CTest names. Each must select a test, so a renamed suite fails its lane
-# instead of leaving it, and no list may be empty.
-HEAP_BUILD_DIR    ?= build/native-linux-debug-heap
-HEAP_TEST_FILTERS ?= GperfLifecycleTest.* GperfProfileReader.* TcmallocOptInTest.* \
-                     TcmallocOptInDeathTest.* GperfCheckTest.* \
-                     GperfSamplingCheck.HeapRefusalsInTheBuildsOrder
-HEAP_RUN_FILTERS  ?= ReadinessFixtureRun.HeaptrackUnwrappedFails ReadinessFixtureRun.Gperf*
-HEAP_CTEST_TESTS  ?= ReadinessCli.GperfHeapWithoutSupport
+# runs the component cases in the nightly workflow: those among TestBench's,
+# which the unit lane leaves out, and the readiness fixture runs and the
+# command-line case, each a benchmark run end to end. The lists are
+# space-separated: gtest patterns for TestBench, for the component cases among
+# them and for the fixture run, then CTest names. Each must select a test, so
+# a renamed suite fails its lane instead of leaving it, and no list may be
+# empty.
+HEAP_BUILD_DIR      ?= build/native-linux-debug-heap
+HEAP_TEST_FILTERS   ?= GperfLifecycleTest.* GperfProfileReader.* TcmallocOptInTest.* \
+                       TcmallocOptInDeathTest.* GperfCheckTest.* \
+                       GperfSamplingCheck.HeapRefusalsInTheBuildsOrder
+HEAP_TEST_COMPONENT ?= GperfLifecycleTest.DestroyedWhileCapturingStopsTheCapture \
+                       GperfLifecycleTest.AnalysisLeavesOutTheRowsOnEverySample \
+                       GperfCheckTest.PlanCarriesTheAnalysisDecision
+HEAP_RUN_FILTERS    ?= ReadinessFixtureRun.HeaptrackUnwrappedFails ReadinessFixtureRun.Gperf*
+HEAP_CTEST_TESTS    ?= ReadinessCli.GperfHeapWithoutSupport
 
 # ------------------------------------------------------------------------------
 # CTest Command Presets
@@ -230,36 +235,40 @@ endef
 # Allocator-dependent unit tests, built with tcmalloc (VERNIER_LINK_TCMALLOC=ON):
 # gperf's lifecycle, reader, check and sampling cases (the captures of both
 # kinds at once included) and the tcmalloc opt-in cases, in the gtest selection
-# above. Builds TestBench, with the helper program its watchdog cases run.
-# Every pull request runs it (ci.yml's C++ job).
+# above, without its component cases. Builds TestBench, with the helper program
+# its watchdog cases run. Every pull request runs it (ci.yml's C++ job).
 test-heap:
 	@$(call _require_list,HEAP_TEST_FILTERS,$(HEAP_TEST_FILTERS))
+	@$(call _require_list,HEAP_TEST_COMPONENT,$(HEAP_TEST_COMPONENT))
 	$(_heap_configure)
 	$(call log,test,Building TestBench with tcmalloc)
 	@cmake --build "$(HEAP_BUILD_DIR)" -j$(NUM_JOBS) --target TestBench
 	$(call log,test,Running the heap-profiling unit tests)
 	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) patterns \
-	  'TestBench=$(call _gtest_join,$(HEAP_TEST_FILTERS))'
+	  'TestBench=$(call _gtest_join,$(HEAP_TEST_FILTERS) $(addprefix -,$(HEAP_TEST_COMPONENT)))'
 	@cd "$(HEAP_BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' TestBench.json
 
-# Allocator-dependent component tests in the same tree: the gperf and heaptrack
-# readiness fixture runs, in the gtest selection above, and the command-line
-# heap case through CTest. Builds only what they need. The nightly workflow
-# runs it (mk/checks.mk); no pull request does.
+# Allocator-dependent component tests in the same tree: TestBench's component
+# gperf cases and the gperf and heaptrack readiness fixture runs, in the gtest
+# selections above, and the command-line heap case through CTest. Builds only
+# what they need. The nightly workflow runs it (mk/checks.mk); no pull request
+# does.
 test-heap-component:
+	@$(call _require_list,HEAP_TEST_COMPONENT,$(HEAP_TEST_COMPONENT))
 	@$(call _require_list,HEAP_RUN_FILTERS,$(HEAP_RUN_FILTERS))
 	@$(call _require_list,HEAP_CTEST_TESTS,$(HEAP_CTEST_TESTS))
 	$(_heap_configure)
-	$(call log,test,Building the readiness fixture run with tcmalloc)
-	@cmake --build "$(HEAP_BUILD_DIR)" -j$(NUM_JOBS) --target TestBenchReadinessRun \
+	$(call log,test,Building TestBench and the readiness fixture run with tcmalloc)
+	@cmake --build "$(HEAP_BUILD_DIR)" -j$(NUM_JOBS) --target TestBench TestBenchReadinessRun \
 	  ReadinessFixtureTarget ReadinessCustomMainTarget
 	$(call log,test,Running the heap-profiling component tests)
 	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) patterns \
+	  'TestBench=$(call _gtest_join,$(HEAP_TEST_COMPONENT))' \
 	  'TestBenchReadinessRun=$(call _gtest_join,$(HEAP_RUN_FILTERS))'
 	@cd "$(HEAP_BUILD_DIR)" && : > "$(TEST_LOG)"
 	@cd "$(HEAP_BUILD_DIR)" && $(RUN_SELECTION) ctest --log "$(TEST_LOG)" '$(HEAP_CTEST_TESTS)'
 	@cd "$(HEAP_BUILD_DIR)" && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' \
-	  --ctest-log "$(TEST_LOG)" TestBenchReadinessRun.json
+	  --ctest-log "$(TEST_LOG)" TestBench.json TestBenchReadinessRun.json
 
 # ------------------------------------------------------------------------------
 # CUDA lane

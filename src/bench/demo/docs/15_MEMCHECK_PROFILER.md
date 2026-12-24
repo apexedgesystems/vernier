@@ -666,7 +666,10 @@ Three things check what this page shows, and all fail loudly:
   valgrind's allocator in the block's stack in `joinOffByOne` at the line
   that allocates it, `char* buf = new char[total];` (the function's lines and
   that line found in the wrong join's source, so an edit that moves them moves
-  what the check looks for), with valgrind exiting with the code it was given;
+  what the check looks for), memcheck reports an invalid read of size 1 once
+  per call, `0 bytes after` the same block (`strlen` reading the terminator),
+  its error summary counts two errors a call, and valgrind exits with the code
+  it was given;
   and unless `joinV1`'s log counts no error and valgrind exits 0. It skips only
   in a build with the address or the thread sanitizer (which valgrind cannot
   check), where valgrind is not installed, where valgrind gives up reading the
@@ -684,9 +687,12 @@ Three things check what this page shows, and all fail loudly:
   join has stopped being wrong. Beside it, `MemcheckLogTest` holds the log
   reading those skips rest on to its cases (a warning about a library, another
   of valgrind's reasons, the reader's assertion before the program started and
-  after it had, another assertion and the program's own, each frame beside an
-  unnamed one, a write at code inlined into the function, a run that crashed).
-  All of them are registered with `ctest` under the `demo` and `memcheck`
+  after it had, each frame beside an unnamed one, a write at code inlined into
+  the function, a run that crashed), and the shared reader's own
+  `ValgrindReaderAssertionTest` holds which line it takes for the assertion:
+  not another of valgrind's, nor the program's own.
+  All of them but `ValgrindReaderAssertionTest`, which is among Vernier's own
+  unit tests, are registered with `ctest` under the `demo` and `memcheck`
   labels; `ctest --test-dir build -L memcheck` runs them alone.
 - The helper's own tests,
   `SkipUnlessUnderValgrindTest.PlainRunSkipsTheProbe` and
@@ -705,11 +711,11 @@ An ordinary test run includes all of them:
 ctest --test-dir build -L demo
 ```
 
-On this rig the label selects 161 tests: 157 pass and four skip, each saying
+On this rig the label selects 168 tests: 164 pass and four skip, each saying
 why: the two jemalloc checks, because the jemalloc loaded is built without
 profiling; the RAPL check, which needs an Intel CPU; and the Compute Sanitizer
 helper's run under the tool, which is not on `PATH`. `Memcheck.FindsTheOffByOne`
-and the 25 other tests of the `memcheck` label pass.
+and the 24 other tests of the `memcheck` label pass.
 
 The demo's two timing tests are not registered: what they measure belongs to
 the machine they run on; run them on the rig with the page's commands.

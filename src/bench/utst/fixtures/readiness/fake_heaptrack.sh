@@ -19,7 +19,9 @@
 #                 ! "$client" "$@", so the status a shell reads after it is
 #                 the inverse of the program's
 #   empty         exits 0 and writes nothing
-#   broken        fails at start with a message, as when its libraries are missing
+#   broken        fails at start as heaptrack 1.5 does when its preload library
+#                 is missing: its message on stdout, naming where it looked
+#                 (beside its own folder), and exit status 1
 
 PATH=/usr/bin:/bin
 export PATH
@@ -37,7 +39,8 @@ for arg in "$@"; do
 done
 case "$mode" in
 broken)
-  echo "heaptrack: cannot find libheaptrack_preload.so" >&2
+  here=$(dirname "$(readlink -f "$0")")
+  echo "Could not find heaptrack preload library $here/../lib/heaptrack/libheaptrack_preload.so"
   exit 1
   ;;
 empty)

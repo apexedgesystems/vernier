@@ -16,7 +16,6 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,25 +24,18 @@
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/inc/ValgrindTool.hpp"
 #include "src/bench/src/HeaptrackStatusTrap.hpp"
+#include "src/bench/src/ProcMaps.hpp"
 
 namespace vernier {
 namespace bench {
 
 namespace {
 
-/** @brief The memory map of process @p pid, or "" when it cannot be read. */
-std::string mapsOf(pid_t pid) {
-  std::ifstream maps("/proc/" + std::to_string(static_cast<long>(pid)) + "/maps");
-  std::stringstream text;
-  text << maps.rdbuf();
-  return text.str();
-}
-
 /// heaptrack's preload interposes the malloc family only. An allocator that
 /// exports its own operator new (tcmalloc does) serves C++ allocations
 /// without ever calling malloc, so they never reach the trace.
 bool operatorNewReplaced(const std::string& mapsText) {
-  return mapsText.find("libtcmalloc") != std::string::npos;
+  return !proc_maps::firstFileNamed(mapsText, "libtcmalloc").empty();
 }
 
 ReadinessResult heaptrackMissing() {
@@ -335,7 +327,7 @@ ReadinessResult decideHeaptrack(const ReadinessRequest& request, const Readiness
   for (const std::string& WORD : valgrind_tool::modeWords(request.profileArgs)) {
     return valgrind_tool::refusedWord("heaptrack", WORD, {});
   }
-  const std::string MAPS = mapsText != nullptr ? *mapsText : mapsOf(ctx.self());
+  const std::string MAPS = mapsText != nullptr ? *mapsText : proc_maps::mapsOf(ctx.self());
   auto plan = std::make_shared<HeaptrackPlan>();
   ReadinessResult result;
   if (request.scope == ReadinessScope::RUNTIME) {
@@ -419,7 +411,8 @@ bool heaptrackMapped(const std::string& mapsText) {
   // libheaptrack_preload.so in a program heaptrack started (1.3 to 1.5 map it
   // whether or not they export LD_PRELOAD to it), libheaptrack_inject.so in
   // one it attached to.
-  return mapsText.find("libheaptrack_") != std::string::npos;
+  return !proc_maps::firstFileNamed(mapsText, "libheaptrack_preload.so").empty() ||
+         !proc_maps::firstFileNamed(mapsText, "libheaptrack_inject.so").empty();
 }
 
 ReadinessResult checkHeaptrackRequest(const ReadinessRequest& request,
@@ -455,7 +448,7 @@ HeaptrackProfiler::HeaptrackProfiler(const PerfConfig& cfg, std::string testName
 }
 
 void HeaptrackProfiler::beforeMeasure() {
-  if (operatorNewReplaced(mapsOf(::getpid()))) {
+  if (operatorNewReplaced(proc_maps::mapsOf(::getpid()))) {
     std::fprintf(
         stderr,
         "\n[heaptrack] WARNING: libtcmalloc is loaded and replaces operator new.\n"
@@ -504,4 +497,5 @@ std::unique_ptr<Profiler> makePlannedHeaptrackProfiler(const PerfConfig& cfg,
 
 VERNIER_REGISTER_READINESS_BACKEND("heaptrack", ::vernier::bench::checkHeaptrackRequest,
                                    ::vernier::bench::makePlannedHeaptrackProfiler,
-                                   "apt install heaptrack (low-overhead heap profiler).")
+                                   "apt install heaptrack (low-overhead heap profiler).",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

@@ -1,0 +1,18 @@
+
+ Performance counter stats for process id '343':
+
+          52078647      cpu_atom/cpu-cycles/
+     <not counted>      cpu_core/cpu-cycles/                                                    (0.00%)
+         180295918      cpu_atom/instructions/           #    3.46  insn per cycle
+     <not counted>      cpu_core/instructions/                                                  (0.00%)
+          40050344      cpu_atom/branches/
+     <not counted>      cpu_core/branches/                                                      (0.00%)
+              2620      cpu_atom/branch-misses/          #    0.01% of all branches
+     <not counted>      cpu_core/branch-misses/                                                 (0.00%)
+              8588      cpu_atom/cache-misses/
+     <not counted>      cpu_core/cache-misses/                                                  (0.00%)
+   <not supported>      cpu_atom/L1-dcache-load-misses/
+     <not counted>      cpu_core/L1-dcache-load-misses/                                         (0.00%)
+
+       0.018714147 seconds time elapsed
+

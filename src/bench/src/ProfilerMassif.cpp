@@ -137,4 +137,5 @@ std::unique_ptr<Profiler> makePlannedMassifProfiler(const PerfConfig& cfg,
 
 VERNIER_REGISTER_READINESS_BACKEND("massif", ::vernier::bench::checkMassifRequest,
                                    ::vernier::bench::makePlannedMassifProfiler,
-                                   "apt install valgrind (massif ships with it).")
+                                   "apt install valgrind (massif ships with it).",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

@@ -24,6 +24,8 @@
 #include "src/bench/inc/ValgrindTool.hpp"
 #include "src/bench/src/CallgrindRequests.hpp"
 #include "src/bench/src/HeaptrackStatusTrap.hpp"
+#include "src/bench/src/ProcMaps.hpp"
+#include "src/bench/utst/ProfileRoutesTable.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
@@ -57,6 +59,7 @@ using vernier::bench::ReadinessResult;
 using vernier::bench::ReadinessScope;
 using vernier::bench::ReadinessStage;
 using vernier::bench::test::FakeToolDir;
+using vernier::bench::test::sharedTableRows;
 using vernier::bench::valgrind_tool::identityFromMaps;
 using vernier::bench::valgrind_tool::ValgrindIdentity;
 using vernier::bench::valgrind_tool::ValgrindMode;
@@ -86,34 +89,6 @@ ValgrindMode modeOf(const std::string& backend, const std::string& profileArgs =
   EXPECT_FALSE(REFUSED.has_value())
       << backend << " '" << profileArgs << "': " << (REFUSED ? REFUSED->report.message : "");
   return mode;
-}
-
-/** @brief The rows of @p kind in the route table `bench run` reads; '-' is an empty field. */
-std::vector<std::vector<std::string>> sharedTableRows(const std::string& kind) {
-  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/profile_routes.tsv");
-  std::vector<std::vector<std::string>> rows;
-  std::string line;
-  while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
-    std::vector<std::string> fields;
-    std::size_t start = 0;
-    for (std::size_t tab = line.find('\t'); tab != std::string::npos;
-         start = tab + 1, tab = line.find('\t', start)) {
-      fields.push_back(line.substr(start, tab - start));
-    }
-    fields.push_back(line.substr(start));
-    for (auto& field : fields) {
-      if (field == "-") {
-        field.clear();
-      }
-    }
-    if (fields[0] == kind) {
-      rows.push_back(fields);
-    }
-  }
-  return rows;
 }
 
 bool isValgrindBackend(const std::string& name) {
@@ -360,21 +335,6 @@ TEST(ValgrindRuntime, DrdRequestNeedsDrd) {
                                                          DIR.context())
                 .cause,
             ReadinessCause::READY);
-}
-
-/** @test valgrind running the process without a map that shows the tool is not READY. */
-TEST(ValgrindRuntime, AmbiguousEvidenceIsUnverified) {
-  const FakeToolDir DIR;
-  ASSERT_TRUE(DIR.ok());
-  const ValgrindIdentity CORE_ONLY =
-      identityFromMaps(valgrindMaps("/usr/libexec/valgrind", "arm64-linux", {}, {}));
-  const ReadinessResult RESULT = vernier::bench::valgrind_tool::decideRuntime(
-      "callgrind", modeOf("callgrind"), "", CORE_ONLY, LaunchContext::RUNNER_WRAPPED, "the remedy",
-      DIR.context());
-  EXPECT_EQ(RESULT.cause, ReadinessCause::UNVERIFIED);
-  EXPECT_EQ(RESULT.report.status, EnvReport::Status::Warning);
-  EXPECT_NE(RESULT.report.message.find("does not show which tool"), std::string::npos)
-      << RESULT.report.message;
 }
 
 /** @test A wrap started by hand cannot show the options a mode adds; bench run's wrap passed them.
@@ -741,15 +701,28 @@ TEST(CallgrindWindowCheck, WrapCommandOpensTheWindowWhenItCan) {
       << WITH.report.hint;
 }
 
-/** @test valgrind's core preload alone is not proof of callgrind. */
+/**
+ * @test valgrind's core preload alone is not proof of callgrind: valgrind runs
+ * the process and its map does not show which tool, a warning, on amd64 and
+ * arm64, under bench run's wrap or one started by hand.
+ */
 TEST(CallgrindWindowCheck, CorePreloadAloneIsNotCallgrind) {
   const FakeToolDir DIR;
   ASSERT_TRUE(DIR.ok());
-  const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
-      requestFor("callgrind", ReadinessScope::RUNTIME), DIR.context(),
-      identityFromMaps(valgrindMaps("/usr/libexec/valgrind", "amd64-linux", {}, {})));
-  EXPECT_EQ(RESULT.cause, ReadinessCause::UNVERIFIED);
-  EXPECT_NE(RESULT.cause, ReadinessCause::READY);
+  for (const char* PLATFORM : {"amd64-linux", "arm64-linux"}) {
+    for (const LaunchContext LAUNCH : {LaunchContext::IN_PROCESS, LaunchContext::RUNNER_WRAPPED}) {
+      SCOPED_TRACE(std::string(PLATFORM) + (LAUNCH == LaunchContext::RUNNER_WRAPPED
+                                                ? ", under bench run's wrap"
+                                                : ", under a wrap started by hand"));
+      const ReadinessResult RESULT = vernier::bench::checkCallgrindRequestWithIdentity(
+          requestFor("callgrind", ReadinessScope::RUNTIME, "", false, LAUNCH), DIR.context(),
+          identityFromMaps(valgrindMaps("/usr/libexec/valgrind", PLATFORM, {}, {})));
+      EXPECT_EQ(RESULT.cause, ReadinessCause::UNVERIFIED);
+      EXPECT_EQ(RESULT.report.status, EnvReport::Status::Warning);
+      EXPECT_NE(RESULT.report.message.find("does not show which tool"), std::string::npos)
+          << RESULT.report.message;
+    }
+  }
 }
 
 /* ----------------------------- heaptrack ----------------------------- */
@@ -830,7 +803,11 @@ TEST(HeaptrackCheck, DoctorRecordsTheProbe) {
   }
 }
 
-/** @test A heaptrack that fails, or exits 0 without a trace, is UNUSABLE; none is MISSING. */
+/**
+ * @test A heaptrack that fails, or exits 0 without a trace, is UNUSABLE; none
+ * is MISSING. The failing one's row quotes what it printed, which heaptrack
+ * 1.5 prints on stdout when its preload library is missing.
+ */
 TEST(HeaptrackCheck, BrokenSilentOrMissingHeaptrack) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
@@ -842,8 +819,10 @@ TEST(HeaptrackCheck, BrokenSilentOrMissingHeaptrack) {
   const ReadinessResult BROKEN = vernier::bench::checkHeaptrackRequestWithMaps(
       REQUEST, dir.context({{"FAKE_HEAPTRACK_MODE", "broken"}}), "");
   EXPECT_EQ(BROKEN.cause, ReadinessCause::UNUSABLE);
-  EXPECT_NE(BROKEN.report.message.find("cannot find libheaptrack_preload.so"), std::string::npos)
-      << BROKEN.report.message;
+  const std::string SAID = "exit status 1: Could not find heaptrack preload library " +
+                           std::filesystem::canonical(dir.path()).string() +
+                           "/../lib/heaptrack/libheaptrack_preload.so";
+  EXPECT_NE(BROKEN.report.message.find(SAID), std::string::npos) << BROKEN.report.message;
   const ReadinessResult SILENT = vernier::bench::checkHeaptrackRequestWithMaps(
       REQUEST, dir.context({{"FAKE_HEAPTRACK_MODE", "empty"}}), "");
   EXPECT_EQ(SILENT.cause, ReadinessCause::UNUSABLE);
@@ -971,12 +950,15 @@ TEST(HeaptrackCheck, TcmallocInTheProcessIsACaveat) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   dir.install("fake_heaptrack.sh", "heaptrack");
-  const ReadinessResult RESULT = vernier::bench::checkHeaptrackRequestWithMaps(
-      requestFor("heaptrack", ReadinessScope::PREFLIGHT), dir.context(),
-      "7f00-7f10 r-xp 0 fd:01 1 /usr/lib/x86_64-linux-gnu/libtcmalloc.so.4\n");
-  EXPECT_EQ(RESULT.cause, ReadinessCause::CAVEAT);
-  EXPECT_NE(RESULT.report.message.find("libtcmalloc"), std::string::npos);
-  EXPECT_NE(RESULT.report.hint.find("VERNIER_LINK_TCMALLOC"), std::string::npos);
+  for (const std::string LIBRARY :
+       {"libtcmalloc.so.4", "libtcmalloc_minimal.so.4", "libtcmalloc_and_profiler.so.4"}) {
+    const ReadinessResult RESULT = vernier::bench::checkHeaptrackRequestWithMaps(
+        requestFor("heaptrack", ReadinessScope::PREFLIGHT), dir.context(),
+        "7f00-7f10 r-xp 0 fd:01 1 /usr/lib/x86_64-linux-gnu/" + LIBRARY + "\n");
+    EXPECT_EQ(RESULT.cause, ReadinessCause::CAVEAT) << LIBRARY;
+    EXPECT_NE(RESULT.report.message.find("libtcmalloc"), std::string::npos) << LIBRARY;
+    EXPECT_NE(RESULT.report.hint.find("VERNIER_LINK_TCMALLOC"), std::string::npos) << LIBRARY;
+  }
 }
 
 /** @test heaptrack's library in the map (preloaded or injected) establishes heaptrack. */
@@ -985,6 +967,49 @@ TEST(HeaptrackCheck, MappedLibraryIsTheEvidence) {
   EXPECT_TRUE(vernier::bench::heaptrackMapped(heaptrackMaps("libheaptrack_inject.so")));
   EXPECT_FALSE(vernier::bench::heaptrackMapped(heaptrackMaps("libstdc++.so.6")));
   EXPECT_FALSE(vernier::bench::heaptrackMapped(""));
+}
+
+/**
+ * @test A folder named like heaptrack's or tcmalloc's library is no evidence:
+ * a benchmark run from one is not wrapped, and the doctor gives no tcmalloc
+ * caveat for it
+ */
+TEST(HeaptrackCheck, FolderNameIsNoEvidence) {
+  const std::string FROM_FOLDER =
+      "55d0c1a00000-55d0c1a2f000 r--p 00000000 fd:01 1048601 /home/u/libheaptrack_tools/bench\n"
+      "7f1c3a000000-7f1c3a020000 r-xp 00000000 fd:01 900001 "
+      "/opt/libheaptrack_preload.so.d/libstdc++.so.6\n";
+  EXPECT_FALSE(vernier::bench::heaptrackMapped(FROM_FOLDER));
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  dir.install("fake_heaptrack.sh", "heaptrack");
+  const ReadinessResult RUN = vernier::bench::checkHeaptrackRequestWithMaps(
+      requestFor("heaptrack", ReadinessScope::RUNTIME), dir.context(), FROM_FOLDER);
+  EXPECT_EQ(RUN.cause, ReadinessCause::MISSING) << RUN.report.message;
+  EXPECT_FALSE(RUN.collectionReady());
+  const ReadinessResult DOCTOR = vernier::bench::checkHeaptrackRequestWithMaps(
+      requestFor("heaptrack", ReadinessScope::PREFLIGHT), dir.context(),
+      "55d0c1a00000-55d0c1a2f000 r--p 00000000 fd:01 1048601 /opt/libtcmalloc_build/bench\n");
+  EXPECT_EQ(DOCTOR.cause, ReadinessCause::READY) << DOCTOR.report.message;
+}
+
+/**
+ * @test A mapped file is found by its own name, the path from the line's first
+ * '/' to its last; a line that maps no file is passed over, and the first file
+ * so named is the one returned
+ */
+TEST(ProcMapsTest, FirstFileNamedReadsTheFilesOwnName) {
+  using vernier::bench::proc_maps::firstFileNamed;
+  const std::string MAPS =
+      "55d0c1a00000-55d0c1a2f000 r--p 00000000 fd:01 1048601 /home/u/libjemalloc_build/bench\n"
+      "7ffd5a000000-7ffd5a021000 rw-p 00000000 00:00 0                          [stack]\n"
+      "7f1c39000000-7f1c39100000 r-xp 00000000 fd:01 900002 "
+      "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2\n"
+      "7f1c3a000000-7f1c3a100000 r-xp 00000000 fd:01 900003 /opt/jemalloc/lib/libjemalloc.so.2\n";
+  EXPECT_EQ(firstFileNamed(MAPS, "libjemalloc"), "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2");
+  EXPECT_EQ(firstFileNamed(MAPS, "bench"), "/home/u/libjemalloc_build/bench");
+  EXPECT_EQ(firstFileNamed(MAPS, "libtcmalloc"), "");
+  EXPECT_EQ(firstFileNamed("", "libjemalloc"), "");
 }
 
 /** @test A run under heaptrack is READY; one without it fails with the wrap command. */
@@ -1050,6 +1075,13 @@ TEST(RocprofCheck, NeverOk) {
   EXPECT_EQ(INJECTED.cause, ReadinessCause::UNVERIFIED);
   EXPECT_TRUE(INJECTED.collectionReady());
   EXPECT_EQ(dir.log(), "") << "the rocprof check starts nothing";
+  FakeToolDir plain;
+  ASSERT_TRUE(plain.ok());
+  plain.writeFile("rocprof", "not a program\n");
+  const ReadinessResult UNUSABLE = vernier::bench::checkRocprofRequest(REQUEST, plain.context());
+  EXPECT_EQ(UNUSABLE.cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(UNUSABLE.report.message,
+            "unusable: " + plain.path() + "/rocprof is not an executable file");
 }
 
 /** @test Each of rocprof's injection markers is its evidence at run time. */
@@ -1069,19 +1101,30 @@ TEST(RocprofCheck, InjectionMarkersAreTheEvidence) {
   }
 }
 
-/** @test Without rocprof's injection a run fails with the wrap command; bench run does not wrap it.
+/**
+ * @test Without rocprof's injection a run fails with the wrap command, which
+ * gives rocprof each selected flag once and passes the words on as given, and
+ * names no --profile-args without words; bench run does not wrap it
  */
 TEST(RocprofCheck, UnwrappedRunFailsWithTheWrapCommand) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   dir.install("fake_rocprof.sh", "rocprof");
-  const ReadinessResult RESULT = vernier::bench::checkRocprofRequest(
-      requestFor("rocprof", ReadinessScope::RUNTIME, "stats"), dir.context());
-  EXPECT_EQ(RESULT.cause, ReadinessCause::MISSING);
-  EXPECT_FALSE(RESULT.collectionReady());
-  EXPECT_EQ(RESULT.report.hint,
-            "Wrap it: rocprof --stats -o ./results.csv <this-binary> --profile rocprof "
-            "--profile-args stats [...]; bench run does not wrap rocprof.");
+  for (const auto& [WORDS, COMMAND] : std::vector<std::pair<std::string, std::string>>{
+           {"", "rocprof -o ./results.csv <this-binary> --profile rocprof"},
+           {"stats", "rocprof --stats -o ./results.csv <this-binary> --profile rocprof "
+                     "--profile-args stats"},
+           {"hip-trace,stats,hip-trace",
+            "rocprof --hip-trace --stats -o ./results.csv <this-binary> --profile rocprof "
+            "--profile-args hip-trace,stats,hip-trace"}}) {
+    const ReadinessResult RESULT = vernier::bench::checkRocprofRequest(
+        requestFor("rocprof", ReadinessScope::RUNTIME, WORDS), dir.context());
+    EXPECT_EQ(RESULT.cause, ReadinessCause::MISSING) << "'" << WORDS << "'";
+    EXPECT_FALSE(RESULT.collectionReady()) << "'" << WORDS << "'";
+    EXPECT_EQ(RESULT.report.hint,
+              "Wrap it: " + COMMAND + " [...]; bench run does not wrap rocprof.")
+        << "'" << WORDS << "'";
+  }
 }
 
 /** @test rocprof's words select its flags; any other word is refused. */

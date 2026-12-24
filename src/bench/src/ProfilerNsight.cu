@@ -163,7 +163,8 @@ VERNIER_REGISTER_READINESS_BACKEND("nsight", ::vernier::bench::checkNsightReques
                                    ::vernier::bench::makePlannedNsightProfiler,
                                    "Install NVIDIA Nsight Systems (nsys) or Nsight Compute "
                                    "(ncu), the tool the mode needs.",
-                                   "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE")
+                                   "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)
 
 // Nsight Compute as its own first-class name: the same backend, whose mode
 // the tool name selects. Kernel replay's metrics need many launches, so it
@@ -171,4 +172,5 @@ VERNIER_REGISTER_READINESS_BACKEND("nsight", ::vernier::bench::checkNsightReques
 VERNIER_REGISTER_READINESS_BACKEND("ncu", ::vernier::bench::checkNsightRequest,
                                    ::vernier::bench::makePlannedNsightProfiler,
                                    "Install NVIDIA Nsight Compute (ncu).",
-                                   "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE")
+                                   "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

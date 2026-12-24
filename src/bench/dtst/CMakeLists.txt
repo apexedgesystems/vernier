@@ -10,11 +10,12 @@
 include(vernier/All)
 
 # ------------------------------------------------------------------------------
-# Sources (3 files)
+# Sources (4 files)
 # ------------------------------------------------------------------------------
 
 set(COMPONENT_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerBpfLifecycle_dTest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerGperfAnalysis_dTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerPerfLifecycle_dTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerReadinessProcesses_dTest.cpp"
 )
