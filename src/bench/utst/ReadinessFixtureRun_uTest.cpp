@@ -843,6 +843,39 @@ TEST_F(ReadinessFixtureRun, PerfStartFailureFails) {
 }
 
 /**
+ * @test A delay in --profile-args, whose -1 starts perf with every counter
+ * off, is refused by the doctor and by the run before perf runs, in each
+ * spelling: the run exits 4. Text without a delay reaches both launches,
+ * and the run exits 0.
+ */
+TEST_F(ReadinessFixtureRun, PerfDelayFailsTheRun) {
+  dir_.install("fake_perf.sh", "perf");
+  const std::string WINDOW = " in --profile-args sets when perf stat counts, which the backend "
+                             "sets to the measured window";
+  const std::string TIMED =
+      ": the backend starts and stops perf stat's count with the measured window.";
+  const std::vector<std::pair<std::string, std::string>> SPELLINGS = {
+      {"-D -1", "-D"}, {"-D-1", "-D"}, {"--delay=-1", "--delay"}};
+  for (const auto& [ARGS, NAME] : SPELLINGS) {
+    const RunResult RUN = run(quick({"--profile", "perf", "--profile-args", ARGS}));
+    EXPECT_EQ(RUN.status, 4) << ARGS << ": run exit status";
+    EXPECT_THAT(RUN.err, HasSubstr("[FAIL] Profiler 'perf': configuration: " + NAME + WINDOW +
+                                   "\n   Drop " + NAME + TIMED))
+        << ARGS << ": run notice";
+  }
+  EXPECT_EQ(dir_.log(), "") << "perf ran for a refused request";
+  const std::string DOCTOR = doctorJson({"--profile", "perf", "--profile-args", "-D -1"});
+  EXPECT_EQ(selectedField(DOCTOR, "status"), "fail") << "doctor status";
+  EXPECT_EQ(selectedField(DOCTOR, "message"), "configuration: -D" + WINDOW) << "doctor message";
+
+  const RunResult TAKEN = run(quick({"--profile", "perf", "--profile-args", "-B"}));
+  EXPECT_EQ(TAKEN.status, 0) << "run exit status (-B)";
+  EXPECT_EQ(countOf(dir_.log(), " -B --control fifo:"), 2U)
+      << "launches given -B (one per guarded case)\n"
+      << dir_.log();
+}
+
+/**
  * @test One doctor run asked about --profile perf alone asks perf for its
  * version once, in the JSON and the text alike: the selected row is the perf
  * row's own decision

@@ -522,8 +522,8 @@ the report elsewhere is refused before anything runs: `-x`, `-I`,
 that would make perf do more than count the benchmark in the measured window:
 a command (a word that is neither an option nor an option's value, or anything
 after `--`), `--pre`, `--post`, `-p`, `-t`, `-a`, `-C`, `-G`,
-`--for-each-cgroup`, `--iostat`, `--smi-cost`, `-S`, `--control` and
-`--timeout`; the `--no-` form of any option refused here (`--no-pid` leaves
+`--for-each-cgroup`, `--iostat`, `--smi-cost`, `-S`, `--control`, `--timeout`
+and `-D`; the `--no-` form of any option refused here (`--no-pid` leaves
 perf counting the whole system); and an option perf stat has no letter or
 whole name for, since perf takes a shortened name such as `--per-thr` for the
 option it begins. The text that remains is given to one more short `perf stat`

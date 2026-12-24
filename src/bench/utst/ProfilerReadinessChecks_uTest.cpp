@@ -724,13 +724,24 @@ TEST_F(PerfCheckTest, StatTextBeyondCountingIsRefused) {
       {"--control=fifo:ctl,ack", "--control", WINDOW, TIMED("--control")},
       {"--timeout 3000", "--timeout", WINDOW, TIMED("--timeout")},
       {"--timeout=10", "--timeout", WINDOW, TIMED("--timeout")},
+      // A delay moves the start of the count; one of -1 starts perf with
+      // every counter off, which the backend never turns on.
+      {"-D 10", "-D", WINDOW, TIMED("-D")},
+      {"-D -1", "-D", WINDOW, TIMED("-D")},
+      {"-D-1", "-D", WINDOW, TIMED("-D")},
+      {"-BD-1", "-D", WINDOW, TIMED("-D")},
+      {"-BD -1", "-D", WINDOW, TIMED("-D")},
+      {"--delay=-1", "--delay", WINDOW, TIMED("--delay")},
+      {"--delay -1", "--delay", WINDOW, TIMED("--delay")},
       // Undone, the pid leaves perf counting the whole system, and the count
       // of repeats leaves it repeating without end.
       {"--no-pid", "--no-pid", NEGATION, COUNT_ONLY("--no-pid")},
       {"--no-repeat", "--no-repeat", NEGATION, COUNT_ONLY("--no-repeat")},
       {"--no-pre", "--no-pre", NEGATION, COUNT_ONLY("--no-pre")},
       {"--no-sync", "--no-sync", NEGATION, COUNT_ONLY("--no-sync")},
+      {"--no-delay", "--no-delay", NEGATION, COUNT_ONLY("--no-delay")},
       {"--aggr", "--aggr", NEGATION, COUNT_ONLY("--aggr")},
+      {"--del=-1", "--del", UNKNOWN, SPELL},
       {"--pos=touch", "--pos", UNKNOWN, SPELL},
       {"--per-thr", "--per-thr", UNKNOWN, SPELL},
       {"--metric-o", "--metric-o", UNKNOWN, SPELL},
@@ -750,13 +761,13 @@ TEST_F(PerfCheckTest, StatTextBeyondCountingIsRefused) {
 
 /**
  * @test Options whose report the backend reads are not refused: an added
- * event, big numbers, user-space counting, a delay; a word that is an
- * option's value, attached or the next word, is not read as an option or a
- * command; the negation of an option the check takes is taken, and takes no
- * value; record's own options are record's
+ * event, big numbers, user-space counting, detailed counts; a word that is
+ * an option's value, attached or the next word, is not read as an option or
+ * a command; the negation of an option the check takes is taken, and takes
+ * no value; record's own options are record's
  */
 TEST_F(PerfCheckTest, StatOptionsTheBackendReadsAreNotRefused) {
-  for (const std::string ARGS : {"-e L1-dcache-load-misses", "-B", "--all-user", "-D 10", "-vv",
+  for (const std::string ARGS : {"-e L1-dcache-load-misses", "-B", "--all-user", "-d", "-vv",
                                  "-e --per-thread", "--event --quiet", "-einstructions",
                                  "--td-level 1", "--no-big-num -B", "--inherit", "record -j any"}) {
     const ReadinessResult R = check({}, ARGS);
