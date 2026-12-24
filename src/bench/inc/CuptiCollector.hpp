@@ -58,6 +58,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace vernier {
 namespace bench {
