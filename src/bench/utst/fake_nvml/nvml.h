@@ -65,6 +65,7 @@ struct Script {
 struct Device {
   std::string uuid;    ///< As NVML spells it: "GPU-" and 8-4-4-4-12 hex digits
   Script smClock;      ///< MHz
+  Script memClock;     ///< MHz
   Script maxSmClock;   ///< MHz
   Script powerMw;      ///< Milliwatts
   Script powerLimitMw; ///< Milliwatts
@@ -143,6 +144,9 @@ inline nvmlReturn_t nvmlDeviceGetClockInfo(nvmlDevice_t device, nvmlClockType_t 
                                            unsigned* clock) {
   if (type == NVML_CLOCK_SM) {
     return fake_nvml::answer(device->smClock, clock);
+  }
+  if (type == NVML_CLOCK_MEM) {
+    return fake_nvml::answer(device->memClock, clock);
   }
   return NVML_ERROR_NOT_SUPPORTED;
 }

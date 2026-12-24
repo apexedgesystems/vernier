@@ -261,7 +261,7 @@ struct GpuStats {
   GpuDeviceInfo deviceInfo{};                       // GPU model, compute capability, memory, SMs, clocks
   MemoryTransferProfile transfers{};                // H2D/D2H bytes and timing
   OccupancyMetrics occupancy{};                     // Launch shape and its occupancy estimate
-  ClockSpeedProfile clocks{};                       // NVML SM clocks: start, end and maximum
+  ClockSpeedProfile clocks{};                       // NVML SM and memory clocks at start and end
   PowerThermalProfile powerThermal{};               // NVML power and temperature at start and end
   CuptiKernelStats cupti{};                         // CUPTI launch, register and shared-memory counts
   std::optional<MultiGpuMetrics> multiGpu{};        // Only in cudaKernelMultiGpu()
@@ -274,7 +274,9 @@ struct GpuStats {
 
 - **transfers, occupancy, clocks, powerThermal, cupti**: Always present; a
   value the run could not read is 0 here and an empty cell in the CSV (see
-  [What Gets Measured?](#what-gets-measured))
+  [What Gets Measured?](#what-gets-measured)). `clocks` also holds NVML's
+  memory clock at the window's start and end (`memClockMHzStart`,
+  `memClockMHzEnd`), which has no CSV cell.
 - **deviceInfo**: Always present: the device's name, compute capability,
   memory (`totalMemoryMB`), SM count and threads per SM from its
   `cudaDeviceProp`, and its clock rates and memory bus width

@@ -527,7 +527,7 @@ struct GpuStats {
   GpuDeviceInfo deviceInfo{};          // GPU model, compute capability, memory, SMs, clocks
   MemoryTransferProfile transfers{};   // H2D/D2H bytes and bandwidthGBs()
   OccupancyMetrics occupancy{};        // Launch shape and its occupancy estimate
-  ClockSpeedProfile clocks{};          // NVML SM clocks: start, end and maximum
+  ClockSpeedProfile clocks{};          // NVML SM and memory clocks at start and end, SM maximum
   PowerThermalProfile powerThermal{};  // NVML power and temperature at start and end
   CuptiKernelStats cupti{};            // In-process per-launch kernel metrics
   std::optional<MultiGpuMetrics> multiGpu{};        // Only in cudaKernelMultiGpu()

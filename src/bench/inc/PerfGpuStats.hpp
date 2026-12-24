@@ -96,15 +96,19 @@ struct OccupancyMetrics {
 };
 
 /**
- * @brief The SM clock around the measured window (throttling detection).
+ * @brief The SM and memory clocks around the measured window (throttling
+ *        detection).
  *
  * NVML samples at the measured window's start and end. A field is 0 where NVML
- * reported nothing; the CSV cells built from these fields are then empty and
- * the run names the readings NVML did not report.
+ * reported nothing; the CSV cells built from the SM clock fields are then
+ * empty and the run names the readings NVML did not report. The memory clock
+ * has no CSV cell.
  */
 struct ClockSpeedProfile {
   int smClockMHzStart{};
   int smClockMHzEnd{};
+  int memClockMHzStart{}; ///< NVML's memory clock at the window's start (MHz)
+  int memClockMHzEnd{};   ///< NVML's memory clock at the window's end (MHz)
   int boostClockMHz{};
 
   [[nodiscard]] bool isThrottling(double threshold = 0.10) const {

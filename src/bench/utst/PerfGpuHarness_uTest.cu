@@ -4687,3 +4687,42 @@ TEST_F(PerfGpuHarnessTest, DeviceInfoIsTheRuntimesFigures) {
   }
   EXPECT_EQ(cudaGetLastError(), cudaSuccess);
 }
+
+/**
+ * @test A result's memory clock is NVML's reading: where NVML reports the
+ *       device's memory clock, the window's start and end readings are each
+ *       above 0 and at most NVML's maximum memory clock where it reports one;
+ *       where it reports none, both are 0
+ */
+TEST_F(PerfGpuHarnessTest, MemoryClockIsNvmlsReading) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuMemoryClock") + ".Kernel", cfg_};
+  cudaDeviceProp prop{};
+  ASSERT_EQ(cudaGetDeviceProperties(&prop, perf.gpuConfig().deviceId), cudaSuccess);
+  const std::string UUID = ub::nvml_telemetry::uuidText(prop.uuid.bytes);
+  const ub::nvml_telemetry::Session SESSION(true, UUID);
+  if (!SESSION.ready()) {
+    GTEST_SKIP() << SESSION.unavailableReason();
+  }
+  ub::nvml_telemetry::WindowReadings own;
+  SESSION.readStart(own);
+  const ub::PerfGpuResult RESULT = perf.cudaKernel(data.launch(), "saxpy").measure();
+  static_cast<void>(lastRow());
+  const ub::ClockSpeedProfile& CLOCKS = RESULT.stats.clocks;
+  if (own.start.memClockMHz.value.value_or(0) == 0) {
+    EXPECT_EQ(CLOCKS.memClockMHzStart, 0) << own.start.memClockMHz.failure;
+    EXPECT_EQ(CLOCKS.memClockMHzEnd, 0) << own.start.memClockMHz.failure;
+    return;
+  }
+  EXPECT_GT(CLOCKS.memClockMHzStart, 0);
+  EXPECT_GT(CLOCKS.memClockMHzEnd, 0);
+#if COMPAT_NVML_AVAILABLE
+  nvmlDevice_t device{};
+  ASSERT_EQ(nvmlDeviceGetHandleByUUID(UUID.c_str(), &device), NVML_SUCCESS);
+  unsigned maxMHz = 0;
+  if (nvmlDeviceGetMaxClockInfo(device, NVML_CLOCK_MEM, &maxMHz) == NVML_SUCCESS) {
+    EXPECT_LE(CLOCKS.memClockMHzStart, static_cast<int>(maxMHz));
+    EXPECT_LE(CLOCKS.memClockMHzEnd, static_cast<int>(maxMHz));
+  }
+#endif
+}
