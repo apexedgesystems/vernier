@@ -42,7 +42,8 @@ clean-upx:
 clean-docs:
 	$(call log,clean,Removing generated documentation)
 	@if [ -d build ]; then \
-	  find build -mindepth 2 -maxdepth 2 -name docs -type d -exec rm -rf {} + 2>/dev/null || true; \
+	  find build -mindepth 2 -maxdepth 2 -name docs -type d -exec rm -rf {} + \
+	    2>/dev/null || true; \
 	fi
 
 # ------------------------------------------------------------------------------

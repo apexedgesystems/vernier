@@ -181,10 +181,22 @@ repos:
 
       - id: pinned-deps-local
         name: FetchContent deps pinned to immutable refs (local)
-        entry: bash scripts/check-pinned-deps.sh
+        entry: bash tools/build/sh/check-pinned-deps.sh
         language: system
         files: ^ExternalDependencies\.cmake$
         pass_filenames: false
+
+      - id: make-line-length-local
+        name: Make files hold no line over 100 columns (local)
+        entry: '^(\t.{93,}|[^\t].{100,})'
+        language: pygrep
+        files: ^(Makefile|mk/.*\.mk)$
+
+      - id: make-no-program-local
+        name: Make files hold no program (local)
+        entry: '^(?!\s*#).*(?:(?<![\w.-])(?:python[0-9.]*\s+(?:-\w+\s+)*-c|perl|[gmn]?awk|sed)(?![\w.-])|\$\$[({]|`|\$[({][\w.-]*\$[({\w]|\b(?:for|while|until)\b[^;]*;\s*do\b|(?:^\t[@+-]*|[;&|({]|\b(?:then|else|do)\b)\s*[A-Za-z_]\w*=(?:"[^"]*"|''[^'']*''|[^\s"''])*\s*(?:;|&&|\|\||$))'
+        language: pygrep
+        files: ^(Makefile|mk/.*\.mk)$
 
       - id: shfmt-local
         name: shfmt (local)
