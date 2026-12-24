@@ -4872,3 +4872,28 @@ TEST_F(PerfGpuHarnessTest, TheStatsMediansAreTheResultsFigures) {
   EXPECT_EQ(MULTI.aggregatedStats.transferTimeMedianUs, 0.0);
   EXPECT_EQ(MULTI.aggregatedStats.totalTimeMedianUs, 0.0);
 }
+
+/* ----------------------------- Other Names for PERF_GPU_TEST ----------------------------- */
+
+// Each declares a plain test, registered under the suite and name it is given.
+
+/** @test PERF_GPU_THROUGHPUT declares a plain test under its suite and name */
+PERF_GPU_THROUGHPUT(PerfGpuTestMacros, Throughput) {
+  const ::testing::TestInfo* const INFO = ::testing::UnitTest::GetInstance()->current_test_info();
+  EXPECT_STREQ(INFO->test_suite_name(), "PerfGpuTestMacros");
+  EXPECT_STREQ(INFO->name(), "Throughput");
+}
+
+/** @test PERF_GPU_LATENCY declares a plain test under its suite and name */
+PERF_GPU_LATENCY(PerfGpuTestMacros, Latency) {
+  const ::testing::TestInfo* const INFO = ::testing::UnitTest::GetInstance()->current_test_info();
+  EXPECT_STREQ(INFO->test_suite_name(), "PerfGpuTestMacros");
+  EXPECT_STREQ(INFO->name(), "Latency");
+}
+
+/** @test PERF_GPU_BANDWIDTH declares a plain test under its suite and name */
+PERF_GPU_BANDWIDTH(PerfGpuTestMacros, Bandwidth) {
+  const ::testing::TestInfo* const INFO = ::testing::UnitTest::GetInstance()->current_test_info();
+  EXPECT_STREQ(INFO->test_suite_name(), "PerfGpuTestMacros");
+  EXPECT_STREQ(INFO->name(), "Bandwidth");
+}

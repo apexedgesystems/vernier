@@ -414,7 +414,10 @@ EXPECT_STABLE_CV_CPU(result, cfg)
 
 ```cpp
 PERF_GPU_TEST(SuiteName, TestName)       // General GPU test
+PERF_GPU_THROUGHPUT(SuiteName, TestName) // Another name for PERF_GPU_TEST
+PERF_GPU_LATENCY(SuiteName, TestName)    // Another name for PERF_GPU_TEST
 PERF_GPU_COMPARISON(SuiteName, TestName) // CPU vs GPU comparison
+PERF_GPU_BANDWIDTH(SuiteName, TestName)  // Another name for PERF_GPU_TEST
 PERF_GPU_SCALING(SuiteName, TestName)    // Multi-GPU scaling test
 
 PERF_GPU_GUARD(varName)               // Create scoped PerfGpuCase

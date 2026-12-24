@@ -428,7 +428,10 @@ bytes over 2,082.048 us are 6,043.5 bytes per microsecond, 6.04 GB/s.
 
 ```cpp
 PERF_GPU_TEST(Suite, Name)           // General GPU test
+PERF_GPU_THROUGHPUT(Suite, Name)     // Another name for PERF_GPU_TEST
+PERF_GPU_LATENCY(Suite, Name)        // Another name for PERF_GPU_TEST
 PERF_GPU_COMPARISON(Suite, Name)     // CPU vs GPU comparison
+PERF_GPU_BANDWIDTH(Suite, Name)      // Another name for PERF_GPU_TEST
 PERF_GPU_SCALING(Suite, Name)        // Multi-GPU scaling test
 
 PERF_GPU_GUARD(varName)           // Create scoped PerfGpuCase
