@@ -12,13 +12,13 @@
  * switch kernel records on leaves the collector unavailable with the reason;
  * a refusal of the unified-memory counters leaves the window without them,
  * with the reason; a failed flush, dropped records, records CUPTI could not
- * read or, in a window recording kernels, no record at all leave the window
- * without stats, with the problem named. A window can record the counters
- * alone (collectKernelRecords(false)): it switches no kernel kind on and
- * reads no kernel record. Kernel records that do not switch off, or a failed
- * flush, end collection too, and unified-memory counters that do not switch
- * off end the counters for the process: what CUPTI still holds or records
- * would reach a later window.
+ * read, a caller's device not made current again or, in a window recording
+ * kernels, no record at all leave the window without stats, with the problem
+ * named. A window can record the counters alone (collectKernelRecords(false)):
+ * it switches no kernel kind on and reads no kernel record. Kernel records
+ * that do not switch off, or a failed flush, end collection too, and
+ * unified-memory counters that do not switch off end the counters for the
+ * process: what CUPTI still holds or records would reach a later window.
  */
 
 #include "src/bench/inc/CuptiCollector.hpp"
@@ -270,9 +270,9 @@ std::string detach() {
  *        @p error, which is read back from cudaGetLastError() so that no
  *        later CUDA call reports it as its own.
  */
-std::string unfinished(const char* what, int device, cudaError_t error) {
+std::string cudaFailure(const std::string& what, int device, cudaError_t error) {
   static_cast<void>(cudaGetLastError());
-  return std::string(what) + (device < 0 ? "" : " on device " + std::to_string(device)) + " (" +
+  return what + (device < 0 ? "" : " on device " + std::to_string(device)) + " (" +
          cudaGetErrorName(error) + ")";
 }
 
@@ -283,37 +283,40 @@ std::string unfinished(const char* what, int device, cudaError_t error) {
  *        current in turn for its wait, a device that fails keeping none of
  *        the others from theirs, and the device current before made current
  *        again. Each failure is read back from cudaGetLastError().
+ * @param[out] notRestored Set when the device current before could not be
+ *             made current again: that device and CUDA's error.
  * @return Empty when the work finished; otherwise the first failure: why the
  *         window's records, and collection, end.
  */
-std::string finishDeviceWork(int devices) {
+std::string finishDeviceWork(int devices, std::string& notRestored) {
   constexpr const char* NOT_FINISHED = "CUDA did not finish the window's work";
   constexpr const char* NOT_WAITED = "CUDA could not wait for the window's work";
   if (devices == 0) {
     const cudaError_t FINISHED = cudaDeviceSynchronize();
-    return (FINISHED == cudaSuccess) ? std::string() : unfinished(NOT_FINISHED, -1, FINISHED);
+    return (FINISHED == cudaSuccess) ? std::string() : cudaFailure(NOT_FINISHED, -1, FINISHED);
   }
   int caller = 0;
   const cudaError_t NAMED = cudaGetDevice(&caller);
   if (NAMED != cudaSuccess) {
-    return unfinished(NOT_WAITED, -1, NAMED);
+    return cudaFailure(NOT_WAITED, -1, NAMED);
   }
   std::string first;
   for (int device = 0; device < devices; ++device) {
     std::string failed;
     const cudaError_t SWITCHED = cudaSetDevice(device);
     if (SWITCHED != cudaSuccess) {
-      failed = unfinished(NOT_WAITED, device, SWITCHED);
+      failed = cudaFailure(NOT_WAITED, device, SWITCHED);
     } else if (const cudaError_t FINISHED = cudaDeviceSynchronize(); FINISHED != cudaSuccess) {
-      failed = unfinished(NOT_FINISHED, device, FINISHED);
+      failed = cudaFailure(NOT_FINISHED, device, FINISHED);
     }
     if (first.empty()) {
       first = failed;
     }
   }
-  // It was current before, so it can be again; a failure would be left for
-  // the next CUDA call to report.
-  static_cast<void>(cudaSetDevice(caller));
+  if (const cudaError_t RESTORED = cudaSetDevice(caller); RESTORED != cudaSuccess) {
+    notRestored = cudaFailure(
+        "CUDA could not make device " + std::to_string(caller) + " current again", -1, RESTORED);
+  }
   return first;
 }
 
@@ -637,7 +640,8 @@ void CuptiCollector::stop() {
 
 #if VERNIER_HAS_CUPTI
   // In the order the header gives: the window's work first.
-  const std::string UNFINISHED = finishDeviceWork(impl_->windowDevices);
+  std::string notRestored;
+  const std::string UNFINISHED = finishDeviceWork(impl_->windowDevices, notRestored);
 
   // 1 = force: partly filled buffers are handed over too. The flush comes
   // before either kind is switched off: switched off first, the
@@ -710,9 +714,13 @@ void CuptiCollector::stop() {
   }
 
   // A count or a median from part of a window is not published: the window
-  // reports no launch and no counter, and names what went wrong.
+  // reports no launch and no counter, and names what went wrong. Nor is one
+  // from a window that left another device current than its caller's, which
+  // would otherwise read as clean.
   if (!UNFINISHED.empty()) {
     impl_->windowProblem = UNFINISHED;
+  } else if (!notRestored.empty()) {
+    impl_->windowProblem = notRestored;
   } else if (FLUSHED != CUPTI_SUCCESS) {
     impl_->windowProblem =
         "CUPTI failed to flush its activity buffers (" + resultName(FLUSHED) + ")";

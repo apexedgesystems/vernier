@@ -989,9 +989,10 @@ and, at the end of the run:
 [profile]   capture-um: unsupported: NVIDIA Thor: CUPTI refused to configure the unified-memory counters (CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED): umPageFaults, umH2DMigrations, umD2HMigrations, umMigrationTimeUs and umThrashing stay empty
 ```
 
-A measurement whose records are incomplete (CUPTI dropped some, for instance)
-fails the request for its test in the same way, naming the problem, and its
-cells stay empty. A failed test keeps its own status.
+A measurement whose records are incomplete (CUPTI dropped some, for instance),
+or a multi-GPU one whose window could not make the caller's device current
+again, fails the request for its test in the same way, naming the problem, and
+its cells stay empty. A failed test keeps its own status.
 
 **What the request costs.** The counters' window, which attaches CUPTI and
 switches the counters on before the timed repeats, and flushes, switches them

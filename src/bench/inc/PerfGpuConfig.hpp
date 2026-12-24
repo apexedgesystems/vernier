@@ -47,9 +47,10 @@ struct PerfGpuConfig {
   /// timed window, in a window of the counters alone
   /// (GpuStats::unifiedMemory). Where it cannot (CUPTI refuses them on
   /// a platform without them, or stood down, or this build has none), or a
-  /// window's records are incomplete, the measurement reports the request as
-  /// failed, its counters stay empty, and a run whose tests pass exits with
-  /// status 4 (ProfilerRegistry::finishRun()).
+  /// window's records are incomplete or, in a multi-GPU measurement, it could
+  /// not make the caller's device current again, the measurement reports the
+  /// request as failed, its counters stay empty, and a run whose tests pass
+  /// exits with status 4 (ProfilerRegistry::finishRun()).
   bool captureUnifiedMemory = false;
 
   // ---- Device selection ----

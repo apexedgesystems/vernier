@@ -627,7 +627,8 @@ extern "C" __attribute__((visibility("default"))) cudaError_t cudaSetDevice(int 
     return REAL(device);
   }
   if (VIEW.traced && device == EMULATED_DEVICE &&
-      failsHere(&vt::Record::peerSwitches, vt::CudaSetupFailure::PeerSwitch)) {
+      failsHere(&vt::Record::peerSwitches, vt::CudaSetupFailure::PeerSwitch,
+                vt::CudaSetupFailure::SecondPeerSwitch)) {
     return answer(VIEW, SWITCH_FAILED);
   }
   if (!VIEW.traced && device == EMULATED_DEVICE &&

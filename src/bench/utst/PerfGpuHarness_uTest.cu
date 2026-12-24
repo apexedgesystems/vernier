@@ -4375,6 +4375,89 @@ TEST_F(PerfGpuHarnessDeathTest, ADeviceWhoseWorkIsNotFinishedEndsCollectionWitho
   GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 
+namespace {
+
+/// What the device-0 worker of the second case below throws.
+constexpr const char* THROWN_ON_DEVICE_ZERO = "device 0's callable threw";
+
+/// A window over device 0 alone: its wait, the flush, the detach.
+const std::vector<std::string> ONE_DEVICE_TEARDOWN = {"cudaDeviceSynchronize with 0 current",
+                                                      "cuptiActivityFlushAll", "cuptiFinalize"};
+
+} // namespace
+
+/**
+ * @test Under --capture-um, a measurement over device 0 with the recorder's
+ *       emulated device 1 current in the caller, whose window cannot make
+ *       device 1 current again (the recorder's SecondPeerSwitch: the caller's
+ *       own switch is the first): the window waits, flushes and detaches, the
+ *       switch's error is read back, device 0 stays current, the row is
+ *       published with no unified-memory cell, the request fails for the
+ *       test, naming device 1 and CUDA's error, and collection goes on.
+ *       Skipped as the cases above
+ */
+TEST_F(PerfGpuHarnessTest, ACallersDeviceNotMadeCurrentAgainFailsTheCounters) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  const std::string NAME = uniqueSuite("GpuCallerNotRestored") + ".MultiGpu";
+  ub::PerfGpuCase perf{NAME, cfg_};
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::SecondPeerSwitch,
+                              bt::CudaDevices::EmulatedPeer);
+    const CallerDevice CALLER(1);
+    const ub::MultiGpuResult RESULT = perf.cudaKernelMultiGpu(1, noKernel).measure();
+    EXPECT_EQ(currentDevice(), 0);
+    EXPECT_EQ(cudaGetLastError(), cudaSuccess) << "the switch's error was left waiting";
+    EXPECT_EQ(teardownCalls(), ONE_DEVICE_TEARDOWN);
+    EXPECT_FALSE(RESULT.aggregatedStats.unifiedMemory.has_value());
+  }
+  EXPECT_FALSE(hasUnifiedMemoryField(lastRow()));
+  const std::vector<ub::ProfileFailure> FAILURES = ub::ProfilerRegistry::instance().failures();
+  ASSERT_EQ(FAILURES.size(), 1U);
+  EXPECT_EQ(FAILURES[0].backend, "capture-um");
+  EXPECT_EQ(FAILURES[0].test, NAME);
+  EXPECT_EQ(FAILURES[0].result.report.message,
+            "completion: unusable: CUDA could not make device 1 current again "
+            "(cudaErrorDevicesUnavailable) in the measured window: umPageFaults, umH2DMigrations, "
+            "umD2HMigrations, umMigrationTimeUs and umThrashing stay empty");
+  const ub::CuptiCollector LATER(false);
+  EXPECT_TRUE(LATER.isAvailable()) << LATER.unavailableReason();
+}
+
+/**
+ * @test The case above with a device-0 worker that throws: its exception is
+ *       the one the caller sees, the window's stop reached through it waits,
+ *       flushes and detaches, the switch's error is read back, device 0 stays
+ *       current and no row is published. Skipped as the cases above
+ */
+TEST_F(PerfGpuHarnessTest, AWorkersExceptionStaysTheCallersWhenItsDeviceIsNotMadeCurrentAgain) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  ub::PerfGpuCase perf{uniqueSuite("GpuWorkerThrowsNotRestored") + ".MultiGpu", cfg_};
+  ScopedRecording recording(bt::CudaSetupFailure::SecondPeerSwitch, bt::CudaDevices::EmulatedPeer);
+  const CallerDevice CALLER(1);
+
+  const std::string WHAT = runtimeErrorOf([&] {
+    static_cast<void>(
+        perf.cudaKernelMultiGpu(
+                1, [](int, cudaStream_t) { throw std::runtime_error(THROWN_ON_DEVICE_ZERO); })
+            .measure());
+  });
+  EXPECT_EQ(WHAT, THROWN_ON_DEVICE_ZERO) << "the worker's exception did not reach the caller";
+  EXPECT_EQ(currentDevice(), 0);
+  EXPECT_EQ(cudaGetLastError(), cudaSuccess) << "the switch's error was left waiting";
+  EXPECT_EQ(teardownCalls(), ONE_DEVICE_TEARDOWN);
+  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value());
+}
+
 /**
  * @test cudaWarmup() and a measurement that names no device run with the
  *       case's device current, whichever device the caller made current, and

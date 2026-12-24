@@ -217,7 +217,8 @@ struct GpuStats {
 
   /// Unified Memory counters over the measurement's window (see
   /// UnifiedMemoryProfile): set when PerfGpuConfig::captureUnifiedMemory asks
-  /// for them and CUPTI records them completely; empty otherwise. The window
+  /// for them, CUPTI records them completely and, in a multi-GPU measurement,
+  /// the caller's device is made current again; empty otherwise. The window
   /// spans a kernel measurement's declared copies and timed launches, or a
   /// multi-GPU measurement's device launches, not the warmup or the host code
   /// around them.

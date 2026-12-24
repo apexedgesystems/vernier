@@ -343,8 +343,9 @@ void fillUnifiedMemoryCells(PerfRow& row, const std::optional<UnifiedMemoryProfi
 
 /**
  * @brief After a window that recorded the unified-memory counters: a window
- *        whose records are not complete fails the request for @p test, naming
- *        the problem, and its row's um* cells stay empty.
+ *        whose records are not complete, or that could not make its caller's
+ *        device current again, fails the request for @p test, naming the
+ *        problem, and its row's um* cells stay empty.
  */
 void stateIncompleteUnifiedMemory(const CuptiCollector& cupti, const std::string& test) {
   if (cupti.unifiedMemory().has_value()) {

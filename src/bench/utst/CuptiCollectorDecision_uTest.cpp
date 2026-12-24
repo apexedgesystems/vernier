@@ -11,7 +11,8 @@
  *        no CUPTI call. And it checks what CUPTI and CUDA answer: a refusal
  *        leaves it unavailable with the reason, a refused attach or detach, or
  *        work CUDA did not finish, ends collection, and a window whose records
- *        are not known to be complete reports no launch and names the problem. Asked
+ *        are not known to be complete, or that could not make its caller's
+ *        device current again, reports no launch and names the problem. Asked
  *        for the unified-memory counters, a window configures and reads what
  *        UnifiedMemoryProfile documents, and nothing without the request.
  *
@@ -1217,4 +1218,133 @@ TEST_F(CuptiCollectorDecision, EachProblemIsNamedBeforeTheDetach) {
       }
     }
   }
+}
+
+/* ----------------------------- The Caller's Device ----------------------------- */
+
+namespace {
+
+/// What a window over devices 0 and 1 names when device 2, current before
+/// its stop, cannot be made current again.
+constexpr const char* NOT_RESTORED =
+    "CUDA could not make device 2 current again (cudaErrorDevicesUnavailable)";
+
+/**
+ * @brief One window of @p collector over devices 0 and 1, recording kernel
+ *        records or, with @p countersAlone, the counters alone, from a reset
+ *        stand-in that delivers both kinds of record, with device 2 current;
+ *        with @p refused the stand-in refuses every switch to device 2. Device
+ *        2 is not one of the window's devices, so the stop's one switch to it
+ *        is the switch back, after both waits succeeded.
+ */
+void windowFromDeviceTwo(CuptiCollector& collector, bool countersAlone, bool refused) {
+  fake_cupti::reset();
+  deliverLaunches();
+  deliverUnifiedMemory();
+  if (refused) {
+    fake_cupti::behaviour().failingDevice = 2;
+    fake_cupti::behaviour().setDeviceResult = cudaErrorDevicesUnavailable;
+  }
+  fake_cupti::currentDevice() = 2;
+  collector.collectKernelRecords(!countersAlone);
+  collector.collectUnifiedMemory(countersAlone);
+  collector.start(2);
+  collector.stop();
+}
+
+/**
+ * @brief That window's calls: its attach, the two waits, the switch back to
+ *        device 2 (its error read back when @p refused), the flush, its kind
+ *        switched off and the detach.
+ */
+std::vector<std::string> callsFromDeviceTwo(bool countersAlone, bool refused) {
+  std::vector<std::string> calls =
+      countersAlone ? std::vector<std::string>{"register", "configure", "enable 25"}
+                    : std::vector<std::string>{"register", "enable 10"};
+  calls.insert(calls.end(), {"device 0", "synchronize", "device 1", "synchronize", "device 2"});
+  if (refused) {
+    calls.emplace_back("last error");
+  }
+  calls.insert(calls.end(), {"flush", countersAlone ? "disable 25" : "disable 10", "finalize"});
+  return calls;
+}
+
+} // namespace
+
+/**
+ * @test The control for the case below: with device 2 current, a window over
+ *       devices 0 and 1, of kernel records or of the counters alone, waits
+ *       for each, makes device 2 current again, flushes, switches its kind
+ *       off, detaches and keeps its records' stats or counters; no error is
+ *       left waiting
+ */
+TEST_F(CuptiCollectorDecision, AWindowMakesItsCallersDeviceCurrentAgain) {
+  for (const bool COUNTERS_ALONE : {false, true}) {
+    SCOPED_TRACE(COUNTERS_ALONE ? "the counters alone" : "kernel records");
+    CuptiCollector collector;
+    windowFromDeviceTwo(collector, COUNTERS_ALONE, false);
+    EXPECT_EQ(fake_cupti::calls().log, callsFromDeviceTwo(COUNTERS_ALONE, false));
+    EXPECT_EQ(fake_cupti::currentDevice(), 2);
+    EXPECT_EQ(fake_cupti::waitingCudaError(), cudaSuccess);
+    EXPECT_TRUE(collector.windowProblem().empty()) << collector.windowProblem();
+    EXPECT_EQ(collector.stats().kernelLaunches, COUNTERS_ALONE ? 0U : LAUNCHES);
+    EXPECT_EQ(collector.unifiedMemory().has_value(), COUNTERS_ALONE);
+    EXPECT_TRUE(collector.isAvailable()) << collector.unavailableReason();
+  }
+}
+
+/**
+ * @test The window above when device 2 cannot be made current again: the
+ *       switch's error is read back, device 1, the last one waited for, stays
+ *       current, and the window names device 2 and CUDA's error and has no
+ *       stats and no counters. Its work finished, so it flushes, switches its
+ *       kind off and detaches as above, and collection goes on: the
+ *       collector's next window, device 2 made current again, keeps its own
+ */
+TEST_F(CuptiCollectorDecision, ACallersDeviceNotMadeCurrentAgainLeavesTheWindowWithoutResults) {
+  for (const bool COUNTERS_ALONE : {false, true}) {
+    SCOPED_TRACE(COUNTERS_ALONE ? "the counters alone" : "kernel records");
+    forgetEndsOfCollection();
+    CuptiCollector collector;
+    windowFromDeviceTwo(collector, COUNTERS_ALONE, true);
+    EXPECT_EQ(fake_cupti::calls().log, callsFromDeviceTwo(COUNTERS_ALONE, true));
+    EXPECT_EQ(fake_cupti::currentDevice(), 1);
+    EXPECT_EQ(fake_cupti::waitingCudaError(), cudaSuccess) << "the switch's error was left waiting";
+    EXPECT_EQ(collector.windowProblem(), NOT_RESTORED);
+    EXPECT_EQ(collector.stats().kernelLaunches, 0U);
+    EXPECT_FALSE(collector.unifiedMemory().has_value());
+    EXPECT_TRUE(collector.isAvailable()) << collector.unavailableReason();
+
+    windowFromDeviceTwo(collector, COUNTERS_ALONE, false);
+    EXPECT_EQ(fake_cupti::calls().log, callsFromDeviceTwo(COUNTERS_ALONE, false));
+    EXPECT_TRUE(collector.windowProblem().empty()) << collector.windowProblem();
+    EXPECT_EQ(collector.stats().kernelLaunches, COUNTERS_ALONE ? 0U : LAUNCHES);
+    EXPECT_EQ(collector.unifiedMemory().has_value(), COUNTERS_ALONE);
+  }
+}
+
+/**
+ * @test A failed wait stays the reason when the switch back fails too: with
+ *       device 2 current and every switch refused, the window names device
+ *       0's wait, reads back each refusal, the switch back's included, leaves
+ *       device 2 current, ends collection and does not detach
+ */
+TEST_F(CuptiCollectorDecision, AFailedWaitStaysTheReasonWhenTheSwitchBackFailsToo) {
+  const std::string FIRST =
+      "CUDA could not wait for the window's work on device 0 (cudaErrorDevicesUnavailable)";
+  deliverLaunches();
+  fake_cupti::behaviour().setDeviceResult = cudaErrorDevicesUnavailable;
+  fake_cupti::currentDevice() = 2;
+  CuptiCollector collector;
+  collector.start(2);
+  collector.stop();
+  EXPECT_EQ(
+      fake_cupti::calls().log,
+      (std::vector<std::string>{"register", "enable 10", "device 0", "last error", "device 1",
+                                "last error", "device 2", "last error", "flush", "disable 10"}));
+  EXPECT_EQ(fake_cupti::currentDevice(), 2);
+  EXPECT_EQ(fake_cupti::waitingCudaError(), cudaSuccess) << "an error was left waiting";
+  EXPECT_EQ(collector.windowProblem(), FIRST);
+  EXPECT_FALSE(collector.isAvailable());
+  EXPECT_EQ(collector.unavailableReason(), FIRST);
 }

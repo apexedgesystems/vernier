@@ -42,8 +42,9 @@
  * (unavailableReason()); a window whose records are not known to be complete
  * says what went wrong (windowProblem()) and reports no launch and no
  * unified-memory counter, so no count or median is published from part of a
- * window. A platform or device whose CUPTI refuses the unified-memory
- * counters leaves the windows without them, says why
+ * window, and so does a window over several devices that could not make its
+ * caller's device current again. A platform or device whose CUPTI refuses
+ * the unified-memory counters leaves the windows without them, says why
  * (unifiedMemoryRefusal()), and keeps the kernel records.
  *
  * Threading: all calls are serialized on the harness thread. The CUPTI
@@ -197,7 +198,14 @@ public:
    * flushed as on any stop; collection ends for the process; and CUPTI is not
    * detached: it stays attached, with nothing switched on, and no later
    * window attaches it. A failed flush ends the window the same way: no
-   * stats, collection ended, CUPTI not detached.
+   * stats, collection ended, CUPTI not detached. When every wait finished but
+   * the device current before cannot be made current again, the window has
+   * no stats and no counters either and names that device and CUDA's error
+   * (windowProblem()); the rest of the stop, the flush, the switch-off and
+   * the detach, is that of a window whose work finished, and this alone does
+   * not end collection. After a failed wait as well, the wait stays the
+   * reason. The switch's error is read back either way, and the device last
+   * made current stays current.
    */
   void stop();
 
@@ -215,8 +223,8 @@ public:
    *         the window recorded them and its records are complete, zero counts
    *         included (a window that migrates nothing records none); empty when
    *         it was not asked to, could not (unavailableReason(),
-   *         unifiedMemoryRefusal()) or its records are not complete
-   *         (windowProblem()).
+   *         unifiedMemoryRefusal()), or its records are not complete or its
+   *         caller's device was not made current again (windowProblem()).
    */
   [[nodiscard]] const std::optional<UnifiedMemoryProfile>& unifiedMemory() const noexcept;
 
@@ -239,12 +247,14 @@ public:
    *         failed; CUPTI dropped records or could not count them; CUPTI
    *         could not read all of its records, with its error's name; CUPTI
    *         recorded a unified-memory transfer that ends before it starts),
-   *         or that a window recording kernels had no kernel launch. stats()
-   *         is empty for such a window, and so is unifiedMemory() unless the
-   *         problem is only the missing launch. Unfinished work and a failed
-   *         flush also end collection (isAvailable()); the other problems do
-   *         not. Empty when the
-   *         window's records are complete and it had a launch or recorded
+   *         that a window over several devices could not make its caller's
+   *         device current again, with that device and CUDA's name for the
+   *         error, or that a window recording kernels had no kernel launch.
+   *         stats() is empty for such a window, and so is unifiedMemory()
+   *         unless the problem is only the missing launch. Unfinished work and
+   *         a failed flush also end collection (isAvailable()); the other
+   *         problems do not. Empty when the window's records are complete, its
+   *         caller's device is current again and it had a launch or recorded
    *         the counters alone, or when the collector did not collect (see
    *         unavailableReason()).
    */
