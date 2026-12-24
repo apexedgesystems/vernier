@@ -467,10 +467,10 @@ std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const Att
   }
   if (STOP.stoppedBy != SIGINT) {
     return readinessResult(ReadinessCause::CAVEAT,
-                           "the probe tracer ignored SIGINT and stopped on " +
+                           "the probe tracer had not ended after SIGINT and ended after " +
                                std::string{signalName(STOP.stoppedBy)} +
                                "; the run's output may be incomplete",
-                           "bpftrace prints its maps on SIGINT; check that this build handles it.");
+                           STOP_CHECK_HINT);
   }
   return std::nullopt;
 }
@@ -501,17 +501,15 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
         "the tracer is still running and its output may be incomplete; stop it with: " + MANUAL;
     remedy = "Stop it by hand, then run the script by hand to see why it did not stop.";
   } else if (stop.stoppedBy == SIGKILL) {
-    if (stillPrintingWhenKilled(stop, outputPath, outputSizeAtStop)) {
-      detail = "the tracer was still printing after SIGINT when it was killed; its output is "
-               "incomplete";
-      remedy = "bpftrace prints its maps on SIGINT, and the stop gives it " +
-               std::to_string((STOP_INTERRUPT_WAIT_MS + STOP_TERMINATE_WAIT_MS) / 1000) +
-               " s, SIGTERM included: keep the script's maps smaller, or clear() in its END "
-               "block the ones it need not print.";
-    } else {
-      detail = "the tracer ignored SIGINT and SIGTERM and was killed; its output is incomplete";
-      remedy = "bpftrace prints its maps on SIGINT; check that this build handles it.";
-    }
+    const OutputGrowth GROWTH = outputGrowth(outputPath, outputSizeAtStop);
+    detail = killedTracer(stop, GROWTH);
+    remedy = GROWTH == OutputGrowth::GREW
+                 ? "Output that grows during the stop may be bpftrace printing its maps, which it "
+                   "does on SIGINT; the stop gives it " +
+                       std::to_string((STOP_INTERRUPT_WAIT_MS + STOP_TERMINATE_WAIT_MS) / 1000) +
+                       " s, SIGTERM included: keep the script's maps smaller, or clear() in its "
+                       "END block the ones it need not print."
+                 : std::string{STOP_CHECK_HINT};
   } else if (!stop.statusObtained) {
     // Gone without its status: nothing shows how it ended, so nothing shows
     // that it printed its maps. No status is ever read as a clean exit.
@@ -538,7 +536,7 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
       after = std::string{" after "} + signalName(stop.stoppedBy);
     }
     detail = std::string{"the tracer "} +
-             (stop.stoppedBy == SIGTERM ? "ignored SIGINT, then " : "") +
+             (stop.stoppedBy == SIGTERM ? "had not ended after SIGINT, then " : "") +
              endedWith(stop.waitStatus) + after +
              (saysSomething(ERR) ? ": " + failureLine(ERR)
                                  : std::string{", with nothing on its stderr"}) +
@@ -559,16 +557,42 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
   return readinessResult(ReadinessCause::UNUSABLE, what + ": " + detail, remedy);
 }
 
-bool stillPrintingWhenKilled(const HelperStopResult& stop, const std::string& outputPath,
-                             std::optional<std::uintmax_t> outputSizeAtStop) {
-  if (stop.stillAlive || stop.stoppedBy != SIGKILL || !outputSizeAtStop || outputPath.empty()) {
-    return false;
+OutputGrowth outputGrowth(const std::string& outputPath,
+                          std::optional<std::uintmax_t> outputSizeAtStop) {
+  if (outputPath.empty() || !outputSizeAtStop) {
+    return OutputGrowth::UNKNOWN;
   }
-  // Output that grew during the stop came after SIGINT: the tracer took the
-  // signal and was printing its maps when the bounds ran out.
   std::error_code ec;
   const std::uintmax_t SIZE = std::filesystem::file_size(outputPath, ec);
-  return !ec && SIZE > *outputSizeAtStop;
+  if (ec) {
+    return OutputGrowth::UNKNOWN;
+  }
+  return SIZE > *outputSizeAtStop ? OutputGrowth::GREW : OutputGrowth::DID_NOT_GROW;
+}
+
+std::string killedTracer(const HelperStopResult& stop, OutputGrowth growth) {
+  // The signals the stop gave time to: each delivered, or not known to be
+  // refused (the stop waited after it as after a delivery).
+  std::string outlived;
+  for (const StopDelivery& delivery : stop.deliveries) {
+    if (delivery.signal != SIGKILL && (delivery.delivered || !delivery.statusObtained)) {
+      outlived += std::string{outlived.empty() ? "" : " and "} + signalName(delivery.signal);
+    }
+  }
+  std::string text = "the tracer ";
+  if (!outlived.empty()) {
+    text += "had not ended after " + outlived + " and ";
+  }
+  text += "was killed; its output is incomplete, and ";
+  switch (growth) {
+  case OutputGrowth::GREW:
+    return text + "grew during the stop";
+  case OutputGrowth::DID_NOT_GROW:
+    return text + "did not grow during the stop";
+  case OutputGrowth::UNKNOWN:
+    break;
+  }
+  return text + "whether it grew during the stop is not known";
 }
 
 /* ----------------------------- The capture window ----------------------------- */
@@ -1297,8 +1321,8 @@ private:
 
   /**
    * @brief Stop the tracer and judge how it ended (reportStop()), with the
-   * size its output had when the stop began: one killed while that output
-   * still grew was still printing.
+   * size its output had when the stop began, which says for a tracer the
+   * stop killed whether its output grew during the stop.
    */
   Stopped stopAndJudge() {
     std::error_code ec;

@@ -578,12 +578,12 @@ elseif (CASE STREQUAL "BpfRunReportsRefusedStop")
   expect_has("${run_ERR}" ": sudo: a password is required" "run report names the refusal")
   expect_has(
     "${run_ERR}"
-    "[bpftrace] script 'probe_script': the tracer ignored SIGINT and SIGTERM and was killed"
+    "[bpftrace] script 'probe_script': the tracer had not ended after SIGINT and was killed"
     "run report"
   )
   expect_has(
     "${run_ERR}"
-    "[FAIL] Profiler 'bpftrace' (ReadinessFixture.First): unusable: script 'probe_script': the tracer ignored SIGINT and SIGTERM and was killed; its output is incomplete\n"
+    "[FAIL] Profiler 'bpftrace' (ReadinessFixture.First): unusable: script 'probe_script': the tracer had not ended after SIGINT and was killed; its output is incomplete, and did not grow during the stop\n"
     "recorded failure"
   )
   expect_owned_and_gone("run")
@@ -663,7 +663,7 @@ elseif (CASE STREQUAL "OffcpuNoStacksClaimWhenKilled")
   )
   expect_has(
     "${run_ERR}"
-    "[offcpu] the off-CPU script: the tracer ignored SIGINT and SIGTERM and was killed"
+    "[offcpu] the off-CPU script: the tracer had not ended after SIGINT and was killed"
     "run report"
   )
   expect_not("${run_ERR}" "stacks written" "run report")

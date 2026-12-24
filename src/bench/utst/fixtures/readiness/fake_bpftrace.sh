@@ -89,6 +89,10 @@
 #   slow-drain     on SIGINT, print the first line of its maps at once and the
 #                  rest after FAKE_DRAIN_S seconds (default 1; a fraction is
 #                  taken), as bpftrace printing a large map grows its report
+#   held-drain     on SIGINT, print nothing for FAKE_DRAIN_S seconds, then its
+#                  maps: a tracer that takes the signal and holds its output
+#   gone-drain     on SIGINT, delete the output file, then print its maps after
+#                  FAKE_DRAIN_S seconds: a report whose size cannot be read
 #   remove-output  on SIGINT, delete the output file, then exit 0
 #   empty-output   on SIGINT, empty the output file, then exit 0
 #   replace-output on SIGINT, write the output file anew with FAKE_BPFTRACE_EXIT
@@ -270,6 +274,15 @@ on_interrupt() {
   empty-output) [ -n "$output" ] && : >"$output" ;;
   replace-output) [ -n "$output" ] && printf '%s\n' "${FAKE_BPFTRACE_EXIT:-$default_maps}" >"$output" ;;
   marker-only) printf '\n\n\n' ;;
+  held-drain)
+    sleep "${FAKE_DRAIN_S:-1}"
+    print_maps
+    ;;
+  gone-drain)
+    [ -n "$output" ] && rm -f "$output"
+    sleep "${FAKE_DRAIN_S:-1}"
+    print_maps
+    ;;
   flush-error)
     print_maps
     echo "ERROR: failed to flush report" >&2

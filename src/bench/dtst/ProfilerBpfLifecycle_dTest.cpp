@@ -800,15 +800,21 @@ TEST_F(BpfCheckTest, BpftraceUnrelatedInvocationsRefused) {
   }
 }
 
-/** @test A tracer that ignores SIGINT is a caveat: the run's output may be incomplete. */
+/**
+ * @test A probe tracer that has not ended after SIGINT, and ends after
+ * SIGTERM, is a caveat said as seen: the run's output may be incomplete.
+ */
 TEST_F(BpfCheckTest, BpftraceIgnoredInterruptIsCaveat) {
   installSudoAndKill();
   const ReadinessResult R =
       check("bpftrace", ctx({{"BENCH_SUDO", "1"}, {"FAKE_BPFTRACE_MODE", "ignore-int"}}));
   EXPECT_EQ(R.report.status, EnvReport::Status::Warning);
   EXPECT_EQ(R.cause, ReadinessCause::CAVEAT);
-  EXPECT_EQ(R.report.message, "the probe tracer ignored SIGINT and stopped on SIGTERM; the run's "
-                              "output may be incomplete");
+  EXPECT_EQ(R.report.message, "the probe tracer had not ended after SIGINT and ended after "
+                              "SIGTERM; the run's output may be incomplete");
+  EXPECT_EQ(R.report.hint,
+            "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
+            "does.");
   EXPECT_TRUE(R.collectionReady());
 }
 
@@ -1388,7 +1394,11 @@ TEST_F(BpfCheckTest, BpftraceTracerRefusedAtStartIsAFailedCapture) {
                                              RUN_COPY + ": sudo: a password is required");
 }
 
-/** @test A tracer that ignored SIGINT and SIGTERM and was killed leaves an incomplete capture */
+/**
+ * @test A tracer killed at the stop leaves an incomplete capture, said as
+ * the stop saw it: it had not ended after SIGINT (the SIGTERM sudo refused
+ * is not among the signals it outlived), and its output did not grow.
+ */
 TEST_F(BpfCheckTest, BpftraceKilledTracerIsAFailedCapture) {
   installSudoAndKill();
   const std::map<std::string, std::string> POLICY{{"BENCH_SUDO", "1"},
@@ -1400,8 +1410,8 @@ TEST_F(BpfCheckTest, BpftraceKilledTracerIsAFailedCapture) {
   ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
   EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(RUN.outcome->report.message,
-            "unusable: script 'probe_script': the tracer ignored SIGINT and SIGTERM and was "
-            "killed; its output is incomplete");
+            "unusable: script 'probe_script': the tracer had not ended after SIGINT and was "
+            "killed; its output is incomplete, and did not grow during the stop");
   for (const pid_t PID : tracerPids(dir_)) {
     EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
     endIfLeft(PID);
@@ -1413,8 +1423,9 @@ TEST_F(BpfCheckTest, BpftraceKilledTracerIsAFailedCapture) {
  * does once it has printed its maps, with status 0, whatever it acknowledged
  * and printed before: a tracer that acknowledges both ends and prints its
  * data, then exits 42 with an error at the stop; one that exits 3 at the stop
- * and says nothing; and one that ignores SIGINT and dies of the SIGTERM that
- * follows each fail the capture, which names how the tracer ended and keeps
+ * and says nothing; and one that has not ended after SIGINT and dies of the
+ * SIGTERM that follows each fail the capture, which names how the tracer
+ * ended, as the stop saw it, and keeps
  * its files. Beside them a clean stop is READY, one that prints a warning on
  * stderr and still exits 0 too, and a report of only the window's lines is
  * the caveat it was.
@@ -1445,7 +1456,8 @@ TEST_F(BpfCheckTest, BpftraceCaptureIsCompleteOnlyWhenItsTracerExitsCleanly) {
       {"Bpf.TermNotHandled",
        {{"FAKE_BPFTRACE_MODE", "ignore-int-run"}},
        ReadinessCause::UNUSABLE,
-       "unusable: script 'probe_script': the tracer ignored SIGINT, then ended on signal " +
+       "unusable: script 'probe_script': the tracer had not ended after SIGINT, then ended on "
+       "signal " +
            std::to_string(SIGTERM) +
            " after SIGTERM, with nothing on its stderr; its output may be incomplete"},
       {"Bpf.CleanStop",
@@ -2346,11 +2358,12 @@ TEST_F(BpfCheckTest, BpftraceSlowDrainIsWaitedFor) {
 }
 
 /**
- * @test A tracer still printing its maps when the stop's bounds run out is
- * killed, and the capture fails naming that, not as one that ignored SIGINT
- * and SIGTERM: what it printed is kept. Waits out the stop's real bounds.
+ * @test A tracer that takes SIGINT and prints a first line of its maps, then
+ * stalls past the stop's bounds, is killed, and the capture fails saying
+ * that its output grew during the stop, with map printing offered as a
+ * possible cause: what it printed is kept. Waits out the stop's real bounds.
  */
-TEST_F(BpfCheckTest, BpftraceLongDrainIsNotIgnoredSignals) {
+TEST_F(BpfCheckTest, BpftraceKilledWhileItsOutputGrewSaysSo) {
   const ReadinessResult R = check("bpftrace", ctx());
   ASSERT_TRUE(R.collectionReady()) << R.report.message;
   const WindowRun RUN =
@@ -2359,12 +2372,66 @@ TEST_F(BpfCheckTest, BpftraceLongDrainIsNotIgnoredSignals) {
   ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
   EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(RUN.outcome->report.message,
-            "unusable: script 'probe_script': the tracer was still printing after SIGINT when it "
-            "was killed; its output is incomplete");
+            "unusable: script 'probe_script': the tracer had not ended after SIGINT and SIGTERM "
+            "and was killed; its output is incomplete, and grew during the stop");
   EXPECT_EQ(RUN.outcome->report.hint,
-            "bpftrace prints its maps on SIGINT, and the stop gives it 6 s, SIGTERM included: keep "
-            "the script's maps smaller, or clear() in its END block the ones it need not print.");
+            "Output that grows during the stop may be bpftrace printing its maps, which it does "
+            "on SIGINT; the stop gives it 6 s, SIGTERM included: keep the script's maps smaller, "
+            "or clear() in its END block the ones it need not print.");
   EXPECT_NE(fileText(reportPath("Bpf.LongDrain")).find("@drain: 1"), std::string::npos);
+  for (const pid_t PID : tracerPids(dir_)) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
+    endIfLeft(PID);
+  }
+}
+
+/**
+ * @test A tracer that takes SIGINT and holds its output past the stop's
+ * bounds, as one that buffers it, is killed, and the capture fails saying
+ * that its output did not grow during the stop, not that it ignored the
+ * signals. Waits out the stop's real bounds.
+ */
+TEST_F(BpfCheckTest, BpftraceKilledWhileItsOutputHeldStillSaysSo) {
+  const ReadinessResult R = check("bpftrace", ctx());
+  ASSERT_TRUE(R.collectionReady()) << R.report.message;
+  const WindowRun RUN =
+      runWindowed(R, "Bpf.HeldDrain",
+                  {{"FAKE_WINDOW", "held-drain"}, {"FAKE_DRAIN_S", "8"}, {"FAKE_TERM", "maps"}});
+  ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
+  EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(RUN.outcome->report.message,
+            "unusable: script 'probe_script': the tracer had not ended after SIGINT and SIGTERM "
+            "and was killed; its output is incomplete, and did not grow during the stop");
+  EXPECT_EQ(RUN.outcome->report.hint,
+            "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
+            "does.");
+  for (const pid_t PID : tracerPids(dir_)) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
+    endIfLeft(PID);
+  }
+}
+
+/**
+ * @test A tracer that takes SIGINT, removes its output and stalls past the
+ * stop's bounds is killed, and the capture fails saying that whether its
+ * output grew during the stop is not known: the size after the stop cannot
+ * be read. Waits out the stop's real bounds.
+ */
+TEST_F(BpfCheckTest, BpftraceKilledWithItsOutputUnreadableSaysSo) {
+  const ReadinessResult R = check("bpftrace", ctx());
+  ASSERT_TRUE(R.collectionReady()) << R.report.message;
+  const WindowRun RUN =
+      runWindowed(R, "Bpf.GoneDrain",
+                  {{"FAKE_WINDOW", "gone-drain"}, {"FAKE_DRAIN_S", "8"}, {"FAKE_TERM", "maps"}});
+  ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
+  EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(RUN.outcome->report.message,
+            "unusable: script 'probe_script': the tracer had not ended after SIGINT and SIGTERM "
+            "and was killed; its output is incomplete, and whether it grew during the stop is not "
+            "known");
+  EXPECT_EQ(RUN.outcome->report.hint,
+            "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
+            "does.");
   for (const pid_t PID : tracerPids(dir_)) {
     EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
     endIfLeft(PID);
@@ -2961,8 +3028,8 @@ TEST_F(BpfCheckTest, OffCpuStacksWrittenOnlyWhenTheTracerExitsCleanly) {
   EXPECT_EQ(FLUSH_ERROR.find("stacks written"), std::string::npos) << FLUSH_ERROR;
   const std::string NOT_HANDLED =
       runPlanned("offcpu", R, "OffCpu.TermNotHandled", {{"FAKE_BPFTRACE_MODE", "ignore-int-run"}});
-  EXPECT_NE(NOT_HANDLED.find("[offcpu] the off-CPU script: the tracer ignored SIGINT, then ended "
-                             "on signal " +
+  EXPECT_NE(NOT_HANDLED.find("[offcpu] the off-CPU script: the tracer had not ended after "
+                             "SIGINT, then ended on signal " +
                              std::to_string(SIGTERM) +
                              " after SIGTERM, with nothing on its stderr; its output may be "
                              "incomplete\n"),
@@ -4645,13 +4712,14 @@ TEST_F(OffCpuCaptureTest, TracerStoppedOnSigtermIsJudgedByItsDump) {
 }
 
 /**
- * @test A tracer still printing its stacks when the stop's bounds run out
- * (one that prints for 8 s, past the 4 s the stop gives SIGINT and the 2 s it
- * then gives SIGTERM) is killed, and the capture fails naming that, not as
- * one that ignored SIGINT and SIGTERM: what it printed is kept. Waits out the
- * stop's real bounds.
+ * @test A tracer that takes SIGINT and prints a first line, then stalls
+ * past the stop's bounds (8 s, past the 4 s the stop gives SIGINT and the
+ * 2 s it then gives SIGTERM), is killed, and the capture fails saying that
+ * its output grew during the stop, with the printing of the stacks offered
+ * as a possible cause: what it printed is kept. Waits out the stop's real
+ * bounds.
  */
-TEST_F(OffCpuCaptureTest, TracerKilledWhileStillPrintingIsNamedSo) {
+TEST_F(OffCpuCaptureTest, TracerKilledWhileItsOutputGrewSaysSo) {
   const Captured C = capture(decided(), "OffCpu.LongDrain",
                              {{"FAKE_WINDOW", "slow-drain"},
                               {"FAKE_DRAIN_S", "8"},
@@ -4659,16 +4727,15 @@ TEST_F(OffCpuCaptureTest, TracerKilledWhileStillPrintingIsNamedSo) {
                               {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
   ASSERT_TRUE(C.outcome.has_value()) << C.err;
   EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
+  const std::string KILLED = "the tracer had not ended after SIGINT and SIGTERM and was killed; "
+                             "its output is incomplete, and grew during the stop";
   EXPECT_EQ(C.outcome->report.message,
-            "completion: unusable: the tracer was still printing after SIGINT when it was killed; "
-            "the capture in " +
-                C.dir + " is incomplete");
+            "completion: unusable: " + KILLED + "; the capture is kept in " + C.dir);
   EXPECT_EQ(C.outcome->report.hint,
-            "bpftrace prints the off-CPU stacks on SIGINT, and the stop gives it 6 s, SIGTERM "
-            "included: a capture with fewer distinct sleeping stacks prints in less time.");
-  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: the tracer was still printing after SIGINT "
-                       "when it was killed; its output is incomplete"),
-            std::string::npos)
+            "Output that grows during the stop may be bpftrace printing the off-CPU stacks, which "
+            "it does on SIGINT; the stop gives it 6 s, SIGTERM included: a capture with fewer "
+            "distinct sleeping stacks prints in less time.");
+  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: " + KILLED + "\n"), std::string::npos)
       << C.err;
   EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
   EXPECT_NE(C.output.find("@drain: 1"), std::string::npos) << "what it printed is kept";
@@ -4679,28 +4746,58 @@ TEST_F(OffCpuCaptureTest, TracerKilledWhileStillPrintingIsNamedSo) {
 }
 
 /**
- * @test A tracer that ignores SIGINT and SIGTERM, its output not growing once
- * the stop began, is killed and named as one that ignored both, not as one
- * still printing. Waits out the stop's real bounds.
+ * @test A tracer whose output does not grow once the stop began (one that
+ * ignores SIGINT and SIGTERM) is killed, and the capture fails saying just
+ * that: it had not ended after either signal, and its output did not grow.
+ * Waits out the stop's real bounds.
  */
-TEST_F(OffCpuCaptureTest, TracerIgnoringBothStopSignalsIsNamedSo) {
+TEST_F(OffCpuCaptureTest, TracerKilledWhileItsOutputHeldStillSaysSo) {
   const Captured C = capture(decided(), "OffCpu.Ignores",
                              {{"FAKE_BPFTRACE_MODE", "ignore-int-run"},
                               {"FAKE_TERM", "ignore"},
                               {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
   ASSERT_TRUE(C.outcome.has_value()) << C.err;
   EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
+  const std::string KILLED = "the tracer had not ended after SIGINT and SIGTERM and was killed; "
+                             "its output is incomplete, and did not grow during the stop";
   EXPECT_EQ(C.outcome->report.message,
-            "completion: unusable: the tracer ignored SIGINT and SIGTERM and was killed before it "
-            "printed its maps; the capture in " +
-                C.dir + " is incomplete");
+            "completion: unusable: " + KILLED + "; the capture is kept in " + C.dir);
   EXPECT_EQ(C.outcome->report.hint,
-            "bpftrace prints its maps on SIGINT; check that this build handles it.");
-  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: the tracer ignored SIGINT and SIGTERM and "
-                       "was killed; its output is incomplete"),
-            std::string::npos)
+            "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
+            "does.");
+  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: " + KILLED + "\n"), std::string::npos)
       << C.err;
   EXPECT_NE(C.output.find("offcpu disarmed "), std::string::npos) << "the output is kept";
+  for (const pid_t PID : tracerPids(dir_)) {
+    EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
+    endIfLeft(PID);
+  }
+}
+
+/**
+ * @test A tracer that takes SIGINT, removes its output and stalls past the
+ * stop's bounds is killed, and the capture fails saying that whether its
+ * output grew during the stop is not known. Waits out the stop's real
+ * bounds.
+ */
+TEST_F(OffCpuCaptureTest, TracerKilledWithItsOutputUnreadableSaysSo) {
+  const Captured C = capture(decided(), "OffCpu.GoneDrain",
+                             {{"FAKE_WINDOW", "gone-drain"},
+                              {"FAKE_DRAIN_S", "8"},
+                              {"FAKE_TERM", "maps"},
+                              {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
+  const std::string KILLED = "the tracer had not ended after SIGINT and SIGTERM and was killed; "
+                             "its output is incomplete, and whether it grew during the stop is "
+                             "not known";
+  EXPECT_EQ(C.outcome->report.message,
+            "completion: unusable: " + KILLED + "; the capture is kept in " + C.dir);
+  EXPECT_EQ(C.outcome->report.hint,
+            "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
+            "does.");
+  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: " + KILLED + "\n"), std::string::npos)
+      << C.err;
   for (const pid_t PID : tracerPids(dir_)) {
     EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
     endIfLeft(PID);

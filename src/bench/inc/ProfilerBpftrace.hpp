@@ -184,10 +184,10 @@ inline constexpr int PROBE_SELF_EXIT_SLACK_MS = 10000;
  * that bound is left, and reported.
  * @return nullopt when it attached and stopped on SIGINT with status 0;
  *         otherwise the Error (refused, unsupported, denied, unusable), or
- *         the Warning (it ignored SIGINT; it had not attached by the bound,
- *         or @p scratchDir is empty, so only the run can show whether it
- *         attaches; or sudo refused a probe command that differs from the
- *         run's).
+ *         the Warning (it had not ended after SIGINT; it had not attached by
+ *         the bound, or @p scratchDir is empty, so only the run can show
+ *         whether it attaches; or sudo refused a probe command that differs
+ *         from the run's).
  */
 std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const AttachProbe& probe,
                                            const ReadinessContext& ctx,
@@ -228,9 +228,9 @@ std::string grantRemedy(const BpftraceRoute& route, const ReadinessContext& ctx)
  * ended after: bpftrace exits with status 0 once it has printed its maps, on
  * SIGINT or SIGTERM. A tracer seen to end so, at the stop or before it, is
  * complete, whatever its stderr holds (warnings included). Any other end is
- * not, and is printed: one still running, killed (still printing after
- * SIGINT when stillPrintingWhenKilled() says so; otherwise as one that
- * ignored SIGINT and SIGTERM), gone without a status this process could
+ * not, and is printed: one still running, killed (as killedTracer() says,
+ * with outputGrowth() of @p outputPath against @p outputSizeAtStop, the size
+ * it had when the stop began), gone without a status this process could
  * read (HelperStopResult::statusObtained false: it ignores SIGCHLD, sets
  * SA_NOCLDWAIT, or another wait took it; said with describeStatusLoss(), and
  * the files kept named), ended by a signal it did not handle, or exited with
@@ -248,15 +248,32 @@ reportStop(const char* tag, const std::string& what, const HelperStopResult& sto
            const std::string& outputPath = {},
            std::optional<std::uintmax_t> outputSizeAtStop = std::nullopt);
 
+/** @brief What two reads of a tracer's output size say of its stop. */
+enum class OutputGrowth : std::uint8_t {
+  GREW,         ///< Larger after the stop than when it began.
+  DID_NOT_GROW, ///< No larger after the stop than when it began.
+  UNKNOWN,      ///< No output named, or a size that could not be read.
+};
+
 /**
- * @brief Whether a tracer the stop killed was still printing its maps: its
- * output at @p outputPath holds more than @p outputSizeAtStop, the size it had
- * when the stop began, so it took SIGINT and was printing when the stop's
- * bounds ran out. False for a tracer @p stop did not kill, and when either
- * size is not known.
+ * @brief Whether the output at @p outputPath grew during a stop: its size
+ * now against @p outputSizeAtStop, the size it had when the stop began.
+ * UNKNOWN when @p outputPath is empty or either size is not known.
  */
-bool stillPrintingWhenKilled(const HelperStopResult& stop, const std::string& outputPath,
-                             std::optional<std::uintmax_t> outputSizeAtStop);
+OutputGrowth outputGrowth(const std::string& outputPath,
+                          std::optional<std::uintmax_t> outputSizeAtStop);
+
+/**
+ * @brief What the stop saw of a tracer it killed: the signals it had not
+ * ended after (each delivered, or not known to be refused, before SIGKILL),
+ * that its output is incomplete, and @p growth. Output can grow while a
+ * tracer prints its maps; the words say what the sizes showed, not why.
+ */
+std::string killedTracer(const HelperStopResult& stop, OutputGrowth growth);
+
+/** @brief The hint for a stop the sizes do not explain: how bpftrace ends on SIGINT. */
+inline constexpr const char* STOP_CHECK_HINT =
+    "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build does.";
 
 /* ----------------------------- The capture window ----------------------------- */
 

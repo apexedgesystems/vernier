@@ -823,8 +823,8 @@ void OffCpuProfiler::stopBpftrace() {
   // not make; reportStop() judges how the tracer ended, at the stop or before
   // it, and prints every end but one seen to be status 0, whose stacks are
   // not claimed. An end this process could not observe is never status 0.
-  // The output's size when the stop begins tells a tracer killed while it
-  // still printed its maps from one that ignored the stop's signals.
+  // The output's size when the stop begins, against its size after, says
+  // whether the output of a tracer the stop killed grew during the stop.
   std::error_code sizeError;
   const std::uintmax_t SIZE = std::filesystem::file_size(outputPath_, sizeError);
   const std::optional<std::uintmax_t> SIZE_AT_STOP =
@@ -851,28 +851,31 @@ void OffCpuProfiler::stopBpftrace() {
                              SUDO ? bpftrace_tool::grantRemedy(plan_->route, *plan_->context)
                                   : std::string{},
                              CAPTURE_STAGE));
-    } else if (bpftrace_tool::stillPrintingWhenKilled(STOPPED, outputPath_, SIZE_AT_STOP)) {
-      finish(readinessResult(
-          ReadinessCause::UNUSABLE,
-          "the tracer was still printing after SIGINT when it was killed" + KEPT,
-          "bpftrace prints the off-CPU stacks on SIGINT, and the stop gives it " +
-              std::to_string(
-                  (bpftrace_tool::STOP_INTERRUPT_WAIT_MS + bpftrace_tool::STOP_TERMINATE_WAIT_MS) /
-                  1000) +
-              " s, SIGTERM included: a capture with fewer distinct sleeping stacks prints in "
-              "less time.",
-          CAPTURE_STAGE));
-    } else {
+    } else if (STOPPED.stillAlive) {
       finish(readinessResult(ReadinessCause::UNUSABLE,
-                             std::string{"the tracer "} +
-                                 (STOPPED.stillAlive
-                                      ? "did not stop on SIGINT, SIGTERM or SIGKILL and still runs"
-                                      : "ignored SIGINT and SIGTERM and was killed before it "
-                                        "printed its maps") +
+                             "the tracer did not stop on SIGINT, SIGTERM or SIGKILL and still "
+                             "runs" +
                                  KEPT,
                              "bpftrace prints its maps on SIGINT; check that this build handles "
                              "it.",
                              CAPTURE_STAGE));
+    } else {
+      // Killed: what the stop saw, its output's growth among it.
+      const bpftrace_tool::OutputGrowth GROWTH =
+          bpftrace_tool::outputGrowth(outputPath_, SIZE_AT_STOP);
+      finish(readinessResult(
+          ReadinessCause::UNUSABLE,
+          bpftrace_tool::killedTracer(STOPPED, GROWTH) + "; the capture is kept in " + artifactDir_,
+          GROWTH == bpftrace_tool::OutputGrowth::GREW
+              ? "Output that grows during the stop may be bpftrace printing the off-CPU stacks, "
+                "which it does on SIGINT; the stop gives it " +
+                    std::to_string((bpftrace_tool::STOP_INTERRUPT_WAIT_MS +
+                                    bpftrace_tool::STOP_TERMINATE_WAIT_MS) /
+                                   1000) +
+                    " s, SIGTERM included: a capture with fewer distinct sleeping stacks prints "
+                    "in less time."
+              : std::string{bpftrace_tool::STOP_CHECK_HINT},
+          CAPTURE_STAGE));
     }
     return;
   }

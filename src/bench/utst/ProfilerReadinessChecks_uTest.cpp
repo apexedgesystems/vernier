@@ -24,10 +24,12 @@
 
 #include <cerrno>
 #include <csignal>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <tuple>
@@ -240,6 +242,100 @@ TEST(BpfWindowTest, PidNamespaceIsReadFromProc) {
   EXPECT_TRUE(NS.read);
   EXPECT_EQ(NS.inode, static_cast<unsigned long>(info.st_ino));
   EXPECT_EQ(NS.link, std::string(link));
+}
+
+namespace {
+
+/** @brief A stop that ended its tracer with SIGKILL after @p before, each delivered or not. */
+vernier::bench::HelperStopResult killedAfter(const std::vector<std::pair<int, bool>>& before) {
+  vernier::bench::HelperStopResult stop;
+  stop.wasRunning = true;
+  for (const auto& [SIGNAL, DELIVERED] : before) {
+    vernier::bench::StopDelivery delivery;
+    delivery.signal = SIGNAL;
+    delivery.target = 4242;
+    delivery.delivered = DELIVERED;
+    delivery.command = "sudo -n -- kill -" + std::to_string(SIGNAL) + " 4242";
+    delivery.detail = DELIVERED ? "" : "sudo: a password is required";
+    stop.deliveries.push_back(delivery);
+  }
+  vernier::bench::StopDelivery kill;
+  kill.signal = SIGKILL;
+  kill.target = 4242;
+  kill.delivered = true;
+  stop.deliveries.push_back(kill);
+  stop.reaped = true;
+  stop.stoppedBy = SIGKILL;
+  stop.waitStatus = SIGKILL;
+  stop.statusObtained = true;
+  return stop;
+}
+
+} // namespace
+
+/**
+ * @test A tracer the stop killed is reported by what the stop saw: the
+ * signals it had not ended after (one sudo refused is not among them), that
+ * its output is incomplete, and whether that output grew during the stop,
+ * did not, or cannot be told (no size from when the stop began, or none
+ * after it). Printing its maps is offered as a possible cause of the growth,
+ * not as the fact.
+ */
+TEST(BpfStopTest, KilledTracerIsReportedByWhatTheStopSaw) {
+  using vernier::bench::BpftraceRoute;
+  using vernier::bench::bpftrace_tool::reportStop;
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  const std::string OUTPUT = dir.writeFile("probe.txt", "armed\n@c: 1\n");
+  const std::string GONE = dir.path() + "/gone.txt";
+  const std::string KILLED = "the tracer had not ended after SIGINT and SIGTERM and was killed; "
+                             "its output is incomplete, and ";
+  const std::string MAPS = "Output that grows during the stop may be bpftrace printing its maps, "
+                           "which it does on SIGINT; the stop gives it 6 s, SIGTERM included: "
+                           "keep the script's maps smaller, or clear() in its END block the ones "
+                           "it need not print.";
+  const std::string CHECK = "bpftrace prints its maps on SIGINT, then exits with status 0; check "
+                            "that this build does.";
+  struct Case {
+    std::string output;
+    std::optional<std::uintmax_t> sizeAtStop;
+    std::string detail;
+    std::string hint;
+  };
+  const std::vector<Case> CASES = {
+      {OUTPUT, 6, KILLED + "grew during the stop", MAPS},
+      {OUTPUT, 12, KILLED + "did not grow during the stop", CHECK},
+      {OUTPUT, std::nullopt, KILLED + "whether it grew during the stop is not known", CHECK},
+      {GONE, 12, KILLED + "whether it grew during the stop is not known", CHECK},
+      {"", 12, KILLED + "whether it grew during the stop is not known", CHECK},
+  };
+  const auto STOP = killedAfter({{SIGINT, true}, {SIGTERM, true}});
+  for (const Case& c : CASES) {
+    StderrCapture err;
+    const auto R =
+        reportStop("bpftrace", "probe", STOP, BpftraceRoute{}, "", c.output, c.sizeAtStop);
+    const std::string PRINTED = err.text();
+    ASSERT_TRUE(R.has_value()) << c.detail;
+    EXPECT_EQ(R->cause, ReadinessCause::UNUSABLE) << c.detail;
+    EXPECT_EQ(R->report.message, "unusable: probe: " + c.detail);
+    EXPECT_EQ(R->report.hint, c.hint) << c.detail;
+    EXPECT_EQ(PRINTED, "[bpftrace] probe: " + c.detail + "\n");
+  }
+
+  // A SIGTERM sudo refused gave the tracer no time: it is reported apart,
+  // and the tracer had not ended after SIGINT alone.
+  StderrCapture err;
+  const auto R = reportStop("bpftrace", "probe", killedAfter({{SIGINT, true}, {SIGTERM, false}}),
+                            BpftraceRoute{}, "", OUTPUT, 12);
+  const std::string PRINTED = err.text();
+  ASSERT_TRUE(R.has_value());
+  EXPECT_EQ(R->report.message, "unusable: probe: the tracer had not ended after SIGINT and was "
+                               "killed; its output is incomplete, and did not grow during the "
+                               "stop");
+  EXPECT_EQ(PRINTED, "[bpftrace] probe: could not deliver SIGTERM to tracer 4242: sudo -n -- kill "
+                     "-15 4242: sudo: a password is required\n[bpftrace] probe: the tracer had not "
+                     "ended after SIGINT and was killed; its output is incomplete, and did not "
+                     "grow during the stop\n");
 }
 
 /* ----------------------------- perf ----------------------------- */
