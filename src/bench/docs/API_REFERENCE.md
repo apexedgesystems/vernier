@@ -526,7 +526,7 @@ struct GpuStats {
   Stats cpuStats{};                    // Per-repeat round-trip times
   GpuDeviceInfo deviceInfo{};          // GPU model, compute capability, memory, SMs, clocks
   MemoryTransferProfile transfers{};   // H2D/D2H bytes and bandwidthGBs()
-  OccupancyMetrics occupancy{};        // Launch shape and its occupancy estimate
+  OccupancyMetrics occupancy{};        // Launch shape, occupancy estimate, its limiting factor
   ClockSpeedProfile clocks{};          // NVML SM and memory clocks at start and end, SM maximum
   PowerThermalProfile powerThermal{};  // NVML power and temperature at start and end
   CuptiKernelStats cupti{};            // In-process per-launch kernel metrics

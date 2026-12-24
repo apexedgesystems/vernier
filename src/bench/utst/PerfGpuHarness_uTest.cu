@@ -2648,14 +2648,16 @@ TEST_F(PerfGpuHarnessTest, OccupancyCellOnlyWithALaunchConfiguration) {
   perf.cudaWarmup(data.launch());
 
   std::string captured;
+  ub::PerfGpuResult plain;
   {
     vernier::bench::test::StderrCapture capture;
-    static_cast<void>(perf.cudaKernel(data.launch(), "saxpy").measure());
+    plain = perf.cudaKernel(data.launch(), "saxpy").measure();
     captured = capture.text();
   }
   const ub::PerfRow WITHOUT = lastRow();
   EXPECT_FALSE(WITHOUT.occupancy.has_value())
       << "the occupancy cell holds " << WITHOUT.occupancy.value_or(-1.0);
+  EXPECT_EQ(plain.stats.occupancy.limitingFactor, ub::OccupancyMetrics::LimitingFactor::Unknown);
   EXPECT_NE(captured.find(noLaunchConfigLine(NAME)), std::string::npos) << "stderr said:\n"
                                                                         << captured;
 
@@ -2768,6 +2770,56 @@ double runtimeOccupancy(const cudaDeviceProp& prop, const OccupancyShape& shape)
          static_cast<double>(prop.maxThreadsPerMultiProcessor / 32);
 }
 
+/**
+ * @brief What limits the runtime's figure for @p shape, named as
+ *        OccupancyMetrics::limitingFactor names it: the SM's warps when one
+ *        more block's warps would not fit, else the SM's block limit when the
+ *        runtime keeps that many blocks, else the dynamic shared memory when
+ *        the runtime keeps more blocks without it; Unknown when none of these
+ *        holds, or the runtime does not answer.
+ */
+ub::OccupancyMetrics::LimitingFactor runtimeLimit(const cudaDeviceProp& prop,
+                                                  const OccupancyShape& shape) {
+  using Factor = ub::OccupancyMetrics::LimitingFactor;
+  int blocks = 0;
+  int withoutShared = 0;
+  if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, occupancyKernel, shape.blockSize,
+                                                    shape.sharedMemBytes) != cudaSuccess ||
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(&withoutShared, occupancyKernel,
+                                                    shape.blockSize, 0) != cudaSuccess) {
+    return Factor::Unknown;
+  }
+  const int WARPS_PER_BLOCK = (shape.blockSize + 31) / 32;
+  if ((blocks + 1) * WARPS_PER_BLOCK > prop.maxThreadsPerMultiProcessor / 32) {
+    return Factor::Warps;
+  }
+  if (blocks == prop.maxBlocksPerMultiProcessor) {
+    return Factor::BlockSize;
+  }
+  if (blocks < withoutShared) {
+    return Factor::SharedMemory;
+  }
+  return Factor::Unknown;
+}
+
+/** @brief The enumerator's name, for the test's messages. */
+const char* factorName(ub::OccupancyMetrics::LimitingFactor factor) {
+  using Factor = ub::OccupancyMetrics::LimitingFactor;
+  switch (factor) {
+  case Factor::Registers:
+    return "Registers";
+  case Factor::SharedMemory:
+    return "SharedMemory";
+  case Factor::Warps:
+    return "Warps";
+  case Factor::BlockSize:
+    return "BlockSize";
+  case Factor::Unknown:
+    break;
+  }
+  return "Unknown";
+}
+
 } // namespace
 
 /**
@@ -2777,7 +2829,9 @@ double runtimeOccupancy(const cudaDeviceProp& prop, const OccupancyShape& shape)
  *       block or by its 128-byte unit, a kernel row's and a multi-GPU row's
  *       cell is the warps of the blocks
  *       cudaOccupancyMaxActiveBlocksPerMultiprocessor keeps resident on the
- *       case's device, over the SM's maximum
+ *       case's device, over the SM's maximum, and the result's limiting factor
+ *       is what limits the runtime's figure: the SM's warps, its block limit
+ *       or the shared memory, each decided by at least one shape here
  */
 TEST_F(PerfGpuHarnessTest, OccupancyMatchesTheRuntimeCalculator) {
   ub::PerfGpuCase perf{uniqueSuite("GpuOccupancyRuntime") + ".Kernel", cfg_};
@@ -2787,27 +2841,46 @@ TEST_F(PerfGpuHarnessTest, OccupancyMatchesTheRuntimeCalculator) {
       << "one-warp blocks are not decided by the block limit on this device";
   const std::vector<OccupancyShape> SHAPES = occupancyShapes(prop);
   ASSERT_EQ(SHAPES.size(), 8U) << "no shared-memory size the unit decides";
+  std::vector<ub::OccupancyMetrics::LimitingFactor> seen;
   for (const OccupancyShape& SHAPE : SHAPES) {
     SCOPED_TRACE(SHAPE.name);
     const double EXPECTED = runtimeOccupancy(prop, SHAPE);
     ASSERT_GT(EXPECTED, 0.0);
+    const ub::OccupancyMetrics::LimitingFactor LIMIT = runtimeLimit(prop, SHAPE);
+    ASSERT_NE(LIMIT, ub::OccupancyMetrics::LimitingFactor::Unknown)
+        << "no counted limit decides the runtime's figure";
+    seen.push_back(LIMIT);
     const dim3 GRID_DIM(1);
     const dim3 BLOCK_DIM(SHAPE.blockSize);
     const ub::PerfGpuCase::KernelFn LAUNCH = [&](cudaStream_t s) {
       occupancyKernel<<<GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes, s>>>(nullptr);
     };
-    static_cast<void>(perf.cudaKernel(LAUNCH, "occupancy")
-                          .withLaunchConfig(GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes)
-                          .measure());
+    const ub::PerfGpuResult KERNEL_RESULT =
+        perf.cudaKernel(LAUNCH, "occupancy")
+            .withLaunchConfig(GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes)
+            .measure();
     const ub::PerfRow KERNEL = lastRow();
     ASSERT_TRUE(KERNEL.occupancy.has_value());
     EXPECT_DOUBLE_EQ(*KERNEL.occupancy, EXPECTED) << "the kernel row";
-    static_cast<void>(perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); })
-                          .withLaunchConfig(GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes)
-                          .measure());
+    EXPECT_STREQ(factorName(KERNEL_RESULT.stats.occupancy.limitingFactor), factorName(LIMIT))
+        << "the kernel result";
+    const ub::MultiGpuResult MULTI_RESULT =
+        perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); })
+            .withLaunchConfig(GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes)
+            .measure();
     const ub::PerfRow MULTI = lastRow();
     ASSERT_TRUE(MULTI.occupancy.has_value());
     EXPECT_DOUBLE_EQ(*MULTI.occupancy, EXPECTED) << "the multi-GPU row";
+    ASSERT_EQ(MULTI_RESULT.perDevice.size(), 1U);
+    EXPECT_STREQ(factorName(MULTI_RESULT.perDevice[0].stats.occupancy.limitingFactor),
+                 factorName(LIMIT))
+        << "the multi-GPU device's result";
+  }
+  for (const auto FACTOR : {ub::OccupancyMetrics::LimitingFactor::Warps,
+                            ub::OccupancyMetrics::LimitingFactor::BlockSize,
+                            ub::OccupancyMetrics::LimitingFactor::SharedMemory}) {
+    EXPECT_NE(std::find(seen.begin(), seen.end(), FACTOR), seen.end())
+        << "no shape here is limited by " << factorName(FACTOR);
   }
 }
 

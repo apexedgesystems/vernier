@@ -260,7 +260,7 @@ struct GpuStats {
   Stats cpuStats{};                                 // Per-repeat round-trip times
   GpuDeviceInfo deviceInfo{};                       // GPU model, compute capability, memory, SMs, clocks
   MemoryTransferProfile transfers{};                // H2D/D2H bytes and timing
-  OccupancyMetrics occupancy{};                     // Launch shape and its occupancy estimate
+  OccupancyMetrics occupancy{};                     // Launch shape, occupancy estimate, limiting factor
   ClockSpeedProfile clocks{};                       // NVML SM and memory clocks at start and end
   PowerThermalProfile powerThermal{};               // NVML power and temperature at start and end
   CuptiKernelStats cupti{};                         // CUPTI launch, register and shared-memory counts
@@ -311,6 +311,15 @@ dynamic shared memory the same way.
 
 What it leaves out can make it overstate what the launch shape allows: the
 kernel's registers and static shared memory.
+
+`OccupancyMetrics::limitingFactor` names the bound that sets blocks per SM:
+`Warps` (max warps per SM over warps per block), `BlockSize` (the SM's block
+limit) or `SharedMemory` (the SM's shared memory over a block's share). On a
+tie it names the first of the three, so `SharedMemory` only when the shared
+memory alone holds the blocks below the other two bounds. It is `Unknown`
+without `.withLaunchConfig()`, and never `Registers`: the estimate does not
+count registers or static shared memory, so a kernel they hold below the
+estimate still reads the bound the estimate found.
 
 Nor does it count the grid: one block and thousands of blocks of the same
 shape get the same figure, although one block runs on a single SM and

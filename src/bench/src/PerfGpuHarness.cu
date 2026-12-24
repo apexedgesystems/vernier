@@ -95,8 +95,10 @@ void requireNoErrorWaiting(const std::string& test, const std::string& what) {
 // block limit and the dynamic shared memory the launch configuration declares
 // each bound the resident blocks. That memory is taken in 128-byte units, with
 // the runtime's reservedSharedMemPerBlock more for each block, as the
-// runtime's own calculator counts it. Registers and static shared memory are
-// not counted. Nsight Compute measures the occupancy a kernel achieves.
+// runtime's own calculator counts it. The bound that gives the fewest blocks
+// is the limiting factor, the first of the warps, the block limit and the
+// shared memory on a tie. Registers and static shared memory are not counted.
+// Nsight Compute measures the occupancy a kernel achieves.
 // ============================================================================
 
 namespace {
@@ -112,10 +114,12 @@ void calculateOccupancy(OccupancyMetrics& occ, dim3 block, size_t sharedMemBytes
 
   const int WARPS_PER_BLOCK = (occ.blockSize + 31) / 32;
   int blocksPerSM = occ.maxWarpsPerSM / WARPS_PER_BLOCK;
+  occ.limitingFactor = OccupancyMetrics::LimitingFactor::Warps;
 
   const int MAX_BLOCKS_PER_SM = prop.maxBlocksPerMultiProcessor;
   if (blocksPerSM > MAX_BLOCKS_PER_SM) {
     blocksPerSM = MAX_BLOCKS_PER_SM;
+    occ.limitingFactor = OccupancyMetrics::LimitingFactor::BlockSize;
   }
 
   if (sharedMemBytes > 0) {
@@ -126,6 +130,7 @@ void calculateOccupancy(OccupancyMetrics& occ, dim3 block, size_t sharedMemBytes
         static_cast<int>(prop.sharedMemPerMultiprocessor / PER_BLOCK);
     if (blocksPerSM > SHARED_MEMORY_BLOCKS_PER_SM) {
       blocksPerSM = SHARED_MEMORY_BLOCKS_PER_SM;
+      occ.limitingFactor = OccupancyMetrics::LimitingFactor::SharedMemory;
     }
   }
 

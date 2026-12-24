@@ -93,6 +93,18 @@ struct OccupancyMetrics {
   /// the CSV's `occupancy` cell. Despite the name, not a measured achieved
   /// occupancy.
   double achievedOccupancy{};
+
+  enum class LimitingFactor { Unknown, Registers, SharedMemory, Warps, BlockSize };
+  /// The limit that sets the estimate's resident blocks: Warps, the SM's
+  /// warps; BlockSize, the SM's limit on resident blocks; SharedMemory, the
+  /// dynamic shared memory each block declares, with its reserve. When two
+  /// give the same count, the first of Warps, BlockSize, SharedMemory is
+  /// named, so SharedMemory only when the shared memory alone holds the
+  /// blocks below the other two. Unknown without a launch configuration.
+  /// Never Registers: the estimate does not count registers or static shared
+  /// memory, which can hold a kernel below it, so a kernel they limit still
+  /// reads the limit the estimate found.
+  LimitingFactor limitingFactor = LimitingFactor::Unknown;
 };
 
 /**

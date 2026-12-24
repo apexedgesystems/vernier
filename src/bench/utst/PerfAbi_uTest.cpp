@@ -230,9 +230,9 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(NsightProfiler), 320U);
   // The GPU stats libbench_cuda hands back in each result, and the five
   // structs version 9 took members from.
-  EXPECT_EQ(sizeof(GpuStats), 456U);
+  EXPECT_EQ(sizeof(GpuStats), 464U);
   EXPECT_EQ(sizeof(GpuDeviceInfo), 72U);
-  EXPECT_EQ(sizeof(OccupancyMetrics), 24U);
+  EXPECT_EQ(sizeof(OccupancyMetrics), 32U);
   EXPECT_EQ(sizeof(ClockSpeedProfile), 20U);
   EXPECT_EQ(sizeof(CuptiKernelStats), 56U);
   EXPECT_EQ(sizeof(MultiGpuMetrics), 24U);
@@ -368,11 +368,12 @@ TEST(OccupancyMetricsLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
   const OccupancyMetrics OCC;
   // Does not compile when the number of members changes, wherever the new
   // member sits: its size alone does not show a member in its padding.
-  const auto& [blockSize, activeWarpsPerSM, maxWarpsPerSM, achievedOccupancy] = OCC;
+  const auto& [blockSize, activeWarpsPerSM, maxWarpsPerSM, achievedOccupancy, limitingFactor] = OCC;
   EXPECT_EQ(static_cast<const void*>(&blockSize), &OCC.blockSize);
   EXPECT_EQ(static_cast<const void*>(&activeWarpsPerSM), &OCC.activeWarpsPerSM);
   EXPECT_EQ(static_cast<const void*>(&maxWarpsPerSM), &OCC.maxWarpsPerSM);
   EXPECT_EQ(static_cast<const void*>(&achievedOccupancy), &OCC.achievedOccupancy);
+  EXPECT_EQ(static_cast<const void*>(&limitingFactor), &OCC.limitingFactor);
 }
 
 /** @test OccupancyMetrics members keep their order and types */
@@ -382,6 +383,7 @@ TEST(OccupancyMetricsLayoutTest, MembersStayInOrder) {
       VERNIER_PINNED_MEMBER(OccupancyMetrics, activeWarpsPerSM, int),
       VERNIER_PINNED_MEMBER(OccupancyMetrics, maxWarpsPerSM, int),
       VERNIER_PINNED_MEMBER(OccupancyMetrics, achievedOccupancy, double),
+      VERNIER_PINNED_MEMBER(OccupancyMetrics, limitingFactor, OccupancyMetrics::LimitingFactor),
   };
   expectContiguousFromZero(PINNED);
 }
