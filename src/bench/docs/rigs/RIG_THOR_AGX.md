@@ -101,7 +101,7 @@ generate-code=arch=compute_110,code=[compute_110,sm_110]"
 ```
 
 On this rig a first build at `-j4`, the Rust CLI included, takes about five
-and a half minutes. `ctest --test-dir build` runs 1,237 tests here: each one
+and a half minutes. `ctest --test-dir build` runs 1,307 tests here: each one
 passes or skips saying why.
 
 ## 4. Running a Measurement
