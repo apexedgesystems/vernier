@@ -85,6 +85,7 @@ struct CUpti_ActivityKernel9 {
   uint16_t registersPerThread;
   int32_t staticSharedMemory;
   int32_t dynamicSharedMemory;
+  const char* name;
 };
 
 enum CUpti_ActivityUnifiedMemoryCounterScope {
@@ -159,6 +160,7 @@ struct KernelRecordSpec {
   uint16_t registersPerThread = 0;
   int32_t staticSharedMemory = 0;
   int32_t dynamicSharedMemory = 0;
+  const char* name = "fakeKernel"; ///< Must outlive the flush: the record points at it
 };
 
 /** @brief How the stand-in answers; every call succeeds and delivers nothing by default. */
@@ -181,7 +183,7 @@ struct Behaviour {
   /// switch answers setDeviceResult; -1: every device's.
   int failingDevice = -1;
   /// Kernel records one flush delivers, in this order, each with its own
-  /// registers and shared memory, whether or not a kernel kind is on:
+  /// registers, shared memory and name, whether or not a kernel kind is on:
   /// the collector must read them only in a window that switched one on.
   std::vector<KernelRecordSpec> kernelRecords;
   /// Unified-memory records one flush delivers after the kernel records,
@@ -441,6 +443,7 @@ inline CUptiResult cuptiActivityFlushAll(uint32_t) {
       record.registersPerThread = spec.registersPerThread;
       record.staticSharedMemory = spec.staticSharedMemory;
       record.dynamicSharedMemory = spec.dynamicSharedMemory;
+      record.name = spec.name;
       PUT(&record, sizeof(record));
     }
     for (const CUpti_ActivityUnifiedMemoryCounter2& record : b.unifiedMemoryRecords) {

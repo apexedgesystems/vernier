@@ -276,7 +276,9 @@ struct GpuStats {
   value the run could not read is 0 here and an empty cell in the CSV (see
   [What Gets Measured?](#what-gets-measured)). `clocks` also holds NVML's
   memory clock at the window's start and end (`memClockMHzStart`,
-  `memClockMHzEnd`), which has no CSV cell.
+  `memClockMHzEnd`), which has no CSV cell, and `cupti` the name of the
+  batch's first kernel as CUPTI reports it (`firstKernelName`), empty where
+  the other CUPTI cells are.
 - **deviceInfo**: Always present: the device's name, compute capability,
   memory (`totalMemoryMB`), SM count and threads per SM from its
   `cudaDeviceProp`, and its clock rates and memory bus width

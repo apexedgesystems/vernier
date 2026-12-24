@@ -71,7 +71,8 @@ template <typename Newer> constexpr bool readsThroughKernel9() {
          offsetof(CUpti_ActivityKernel9, staticSharedMemory) ==
              offsetof(Newer, staticSharedMemory) &&
          offsetof(CUpti_ActivityKernel9, dynamicSharedMemory) ==
-             offsetof(Newer, dynamicSharedMemory);
+             offsetof(Newer, dynamicSharedMemory) &&
+         offsetof(CUpti_ActivityKernel9, name) == offsetof(Newer, name);
 }
 #if CUPTI_API_VERSION >= 130000
 static_assert(readsThroughKernel9<CUpti_ActivityKernel10>(),
@@ -186,6 +187,7 @@ struct UnifiedMemoryTally {
 struct Aggregator {
   std::mutex mtx;
   std::vector<KernelRecord> records;
+  std::string firstKernelName;             ///< This window's first kernel record's name
   UnifiedMemoryTally unifiedMemory;        ///< This window's unified-memory records
   std::size_t dropped{0};                  ///< Records CUPTI dropped in this window
   CUptiResult droppedCount{CUPTI_SUCCESS}; ///< The first failed count of them, if any
@@ -223,6 +225,7 @@ struct Aggregator {
   /** @brief Empties the window's records and counts (call with mtx held). */
   void clearWindow() {
     records.clear();
+    firstKernelName.clear();
     unifiedMemory = {};
     dropped = 0;
     droppedCount = CUPTI_SUCCESS;
@@ -421,6 +424,11 @@ extern "C" void CUPTIAPI cuptiBufferCompleted(CUcontext ctx, uint32_t streamId, 
       r.registersPerThread = k->registersPerThread;
       r.staticSmemBytes = k->staticSharedMemory;
       r.dynamicSmemBytes = k->dynamicSharedMemory;
+      // The window's first record alone gives its name: one string copied a
+      // window, not one a record.
+      if (agg.records.empty()) {
+        agg.firstKernelName = k->name ? k->name : "?";
+      }
       agg.records.push_back(r);
     } else if (record->kind == CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER &&
                agg.countsUnifiedMemory) {
@@ -665,6 +673,7 @@ void CuptiCollector::stop() {
   // aggregator disabled and is freed unread; once collection has ended no
   // window of the process enables it again (below).
   std::vector<KernelRecord> snapshot;
+  std::string firstKernelName;
   UnifiedMemoryTally unifiedMemory;
   std::size_t dropped = 0;
   CUptiResult droppedCount = CUPTI_SUCCESS;
@@ -677,6 +686,8 @@ void CuptiCollector::stop() {
     aggregator().countsUnifiedMemory = false;
     snapshot = std::move(aggregator().records);
     aggregator().records.clear();
+    firstKernelName = std::move(aggregator().firstKernelName);
+    aggregator().firstKernelName.clear();
     unifiedMemory = aggregator().unifiedMemory;
     dropped = aggregator().dropped;
     droppedCount = aggregator().droppedCount;
@@ -781,6 +792,7 @@ void CuptiCollector::stop() {
     stats_.registersMax = regsMax;
     stats_.staticSmemBytes = median(ssmem);
     stats_.dynamicSmemBytes = median(dsmem);
+    stats_.firstKernelName = std::move(firstKernelName);
   }
 
   // The detach, also after a window that ended collection, so that CUPTI

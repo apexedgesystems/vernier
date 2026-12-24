@@ -189,8 +189,8 @@ void window(CuptiCollector& collector) {
 
 /**
  * @test A window's records give its count, their registers' median and
- *       maximum, and their static and dynamic shared memory's medians;
- *       nothing is reported missing. The five records
+ *       maximum, their static and dynamic shared memory's medians and the
+ *       first record's name; nothing is reported missing. The five records
  *       differ in every field, and in each field the first, the last, the
  *       smallest and the largest value differ from the median, so a statistic
  *       taken from the wrong record or the wrong field does not pass
@@ -199,8 +199,11 @@ TEST_F(CuptiCollectorDecision, CountsTheWindowsRecords) {
   // registers 32 16 255 16 8: median 16, maximum 255
   // static    2048 0 4096 1024 48: median 1024
   // dynamic   256 128 512 0 64: median 128
-  fake_cupti::behaviour().kernelRecords = {
-      {32, 2048, 256}, {16, 0, 128}, {255, 4096, 512}, {16, 1024, 0}, {8, 48, 64}};
+  fake_cupti::behaviour().kernelRecords = {{32, 2048, 256, "firstKernel"},
+                                           {16, 0, 128, "secondKernel"},
+                                           {255, 4096, 512, "thirdKernel"},
+                                           {16, 1024, 0, "fourthKernel"},
+                                           {8, 48, 64, "fifthKernel"}};
   CuptiCollector collector;
   window(collector);
   EXPECT_TRUE(collector.isAvailable());
@@ -211,6 +214,25 @@ TEST_F(CuptiCollectorDecision, CountsTheWindowsRecords) {
   EXPECT_EQ(collector.stats().registersMax, 255U);
   EXPECT_EQ(collector.stats().staticSmemBytes, 1024U);
   EXPECT_EQ(collector.stats().dynamicSmemBytes, 128U);
+  EXPECT_EQ(collector.stats().firstKernelName, "firstKernel");
+}
+
+/**
+ * @test Each window names its own first record: a second window of the same
+ *       collector, whose first record is another kernel's, names that one,
+ *       and a record CUPTI gives no name is "?"
+ */
+TEST_F(CuptiCollectorDecision, EachWindowNamesItsOwnFirstKernel) {
+  CuptiCollector collector;
+  fake_cupti::behaviour().kernelRecords = {{32, 0, 0, "firstKernel"}, {32, 0, 0, "secondKernel"}};
+  window(collector);
+  EXPECT_EQ(collector.stats().firstKernelName, "firstKernel");
+  fake_cupti::behaviour().kernelRecords = {{32, 0, 0, "secondKernel"}, {32, 0, 0, "firstKernel"}};
+  window(collector);
+  EXPECT_EQ(collector.stats().firstKernelName, "secondKernel");
+  fake_cupti::behaviour().kernelRecords = {{32, 0, 0, nullptr}};
+  window(collector);
+  EXPECT_EQ(collector.stats().firstKernelName, "?");
 }
 
 /**
@@ -791,6 +813,7 @@ TEST_F(CuptiCollectorDecision, AWalkThatFailsAfterARecordEmptiesTheWindow) {
   EXPECT_EQ(collector.stats().registersMax, 0U);
   EXPECT_EQ(collector.stats().staticSmemBytes, 0U);
   EXPECT_EQ(collector.stats().dynamicSmemBytes, 0U);
+  EXPECT_TRUE(collector.stats().firstKernelName.empty()) << collector.stats().firstKernelName;
   EXPECT_TRUE(collector.isAvailable()) << "a window that failed is not a collector that cannot";
   EXPECT_TRUE(collector.unavailableReason().empty()) << collector.unavailableReason();
 }
