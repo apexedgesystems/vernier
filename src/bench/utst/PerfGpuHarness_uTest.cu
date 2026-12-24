@@ -4881,25 +4881,40 @@ TEST_F(PerfGpuHarnessTest, TheStatsMediansAreTheResultsFigures) {
 
 /* ----------------------------- Other Names for PERF_GPU_TEST ----------------------------- */
 
-// Each declares a plain test, registered under the suite and name it is given.
+// A case declared with each, for the case after them, which finds each in GoogleTest's
+// registry. ctest does not run the three: gtest_add_tests finds a case by the TEST( spelling
+// in its source, which these names lack.
 
-/** @test PERF_GPU_THROUGHPUT declares a plain test under its suite and name */
-PERF_GPU_THROUGHPUT(PerfGpuTestMacros, Throughput) {
-  const ::testing::TestInfo* const INFO = ::testing::UnitTest::GetInstance()->current_test_info();
-  EXPECT_STREQ(INFO->test_suite_name(), "PerfGpuTestMacros");
-  EXPECT_STREQ(INFO->name(), "Throughput");
-}
+/** @test A plain test declared with PERF_GPU_THROUGHPUT */
+PERF_GPU_THROUGHPUT(PerfGpuTestMacros, Throughput) {}
 
-/** @test PERF_GPU_LATENCY declares a plain test under its suite and name */
-PERF_GPU_LATENCY(PerfGpuTestMacros, Latency) {
-  const ::testing::TestInfo* const INFO = ::testing::UnitTest::GetInstance()->current_test_info();
-  EXPECT_STREQ(INFO->test_suite_name(), "PerfGpuTestMacros");
-  EXPECT_STREQ(INFO->name(), "Latency");
-}
+/** @test A plain test declared with PERF_GPU_LATENCY */
+PERF_GPU_LATENCY(PerfGpuTestMacros, Latency) {}
 
-/** @test PERF_GPU_BANDWIDTH declares a plain test under its suite and name */
-PERF_GPU_BANDWIDTH(PerfGpuTestMacros, Bandwidth) {
-  const ::testing::TestInfo* const INFO = ::testing::UnitTest::GetInstance()->current_test_info();
-  EXPECT_STREQ(INFO->test_suite_name(), "PerfGpuTestMacros");
-  EXPECT_STREQ(INFO->name(), "Bandwidth");
+/** @test A plain test declared with PERF_GPU_BANDWIDTH */
+PERF_GPU_BANDWIDTH(PerfGpuTestMacros, Bandwidth) {}
+
+/**
+ * @test PERF_GPU_THROUGHPUT, PERF_GPU_LATENCY and PERF_GPU_BANDWIDTH each
+ *       registered a plain test, neither typed nor parameterized, under the
+ *       suite and name it was given
+ */
+TEST(PerfGpuTestMacrosTest, EachOtherNameRegistersAPlainTest) {
+  const ::testing::UnitTest& UNIT = *::testing::UnitTest::GetInstance();
+  const ::testing::TestSuite* suite = nullptr;
+  for (int i = 0; i < UNIT.total_test_suite_count(); ++i) {
+    if (std::strcmp(UNIT.GetTestSuite(i)->name(), "PerfGpuTestMacros") == 0) {
+      suite = UNIT.GetTestSuite(i);
+    }
+  }
+  ASSERT_NE(suite, nullptr);
+  std::vector<std::string> names;
+  for (int i = 0; i < suite->total_test_count(); ++i) {
+    const ::testing::TestInfo& INFO = *suite->GetTestInfo(i);
+    EXPECT_EQ(INFO.type_param(), nullptr) << INFO.name();
+    EXPECT_EQ(INFO.value_param(), nullptr) << INFO.name();
+    names.emplace_back(INFO.name());
+  }
+  std::sort(names.begin(), names.end());
+  EXPECT_EQ(names, (std::vector<std::string>{"Bandwidth", "Latency", "Throughput"}));
 }
