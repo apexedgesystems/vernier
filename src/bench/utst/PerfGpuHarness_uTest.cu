@@ -4799,3 +4799,37 @@ TEST_F(PerfGpuHarnessTest, MemoryClockIsNvmlsReading) {
   }
 #endif
 }
+
+/**
+ * @test The stats' medians are the result's own figures: a kernel
+ *       measurement's kernel, transfer and total time, each multi-GPU
+ *       device's, and 0 in a multi-GPU measurement's aggregated stats
+ */
+TEST_F(PerfGpuHarnessTest, TheStatsMediansAreTheResultsFigures) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuStatsMedians") + ".Kernel", cfg_};
+  const ub::PerfGpuResult RESULT =
+      perf.cudaKernel(data.launch(), "saxpy")
+          .withHostToDevice(data.hostX(), data.deviceX(), SaxpyFixtureData::bytes())
+          .withDeviceToHost(data.deviceY(), data.hostY(), SaxpyFixtureData::bytes())
+          .measure();
+  static_cast<void>(lastRow());
+  ASSERT_GT(RESULT.transferTimeUs, 0.0);
+  EXPECT_EQ(RESULT.stats.kernelTimeMedianUs, RESULT.kernelTimeUs);
+  EXPECT_EQ(RESULT.stats.transferTimeMedianUs, RESULT.transferTimeUs);
+  EXPECT_EQ(RESULT.stats.totalTimeMedianUs, RESULT.totalTimeUs);
+
+  const ub::PerfGpuCase::KernelFn LAUNCH = data.launch();
+  const ub::MultiGpuResult MULTI =
+      perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }).measure();
+  static_cast<void>(lastRow());
+  ASSERT_EQ(MULTI.perDevice.size(), 1U);
+  const ub::PerfGpuResult& DEVICE = MULTI.perDevice[0];
+  ASSERT_GT(DEVICE.kernelTimeUs, 0.0);
+  EXPECT_EQ(DEVICE.stats.kernelTimeMedianUs, DEVICE.kernelTimeUs);
+  EXPECT_EQ(DEVICE.stats.transferTimeMedianUs, DEVICE.transferTimeUs);
+  EXPECT_EQ(DEVICE.stats.totalTimeMedianUs, DEVICE.totalTimeUs);
+  EXPECT_EQ(MULTI.aggregatedStats.kernelTimeMedianUs, 0.0);
+  EXPECT_EQ(MULTI.aggregatedStats.transferTimeMedianUs, 0.0);
+  EXPECT_EQ(MULTI.aggregatedStats.totalTimeMedianUs, 0.0);
+}

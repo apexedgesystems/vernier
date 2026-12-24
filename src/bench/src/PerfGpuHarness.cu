@@ -868,6 +868,9 @@ public:
 
     result.stats.cpuStats = totalStats;
     result.stats.deviceInfo = deviceInfoOf(dev.prop, dev.deviceId);
+    result.stats.kernelTimeMedianUs = result.kernelTimeUs;
+    result.stats.transferTimeMedianUs = result.transferTimeUs;
+    result.stats.totalTimeMedianUs = result.totalTimeUs;
     result.stats.clocks = clocks;
     result.stats.powerThermal = powerThermal;
     result.stats.cupti = kernelRecords;
@@ -1033,6 +1036,9 @@ public:
             devResult.totalTimeUs = stats.median;
             devResult.callsPerSecond = (stats.median > 0.0) ? 1e6 / stats.median : 0.0;
             devResult.stats.cpuStats = stats;
+            devResult.stats.kernelTimeMedianUs = devResult.kernelTimeUs;
+            devResult.stats.transferTimeMedianUs = devResult.transferTimeUs;
+            devResult.stats.totalTimeMedianUs = devResult.totalTimeUs;
 
             const double BASELINE_US = baselineUs();
             if (BASELINE_US > 0.0 && stats.median > 0.0) {

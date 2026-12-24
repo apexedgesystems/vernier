@@ -530,6 +530,9 @@ struct GpuStats {
   ClockSpeedProfile clocks{};          // NVML SM and memory clocks at start and end, SM maximum
   PowerThermalProfile powerThermal{};  // NVML power and temperature at start and end
   CuptiKernelStats cupti{};            // In-process per-launch kernel metrics
+  double kernelTimeMedianUs{};         // The result's kernelTimeUs (0 in aggregatedStats)
+  double transferTimeMedianUs{};       // The result's transferTimeUs (0 in aggregatedStats)
+  double totalTimeMedianUs{};          // The result's totalTimeUs (0 in aggregatedStats)
   std::optional<MultiGpuMetrics> multiGpu{};        // Only in cudaKernelMultiGpu()
   std::optional<P2PTransferProfile> p2pProfile{};   // Only with P2P transfers
   std::optional<UnifiedMemoryProfile> unifiedMemory{}; // Only under --capture-um

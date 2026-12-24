@@ -291,6 +291,14 @@ struct GpuStats {
   /// CUPTI is unavailable.
   CuptiKernelStats cupti{};
 
+  /// The kernel, transfer and total time of the result these stats belong to
+  /// (PerfGpuResult's kernelTimeUs, transferTimeUs and totalTimeUs, a
+  /// multi-GPU device's included); 0 in a multi-GPU measurement's
+  /// aggregatedStats, which has no time of its own.
+  double kernelTimeMedianUs{};
+  double transferTimeMedianUs{};
+  double totalTimeMedianUs{};
+
   // Multi-GPU metrics
   std::optional<MultiGpuMetrics> multiGpu{};
   std::optional<P2PTransferProfile> p2pProfile{};

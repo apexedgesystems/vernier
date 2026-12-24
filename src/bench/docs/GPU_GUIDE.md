@@ -264,6 +264,9 @@ struct GpuStats {
   ClockSpeedProfile clocks{};                       // NVML SM and memory clocks at start and end
   PowerThermalProfile powerThermal{};               // NVML power and temperature at start and end
   CuptiKernelStats cupti{};                         // CUPTI launch, register and shared-memory counts
+  double kernelTimeMedianUs{};                      // The result's kernelTimeUs
+  double transferTimeMedianUs{};                    // The result's transferTimeUs
+  double totalTimeMedianUs{};                       // The result's totalTimeUs
   std::optional<MultiGpuMetrics> multiGpu{};        // Only in cudaKernelMultiGpu()
   std::optional<P2PTransferProfile> p2pProfile{};   // Only with P2P transfers
   std::optional<UnifiedMemoryProfile> unifiedMemory{}; // Only under --capture-um
@@ -287,6 +290,9 @@ struct GpuStats {
   `cudaDeviceProp`, and its clock rates and memory bus width
   (`clockRateMHz`, `memoryClockRateMHz`, `memoryBusWidthBits`) from the
   runtime's device attributes, each 0 when the runtime does not report it
+- **kernelTimeMedianUs, transferTimeMedianUs, totalTimeMedianUs**: The
+  result's `kernelTimeUs`, `transferTimeUs` and `totalTimeUs`, a multi-GPU
+  device's result included; 0 in a multi-GPU measurement's `aggregatedStats`
 - **multiGpu**: Only when using `cudaKernelMultiGpu()`
 - **p2pProfile**: Only when P2P transfers are measured
 - **unifiedMemory**: Only when the measurement asked for unified-memory
