@@ -667,9 +667,9 @@ google-pprof --pdf ./MyComponent_PTEST MyComponent.Throughput.gperf/cpu.prof > p
 
 With `--profile-analyze` the backend runs that analyzer on each case's
 capture and prints two views: the 15 rows with the most cumulative samples,
-leaving out the rows every sample holds (the frames of the harness that runs
-the case, and the measured function when every sample is in it), then the 10
-rows with the most self samples; each heading says how many rows it shows.
+then the 10 rows with the most self samples. Both leave out the rows every
+sample holds that have no self samples of their own, such as the frames of
+the harness that runs the case, and each heading says how many rows it shows.
 The analysis reads the CPU profile, so with `--profile-args heap` alone
 `--profile-analyze` fails the analysis stage, naming the command that reads
 the heap dumps, while the heap is still captured.

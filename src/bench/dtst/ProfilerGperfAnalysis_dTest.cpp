@@ -39,8 +39,8 @@ namespace {
 
 /**
  * @brief The measured code, in two loops of equal work, the first through
- * halfOf(), so each loop's lines hold part of the samples and none holds
- * them all.
+ * halfOf(), so its samples fall in two functions and, where the build has
+ * line information, on several lines.
  */
 [[gnu::noinline]] double measuredByTheAnalysis(int calls) {
   volatile double sink = 0;
@@ -53,14 +53,54 @@ namespace {
   return sink;
 }
 
+/** @brief One of a view's rows: its self and cumulative counts and its name. */
+struct Row {
+  std::string self;
+  std::string cumulative;
+  std::string name;
+};
+
+/** @brief A view of the analysis: the profile's total and the rows shown. */
+struct View {
+  std::string total;
+  std::vector<Row> rows;
+};
+
+/** @brief The view the analysis printed in @p text. */
+View viewOf(const std::string& text) {
+  View view;
+  std::istringstream in(text);
+  for (std::string line; std::getline(in, line);) {
+    std::istringstream words(line);
+    std::vector<std::string> columns;
+    for (std::string word; words >> word;) {
+      columns.push_back(word);
+    }
+    if (columns.size() > 1 && columns[0] == "Total:") {
+      view.total = columns[1];
+    } else if (columns.size() > 5 && columns[1].back() == '%') {
+      Row row{columns[0], columns[3], columns[5]};
+      for (std::size_t i = 6; i < columns.size(); ++i) {
+        row.name += " " + columns[i];
+      }
+      view.rows.push_back(row);
+    }
+  }
+  return view;
+}
+
 } // namespace
 
 /**
- * @test With the real google-pprof, the report's cumulative view prints no
- * row at the profile's total, none of the frames every sample holds (the
- * test runner's and the harness's), and names the measured code
+ * @test With the real google-pprof, each of the report's views names the
+ * measured code (measuredByTheAnalysis() or the halfOf() it calls) and prints
+ * no row every sample holds without self samples of its own, the frames of
+ * the test runner and the harness; a row the self view shows at the total is
+ * in the cumulative view too. Where the samples fall does not matter: split
+ * across the measured function's lines and halfOf(), or every sample in the
+ * measured function's one row where the build has no line information
  */
-TEST(GperfAnalysisReport, RowsBelowTheTotalNameTheMeasuredCode) {
+TEST(GperfAnalysisReport, BothViewsNameTheMeasuredCode) {
   if (UB_HAS_GPERF_CPU == 0) {
     GTEST_SKIP() << "gperftools CPU profiling is not compiled in";
   }
@@ -96,25 +136,31 @@ TEST(GperfAnalysisReport, RowsBelowTheTotalNameTheMeasuredCode) {
   const std::size_t SELF = out.find("--- Self time");
   ASSERT_NE(CUMULATIVE, std::string::npos) << out;
   ASSERT_NE(SELF, std::string::npos) << out;
-  std::istringstream view(out.substr(CUMULATIVE, SELF - CUMULATIVE));
-  std::string total;
-  std::size_t rows = 0;
-  for (std::string line; std::getline(view, line);) {
-    std::istringstream words(line);
-    std::vector<std::string> columns;
-    for (std::string word; words >> word;) {
-      columns.push_back(word);
+  const View BY_CUMULATIVE = viewOf(out.substr(CUMULATIVE, SELF - CUMULATIVE));
+  const View BY_SELF = viewOf(out.substr(SELF));
+  for (const View* view : {&BY_CUMULATIVE, &BY_SELF}) {
+    const char* const NAME = view == &BY_SELF ? "self" : "cumulative";
+    EXPECT_FALSE(view->total.empty()) << out;
+    EXPECT_FALSE(view->rows.empty()) << "the " << NAME << " view has no row:\n" << out;
+    bool measured = false;
+    for (const Row& row : view->rows) {
+      EXPECT_FALSE(row.cumulative == view->total && row.self == "0")
+          << "the " << NAME
+          << " view prints a row every sample holds without self samples: " << row.name;
+      measured = measured || row.name.find("measuredByTheAnalysis") != std::string::npos ||
+                 row.name.find("halfOf") != std::string::npos;
     }
-    if (columns.size() > 1 && columns[0] == "Total:") {
-      total = columns[1];
-    } else if (columns.size() > 4 && columns[1].back() == '%') {
-      ++rows;
-      EXPECT_NE(columns[3], total) << "a row at the profile's total: " << line;
+    EXPECT_TRUE(measured) << "the " << NAME << " view does not name the measured code:\n" << out;
+  }
+  // A row the self view shows at the total has self samples, and the
+  // cumulative view, which lists the rows at the total first, keeps it.
+  for (const Row& row : BY_SELF.rows) {
+    if (row.cumulative == BY_SELF.total) {
+      bool shown = false;
+      for (const Row& other : BY_CUMULATIVE.rows) {
+        shown = shown || other.name == row.name;
+      }
+      EXPECT_TRUE(shown) << "the cumulative view leaves out " << row.name << ":\n" << out;
     }
   }
-  EXPECT_FALSE(total.empty()) << out;
-  EXPECT_GT(rows, 0U) << out;
-  EXPECT_LT(out.find("measuredByTheAnalysis", CUMULATIVE), SELF)
-      << "the cumulative view does not name the measured code:\n"
-      << out;
 }

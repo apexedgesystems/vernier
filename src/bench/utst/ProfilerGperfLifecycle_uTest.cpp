@@ -471,14 +471,15 @@ TEST_F(GperfLifecycleTest, CaptureWritesItsFileAndIsAnalyzed) {
 }
 
 /**
- * @test The analysis prints the rows below the frames every sample holds:
- * from google-pprof's report of demo 03, the cumulative view leaves out the
- * 21 rows at the profile's total of 108 samples and shows the first 15 below
- * it, joinV0's first; the self view shows its first 10 rows. Each heading says
+ * @test The analysis leaves out of both views the rows every sample holds
+ * that have no self samples, the callers every sample passes through: from
+ * google-pprof's report of demo 03, the cumulative view leaves out the 21
+ * rows at the profile's total of 108 samples and shows the first 15 below it,
+ * joinV0's first; the self view shows its first 10 rows. Each heading says
  * how many rows it shows, and the first how many it left out, when it left
- * out any. A row every sample holds stays in the self view when it has self
- * samples: a measured function with 12 of 12 samples, or 11 of 12, is shown
- * there, and its callers, which have none, are not
+ * out any. A row every sample holds stays when it has self samples: a
+ * measured function with 12 of 12 samples, or 11 of 12, is shown in both
+ * views, and its callers, which have none, are not
  */
 TEST_F(GperfLifecycleTest, AnalysisLeavesOutTheRowsOnEverySample) {
   ScopedEnv log("FAKE_LOG", dir_.logPath());
@@ -537,18 +538,17 @@ TEST_F(GperfLifecycleTest, AnalysisLeavesOutTheRowsOnEverySample) {
             std::string::npos)
       << BY_SELF;
 
-  // The measured function holds every sample: the cumulative view leaves it
-  // out with its callers, and the self view keeps its row alone.
+  // The measured function holds every sample: both views show its row alone,
+  // leaving out its callers.
   const std::string MEASURED = "      12 100.0% 100.0%       12 100.0% measuredWork "
                                "/work/app.cpp:42\n";
   const std::string WHOLE = ANALYSIS("measured-12-of-12");
-  EXPECT_NE(WHOLE.find("=== gperftools Auto-Analysis (top 0 by cumulative; 3 rows on every "
+  EXPECT_NE(WHOLE.find("=== gperftools Auto-Analysis (top 1 by cumulative; 2 rows on every "
                        "sample left out) ===\n"),
             std::string::npos)
       << WHOLE;
-  EXPECT_NE(WHOLE.find("\nTotal: 12 samples\n\n--- Self time (top 1) ---\n\nTotal: 12 "
-                       "samples\n" +
-                       MEASURED + "\n"),
+  EXPECT_NE(WHOLE.find("\nTotal: 12 samples\n" + MEASURED +
+                       "\n--- Self time (top 1) ---\n\nTotal: 12 samples\n" + MEASURED + "\n"),
             std::string::npos)
       << WHOLE;
   // With one sample elsewhere, both views show the function and its sibling.

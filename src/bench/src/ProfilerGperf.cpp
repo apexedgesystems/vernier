@@ -58,19 +58,19 @@ constexpr int ANALYZER_TIMEOUT_MS = 120000;
 struct PprofCut {
   std::string text;        ///< The lines printed.
   std::size_t shown = 0;   ///< Rows among them.
-  std::size_t leftOut = 0; ///< Rows at the profile's total that were left out.
+  std::size_t leftOut = 0; ///< Rows at the profile's total without self samples, left out.
 };
 
 /**
  * @brief google-pprof's --text report as the analysis prints it: its lines
  * up to its "Total: <N> samples" line, then its first @p rows rows after the
- * rows whose cumulative count (the fourth column) is that total are left
- * out, since every sample holds them (the harness that runs each case). With
- * @p keepSelf such a row stays when it has self samples (the first column):
- * a measured function can hold every sample. A report without a "Total:"
- * line is all rows.
+ * rows whose cumulative count (the fourth column) is that total and whose
+ * self count (the first) is 0 are left out: callers every sample passes
+ * through (the harness that runs each case). Such a row stays when it has
+ * self samples, as the measured function has when every sample is in it. A
+ * report without a "Total:" line is all rows.
  */
-PprofCut cutPprofReport(const std::string& report, std::size_t rows, bool keepSelf) {
+PprofCut cutPprofReport(const std::string& report, std::size_t rows) {
   std::vector<std::string> lines;
   std::istringstream in(report);
   for (std::string line; std::getline(in, line);) {
@@ -98,7 +98,7 @@ PprofCut cutPprofReport(const std::string& report, std::size_t rows, bool keepSe
       columns.push_back(word);
     }
     if (columns.size() > 3 && columns[3] == total &&
-        !(keepSelf && std::strtod(columns[0].c_str(), nullptr) > 0)) {
+        std::strtod(columns[0].c_str(), nullptr) == 0) {
       ++cut.leftOut;
     } else if (cut.shown < rows) {
       cut.text += lines[i] + "\n";
@@ -848,13 +848,13 @@ void GperfProfiler::runPprofAnalysis() const {
                stdout);
   };
 
-  // Cumulative view: the most useful for finding hotspots, below the frames
-  // every sample holds.
+  // Cumulative view: the most useful for finding hotspots, below the callers
+  // every sample passes through.
   const std::optional<std::string> CUMULATIVE = VIEW({"--text", "--cum", "--lines"});
   if (!CUMULATIVE) {
     return;
   }
-  const PprofCut BY_CUMULATIVE = cutPprofReport(*CUMULATIVE, 15, false);
+  const PprofCut BY_CUMULATIVE = cutPprofReport(*CUMULATIVE, 15);
   std::printf("\n=== gperftools Auto-Analysis (top %zu by cumulative", BY_CUMULATIVE.shown);
   if (BY_CUMULATIVE.leftOut > 0) {
     std::printf("; %zu rows on every sample left out", BY_CUMULATIVE.leftOut);
@@ -862,8 +862,7 @@ void GperfProfiler::runPprofAnalysis() const {
   std::printf(") ===\nProfile: %s\nAnalyzer: %s\n\n", cpuPath_.c_str(), plan_->analyzer.c_str());
   PRINT(BY_CUMULATIVE);
   if (const std::optional<std::string> SELF = VIEW({"--text", "--lines"})) {
-    // Self view: a row every sample holds stays when it has self samples.
-    const PprofCut BY_SELF = cutPprofReport(*SELF, 10, true);
+    const PprofCut BY_SELF = cutPprofReport(*SELF, 10);
     std::printf("\n--- Self time (top %zu) ---\n\n", BY_SELF.shown);
     PRINT(BY_SELF);
   }
