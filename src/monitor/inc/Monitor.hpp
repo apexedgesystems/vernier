@@ -59,11 +59,13 @@ public:
   /**
    * @brief Construct a monitor with the given configuration.
    * @param cfg Monitor configuration.
+   * @throws std::length_error when cfg.queueCapacity rounds up past the
+   * largest power of 2 a std::size_t holds (MonitorQueue).
    * @note NOT RT-safe: Heap allocation for queue and internal structures.
    */
   explicit Monitor(const MonitorConfig& cfg = {})
-      : cfg_{cfg}, queue_{roundUpPow2(cfg.queueCapacity)}, enabled_{cfg.enabled}, running_{false},
-        totalSamples_{0}, startTimeNs_{0} {}
+      : cfg_{cfg}, queue_{cfg.queueCapacity, MIN_QUEUE_CAPACITY}, enabled_{cfg.enabled},
+        running_{false}, totalSamples_{0}, startTimeNs_{0} {}
 
   ~Monitor() {
     stop();
@@ -247,6 +249,9 @@ public:
    * @brief Set a threshold (in microseconds) for a scope+id combo.
    *
    * If a scope duration exceeds this, it is flagged as THRESHOLD_BREACH.
+   * A scope is known by the first sizeof(Sample::scope) - 1 characters of its
+   * name, as a sample keeps it: a threshold set for a name alike in those
+   * replaces the one set before, as one set again for the same name does.
    * MUST be called before start(). Thresholds are frozen into an immutable
    * table at start() time so the hot path is lock-free and allocation-free;
    * a threshold set while the monitor is stopped applies from the next
@@ -292,8 +297,11 @@ public:
   [[nodiscard]] const MonitorSummary& summary() const noexcept { return summary_; }
 
 private:
+  /// "scope/tagId", the scope cut to the characters a sample keeps of it.
   [[nodiscard]] static std::string makeThresholdKey(const char* scopeName, std::uint16_t tagId) {
-    return std::string(scopeName ? scopeName : "") + "/" + std::to_string(tagId);
+    std::string key(scopeName ? scopeName : "");
+    key.resize(std::min(key.size(), sizeof(Sample::scope) - 1));
+    return key + "/" + std::to_string(tagId);
   }
 
   /// RT-safe: one acquire load, then a scan of an immutable table. No lock, no
@@ -305,8 +313,13 @@ private:
     if (TABLE == nullptr)
       return 0;
     // Linear scan of the frozen (immutable) table. Typically < 10 entries.
+    // An entry keeps a scope's first sizeof(scope) - 1 characters, as a
+    // sample does, so a name is compared on those: a longer one still finds
+    // its threshold.
+    constexpr std::size_t KEPT = sizeof(ThresholdEntry::scope) - 1;
     for (const auto& ENTRY : TABLE->entries) {
-      if (ENTRY.tagId == tagId && std::strncmp(ENTRY.scope, scopeName ? scopeName : "", 32) == 0) {
+      if (ENTRY.tagId == tagId &&
+          std::strncmp(ENTRY.scope, scopeName ? scopeName : "", KEPT) == 0) {
         return ENTRY.thresholdUs;
       }
     }

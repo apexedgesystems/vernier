@@ -186,39 +186,39 @@ Note: Google Test filter = BpftraceProfiler.Write*
 [----------] Global test environment set-up.
 [----------] 2 tests from BpftraceProfiler
 [ RUN      ] BpftraceProfiler.WritePerLine
-[target-time] 50.000 ms -> cycles=93 (calibrated 532.2320 us/call, batch of 2)
-[BpftraceProfiler.WritePerLine]  533.475 us/call  CV=0.2%  ~1.9K calls/s  (p10=533.350 p90=534.221 sd=1.009)
-[       OK ] BpftraceProfiler.WritePerLine (511 ms)
+[target-time] 50.000 ms -> cycles=92 (calibrated 539.7735 us/call, batch of 4)
+[BpftraceProfiler.WritePerLine]  531.959 us/call  CV=0.6%  ~1.9K calls/s  (p10=531.307 p90=538.064 sd=3.258)
+[       OK ] BpftraceProfiler.WritePerLine (508 ms)
 [ RUN      ] BpftraceProfiler.WriteBatched
-[target-time] 50.000 ms -> cycles=93061 (calibrated 0.5373 us/call, batch of 2048)
-[BpftraceProfiler.WriteBatched]  0.533 us/call  CV=0.3%  ~1.9M calls/s  (p10=0.531 p90=0.533 sd=0.001)
-[       OK ] BpftraceProfiler.WriteBatched (497 ms)
-[----------] 2 tests from BpftraceProfiler (1009 ms total)
+[target-time] 50.000 ms -> cycles=95030 (calibrated 0.5261 us/call, batch of 2048)
+[BpftraceProfiler.WriteBatched]  0.538 us/call  CV=0.0%  ~1.9M calls/s  (p10=0.538 p90=0.538 sd=0.000)
+[       OK ] BpftraceProfiler.WriteBatched (513 ms)
+[----------] 2 tests from BpftraceProfiler (1022 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1009 ms total)
+[==========] 2 tests from 1 test suite ran. (1022 ms total)
 [  PASSED  ] 2 tests.
 
 ===============================================================================
 Test                            Median (us)     CV%     Calls/s  Status
 -------------------------------------------------------------------------------
-BpftraceProfiler.WritePerLine       533.475    0.2%        1.9K  OK
-BpftraceProfiler.WriteBatched         0.533    0.3%        1.9M  OK
+BpftraceProfiler.WritePerLine       531.959    0.6%        1.9K  OK
+BpftraceProfiler.WriteBatched         0.538    0.0%        1.9M  OK
 -------------------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-The per-line version took 533.5 us per call and the batched one 0.533 us: 1,001
+The per-line version took 532.0 us per call and the batched one 0.538 us: 989
 times as long, for the same 7,490 bytes. One `write()` of the whole text costs
 about what one `write()` of a line does: the cost is the system call, entering
 the kernel and leaving it, not the bytes, which `/dev/null` takes without
 copying. `--target-time 50ms` sized the repeats from a calibration, as the
-`[target-time]` lines show: 93 calls per repeat of the per-line version and
-93,061 of the batched one, with CVs of 0.2% and 0.3%.
+`[target-time]` lines show: 92 calls per repeat of the per-line version and
+95,030 of the batched one, with CVs of 0.6% and 0.0%.
 
-Over twelve runs of this command, the per-line median ranged from 520.7 to
-540.7 us, the batched one from 0.523 to 0.536 us, and their ratio from 972 to
-1,017. Those ranges describe those runs; they are not a bound a run has to
+Over twelve runs of this command, the per-line median ranged from 531.2 to
+549.0 us, the batched one from 0.533 to 0.559 us, and their ratio from 981 to
+1,014. Those ranges describe those runs; they are not a bound a run has to
 meet, and another run can land outside them.
 
 The threads need cores of their own: three threads, and one more for the
@@ -298,7 +298,7 @@ Note: Google Test filter = BpftraceProfiler.WritePerLine
 `bench run` printed the command it ran: `--taskset 3` became `taskset -c 3` in
 front, and its other options and those after `--` went to the binary. The test
 passed, and the backend printed nothing else: the capture was clean. The
-traced calls took 2,141.3 us each, against step 1's 533.5 us untraced; step 3
+traced calls took 2,141.3 us each, against step 1's 532.0 us untraced; step 3
 says what the difference is. The test's files are in a capture folder named
 after it, under `bpf-writes/`:
 
@@ -405,7 +405,7 @@ microsecond in the kernel, 20 one to two, and 10 from 2 to 64.
 
 What not to conclude:
 
-- **That tracing is free.** The traced calls took 2,141.3 us, against 533.5
+- **That tracing is free.** The traced calls took 2,141.3 us, against 532.0
   us untraced in step 1: about 1.6 us more per `write()`, the price of two
   probes, a map entry kept and deleted and a histogram update around each one.
   Time with the profiler off, as step 1 does, and use the trace to count and
@@ -648,7 +648,7 @@ The per-line version's 40 calls asked for 40,000 writes of 4 to 15 bytes:
 batched version's 40 calls asked for 40 writes of 4K to 8K, each the
 7,490-byte text. The sizes alone tell the two versions apart. One probe and a
 histogram cost the per-line version about 0.3 us per `write()`: 802.7 us per
-call, against 533.5 untraced, where step 2's script cost 1.6 us.
+call, against 532.0 untraced, where step 2's script cost 1.6 us.
 
 To keep your scripts in a directory of their own and name them as the bundled
 ones are named, give `--bpf-scripts` the directory; `--bpf write_sizes` then
@@ -730,14 +730,14 @@ to a benchmark that is already running.
 
 | Reading                                     | On this rig                                                                   | Elsewhere                                                                            |
 | ------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| per line over batched, time per call        | 1,001x here; 972x to 1,017x over twelve runs                                  | about 1,000x where a `write()` to `/dev/null` costs the same at any size             |
+| per line over batched, time per call        | 989x here; 981x to 1,014x over twelve runs                                    | about 1,000x where a `write()` to `/dev/null` costs the same at any size             |
 | `write()` calls traced in step 2's 40 calls | 40,000 per line, 40 batched                                                   | the same, wherever the `syscalls` tracepoints exist: they are the code's count       |
 | `write()` latency                           | 39,970 of 40,000 under 1 us                                                   | depends on the kernel and the CPU                                                    |
 | what `write_latency.bt` costs per `write()` | about 1.6 us                                                                  | depends on the machine                                                               |
 | wakeups in 1,800 calls on three threads     | 1,523 under the lock, 22 sharing nothing                                      | many under the lock and few without; how many depends on the cores and the scheduler |
 | wakeup latency under the lock               | 1,501 of 1,523 in 4 to 8 us                                                   | depends on the machine                                                               |
 | write sizes                                 | per line 19,680 of 4 to 7 bytes and 20,320 of 8 to 15; batched 40 of 4K to 8K | should match: they are the example's                                                 |
-| absolute times                              | 533.5 and 0.533 us per call; 20.2 and 6.6 us on three threads                 | will differ                                                                          |
+| absolute times                              | 532.0 and 0.538 us per call; 20.2 and 6.6 us on three threads                 | will differ                                                                          |
 
 The twelve runs are step 1's commands run twelve times each on this rig, with
 the governor pinned, the reference's run and this page's among them. The
@@ -945,8 +945,8 @@ labels in colour, which is not reproduced here:
 
 Test                               Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 -----------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-BpftraceProfiler.WriteBatched       0.53276       0.53274    -0.00002     -0.0%      0.3%      0.3%  neutral
-BpftraceProfiler.WritePerLine     522.37700     533.47500   +11.09800     +2.1%      0.3%      0.2%  neutral
+BpftraceProfiler.WriteBatched       0.53759       0.53798    +0.00039     +0.1%      0.1%      0.0%  neutral
+BpftraceProfiler.WritePerLine     541.12900     531.95900    -9.17000     -1.7%      0.8%      0.6%  neutral
 
   2 neutral
 
@@ -957,14 +957,14 @@ BpftraceProfiler.WritePerLine     522.37700     533.47500   +11.09800     +2.1% 
 
 The reference is one of the twelve runs of step 1's command on this board, with
 the same build and the same settings as this page's run, and both rows read
-`neutral`: the per-line median came out 2.1% slower and the batched one
-unchanged. Against the reference, the other ten runs read within 3.5% of it on
+`neutral`: the per-line median came out 1.7% faster and the batched one 0.1%
+slower. Against the reference, the other ten runs read within 4.1% of it on
 both rows, all of them `neutral`. As the note under the table says, a label
 compares two runs' medians; it is not a significance test, and `Base CV` and
 `Cand CV` are each run's own spread, which says nothing about the spread
-between runs. Over the twelve runs, the per-line median ranged from 520.7 to
-540.7 us, 3.8%, with the same build and settings. Read the ratio between the
-two tests, which held at 1,001x here and 972x to 1,017x over the twelve, not
+between runs. Over the twelve runs, the per-line median ranged from 531.2 to
+549.0 us, 3.4%, with the same build and settings. Read the ratio between the
+two tests, which held at 989x here and 981x to 1,014x over the twelve, not
 the label. Both CSVs' `hostname` column records the board's host name,
 `raspberrypi`. The CSV holds times only; what bpftrace counted is checked by
 `Bpftrace.CountsEveryWrite`, below.

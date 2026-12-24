@@ -109,48 +109,48 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 5 tests from PerfProfiler
 [ RUN      ] PerfProfiler.JoinV0
-[target-time] 50.000 ms -> cycles=53 (calibrated 930.7185 us/call, batch of 2)
-[PerfProfiler.JoinV0]  929.523 us/call  CV=0.2%  ~1.1K calls/s  (p10=926.832 p90=931.541 sd=1.879)
-[       OK ] PerfProfiler.JoinV0 (510 ms)
+[target-time] 50.000 ms -> cycles=53 (calibrated 932.7340 us/call, batch of 4)
+[PerfProfiler.JoinV0]  930.457 us/call  CV=0.1%  ~1.1K calls/s  (p10=929.030 p90=931.078 sd=0.782)
+[       OK ] PerfProfiler.JoinV0 (514 ms)
 [ RUN      ] PerfProfiler.JoinV1
-[target-time] 50.000 ms -> cycles=2447 (calibrated 20.4322 us/call, batch of 64)
-[PerfProfiler.JoinV1]  20.157 us/call  CV=0.3%  ~49.6K calls/s  (p10=20.057 p90=20.185 sd=0.053)
-[       OK ] PerfProfiler.JoinV1 (496 ms)
+[target-time] 50.000 ms -> cycles=2510 (calibrated 19.9173 us/call, batch of 64)
+[PerfProfiler.JoinV1]  20.366 us/call  CV=2.0%  ~49.1K calls/s  (p10=20.150 p90=21.115 sd=0.419)
+[       OK ] PerfProfiler.JoinV1 (520 ms)
 [ RUN      ] PerfProfiler.FilterBranchyRandom
-[target-time] 50.000 ms -> cycles=56 (calibrated 878.8780 us/call, batch of 2)
-[PerfProfiler.FilterBranchyRandom]  882.987 us/call  CV=0.1%  ~1.1K calls/s  (p10=881.963 p90=883.566 sd=0.778)
-[       OK ] PerfProfiler.FilterBranchyRandom (502 ms)
+[target-time] 50.000 ms -> cycles=56 (calibrated 879.1610 us/call, batch of 4)
+[PerfProfiler.FilterBranchyRandom]  882.037 us/call  CV=0.1%  ~1.1K calls/s  (p10=880.650 p90=882.877 sd=1.038)
+[       OK ] PerfProfiler.FilterBranchyRandom (505 ms)
 [ RUN      ] PerfProfiler.FilterBranchySorted
-[target-time] 50.000 ms -> cycles=202 (calibrated 246.8020 us/call, batch of 8)
-[PerfProfiler.FilterBranchySorted]  246.743 us/call  CV=0.2%  ~4.1K calls/s  (p10=246.300 p90=247.417 sd=0.436)
-[       OK ] PerfProfiler.FilterBranchySorted (519 ms)
+[target-time] 50.000 ms -> cycles=201 (calibrated 248.7480 us/call, batch of 8)
+[PerfProfiler.FilterBranchySorted]  246.606 us/call  CV=0.3%  ~4.1K calls/s  (p10=246.131 p90=247.832 sd=0.764)
+[       OK ] PerfProfiler.FilterBranchySorted (517 ms)
 [ RUN      ] PerfProfiler.FilterBranchless
-[target-time] 50.000 ms -> cycles=329 (calibrated 151.7889 us/call, batch of 8)
-[PerfProfiler.FilterBranchless]  153.823 us/call  CV=0.5%  ~6.5K calls/s  (p10=153.255 p90=154.527 sd=0.724)
-[       OK ] PerfProfiler.FilterBranchless (513 ms)
-[----------] 5 tests from PerfProfiler (2543 ms total)
+[target-time] 50.000 ms -> cycles=328 (calibrated 152.0214 us/call, batch of 8)
+[PerfProfiler.FilterBranchless]  151.675 us/call  CV=0.8%  ~6.6K calls/s  (p10=150.149 p90=152.924 sd=1.156)
+[       OK ] PerfProfiler.FilterBranchless (504 ms)
+[----------] 5 tests from PerfProfiler (2563 ms total)
 
 [----------] Global test environment tear-down
-[==========] 5 tests from 1 test suite ran. (2543 ms total)
+[==========] 5 tests from 1 test suite ran. (2563 ms total)
 [  PASSED  ] 5 tests.
 
 ==================================================================================
 Test                               Median (us)     CV%     Calls/s  Status
 ----------------------------------------------------------------------------------
-PerfProfiler.JoinV0                    929.523    0.2%        1.1K  OK
-PerfProfiler.JoinV1                     20.157    0.3%       49.6K  OK
-PerfProfiler.FilterBranchyRandom       882.987    0.1%        1.1K  OK
-PerfProfiler.FilterBranchySorted       246.743    0.2%        4.1K  OK
-PerfProfiler.FilterBranchless          153.823    0.5%        6.5K  OK
+PerfProfiler.JoinV0                    930.457    0.1%        1.1K  OK
+PerfProfiler.JoinV1                     20.366    2.0%       49.1K  OK
+PerfProfiler.FilterBranchyRandom       882.037    0.1%        1.1K  OK
+PerfProfiler.FilterBranchySorted       246.606    0.3%        4.1K  OK
+PerfProfiler.FilterBranchless          151.675    0.8%        6.6K  OK
 ----------------------------------------------------------------------------------
 5 tests | 5 stable | 0 unstable
 ```
 
-`joinV0` takes 929.5 us per call and `joinV1` 20.2 us, 46 times less. The
-three filter rows are one function twice and its branchless twin once: 883.0 us
-per call on values in random order, 246.7 us on the same values in ascending
-order, 153.8 us with no branch on the data. Each median is steady within its
-run (CV 0.1% to 0.5%). The next steps count what the processor did in each
+`joinV0` takes 930.5 us per call and `joinV1` 20.4 us, 46 times less. The
+three filter rows are one function twice and its branchless twin once: 882.0 us
+per call on values in random order, 246.6 us on the same values in ascending
+order, 151.7 us with no branch on the data. Each median is steady within its
+run (CV 0.1% to 2.0%). The next steps count what the processor did in each
 test, one test at a time, through `perf stat`, and read the counts.
 
 ## Step 2: Profile the Slow Version
@@ -188,7 +188,7 @@ The `[WARN]` line is the perf backend's readiness report, printed once per
 run: perf counts this process, but this processor has no `branches:u` event,
 and `perf_event_paranoid` 2 keeps the counting to user space, which is all
 this page needs. The timing covers the measured calls alone: 935.0 us per
-call, within the twelve runs of step 1 (922.3 to 1,038.4). The test took
+call, within the twelve runs of step 1 (920.4 to 1,003.3). The test took
 1,197 ms for about 935 ms of calls. The rest is the backend's check of perf,
 which this test makes as the run's first profiled one; perf's start, on which
 the backend waits until perf answers that it is counting; perf's stop, on
@@ -562,23 +562,23 @@ machine. Run without `bench run`, the binary takes
 
 | Reading                                       | On this rig                                                                                                                                                               | Elsewhere                                                                  |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| V1 against V0                                 | 46x faster here; 43.9x to 52.2x over twelve runs                                                                                                                          | tens of times faster in an optimized build                                 |
+| V1 against V0                                 | 46x faster here; 44.1x to 49.3x over twelve runs                                                                                                                          | tens of times faster in an optimized build                                 |
 | instructions per call, V0 against V1          | 33.3x in the reports (2,114,884 against 63,591); 33.0x in the join's unit test                                                                                            | tens of times                                                              |
-| filter, random against sorted input           | 3.58x slower here; 3.56x to 3.64x over twelve runs; 3.60x in cycles                                                                                                       | slower on random input everywhere, by the core's own misprediction penalty |
-| filter, random against branchless             | 5.7x slower here; 5.26x to 5.74x over twelve runs                                                                                                                         | slower everywhere                                                          |
-| filter, sorted against branchless             | branchless 1.6x faster here; 1.44x to 1.60x over twelve runs                                                                                                              | either way, depending on the processor                                     |
+| filter, random against sorted input           | 3.58x slower here; 3.57x to 3.67x over twelve runs; 3.60x in cycles                                                                                                       | slower on random input everywhere, by the core's own misprediction penalty |
+| filter, random against branchless             | 5.8x slower here; 5.58x to 5.97x over twelve runs                                                                                                                         | slower everywhere                                                          |
+| filter, sorted against branchless             | branchless 1.6x faster here; 1.55x to 1.65x over twelve runs                                                                                                              | either way, depending on the processor                                     |
 | branch misses per value, random input         | 0.50                                                                                                                                                                      | about 0.5 on any processor: a coin toss cannot be predicted                |
 | branch misses per call, sorted and branchless | 4 and 3 in the reports; 3 to 4 and 1 to 2 in the filter's unit tests over ten runs                                                                                        | a handful                                                                  |
 | instructions, random against sorted input     | equal to within one per call                                                                                                                                              | equal: the same code runs                                                  |
 | `branches`                                    | `<not supported>`                                                                                                                                                         | counts on x86 processors                                                   |
 | `cache-misses`                                | the level-1 data cache's misses; per call of V0, 17,463 in step 3's report and 18,299 and 25,209 in two runs of [Adding an Event](#adding-an-event)'s command             | a different event elsewhere                                                |
-| absolute times                                | V0 929.5 and V1 20.2 us per call, 922.3 to 1,038.4 and 19.8 to 21.6 over twelve runs; filter 883.0, 246.7 and 153.8 us, 882.5 to 885.3, 243.0 to 248.5 and 153.8 to 168.2 | will differ                                                                |
+| absolute times                                | V0 930.5 and V1 20.4 us per call, 920.4 to 1,003.3 and 20.2 to 21.3 over twelve runs; filter 882.0, 246.6 and 151.7 us, 881.4 to 886.3, 240.9 to 248.1 and 148.3 to 158.9 | will differ                                                                |
 
 The twelve runs are runs of step 1's command on this rig, with the frequency
 governor pinned as the rig page's measurement procedure pins it, the reference
 and step 1's among them. They describe those runs, not a bound a run has to
 meet: the noisiest readings, the branchless filter's median and both joins',
-moved 9% to 13% across the twelve with nothing changed, more than any run's own
+moved 5% to 9% across the twelve with nothing changed, more than any run's own
 CV says, and another run can land outside them.
 
 ## If It Does Not Match
@@ -640,13 +640,13 @@ Captured output, for step 1's `run1.csv`:
 ```
 Test                                  Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 --------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-PerfProfiler.FilterBranchless        160.28800     153.82300    -6.46500     -4.0%      0.9%      0.5%  neutral
-PerfProfiler.FilterBranchyRandom     883.39500     882.98700    -0.40800     -0.0%      0.1%      0.1%  neutral
-PerfProfiler.FilterBranchySorted     243.91300     246.74300    +2.83000     +1.2%      0.3%      0.2%  neutral
-PerfProfiler.JoinV0                 1003.14000     929.52300   -73.61700     -7.3%      0.1%      0.2%  IMPROVEMENT
-PerfProfiler.JoinV1                   20.86140      20.15710    -0.70430     -3.4%      2.3%      0.3%  neutral
+PerfProfiler.FilterBranchless        150.75900     151.67500    +0.91600     +0.6%      0.5%      0.8%  neutral
+PerfProfiler.FilterBranchyRandom     881.35000     882.03700    +0.68700     +0.1%      0.1%      0.1%  neutral
+PerfProfiler.FilterBranchySorted     243.15100     246.60600    +3.45500     +1.4%      0.3%      0.3%  neutral
+PerfProfiler.JoinV0                  964.56300     930.45700   -34.10600     -3.5%      0.0%      0.1%  neutral
+PerfProfiler.JoinV1                   20.61970      20.36600    -0.25370     -1.2%      2.2%      2.0%  neutral
 
-  1 improvement(s)  4 neutral
+  5 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
@@ -654,16 +654,16 @@ PerfProfiler.JoinV1                   20.86140      20.15710    -0.70430     -3.
 ```
 
 The reference is one of the twelve runs of step 1's command, by the same
-binary on this rig, and nothing changed between it and step 1's run, yet one
-row carries a label: V0's median is 7.3% lower in step 1's run than in the
-reference, more than the 5% threshold, so its row reads `IMPROVEMENT`. That is
-all the label says: the two runs are the same binary on the same board. Of
-the four `neutral` rows, the branchless filter moved most, by 4.0%. `Base CV`
-and `Cand CV` are each run's spread across its own repeats, 0.1% and 0.2% for
-V0, far less than the 7.3% between the two runs. Over the twelve runs of step
-1's command, V0's median ranged from 922.3 to 1,038.4 us per call and V1's
-from 19.8 to 21.6, 13% and 9%, with nothing changed, while the filter's random
-case moved 0.3%. What should hold on this rig is the relationships the steps
+binary on this rig, and nothing changed between it and step 1's run: every
+row reads `neutral`. V0's median moved most, 3.5% lower in step 1's run than in
+the reference, inside the 5% threshold. `Base CV` and `Cand CV` are each run's
+spread across its own repeats, 0.0% and 0.1% for V0, far less than the 3.5%
+between the two runs. Against the reference, one of the other ten runs drew a
+label: its branchless filter's median read 5.4% higher, and its row
+`REGRESSION`, with nothing changed. Over the twelve runs of step 1's command,
+V0's median ranged from 920.4 to 1,003.3 us per call and V1's from 20.2 to
+21.3, 9% and 5%, with nothing changed, while the filter's random case moved
+0.6%. What should hold on this rig is the relationships the steps
 read: V0 retiring about 33 times V1's instructions per call; the branchy
 filter retiring the same instructions on both inputs while mispredicting
 about once every two values on random input and a handful of times per call

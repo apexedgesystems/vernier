@@ -11,7 +11,7 @@ performance test, run it, read the result line, write a CSV, and compare two
 CSVs. The example is `join`, which glues a list of words together with a
 separator, the way code builds a CSV row, a log line or a query a piece at a
 time. It has two versions that return the same string, and on this rig one of
-them takes 54 times longer than the other.
+them takes 53 times longer than the other.
 
 ## What a Perf Test Is
 
@@ -115,38 +115,38 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from BasicWorkflow
 [ RUN      ] BasicWorkflow.JoinV0
-[target-time] 50.000 ms -> cycles=49 (calibrated 1005.4220 us/call, batch of 2)
-[BasicWorkflow.JoinV0]  1019.014 us/call  CV=0.2%  ~981 calls/s  (p10=1016.674 p90=1020.038 sd=1.883)
-[       OK ] BasicWorkflow.JoinV0 (517 ms)
+[target-time] 50.000 ms -> cycles=49 (calibrated 1006.6760 us/call, batch of 4)
+[BasicWorkflow.JoinV0]  1006.331 us/call  CV=0.1%  ~994 calls/s  (p10=1005.378 p90=1006.881 sd=0.628)
+[       OK ] BasicWorkflow.JoinV0 (515 ms)
 [ RUN      ] BasicWorkflow.JoinV1
-[target-time] 50.000 ms -> cycles=2677 (calibrated 18.6729 us/call, batch of 64)
-[BasicWorkflow.JoinV1]  18.944 us/call  CV=2.6%  ~52.8K calls/s  (p10=18.683 p90=19.776 sd=0.494)
-[       OK ] BasicWorkflow.JoinV1 (515 ms)
-[----------] 2 tests from BasicWorkflow (1033 ms total)
+[target-time] 50.000 ms -> cycles=2615 (calibrated 19.1164 us/call, batch of 64)
+[BasicWorkflow.JoinV1]  18.834 us/call  CV=0.6%  ~53.1K calls/s  (p10=18.759 p90=19.060 sd=0.120)
+[       OK ] BasicWorkflow.JoinV1 (496 ms)
+[----------] 2 tests from BasicWorkflow (1012 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1033 ms total)
+[==========] 2 tests from 1 test suite ran. (1012 ms total)
 [  PASSED  ] 2 tests.
 
 ======================================================================
 Test                   Median (us)     CV%     Calls/s  Status
 ----------------------------------------------------------------------
-BasicWorkflow.JoinV0      1019.014    0.2%         981  OK
-BasicWorkflow.JoinV1        18.944    2.6%       52.8K  OK
+BasicWorkflow.JoinV0      1006.331    0.1%         994  OK
+BasicWorkflow.JoinV1        18.834    0.6%       53.1K  OK
 ----------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
 Read the spread before the median. `CV` is the coefficient of variation
-across the ten repeats: 0.2% for V0 and 2.6% for V1 here, and `p10`, `p90` and
+across the ten repeats: 0.1% for V0 and 0.6% for V1 here, and `p10`, `p90` and
 `sd` say the same thing in microseconds. A difference is worth talking about
-only when it is much larger than that spread, which this one is: 1019.0 us
-against 18.9 us, a factor of 54, against repeat-to-repeat noise of a few
+only when it is much larger than that spread, which this one is: 1006.3 us
+against 18.8 us, a factor of 53, against repeat-to-repeat noise of a few
 percent at most.
 
 The `[target-time]` line is the harness sizing the work: asked for 50 ms
 samples, it timed a small batch of each version and chose 49 calls per repeat
-for V0 and 2,677 for V1. Without `--target-time` both tests run the default
+for V0 and 2,615 for V1. Without `--target-time` both tests run the default
 10,000 calls per repeat, which for V0 on this rig is 10 seconds per repeat.
 
 `--csv run1.csv` wrote one row per measuring test, next to the columns that
@@ -165,8 +165,8 @@ Captured output:
 
 Test                   Median (us)       P10       P90        CV       Calls/sec  Stable
 --------------------  ------------  --------  --------  --------  --------------  ------
-BasicWorkflow.JoinV0    1019.01000  1016.67000  1020.04000      0.2%             981  yes
-BasicWorkflow.JoinV1      18.94410  18.68350  19.77560      2.6%           52787  yes
+BasicWorkflow.JoinV0    1006.33000  1005.38000  1006.88000      0.1%             994  yes
+BasicWorkflow.JoinV1      18.83430  18.75940  19.05990      0.6%           53095  yes
 
   2 tests, sorted by name
 ```
@@ -194,8 +194,8 @@ Captured output, for step 1's `run1.csv` and this step's `run2.csv`:
 
 Test                      Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 --------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-BasicWorkflow.JoinV0    1019.01000    1007.00000   -12.01000     -1.2%      0.2%      0.5%  neutral
-BasicWorkflow.JoinV1      18.94410      20.70900    +1.76490     +9.3%      2.6%      2.1%  REGRESSION
+BasicWorkflow.JoinV0    1006.33000     982.38200   -23.94800     -2.4%      0.1%      0.1%  neutral
+BasicWorkflow.JoinV1      18.83430      21.30300    +2.46870    +13.1%      0.6%      1.9%  REGRESSION
 
   1 regression(s)  1 neutral
 
@@ -208,7 +208,7 @@ Nothing changed between those two runs: same binary, same input, run back
 to back. `bench compare` joins the two files on test name, subtracts the
 medians, and labels a row when its median moved by more than the threshold,
 as a percentage of the baseline's -- 5% by default, `--threshold` to change
-it. Here V0's median moved 1.2%, inside the threshold, and V1's 9.3%, past it,
+it. Here V0's median moved 2.4%, inside the threshold, and V1's 13.1%, past it,
 so V1's row says `REGRESSION` although nothing changed. That is all the label
 says, whichever way it reads: a label on unchanged code, as here, means "the
 median moved by more than 5%", not "this code got slower or faster".
@@ -216,13 +216,12 @@ median moved by more than 5%", not "this code got slower or faster".
 The movement is real and it is not this demo's doing: a fresh process
 measures a little differently. Across thirteen runs of this command on this
 rig, the reference and this page's two runs among them, V0's median ranged
-from 939.7 to 1019.0 us/call, a spread of 8.4%, while the CV inside each of
-those runs stayed between 0.1% and 0.7%: the gap between runs is about
-thirteen times the largest jitter within one. V1's median ranged from 18.7 to 20.7
-us/call, a spread of 10.7%, against within-run CVs of 0.8% to 2.6%: about four
-times the largest, a spread its own CV does not predict. V1's median is the
-noisiest reading on this page. The CV in a CSV describes the repeats inside
-one run; it says nothing about the next run.
+from 931.6 to 1099.6 us/call, a spread of 18.0%, while the CV inside each of
+those runs stayed between 0.1% and 1.4%: the gap between runs is about
+thirteen times the largest jitter within one. V1's median ranged from 18.8 to 21.3
+us/call, a spread of 13.4%, against within-run CVs of 0.6% to 1.9%: about seven
+times the largest, a spread its own CV does not predict. The CV in a CSV
+describes the repeats inside one run; it says nothing about the next run.
 
 So treat the labels as a filter that says which rows to look at, and read the
 medians and the CV yourself. Three more things to know before leaning on them:
@@ -256,17 +255,17 @@ The demo is the pattern to copy:
    `bench compare before.csv after.csv`. Read the medians and the CVs as step
    3 does.
 4. Judge a change by more than one run of each side: with nothing changed,
-   V1's median on this page moved 11% and V0's 8% across thirteen runs of
+   V0's median on this page moved 18% and V1's 13% across thirteen runs of
    step 1's command.
 
 ## What Should Reproduce
 
 | Reading              | On this rig                                                       | Elsewhere                                |
 | -------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
-| V0 is slower than V1 | yes, by 54x here; 45.7x to 53.8x over thirteen runs               | yes; tens of times in an optimized build |
-| V0 median            | 1019.0 us/call (939.7 to 1019.0 over thirteen runs)               | will differ                              |
-| V1 median            | 18.9 us/call (18.7 to 20.7 over thirteen runs)                    | will differ                              |
-| CV within one run    | 0.2% (V0) and 2.6% (V1); 0.1-0.7% and 0.8-2.6% over thirteen runs | depends on how still the machine is      |
+| V0 is slower than V1 | yes, by 53x here; 45.2x to 54.8x over thirteen runs               | yes; tens of times in an optimized build |
+| V0 median            | 1006.3 us/call (931.6 to 1099.6 over thirteen runs)               | will differ                              |
+| V1 median            | 18.8 us/call (18.8 to 21.3 over thirteen runs)                    | will differ                              |
+| CV within one run    | 0.1% (V0) and 0.6% (V1); 0.1-1.4% and 0.6-1.9% over thirteen runs | depends on how still the machine is      |
 
 The thirteen runs are runs of step 1's command on this rig, the reference and
 this page's two runs among them. Those ranges
@@ -304,8 +303,8 @@ Captured output, for step 1's `run1.csv`:
 
 Test                      Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 --------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-BasicWorkflow.JoinV0     948.36400    1019.01000   +70.64600     +7.4%      0.1%      0.2%  REGRESSION
-BasicWorkflow.JoinV1      20.74370      18.94410    -1.79960     -8.7%      1.9%      2.6%  IMPROVEMENT
+BasicWorkflow.JoinV0     947.97200    1006.33000   +58.35800     +6.2%      0.1%      0.1%  REGRESSION
+BasicWorkflow.JoinV1      20.94910      18.83430    -2.11480    -10.1%      1.8%      0.6%  IMPROVEMENT
 
   1 regression(s)  1 improvement(s)  0 neutral
 
@@ -316,13 +315,13 @@ BasicWorkflow.JoinV1      20.74370      18.94410    -1.79960     -8.7%      1.9%
 
 The reference is a run of step 1's command by this same binary on this same
 board, and nothing changed between it and the run above, yet both rows carry a
-label: V0's median moved 7.4% in the slower direction and V1's 8.7% in the
+label: V0's median moved 6.2% in the slower direction and V1's 10.1% in the
 faster one. That is the run-to-run spread from step 3 crossing the 5%
-threshold, and nothing else; the ratio between the two rows moved from 45.7x
-to 53.8x. Measured against the reference, the other twelve of the thirteen
-runs put V0 between 0.9% below and 7.4% above it and V1 between 9.6% and 0.2%
-below it; seven of the twelve drew a label on at least one row, and two on
-each. Expect labels here, and read the medians yourself. The CSVs' `hostname`
+threshold, and nothing else; the ratio between the two rows moved from 45.3x
+to 53.4x. Measured against the reference, the other twelve of the thirteen
+runs put V0 between 1.7% below and 16.0% above it and V1 between 10.3% below
+and 1.7% above it; four of the twelve drew a label on at least one row, and
+two on each. Expect labels here, and read the medians yourself. The CSVs' `hostname`
 column records the host name the writing process saw: the board's,
 `raspberrypi`, in the reference and in step 1's `run1.csv` alike.
 

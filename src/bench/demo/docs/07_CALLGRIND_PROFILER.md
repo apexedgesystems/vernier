@@ -23,7 +23,7 @@ counts every instruction it executes, and charges each one to the function and
 the source line it came from. It also reconstructs which function called which,
 to add up what a call costs including everything it calls. The counts do not
 depend on how busy the machine is or which core the program runs on. The price
-is speed: on this rig the profiled calls ran about 54 and 90 times slower than
+is speed: on this rig the profiled calls ran about 50 and 94 times slower than
 natively (step 2). And an instruction count is not a time: it says nothing about
 waiting for memory, which a timing includes.
 
@@ -75,32 +75,32 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from CallgrindProfiler
 [ RUN      ] CallgrindProfiler.JoinV0
-[target-time] 50.000 ms -> cycles=52 (calibrated 946.8160 us/call, batch of 2)
-[CallgrindProfiler.JoinV0]  952.663 us/call  CV=0.1%  ~1.0K calls/s  (p10=952.025 p90=953.255 sd=0.625)
-[       OK ] CallgrindProfiler.JoinV0 (513 ms)
+[target-time] 50.000 ms -> cycles=48 (calibrated 1021.8530 us/call, batch of 4)
+[CallgrindProfiler.JoinV0]  1014.482 us/call  CV=0.1%  ~986 calls/s  (p10=1013.086 p90=1015.174 sd=0.826)
+[       OK ] CallgrindProfiler.JoinV0 (509 ms)
 [ RUN      ] CallgrindProfiler.JoinV1
-[target-time] 50.000 ms -> cycles=2446 (calibrated 20.4389 us/call, batch of 64)
-[CallgrindProfiler.JoinV1]  20.812 us/call  CV=2.9%  ~48.0K calls/s  (p10=19.606 p90=20.845 sd=0.582)
-[       OK ] CallgrindProfiler.JoinV1 (500 ms)
-[----------] 2 tests from CallgrindProfiler (1014 ms total)
+[target-time] 50.000 ms -> cycles=2501 (calibrated 19.9908 us/call, batch of 64)
+[CallgrindProfiler.JoinV1]  19.929 us/call  CV=2.2%  ~50.2K calls/s  (p10=19.906 p90=20.915 sd=0.439)
+[       OK ] CallgrindProfiler.JoinV1 (509 ms)
+[----------] 2 tests from CallgrindProfiler (1018 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1014 ms total)
+[==========] 2 tests from 1 test suite ran. (1018 ms total)
 [  PASSED  ] 2 tests.
 
 ==========================================================================
 Test                       Median (us)     CV%     Calls/s  Status
 --------------------------------------------------------------------------
-CallgrindProfiler.JoinV0       952.663    0.1%        1.0K  OK
-CallgrindProfiler.JoinV1        20.812    2.9%       48.0K  OK
+CallgrindProfiler.JoinV0      1014.482    0.1%         986  OK
+CallgrindProfiler.JoinV1        19.929    2.2%       50.2K  OK
 --------------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-V0 takes 952.7 us per call and V1 20.8 us, 46 times less, against
-repeat-to-repeat spreads (`CV`) of 0.1% and 2.9%. Across seven runs of this
-command on this rig, V0's median ranged from 944.4 to 999.8 us and V1's from
-19.6 to 21.0 us, and the ratio from 45.1x to 50.4x. That range describes those
+V0 takes 1,014.5 us per call and V1 19.9 us, 51 times less, against
+repeat-to-repeat spreads (`CV`) of 0.1% and 2.2%. Across seven runs of this
+command on this rig, V0's median ranged from 954.6 to 1,048.2 us and V1's from
+18.8 to 20.4 us, and the ratio from 47.8x to 55.6x. That range describes those
 runs; it is not a bound a run has to meet, and another run can land outside it.
 
 ## Step 2: Count the Instructions
@@ -142,8 +142,8 @@ was written and names its size, and fails the run when it was not.
 
 `--cycles 10 --repeats 1` because a count needs no repeats to average: the same
 work counts the same when you run it again (step 5). It also keeps the run
-short. Under callgrind V0 took 51,114.6 us per call against 952.7 us natively,
-54 times slower, and V1 90 times slower; at that speed the default of 10,000
+short. Under callgrind V0 took 51,114.6 us per call against 1,014.5 us natively,
+50 times slower, and V1 94 times slower; at that speed the default of 10,000
 calls per repeat would take almost nine minutes per repeat of V0. Each test
 calls its version twelve times: once to check the answer, once to warm up
 (`--warmup` defaults to 1) and the ten measured calls.
@@ -283,8 +283,8 @@ same in both, and cancel. It repeats the 10-call runs and requires the same
 totals.
 
 The fix removed 97% of the instructions and 98% of the time: step 1 measured
-46 times less time for 33.5 times fewer instructions, so V0's instructions take
-longer on average than V1's, 0.45 ns against 0.33 ns on this rig. The
+51 times less time for 33.5 times fewer instructions, so V0's instructions take
+longer on average than V1's, 0.48 ns against 0.31 ns on this rig. The
 instruction count says how much work the code does; the timing still has to say
 what that work costs.
 
@@ -384,8 +384,8 @@ that hint, and the same total three times with it.
 | the same count, run again                 | identical                                                      | identical for the same binary, machine, environment and working directory   |
 | where V0's instructions go (step 3)       | `memcpy` 38%, glibc's allocator 37%                            | the same functions; the shares depend on the C library and CPU              |
 | a profile run again (step 5)              | join functions and allocator: identical; setup and probes vary | the same                                                                    |
-| V0 / V1 time (step 1)                     | 46x here; 45.1x to 50.4x over seven runs                       | tens of times in an optimized build                                         |
-| slowdown under callgrind                  | 54x (V0) and 90x (V1)                                          | tens of times                                                               |
+| V0 / V1 time (step 1)                     | 51x here; 47.8x to 55.6x over seven runs                       | tens of times in an optimized build                                         |
+| slowdown under callgrind                  | 50x (V0) and 94x (V1)                                          | tens of times                                                               |
 | call graph (`=>` lines, inclusive, calls) | wrong for this program                                         | check it against the calls the program makes before reading inclusive costs |
 
 The counts are exact for this binary: a different compiler, C library or CPU
@@ -466,8 +466,8 @@ Captured output, for step 1's `run1.csv`:
 
 Test                          Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-CallgrindProfiler.JoinV0     978.98000     952.66300   -26.31700     -2.7%      0.1%      0.1%  neutral
-CallgrindProfiler.JoinV1      19.99810      20.81220    +0.81410     +4.1%      0.9%      2.9%  neutral
+CallgrindProfiler.JoinV0     974.76900    1014.48000   +39.71100     +4.1%      0.1%      0.1%  neutral
+CallgrindProfiler.JoinV1      20.40900      19.92870    -0.48030     -2.4%      2.0%      2.2%  neutral
 
   2 neutral
 
@@ -479,12 +479,12 @@ CallgrindProfiler.JoinV1      19.99810      20.81220    +0.81410     +4.1%      
 The reference is a run of step 1's command by the same binary on this board,
 and both CSVs' `hostname` column records the board's host name, `raspberrypi`.
 The labels compare each median change with the 5% threshold: V0's median moved
-by 2.7% in the faster direction and V1's by 4.1% in the slower one, both less
+by 4.1% in the slower direction and V1's by 2.4% in the faster one, both less
 than that, so both rows are `neutral`. That is all the label says: the two runs
 are the same binary on the same board. Both rows moved by more than their own
-spread (the `Base CV` and `Cand CV` columns, 0.1% to 2.9%): a fresh process
+spread (the `Base CV` and `Cand CV` columns, 0.1% to 2.2%): a fresh process
 measures a little differently, and over the seven runs V0's median moved by
-5.9% and V1's by 7.2%, as walkthrough 01 shows at length for its own runs. A timing moves
+9.8% and V1's by 8.3%, as walkthrough 01 shows at length for its own runs. A timing moves
 between runs; step 4's instruction counts do not, and neither do step 5's for
 the join functions and the allocator.
 

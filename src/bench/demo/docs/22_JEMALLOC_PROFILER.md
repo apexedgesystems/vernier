@@ -145,24 +145,24 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from Jemalloc
 [ RUN      ] Jemalloc.JoinV0
-[target-time] 50.000 ms -> cycles=50 (calibrated 992.2370 us/call, batch of 2)
-[Jemalloc.JoinV0]  984.448 us/call  CV=0.1%  ~1.0K calls/s  (p10=983.944 p90=985.460 sd=0.654)
-[       OK ] Jemalloc.JoinV0 (510 ms)
+[target-time] 50.000 ms -> cycles=50 (calibrated 991.9560 us/call, batch of 4)
+[Jemalloc.JoinV0]  985.545 us/call  CV=0.1%  ~1.0K calls/s  (p10=984.847 p90=986.808 sd=0.861)
+[       OK ] Jemalloc.JoinV0 (515 ms)
 [ RUN      ] Jemalloc.JoinV1
-[target-time] 50.000 ms -> cycles=2528 (calibrated 19.7733 us/call, batch of 64)
-[Jemalloc.JoinV1]  20.890 us/call  CV=1.7%  ~47.9K calls/s  (p10=20.397 p90=20.925 sd=0.353)
+[target-time] 50.000 ms -> cycles=2503 (calibrated 19.9694 us/call, batch of 64)
+[Jemalloc.JoinV1]  21.086 us/call  CV=1.6%  ~47.4K calls/s  (p10=20.591 p90=21.157 sd=0.344)
 [       OK ] Jemalloc.JoinV1 (526 ms)
-[----------] 2 tests from Jemalloc (1037 ms total)
+[----------] 2 tests from Jemalloc (1041 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1037 ms total)
+[==========] 2 tests from 1 test suite ran. (1041 ms total)
 [  PASSED  ] 2 tests.
 
 =================================================================
 Test              Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------
-Jemalloc.JoinV0       984.448    0.1%        1.0K  OK
-Jemalloc.JoinV1        20.890    1.7%       47.9K  OK
+Jemalloc.JoinV0       985.545    0.1%        1.0K  OK
+Jemalloc.JoinV1        21.086    1.6%       47.4K  OK
 -----------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
@@ -170,9 +170,9 @@ Jemalloc.JoinV1        20.890    1.7%       47.9K  OK
 This is Demo 01's measurement under this demo's test names, with the C
 library's allocator, the governor pinned and the test on core 3 as the rig's
 [measurement procedure](../../docs/rigs/RIG_PI4.md#4-running-a-measurement)
-runs it: `joinV0` takes 984.4 us per call and `joinV1` 20.9 us, 47 times less.
-Over seven runs of this command `joinV0` took 960 to 1,066 us and `joinV1` 18.9
-to 21.0 us, 46.5 to 52.0 times less. Nothing in these lines says where the
+runs it: `joinV0` takes 985.5 us per call and `joinV1` 21.1 us, 47 times less.
+Over seven runs of this command `joinV0` took 929 to 1,005 us and `joinV1` 18.9
+to 21.1 us, 46.7 to 51.5 times less. Nothing in these lines says where the
 difference goes. The next step asks the allocator.
 
 ## Step 2: Profile
@@ -422,9 +422,9 @@ allocator and is not part of the comparison.
 | ------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | bytes under `joinV0`            | 99.9% to 100% of the run's; 1,154.3 to 1,234.9 MB in five runs of 102 calls  | nearly all of the run's; the bytes follow the standard library's string growth, not the machine |
 | bytes under `joinV1`            | 0.5 to 2.0 MB in five runs of 102 calls: one to four samples of about 0.5 MB | the same                                                                                        |
-| `joinV0` / `joinV1` time        | 47x here; 46.5x to 52.0x over seven runs                                     | tens of times in an optimized build                                                             |
+| `joinV0` / `joinV1` time        | 47x here; 46.7x to 51.5x over seven runs                                     | tens of times in an optimized build                                                             |
 | time with profiling, same build | `joinV0` 1.74x, `joinV1` 1.05x                                               | grows with the bytes allocated per second; depends on the core and the unwinder                 |
-| absolute times                  | 984.4 and 20.9 us/call (959.6 to 1,066.3 and 18.9 to 21.0, seven runs)       | will differ                                                                                     |
+| absolute times                  | 985.5 and 21.1 us/call (929.3 to 1,005.1 and 18.9 to 21.1, seven runs)       | will differ                                                                                     |
 
 The share under `joinV0` and the collapse under `joinV1` are the readings to
 carry elsewhere.
@@ -514,10 +514,10 @@ Output for another run of step 1's command, written with `--csv run2.csv`:
 ```
 Test                 Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ---------------  ------------  ------------  ----------  --------  --------  --------  ------------
-Jemalloc.JoinV0     984.44800    1018.85000   +34.40200     +3.5%      0.1%      0.6%  neutral
-Jemalloc.JoinV1      20.89020      20.81750    -0.07270     -0.3%      1.7%      1.6%  neutral
+Jemalloc.JoinV0     985.54500     929.25300   -56.29200     -5.7%      0.1%      0.1%  IMPROVEMENT
+Jemalloc.JoinV1      21.08630      19.89770    -1.18860     -5.6%      1.6%      1.1%  IMPROVEMENT
 
-  2 neutral
+  2 improvement(s)  0 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
@@ -525,11 +525,12 @@ Jemalloc.JoinV1      20.89020      20.81750    -0.07270     -0.3%      1.7%     
 ```
 
 The two runs are the same build under the same settings, and both medians
-moved by less than the 5% threshold, so both rows read `neutral`. Another
-pair can read otherwise: against the reference, the other six of step 1's
-seven runs put `joinV0` between 2.5% below and 8.3% above it and `joinV1`
-between 9.6% below and 0.5% above, and three of those twelve medians are past
-the threshold. As the note under the table says, a label only compares the
+moved by more than the 5% threshold, `joinV0`'s 5.7% and `joinV1`'s 5.6% lower,
+so both rows read `IMPROVEMENT` although nothing changed between the runs.
+Another pair can read otherwise: against the reference, the other six of step
+1's seven runs put `joinV0` between 5.7% below and 2.0% above it and `joinV1`
+between 10.5% and 3.9% below, and six of those twelve medians are past the
+threshold. As the note under the table says, a label only compares the
 median change with the threshold: read the medians and the CV columns
 yourself. The reference holds times, not the profile; the profile is checked
 by the test below.

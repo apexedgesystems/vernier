@@ -32,8 +32,8 @@ what the program still held and whether anything still pointed at it.
   uninitialised values that decide a branch or reach a system call, and
   leaks: memory nothing points at any more.
 - **Overhead:** large, and it depends on what the code does. In step 4 one
-  call of `joinV1` took 2.3 ms under memcheck against 20 us in step 1, about
-  116 times as long. Run one test at a time under it, with few cycles, and
+  call of `joinV1` took 2.3 ms under memcheck against 21 us in step 1, about
+  112 times as long. Run one test at a time under it, with few cycles, and
   never read its timings as measurements.
 - **Not for:** time (perf, gperftools and callgrind, walkthroughs
   [02](02_PERF_PROFILER.md), [03](03_GPERF_PROFILER.md) and
@@ -181,22 +181,22 @@ Captured output, with the checkout's absolute path in the skip line written
 [----------] Global test environment set-up.
 [----------] 3 tests from Memcheck
 [ RUN      ] Memcheck.JoinV0
-[target-time] 50.000 ms -> cycles=52 (calibrated 943.4000 us/call, batch of 2)
-[Memcheck.JoinV0]  942.914 us/call  CV=0.1%  ~1.1K calls/s  (p10=942.457 p90=943.643 sd=0.899)
-[       OK ] Memcheck.JoinV0 (508 ms)
+[target-time] 50.000 ms -> cycles=53 (calibrated 934.8465 us/call, batch of 4)
+[Memcheck.JoinV0]  937.651 us/call  CV=0.1%  ~1.1K calls/s  (p10=936.265 p90=938.240 sd=0.823)
+[       OK ] Memcheck.JoinV0 (518 ms)
 [ RUN      ] Memcheck.JoinV1
-[target-time] 50.000 ms -> cycles=2665 (calibrated 18.7601 us/call, batch of 64)
-[Memcheck.JoinV1]  20.055 us/call  CV=0.7%  ~49.9K calls/s  (p10=19.918 p90=20.167 sd=0.144)
-[       OK ] Memcheck.JoinV1 (536 ms)
+[target-time] 50.000 ms -> cycles=2543 (calibrated 19.6558 us/call, batch of 64)
+[Memcheck.JoinV1]  20.771 us/call  CV=2.2%  ~48.1K calls/s  (p10=19.681 p90=20.789 sd=0.443)
+[       OK ] Memcheck.JoinV1 (525 ms)
 [ RUN      ] Memcheck.JoinOffByOne
 .../src/bench/demo/cpu/12_MemcheckProfiler_Demo.cpp:86: Skipped
 this case makes a memory error for valgrind to find, so it runs only under valgrind: run this binary under `valgrind --tool=memcheck`, or through `bench run --profile memcheck`
 
 [  SKIPPED ] Memcheck.JoinOffByOne (0 ms)
-[----------] 3 tests from Memcheck (1045 ms total)
+[----------] 3 tests from Memcheck (1044 ms total)
 
 [----------] Global test environment tear-down
-[==========] 3 tests from 1 test suite ran. (1045 ms total)
+[==========] 3 tests from 1 test suite ran. (1044 ms total)
 [  PASSED  ] 2 tests.
 [  SKIPPED ] 1 test, listed below:
 [  SKIPPED ] Memcheck.JoinOffByOne
@@ -204,14 +204,14 @@ this case makes a memory error for valgrind to find, so it runs only under valgr
 =================================================================
 Test              Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------
-Memcheck.JoinV0       942.914    0.1%        1.1K  OK
-Memcheck.JoinV1        20.055    0.7%       49.9K  OK
+Memcheck.JoinV0       937.651    0.1%        1.1K  OK
+Memcheck.JoinV1        20.771    2.2%       48.1K  OK
 -----------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-`joinV0` takes 942.9 us per call and `joinV1` 20.1 us, 47 times less, with
-CVs of 0.1% and 0.7%: walkthrough 01's measurement under this demo's names.
+`joinV0` takes 937.7 us per call and `joinV1` 20.8 us, 45 times less, with
+CVs of 0.1% and 2.2%: walkthrough 01's measurement under this demo's names.
 `Memcheck.JoinOffByOne` reports `SKIPPED` with the helper's message, because
 the run is not under valgrind. The CSV holds the two timing rows.
 
@@ -409,7 +409,7 @@ and of the log:
 `joinV1` (the check of the answer, the warmup, one measured call) and found
 nothing to report. The 72 reachable bytes are the profiler library's, as
 above. The result line is one call under memcheck, 2.3 ms against step 1's
-20.1 us; it says what memcheck costs, not how fast `joinV1` is.
+20.8 us; it says what memcheck costs, not how fast `joinV1` is.
 
 ## Failing a Job on a Memory Error
 
@@ -474,9 +474,9 @@ which is 0 in both cases here.
 | the read                 | `Invalid read of size 1` in `strlen`, once per call, at the same address                                             | the same wherever memcheck replaces the C library's `strlen`; a `strlen` it does not replace may read more bytes at once                   |
 | errors and contexts      | 6 errors from 2 contexts                                                                                             | 6 errors; 6 contexts where the compiler unrolled the case's loop, because each call is then its own call site                              |
 | what `joinV1` reports    | 0 errors from 0 contexts, in every run of it on this rig                                                             | should match; [If It Does Not Match](#if-it-does-not-match) has one report that is not the program's                                       |
-| `joinV0` / `joinV1` time | 47x here; 43.5x to 51.1x over twelve runs of step 1's command                                                        | tens of times in an optimized build                                                                                                        |
-| memcheck's cost          | one call of `joinV1` 116 times its time without memcheck                                                             | tens to hundreds of times; depends on the machine                                                                                          |
-| absolute times           | 942.9 and 20.1 us/call in step 1; 922.1 to 1043.2 and 18.9 to 21.2 over twelve runs                                  | will differ                                                                                                                                |
+| `joinV0` / `joinV1` time | 45x here; 44.1x to 49.1x over twelve runs of step 1's command                                                        | tens of times in an optimized build                                                                                                        |
+| memcheck's cost          | one call of `joinV1` 112 times its time without memcheck                                                             | tens to hundreds of times; depends on the machine                                                                                          |
+| absolute times           | 937.7 and 20.8 us/call in step 1; 927.0 to 1028.3 and 19.7 to 21.4 over twelve runs                                  | will differ                                                                                                                                |
 
 The twelve runs are step 1's command run twelve times on this rig, the
 reference's run and this page's among them. That range
@@ -618,10 +618,10 @@ Output for step 1's `run.csv`:
 
 Test                 Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ---------------  ------------  ------------  ----------  --------  --------  --------  ------------
-Memcheck.JoinV0     951.02600     942.91400    -8.11200     -0.9%      0.1%      0.1%  neutral
-Memcheck.JoinV1      20.96500      20.05530    -0.90970     -4.3%      1.7%      0.7%  neutral
+Memcheck.JoinV0     960.29900     937.65100   -22.64800     -2.4%      0.1%      0.1%  neutral
+Memcheck.JoinV1      19.65820      20.77140    +1.11320     +5.7%      1.5%      2.2%  REGRESSION
 
-  2 neutral
+  1 regression(s)  1 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
@@ -629,19 +629,20 @@ Memcheck.JoinV1      20.96500      20.05530    -0.90970     -4.3%      1.7%     
 ```
 
 The reference is a run of step 1's command by the same binary on this board, and
-nothing changed between it and step 1's run: `joinV0` came out 0.9% faster
-against it and `joinV1` 4.3% faster, both inside the 5% threshold the labels
-are drawn at, so both rows say `neutral`. That is this pair of runs, not a
-property of the code. The CSVs' `hostname` column records the host name the
+nothing changed between it and step 1's run: `joinV0` came out 2.4% faster
+against it, inside the 5% threshold the labels are drawn at, and `joinV1` 5.7%
+slower, past it, so `joinV1`'s row says `REGRESSION`. That is this pair of
+runs, not a property of the code. The CSVs' `hostname` column records the host name the
 writing process saw: the board's, `raspberrypi`, in the reference and in step
 1's `run.csv` alike. As the note under the table says, a label compares two
 runs' medians; it is not a significance test, and `Base CV` and `Cand CV` are
 each run's own spread, which says nothing about the spread between runs: 0.1%
 for `joinV0` in both runs here. Over twelve runs of step 1's command, with the
-same build and settings, `joinV0`'s median ranged from 922.1 to 1043.2 us,
-13.1%, and `joinV1`'s from 18.9 to 21.2 us, 12.3%: against the reference, seven
-of the other ten runs drew a label on one row, `REGRESSION` for `joinV0` in
-three and `IMPROVEMENT` for `joinV1` in four. A run of unchanged code can land
+same build and settings, `joinV0`'s median ranged from 927.0 to 1028.3 us,
+10.9%, and `joinV1`'s from 19.7 to 21.4 us, 8.7%. The reference's `joinV1`
+median is the lowest of the twelve: against the reference, eight of the other
+ten runs drew a label, `REGRESSION` for `joinV1` in all eight and for `joinV0`
+as well in one of them. A run of unchanged code can land
 on either side of the threshold; `joinV0`'s median is the noisiest measurement
 on this page. Read the medians and the CVs, and compare the ratio. The CSV
 holds times only; what memcheck found is checked by

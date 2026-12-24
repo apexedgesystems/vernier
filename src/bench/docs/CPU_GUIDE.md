@@ -443,7 +443,12 @@ auto result = perf.throughputLoop([&] {
 
 ### Multi-Threaded Testing
 
-Measure contention and scalability with multiple threads:
+Measure contention and scalability with multiple threads. Each repeat is timed
+from before the threads are created to after they are joined, so the per-call
+value also carries creating, starting and joining them, spread over threads x
+cycles calls: enough cycles per repeat keep that share small, as
+[walkthrough 06](../demo/docs/06_THREAD_SCALING.md#what-contentionrun-measures)
+shows.
 
 ```cpp
 PERF_CONTENTION(SharedCounter, Increment) {

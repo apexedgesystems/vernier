@@ -13,6 +13,7 @@
 #include "src/bench/inc/PerfListener.hpp"
 
 #include "src/bench/inc/PerfConfig.hpp"
+#include "src/bench/inc/PerfCsv.hpp"
 #include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/PerfRegistry.hpp"
 #include "src/bench/inc/PerfStats.hpp"
@@ -66,6 +67,8 @@ using vernier::bench::ReadinessResult;
 using vernier::bench::readinessResult;
 using vernier::bench::setGlobalPerfConfig;
 using vernier::bench::Stats;
+using vernier::bench::writeCsvHeader;
+using vernier::bench::writeCsvRow;
 using vernier::bench::detail::CsvListener;
 using vernier::bench::test::ScopedEnv;
 
@@ -1063,4 +1066,114 @@ TEST_F(CsvListenerTest, AFailedOpenStillTakesItsTestsRows) {
 
   ASSERT_EQ(rows.size(), 1U) << "a row of the test whose file did not open reached the next test";
   EXPECT_EQ(rows[0].at("test"), "Listener.Next");
+}
+
+/* ----------------------------- A run that ends early ----------------------------- */
+
+namespace {
+
+/**
+ * @brief The file a death test's child writes: named by the test and by @p pid,
+ *        the parent's process id, which the child reads as getppid() and the
+ *        parent as getpid().
+ */
+std::string rowsPathOf(::pid_t pid) {
+  return (fs::temp_directory_path() /
+          ("vernier_listener_early_end_" + std::to_string(pid) + "_" +
+           ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".csv"))
+      .string();
+}
+
+/// Every byte of the file at @p path; empty when it is empty or missing.
+std::string fileBytes(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::ostringstream out;
+  out << in.rdbuf();
+  return out.str();
+}
+
+/** @brief The row the test that a run ends after publishes. */
+PerfRow earlyEndRow() {
+  PerfRow row;
+  row.testName = "Listener.EndsEarly";
+  row.cycles = 7;
+  row.repeats = 3;
+  return row;
+}
+
+/**
+ * @brief Opens a listener on @p path; when @p endATest, publishes
+ *        earlyEndRow() and ends the test as GoogleTest does; then ends the
+ *        process with _exit(2), as the watchdog's timeout does: no destructor
+ *        and no stream flush runs, as under a kill or a crash.
+ */
+[[noreturn]] void listenThenExit(const std::string& path, bool endATest) {
+  CsvListener listener(path, /*includeProfile=*/false, /*includeGpu=*/false);
+  if (endATest) {
+    PerfRegistry::instance().set(earlyEndRow());
+    listener.OnTestEnd(*::testing::UnitTest::GetInstance()->current_test_info());
+  }
+  ::_exit(2);
+}
+
+/**
+ * @brief What listenThenExit()'s listener writes, header and row whole: its
+ *        header, then, when @p endATest, earlyEndRow()'s row.
+ */
+std::string listenedBytes(bool endATest) {
+  std::ostringstream out;
+  writeCsvHeader(out, /*includeProfile=*/false, /*includeMetadata=*/true, /*includeGpu=*/false);
+  if (endATest) {
+    writeCsvRow(out, earlyEndRow(), /*includeProfile=*/false, /*includeMetadata=*/true,
+                /*includeGpu=*/false);
+  }
+  return out.str();
+}
+
+} // namespace
+
+/**
+ * @brief Each test's child ("threadsafe" re-executes the test binary) writes
+ *        through a listener and ends with _exit(2); the parent reads what
+ *        reached the file.
+ */
+class CsvListenerDeathTest : public ::testing::Test {
+protected:
+  std::string savedStyle_;
+  std::string path_;
+
+  void SetUp() override {
+    savedStyle_ = GTEST_FLAG_GET(death_test_style);
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    path_ = rowsPathOf(::getpid());
+  }
+
+  void TearDown() override {
+    GTEST_FLAG_SET(death_test_style, savedStyle_);
+    std::remove(path_.c_str());
+  }
+};
+
+/**
+ * @test The header reaches the file when the listener opens it: a run that
+ *       ends in its first test leaves it whole
+ */
+TEST_F(CsvListenerDeathTest, HeaderSurvivesExit) {
+  EXPECT_EXIT(listenThenExit(rowsPathOf(::getppid()), /*endATest=*/false),
+              ::testing::ExitedWithCode(2), "");
+
+  EXPECT_EQ(fileBytes(path_), listenedBytes(/*endATest=*/false))
+      << path_ << ": the header stayed in the stream's buffer, or is not whole";
+}
+
+/**
+ * @test A test's rows reach the file at the test's end: a run that ends
+ *       after it keeps them whole
+ */
+TEST_F(CsvListenerDeathTest, CompletedRowsSurviveExit) {
+  EXPECT_EXIT(listenThenExit(rowsPathOf(::getppid()), /*endATest=*/true),
+              ::testing::ExitedWithCode(2), "");
+
+  EXPECT_EQ(fileBytes(path_), listenedBytes(/*endATest=*/true))
+      << path_ << ": the rows stayed in the stream's buffer, or are not whole";
 }
