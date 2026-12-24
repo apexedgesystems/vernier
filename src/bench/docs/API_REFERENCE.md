@@ -144,6 +144,9 @@ const std::string& testName() const noexcept;
 - Framework calls `op()` exactly `cycles()` times
 - Use for: Per-operation measurements
 - MemoryProfile: Specify per-operation bytes
+- Each call of `op()` goes through `std::function`, an indirect call the
+  per-call value includes: for an operation of a few nanoseconds, write the
+  loop inside `measured()`
 
 **`measured(fn, label)`**
 
@@ -171,6 +174,11 @@ const std::string& testName() const noexcept;
   `measured()` ends when `fn()` throws: the workers started are joined, the
   abort hook runs, nothing is published, and the first exception reaches you
   on the calling thread
+- Each repeat is timed from before the threads are created to after they are
+  joined, so the per-call value also carries creating, starting and joining
+  them, spread over `threads()` x `cycles()` calls: enough cycles per repeat
+  keep that share small
+  ([walkthrough 06](../demo/docs/06_THREAD_SCALING.md#what-contentionrun-measures))
 
 ### PerfResult
 
@@ -780,6 +788,11 @@ columns in four groups, always in this order:
 4. the 29 GPU columns, in a GPU benchmark's file: one whose binary ran
    `PERF_GPU_MAIN()`, or has a test whose name holds `Gpu`, `GPU` or `CUDA`.
 
+A run writes the header when it opens the file, and each test's rows, in one
+write, when the test ends, so a run that ends early (the watchdog's timeout,
+Ctrl-C, a kill or a crash) leaves the header and every completed test's rows
+whole.
+
 Every row has as many cells as the header; a value a row does not have is an
 empty cell (a CPU row in a GPU benchmark's file leaves the GPU columns empty).
 A text cell (the test name, `minLevel`, the profile and metadata cells,
@@ -812,7 +825,7 @@ is the first device's time per launch in that repeat.
 | `test`                   | string | The row's name (above)                                                                                                                           |
 | `cycles`                 | int    | Operations per repeat, per thread in `contentionRun()`; under `--target-time`, the count `throughputLoop()` or `contentionRun()` calibrated      |
 | `repeats`                | int    | Repeats, one sample each                                                                                                                         |
-| `warmup`                 | int    | Times `warmup()` ran its function (`--warmup`; when that is 0, 5, 3 or 1 by `cycles`), 1 when the test did not call it; in a GPU row, `--warmup` |
+| `warmup`                 | int    | Times `warmup()` ran its function since the case's last row (`--warmup` a call; when that is 0, 5, 3 or 1 by `cycles`); in a GPU row, `--warmup` |
 | `threads`                | int    | Threads `contentionRun()` started; 1 for `measured()`, `throughputLoop()` and GPU rows                                                           |
 | `msgBytes`               | int    | The configuration's `msgBytes` (`--msg-bytes`, default 64), which sets `cvThreshold`                                                             |
 | `console`                | 0/1    | The configuration's `console` (`--console`)                                                                                                      |

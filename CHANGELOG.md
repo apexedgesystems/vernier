@@ -15,6 +15,29 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   benchmark against these headers, write `PERF_GPU_TEST` in place of those
   three macros, and drop any use of a removed member.
   ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+- **Breaking:** `bench summary` shows `-`, and `bench summary --json` writes
+  `null`, for an optional column a CSV row leaves empty or out. Read
+  `wall_p10`, `wall_p90`, `stable`, `cycles` and `repeats` in the JSON as a
+  value or `null`. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** The monitor's summary table and `MonitorSummary::entries()`
+  keep a counter, a gauge and a scope of one name in rows of their own. Code
+  that reads a counter's or a gauge's row by key ends the key with a space and
+  `(c)` or `(g)`; a scope whose name ends in one of those, or in a space and
+  `(s)`, has a space and `(s)` after it, and a tag's backslash is written `\\`
+  and a colon after a colon `\:`.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** `MonitorFileSink` starts its file afresh at each `start()` of
+  a monitor, so the file holds one run's records. Give each run its own path
+  (`VERNIER_MONITOR_FILE` or `filePath`) to keep earlier runs' records.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** The monitor summary's `ScopeStats` drops `minVal`, and keeps a
+  row's values exactly up to 4096 (`values`) and as a histogram past them
+  (`buckets`), so the row's memory stops growing. Code that read `minVal`
+  keeps the minimum itself; past 4096 values `values` is empty, and `p99()`
+  and `median()` are within 1/128 of the exact values of normal size, but a
+  median whose two middle values lie either side of zero only within 1/256 of
+  their magnitudes added.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))
@@ -376,6 +399,12 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **Breaking:** The benchmark's numeric flags exit 2 on a value that is not a
+  number in their range, naming the flag and the value, and `bench run` and
+  `bench profile-all` refuse such a value before anything starts. Pass each
+  flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
+  as 1, are refused.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `cudaKernelMultiGpu()` throws `std::invalid_argument` for a device count
   outside 1 to the number of devices the process sees, and a multi-GPU
   measurement fails when one of its devices cannot be made current.
@@ -387,6 +416,30 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - The `occupancy` cell no longer overstates occupancy for block sizes that are
   not a multiple of 32 or for launches that dynamic shared memory limits.
   ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+- A CPU row's `warmup` cell in the CSV counts the `warmup()` calls made for
+  that row, 0 when none ran.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `PerfCase` throws `std::invalid_argument`, naming the case, for fewer than
+  one repeat before a measurement calls anything, and for fewer than one cycle
+  once the cycles are set, after a `--target-time` calibration where there is
+  one, before the timed repeats.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `bench summary`, `bench compare` and `bench-plot` exit 1 on a CSV whose
+  header names a column twice, naming the column and the file.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- The `--csv` warning for a path outside a container's workspace mount judges
+  the path where it resolves, relative paths and `..` included.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A `--csv` file keeps its header and every completed test's rows whole when
+  a run ends early, from the watchdog's timeout, Ctrl-C, a kill or a crash.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A benchmark's high-variance hint offers `--profile nsight` to GPU tests
+  only. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `Monitor::setThreshold()` takes effect for a scope name of 32 characters or
+  more. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `VERNIER_MONITOR_QUEUE` above 1048576 cells is clamped to 1048576, with one
+  line on stderr, instead of asking for an allocation that can end the
+  process. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `make artifacts` removes its temporary container after a failed copy.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))
 - **The CSV schema is described once, with the columns the file has** -- in
@@ -492,7 +545,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   each problem. **Action needed:** fix what `bench config-validate` reports;
   the file's `gtest_filter` takes precedence over `GTEST_FILTER`, so remove it
   to filter through the environment.
-  ([#73](https://github.com/apexedgesystems/vernier/pull/73))
+  ([#73](https://github.com/apexedgesystems/vernier/pull/73),
+  [#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `bench run --profile ncu` passes Nsight Compute the set, sections and
   metrics asked for; a replay asks for its metric list, and the run names each
   asked metric its report does not hold. A run under ncu publishes no timing:
@@ -1086,7 +1140,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   or retired GPU samples; case names are in
   [#65](https://github.com/apexedgesystems/vernier/pull/65).
 - Improve `--target-time` calibration when brief scheduling interruptions
-  stretch a sample. ([#65](https://github.com/apexedgesystems/vernier/pull/65))
+  stretch a sample.
+  ([#65](https://github.com/apexedgesystems/vernier/pull/65),
+  [#81](https://github.com/apexedgesystems/vernier/pull/81))
 - Correct GPU peer-copy timing and cleanup; leave unmeasured bandwidth empty.
   ([#71](https://github.com/apexedgesystems/vernier/pull/71))
 - CUPTI recording preserves concurrent GPU kernel execution.

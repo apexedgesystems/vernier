@@ -110,7 +110,7 @@ file, 4096-slot queue. Set the variables to change them.
 | `VERNIER_MONITOR_DISABLE=1`          | disable, whatever `VERNIER_MONITOR` says              |
 | `VERNIER_MONITOR_FILE=/tmp/run.vmon` | add the file sink with this path                      |
 | `VERNIER_MONITOR_CONSOLE=WARNING`    | console minimum level; `off` removes the console sink |
-| `VERNIER_MONITOR_QUEUE=8192`         | ring-buffer capacity (rounded up to a power of two)   |
+| `VERNIER_MONITOR_QUEUE=8192`         | capacity, rounded up to a power of two; at most 2^20  |
 
 `VERNIER_MONITOR` and `VERNIER_MONITOR_DISABLE` treat `0`, `false`, `off`,
 `no` and an empty value as false and any other value as true. The
@@ -182,7 +182,11 @@ monitor.setThreshold("decode", decoder.id, 5000);  // before start()
 ```
 
 `start()` freezes the thresholds into the table the recording path reads,
-so a threshold set afterwards applies only to a later `start()`.
+so a threshold set afterwards applies only to a later `start()`. A scope is
+known by the first 31 characters of its name, as a sample keeps it: a longer
+name finds its threshold, and a threshold set for a name alike in those 31
+characters replaces the one set before, as one set again for the same name
+does.
 
 When a scope exceeds its threshold, the sample is flagged as
 `THRESHOLD_BREACH`, and the console sink writes a line for it at once,
@@ -192,8 +196,10 @@ does one at `CRITICAL`.
 
 ## Output
 
-The end-of-run summary table groups samples by tag + scope. The shipped
-example, [`MonitorEnvVarExample.cpp`](../examples/MonitorEnvVarExample.cpp),
+The end-of-run summary table groups samples by tag, scope and kind, so a
+counter (`(c)`) or gauge (`(g)`) sharing a scope's name has a row of its own.
+The shipped example,
+[`MonitorEnvVarExample.cpp`](../examples/MonitorEnvVarExample.cpp),
 run with breaches and the summary on the console:
 
 ```bash
@@ -216,7 +222,22 @@ A scope's row gives the median, the 99th percentile and the largest of its
 durations, in milliseconds, and how many breached its threshold. A counter's
 row, marked `(c)`, gives the number of increments in `Calls` and their sum in
 `Max`. A gauge's row, marked `(g)`, gives the median, 99th percentile and
-largest of its readings, in the gauge's own unit.
+largest of its readings, in the gauge's own unit. A scope whose own name ends
+in a space and `(c)`, `(g)` or `(s)` has a space and `(s)` after it, in the
+table and in its `summary().entries()` key, so it is never taken for another
+row. In both, a tag's name is written with a backslash as `\\` and a colon
+after a colon as `\:`, so a tag holding `::` is never taken for another tag.
+
+Each row keeps its first 4096 values exactly. Past them it keeps a histogram
+of 64 buckets per power of two instead, so its memory stops growing with the
+run. Its P99, and its median when the count is odd, are then within 1/128 of
+the exact values. When the count is even the median is the mean of the two
+middle values, each within 1/128 of its own: so within 1/128 of the exact
+median when the two do not lie either side of zero, and when they do, only
+within 1/256 of their two magnitudes added (2049 readings each of -1 and
+1.0078125 give 0, where the exact median is 1/256). A subnormal value, below
+about 2.2e-308, can be off by twice as much. The row's `Calls`, a counter's
+sum, `Max` and `Breaches` stay exact.
 
 `stop()` writes it to stderr when the console sink is configured, after
 the queue has been drained: `Total samples` counts every sample the
