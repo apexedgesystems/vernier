@@ -65,10 +65,12 @@ struct PprofCut {
  * @brief google-pprof's --text report as the analysis prints it: its lines
  * up to its "Total: <N> samples" line, then its first @p rows rows after the
  * rows whose cumulative count (the fourth column) is that total are left
- * out, since every sample holds them (the harness that runs each case). A
- * report without a "Total:" line is all rows.
+ * out, since every sample holds them (the harness that runs each case). With
+ * @p keepSelf such a row stays when it has self samples (the first column):
+ * a measured function can hold every sample. A report without a "Total:"
+ * line is all rows.
  */
-PprofCut cutPprofReport(const std::string& report, std::size_t rows) {
+PprofCut cutPprofReport(const std::string& report, std::size_t rows, bool keepSelf) {
   std::vector<std::string> lines;
   std::istringstream in(report);
   for (std::string line; std::getline(in, line);) {
@@ -95,7 +97,8 @@ PprofCut cutPprofReport(const std::string& report, std::size_t rows) {
     for (std::string word; words >> word;) {
       columns.push_back(word);
     }
-    if (columns.size() > 3 && columns[3] == total) {
+    if (columns.size() > 3 && columns[3] == total &&
+        !(keepSelf && std::strtod(columns[0].c_str(), nullptr) > 0)) {
       ++cut.leftOut;
     } else if (cut.shown < rows) {
       cut.text += lines[i] + "\n";
@@ -851,7 +854,7 @@ void GperfProfiler::runPprofAnalysis() const {
   if (!CUMULATIVE) {
     return;
   }
-  const PprofCut BY_CUMULATIVE = cutPprofReport(*CUMULATIVE, 15);
+  const PprofCut BY_CUMULATIVE = cutPprofReport(*CUMULATIVE, 15, false);
   std::printf("\n=== gperftools Auto-Analysis (top %zu by cumulative", BY_CUMULATIVE.shown);
   if (BY_CUMULATIVE.leftOut > 0) {
     std::printf("; %zu rows on every sample left out", BY_CUMULATIVE.leftOut);
@@ -859,7 +862,8 @@ void GperfProfiler::runPprofAnalysis() const {
   std::printf(") ===\nProfile: %s\nAnalyzer: %s\n\n", cpuPath_.c_str(), plan_->analyzer.c_str());
   PRINT(BY_CUMULATIVE);
   if (const std::optional<std::string> SELF = VIEW({"--text", "--lines"})) {
-    const PprofCut BY_SELF = cutPprofReport(*SELF, 10);
+    // Self view: a row every sample holds stays when it has self samples.
+    const PprofCut BY_SELF = cutPprofReport(*SELF, 10, true);
     std::printf("\n--- Self time (top %zu) ---\n\n", BY_SELF.shown);
     PRINT(BY_SELF);
   }

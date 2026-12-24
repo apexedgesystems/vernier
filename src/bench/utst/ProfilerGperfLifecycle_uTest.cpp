@@ -476,7 +476,9 @@ TEST_F(GperfLifecycleTest, CaptureWritesItsFileAndIsAnalyzed) {
  * 21 rows at the profile's total of 108 samples and shows the first 15 below
  * it, joinV0's first; the self view shows its first 10 rows. Each heading says
  * how many rows it shows, and the first how many it left out, when it left
- * out any
+ * out any. A row every sample holds stays in the self view when it has self
+ * samples: a measured function with 12 of 12 samples, or 11 of 12, is shown
+ * there, and its callers, which have none, are not
  */
 TEST_F(GperfLifecycleTest, AnalysisLeavesOutTheRowsOnEverySample) {
   ScopedEnv log("FAKE_LOG", dir_.logPath());
@@ -534,6 +536,34 @@ TEST_F(GperfLifecycleTest, AnalysisLeavesOutTheRowsOnEverySample) {
                          "__memcpy_avx_unaligned_erms "),
             std::string::npos)
       << BY_SELF;
+
+  // The measured function holds every sample: the cumulative view leaves it
+  // out with its callers, and the self view keeps its row alone.
+  const std::string MEASURED = "      12 100.0% 100.0%       12 100.0% measuredWork "
+                               "/work/app.cpp:42\n";
+  const std::string WHOLE = ANALYSIS("measured-12-of-12");
+  EXPECT_NE(WHOLE.find("=== gperftools Auto-Analysis (top 0 by cumulative; 3 rows on every "
+                       "sample left out) ===\n"),
+            std::string::npos)
+      << WHOLE;
+  EXPECT_NE(WHOLE.find("\nTotal: 12 samples\n\n--- Self time (top 1) ---\n\nTotal: 12 "
+                       "samples\n" +
+                       MEASURED + "\n"),
+            std::string::npos)
+      << WHOLE;
+  // With one sample elsewhere, both views show the function and its sibling.
+  const std::string ROWS_BELOW = "      11  91.7%  91.7%       11  91.7% measuredWork "
+                                 "/work/app.cpp:42\n       1   8.3% 100.0%        1   8.3% "
+                                 "another /work/app.cpp:50\n";
+  const std::string MOST = ANALYSIS("measured-11-of-12");
+  EXPECT_NE(MOST.find("=== gperftools Auto-Analysis (top 2 by cumulative; 2 rows on every "
+                      "sample left out) ===\n"),
+            std::string::npos)
+      << MOST;
+  EXPECT_NE(MOST.find("\nTotal: 12 samples\n" + ROWS_BELOW +
+                      "\n--- Self time (top 2) ---\n\nTotal: 12 samples\n" + ROWS_BELOW + "\n"),
+            std::string::npos)
+      << MOST;
 }
 
 /**

@@ -12,6 +12,11 @@
 #                    rows at the profile's total of 108 samples, the frames every
 #                    sample holds, then 16 rows below it, joinV0's first;
 #                    without, its first 12 rows by self time
+#   measured-12-of-12  a report of 12 samples, all in measuredWork, called
+#                    through main and harness, which hold no samples of
+#                    their own
+#   measured-11-of-12  the same with 11 samples in measuredWork and one in
+#                    another, its sibling
 
 PATH=/usr/bin:/bin
 export PATH
@@ -93,6 +98,38 @@ Total: 108 samples
        2   1.9%  41.7%        2   1.9% _int_malloc ./malloc/./malloc/malloc.c:4263
        2   1.9%  43.5%       15  13.9% operator new@@GLIBCXX_3.4 ??:0
        2   1.9%  45.4%        2   1.9% std::__cxx11::basic_string::_M_capacity /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:250
+EOF
+    ;;
+  esac
+  exit 0
+fi
+if [ "$mode" = "measured-12-of-12" ]; then
+  cat <<'EOF'
+Total: 12 samples
+      12 100.0% 100.0%       12 100.0% measuredWork /work/app.cpp:42
+       0   0.0% 100.0%       12 100.0% harness /work/app.cpp:60
+       0   0.0% 100.0%       12 100.0% main /work/app.cpp:70
+EOF
+  exit 0
+fi
+if [ "$mode" = "measured-11-of-12" ]; then
+  case " $* " in
+  *" --cum "*)
+    cat <<'EOF'
+Total: 12 samples
+       0   0.0%   0.0%       12 100.0% harness /work/app.cpp:60
+       0   0.0%   0.0%       12 100.0% main /work/app.cpp:70
+      11  91.7%  91.7%       11  91.7% measuredWork /work/app.cpp:42
+       1   8.3% 100.0%        1   8.3% another /work/app.cpp:50
+EOF
+    ;;
+  *)
+    cat <<'EOF'
+Total: 12 samples
+      11  91.7%  91.7%       11  91.7% measuredWork /work/app.cpp:42
+       1   8.3% 100.0%        1   8.3% another /work/app.cpp:50
+       0   0.0% 100.0%       12 100.0% harness /work/app.cpp:60
+       0   0.0% 100.0%       12 100.0% main /work/app.cpp:70
 EOF
     ;;
   esac
