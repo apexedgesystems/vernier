@@ -7,6 +7,7 @@
 
 #include <string>
 #include <optional>
+#include <algorithm>
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/CuptiCollector.hpp"
 
@@ -183,12 +184,15 @@ struct PowerThermalProfile {
 /* ----------------------------- Multi-GPU ----------------------------- */
 
 /**
- * @brief Multi-GPU metrics: the devices, how evenly they finished, and the
- *        P2P bandwidth. No scaling efficiency: it needs one device's time on
- *        the whole job, which a multi-GPU measurement does not take.
+ * @brief Multi-GPU scaling metrics.
  */
 struct MultiGpuMetrics {
   int deviceCount = 1;
+  /// Not measured: always 0. A scaling efficiency needs one device's time on
+  /// the whole job, which a multi-GPU measurement does not take; the field
+  /// keeps its place in the layout, so a check against it fails rather than
+  /// pass on another number.
+  double scalingEfficiency = 0.0;
   double loadImbalance = 0.0; ///< Max/Min device time ratio (ideal=1.0)
   /// Whether peer access is on between the measured devices: true when
   /// withP2PAccess() asked for it and, afterwards, at least one ordered pair
@@ -196,6 +200,14 @@ struct MultiGpuMetrics {
   /// when it was not asked for or no pair has it.
   bool p2pEnabled = false;
   double p2pBandwidthGBs = 0.0;
+
+  /// The mean of min(1, scalingEfficiency) and the balance score: with the
+  /// efficiency not measured (0), at most 0.5 and only the balance moves it.
+  [[nodiscard]] double scalingQuality() const {
+    const double EFFICIENCY_SCORE = std::min(1.0, scalingEfficiency);
+    const double BALANCE_SCORE = 1.0 / std::max(1.0, loadImbalance);
+    return (EFFICIENCY_SCORE + BALANCE_SCORE) / 2.0;
+  }
 };
 
 /**

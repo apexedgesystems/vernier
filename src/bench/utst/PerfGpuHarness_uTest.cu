@@ -489,8 +489,10 @@ TEST_F(PerfGpuHarnessTest, SpeedupCellIsEmptyWithoutBaseline) {
  *       speedup is the baseline over its time, the result's total is their
  *       sum, and the row's speedupVsCpu is the baseline over the row's own
  *       wallMedian. No scaling efficiency is measured: the multiGpuEfficiency
- *       cell stays empty. With one device the sum and the row's quotient
- *       agree; with more the row's stays the quotient
+ *       cell stays empty and MultiGpuMetrics::scalingEfficiency 0, with a
+ *       baseline as without, so scalingQuality() is half the balance score.
+ *       With one device the sum and the row's quotient agree; with more the
+ *       row's stays the quotient
  */
 TEST_F(PerfGpuHarnessTest, MultiGpuScalingUsesTheSuiteBaseline) {
   const std::string SUITE = uniqueSuite("GpuMultiBaseline");
@@ -516,6 +518,10 @@ TEST_F(PerfGpuHarnessTest, MultiGpuScalingUsesTheSuiteBaseline) {
   const double DEVICE_TIME = RESULT.perDevice[0].kernelTimeUs;
   EXPECT_NEAR(RESULT.totalSpeedupVsCpu, CPU.stats.median / DEVICE_TIME, 1e-9);
   ASSERT_TRUE(RESULT.aggregatedStats.multiGpu.has_value());
+  const ub::MultiGpuMetrics& MGPU = *RESULT.aggregatedStats.multiGpu;
+  EXPECT_EQ(MGPU.scalingEfficiency, 0.0) << "not measured";
+  EXPECT_DOUBLE_EQ(MGPU.scalingQuality(), 0.5 / std::max(1.0, MGPU.loadImbalance));
+  EXPECT_LE(MGPU.scalingQuality(), 0.5);
 
   const ub::PerfRow ROW = lastRow();
   ASSERT_TRUE(ROW.speedupVsCpu.has_value());

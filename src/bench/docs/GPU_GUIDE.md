@@ -825,8 +825,12 @@ PERF_GPU_TEST(MyKernel, MultiGpu) {
 
 Scaling efficiency measures how well your code uses multiple GPUs. The harness
 does not measure it: it needs the time one device takes on the whole job, and
-a multi-GPU measurement times each device on its own share only, so the CSV's
-`multiGpuEfficiency` cell stays empty. Nor does the multi-GPU row hold the time
+a multi-GPU measurement times each device on its own share only, so
+`MultiGpuMetrics::scalingEfficiency` stays 0 and the CSV's
+`multiGpuEfficiency` cell stays empty. `scalingQuality()` is the mean of
+`min(1, scalingEfficiency)` and the balance score, `1 / max(1, loadImbalance)`:
+with the efficiency 0 it is at most 0.5, and only the balance moves it. Nor
+does the multi-GPU row hold the time
 the devices take together: its `wallMedian` is the first device's median, and
 each device's interval starts on its own, with no start the devices share, so
 neither that median nor the slowest device's is that time. To compute the

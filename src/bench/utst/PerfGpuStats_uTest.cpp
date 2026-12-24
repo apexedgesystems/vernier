@@ -2,8 +2,8 @@
  * @file PerfGpuStats_uTest.cpp
  * @brief Unit tests for the arithmetic the GPU stats structs offer over their
  *        fields: the power and temperature of a window, the transfers' share
- *        of a peak bandwidth and the unified-memory ratios, each at zero and
- *        at a reading NVML did not report.
+ *        of a peak bandwidth, the unified-memory ratios and the multi-GPU
+ *        quality score, each at zero and at a reading NVML did not report.
  */
 
 #include "src/bench/inc/PerfGpuStats.hpp"
@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 using vernier::bench::GpuStats;
+using vernier::bench::MultiGpuMetrics;
 using vernier::bench::PowerThermalProfile;
 using vernier::bench::UnifiedMemoryProfile;
 
@@ -85,4 +86,25 @@ TEST(PerfGpuStatsTest, MigrationOverheadIsPerLaunch) {
   EXPECT_DOUBLE_EQ(um.migrationOverheadPct(-5.0, 10), 0.0);
   EXPECT_DOUBLE_EQ(um.migrationOverheadPct(5.0, 0), 0.0) << "no launch";
   EXPECT_DOUBLE_EQ(UnifiedMemoryProfile{}.migrationOverheadPct(5.0, 10), 0.0) << "no migration";
+}
+
+/* ----------------------------- Multi-GPU ----------------------------- */
+
+/**
+ * @test With the efficiency not measured (0), the quality is half the balance
+ *       score: at most 0.5, and only the balance moves it; a load imbalance
+ *       below 1, an unset one included, counts as balanced
+ */
+TEST(PerfGpuStatsTest, ScalingQualityWithoutAnEfficiencyIsHalfTheBalance) {
+  MultiGpuMetrics m;
+  EXPECT_DOUBLE_EQ(m.scalingEfficiency, 0.0);
+  EXPECT_DOUBLE_EQ(m.scalingQuality(), 0.5) << "an unset imbalance";
+  m.loadImbalance = 1.0;
+  EXPECT_DOUBLE_EQ(m.scalingQuality(), 0.5);
+  m.loadImbalance = 2.0;
+  EXPECT_DOUBLE_EQ(m.scalingQuality(), 0.25);
+  m.loadImbalance = 4.0;
+  EXPECT_DOUBLE_EQ(m.scalingQuality(), 0.125);
+  m.scalingEfficiency = 3.0;
+  EXPECT_DOUBLE_EQ(m.scalingQuality(), 0.625) << "an efficiency set by the caller counts up to 1";
 }

@@ -230,12 +230,12 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(NsightProfiler), 320U);
   // The GPU stats libbench_cuda hands back in each result, and the five
   // structs version 9 took members from.
-  EXPECT_EQ(sizeof(GpuStats), 496U);
+  EXPECT_EQ(sizeof(GpuStats), 504U);
   EXPECT_EQ(sizeof(GpuDeviceInfo), 72U);
   EXPECT_EQ(sizeof(OccupancyMetrics), 32U);
   EXPECT_EQ(sizeof(ClockSpeedProfile), 20U);
   EXPECT_EQ(sizeof(CuptiKernelStats), 56U);
-  EXPECT_EQ(sizeof(MultiGpuMetrics), 32U);
+  EXPECT_EQ(sizeof(MultiGpuMetrics), 40U);
 }
 
 /** @test The rows end with `timed`, version 7's member, true unless set otherwise */

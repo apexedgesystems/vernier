@@ -1094,7 +1094,7 @@ public:
 
     // No scaling efficiency: it needs one device's time on the whole job,
     // which this measurement does not take, and a sum of CPU speedups over the
-    // device count is not one.
+    // device count is not one. MultiGpuMetrics::scalingEfficiency stays 0.
     MultiGpuMetrics mgpu;
     mgpu.deviceCount = deviceCount;
     mgpu.loadImbalance = (minTime > 0.0) ? (maxTime / minTime) : 1.0;
