@@ -9,11 +9,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Breaking:** `BENCH_ABI_VERSION` is 9: `GpuStats` and the types it holds
-  lose the members nothing in vernier read, and `PERF_GPU_THROUGHPUT`,
-  `PERF_GPU_LATENCY` and `PERF_GPU_BANDWIDTH` are removed. Rebuild every
-  benchmark against these headers, write `PERF_GPU_TEST` in place of those
-  three macros, and drop any use of a removed member.
+- **Breaking:** `BENCH_ABI_VERSION` is 9, as `OccupancyMetrics::gridSize` and
+  the grid the GPU kernel builders kept are removed. Rebuild every benchmark
+  against these headers, and read a launch's grid from the `withLaunchConfig()`
+  call that sets it.
   ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - **Breaking:** `bench summary` shows `-`, and `bench summary --json` writes
   `null`, for an optional column a CSV row leaves empty or out. Read
@@ -405,6 +404,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `MultiGpuMetrics::p2pEnabled` is true only when, after `withP2PAccess()`, a
+  pair of the measured devices has peer access, and the console's
+  `P2P enabled:` line then reads `yes`, otherwise `no`.
+  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
+- `PowerThermalProfile::avgPowerDrawW()` and `temperatureDeltaC()` return 0
+  when NVML did not report one of their two readings.
+  ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - `cudaKernelMultiGpu()` throws `std::invalid_argument` for a device count
   outside 1 to the number of devices the process sees, and a multi-GPU
   measurement fails when one of its devices cannot be made current.
@@ -414,7 +420,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   are its first device's, whose time it reports, with `deviceId` empty
   instead of -1. ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - The `occupancy` cell no longer overstates occupancy for block sizes that are
-  not a multiple of 32 or for launches that dynamic shared memory limits.
+  not a multiple of 32 or for launches that dynamic shared memory limits, and
+  `OccupancyMetrics::limitingFactor` names the bound that sets that estimate,
+  never `Registers`.
   ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - A CPU row's `warmup` cell in the CSV counts the `warmup()` calls made for
   that row, 0 when none ran.

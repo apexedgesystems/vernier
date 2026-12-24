@@ -121,10 +121,11 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // toggles; their sizes are pinned with the others.
 // Version 8 made GperfProfiler's members the same whatever headers a
 // benchmark is compiled with; its size is pinned with the others.
-// Version 9 removed the GPU stats members nothing read, from GpuStats and
-// from five of the structs it holds; their sizes are pinned with the others,
-// and OccupancyMetrics' members below: one of its removals left its size
-// unchanged, in padding.
+// Version 9 removed OccupancyMetrics::gridSize, which GpuStats holds, and the
+// grid both GPU kernel builders kept, whose layout no test here pins (this
+// program builds without CUDA's dim3). GpuStats' size and its structs' are
+// pinned with the others, and OccupancyMetrics' members below: the removal
+// left its size unchanged, in padding.
 static_assert(BENCH_ABI_VERSION == 9,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");
@@ -228,8 +229,8 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(PerfRow), 856U);
   EXPECT_EQ(sizeof(PerfSummaryEntry), 80U);
   EXPECT_EQ(sizeof(NsightProfiler), 320U);
-  // The GPU stats libbench_cuda hands back in each result, and the five
-  // structs version 9 took members from.
+  // The GPU stats libbench_cuda hands back in each result, and five of the
+  // structs it holds.
   EXPECT_EQ(sizeof(GpuStats), 504U);
   EXPECT_EQ(sizeof(GpuDeviceInfo), 72U);
   EXPECT_EQ(sizeof(OccupancyMetrics), 32U);
