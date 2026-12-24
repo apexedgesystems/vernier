@@ -11,8 +11,10 @@ dtests/<name> for one under bin/dtests, and runs with the tree's lib folder
 first in LD_LIBRARY_PATH.
 
 patterns: each PROGRAM=PATTERN[:PATTERN]... word, in order, runs its program
-on its patterns, writing <name>.json; each pattern must select a test on its
-own. With --no-skips, a missing report or a skipped test fails.
+on its patterns, writing <name>.json; a pattern led by - leaves out the tests
+it selects, wherever it stands. Each pattern must select a test on its own,
+and one at least must not be led by -. With --no-skips, a missing report or a
+skipped test fails.
 
 class: each PROGRAM, in order, runs on its cases that the tree's CTest
 inventory labels -L INCLUDE and not -LE EXCLUDE, kept in <name>.<NAME>.flags;
@@ -158,11 +160,11 @@ def selections(arguments):
 
 
 def require_each_pattern(path, name, patterns, environment):
-    if not patterns:
+    if not any(not p.startswith("-") for p in patterns):
         raise Stop(1, "%s: the selection names no pattern" % name)
     for pattern in patterns:
         listing = run(
-            [path, "--gtest_list_tests", "--gtest_filter=" + pattern],
+            [path, "--gtest_list_tests", "--gtest_filter=" + pattern.removeprefix("-")],
             stdout=subprocess.PIPE,
             env=environment,
         )
@@ -170,6 +172,13 @@ def require_each_pattern(path, name, patterns, environment):
             raise Stop(status_of(listing.returncode))
         if not any(line.startswith(b"  ") for line in listing.stdout.split(b"\n")):
             raise Stop(1, "%s: %s selects no test" % (name, pattern))
+
+
+def gtest_filter(patterns):
+    """GoogleTest's filter for the patterns: those led by - after its own -."""
+    chosen = [p for p in patterns if not p.startswith("-")]
+    left_out = [p[1:] for p in patterns if p.startswith("-")]
+    return ":".join(chosen) + ("-" + ":".join(left_out) if left_out else "")
 
 
 def refuse_skips(name, report):
@@ -201,7 +210,7 @@ def run_patterns(arguments, no_skips):
         report = name + ".json"
         remove(report)
         done = run(
-            [path, "--gtest_filter=" + ":".join(patterns), "--gtest_output=json:" + report],
+            [path, "--gtest_filter=" + gtest_filter(patterns), "--gtest_output=json:" + report],
             env=environment,
         )
         if done.returncode != 0:

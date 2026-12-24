@@ -99,6 +99,46 @@ def test_each_pattern_must_select_a_test_on_its_own(run_tool, program, tree, env
     assert not (tree / "TestBenchComponent.json").exists()
 
 
+def test_a_pattern_led_by_a_dash_leaves_out_what_it_selects_wherever_it_stands(
+    run_tool, program, tree, environment
+):
+    program("TestBench", CASES)
+    done = run_tool(
+        "run-selection",
+        "patterns",
+        "TestBench=GperfCheckTest.*:-GperfCheckTest.ReadsTheProfile:TcmallocOptInTest.*",
+        cwd=tree,
+        env=environment,
+    )
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert report_cases(tree / "TestBench.json") == [
+        "GperfCheckTest.FindsTheAnalyzer COMPLETED",
+        "TcmallocOptInTest.MappedOnlyWhenRequested COMPLETED",
+    ]
+
+
+def test_a_pattern_led_by_a_dash_must_select_a_test_and_cannot_stand_alone(
+    run_tool, program, tree, environment
+):
+    program("TestBench", CASES)
+    renamed = run_tool(
+        "run-selection",
+        "patterns",
+        "TestBench=GperfCheckTest.*:-GperfCheckTest.Renamed",
+        cwd=tree,
+        env=environment,
+    )
+    assert (renamed.returncode, renamed.stderr) == (
+        1,
+        b"TestBench: -GperfCheckTest.Renamed selects no test\n",
+    )
+    alone = run_tool(
+        "run-selection", "patterns", "TestBench=-GperfCheckTest.*", cwd=tree, env=environment
+    )
+    assert (alone.returncode, alone.stderr) == (1, b"TestBench: the selection names no pattern\n")
+    assert not (tree / "TestBench.json").exists()
+
+
 # =============================================================================
 # patterns: the run and its report
 # =============================================================================

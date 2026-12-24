@@ -52,11 +52,14 @@ set(UNIT_TEST_SOURCES
 # watchdog cases that start the helper program and check its protocol end to
 # end in either engine (a deadline, a re-arm, a fork, the signal mask, a
 # blocked, taken or foreign signal, a process that starts a thread, a thread
-# that cannot start, the threads of a run, under callgrind and helgrind),
-# whatever they take; the three that check it in-process are unit.
-# PerfContentionTest's cases are component too: they start real workers and
-# take a run through a worker that throws or cannot start (under a resource
-# limit) to the abort hook.
+# that cannot start, the threads of a run, its thread's name, under callgrind
+# and helgrind), whatever they take; the three that check it in-process are
+# unit. PerfContentionTest's cases are component too: they start real workers
+# and take a run through a worker that throws or cannot start (under a
+# resource limit) to the abort hook. So are five perf checks, named below,
+# that take the stand-in perf through its probes or a launch, and three gperf
+# cases that capture with gperftools or run the stand-in analyzer; the
+# refusals the perf check reads before perf runs are unit.
 # ------------------------------------------------------------------------------
 
 vernier_add_gtest(
@@ -100,6 +103,13 @@ vernier_add_gtest(
   "^PerfContentionTest\\.WorkerThatThrowsEndsTheRunThroughTheAbortHook$"
   "^PerfContentionTest\\.WorkerThatCannotStartEndsTheRunThroughTheAbortHook$"
   "^PerfContentionTest\\.WorkerThatCannotStartAfterOthersEndsTheRunThroughTheAbortHook$"
+  "^PerfWatchdogTest\\.ItsThreadCarriesItsOwnName$"
+  "^PerfCheckTest\\.(OtherVersionFailureQuotesItsLastLines|KernelRefusalQuotesPerf)$"
+  "^PerfCheckTest\\.LaunchKeepsTheTextAfterTheModeWord$"
+  "^PerfCheckTest\\.(StatOptionsTheBackendReadsAreNotRefused|StatTextIsProbedAsTheRunGivesIt)$"
+  "^GperfCheckTest\\.PlanCarriesTheAnalysisDecision$"
+  "^GperfLifecycleTest\\.DestroyedWhileCapturingStopsTheCapture$"
+  "^GperfLifecycleTest\\.AnalysisLeavesOutTheRowsOnEverySample$"
   TIMING_PATTERNS
   "^PerfCaseTargetTimeTest\\."
   "^PerfCaseTimingTest\\."
