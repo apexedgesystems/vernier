@@ -1,3 +1,3 @@
 test,cycles,repeats,warmup,threads,msgBytes,console,nonBlocking,minLevel,wallMedian,wallP10,wallP90,wallP99,wallP999,wallMin,wallMax,wallMean,wallStddev,wallCV,callsPerSecond,stable,cvThreshold,timestamp,gitHash,hostname,platform
-GperfProfiler.JoinV0,50,10,1,1,64,0,0,INFO,992.933,992.658,993.6,994.812,994.933,992.591,994.946,993.152,0.662835,0.000667405,1007.12,1,0.1,2026-11-28T18:54:56Z,unknown,raspberrypi,aarch64
-GperfProfiler.JoinV1,2520,10,1,1,64,0,0,INFO,19.6167,19.4193,19.7179,19.7194,19.7195,18.7248,19.7196,19.5392,0.278531,0.014255,50976.9,1,0.1,2026-11-28T18:54:56Z,unknown,raspberrypi,aarch64
+GperfProfiler.JoinV0,53,10,1,1,64,0,0,INFO,947.909,947.604,948.699,948.748,948.753,946.193,948.753,948.001,0.713348,0.000752476,1054.95,1,0.1,2026-12-13T22:51:15Z,unknown,raspberrypi,aarch64
+GperfProfiler.JoinV1,2659,10,1,1,64,0,0,INFO,19.8275,19.0535,19.8746,19.8867,19.8879,18.8255,19.888,19.6559,0.358828,0.0182554,50434.9,1,0.1,2026-12-13T22:51:15Z,unknown,raspberrypi,aarch64

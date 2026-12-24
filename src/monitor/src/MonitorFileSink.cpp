@@ -15,8 +15,9 @@ namespace monitor {
 
 MonitorFileSink::MonitorFileSink(const std::string& path, AlertLevel minLevel)
     : minLevel_{minLevel}, path_{path} {
-  // Open with append mode for atomic writes
-  fp_ = std::fopen(path.c_str(), "a");
+  // Opened for writing and truncated: each start() of a monitor begins a
+  // fresh file, so a file holds one run's records.
+  fp_ = std::fopen(path.c_str(), "w");
   if (!fp_) {
     std::fprintf(stderr, "vernier::monitor: failed to open '%s': %s\n", path.c_str(),
                  std::strerror(errno));
@@ -85,7 +86,7 @@ void MonitorFileSink::write(const Sample& sample) {
 
   if (n > 0 && static_cast<std::size_t>(n) < sizeof(buf) - 1) {
     buf[n] = '\n';
-    // Single write for atomic append
+    // One write per record
     const std::size_t LEN = static_cast<std::size_t>(n + 1);
     ++given_;
     if (std::fwrite(buf, 1, LEN, fp_) != LEN) {

@@ -7,7 +7,7 @@
 include(vernier/All)
 
 # ------------------------------------------------------------------------------
-# Sources (4 files)
+# Sources (5 files)
 # ------------------------------------------------------------------------------
 
 set(UNIT_TEST_SOURCES
@@ -15,6 +15,7 @@ set(UNIT_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/MonitorQueue_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Monitor_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/MonitorSummary_uTest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/MonitorConfig_uTest.cpp"
 )
 
 # ------------------------------------------------------------------------------

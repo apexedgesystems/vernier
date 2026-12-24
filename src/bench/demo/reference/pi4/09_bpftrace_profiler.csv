@@ -1,3 +1,3 @@
 test,cycles,repeats,warmup,threads,msgBytes,console,nonBlocking,minLevel,wallMedian,wallP10,wallP90,wallP99,wallP999,wallMin,wallMax,wallMean,wallStddev,wallCV,callsPerSecond,stable,cvThreshold,timestamp,gitHash,hostname,platform
-BpftraceProfiler.WritePerLine,92,10,1,1,64,0,0,INFO,522.377,521.951,525.33,526.177,526.261,521.928,526.271,522.919,1.44924,0.00277144,1914.33,1,0.1,2026-11-28T19:03:09Z,unknown,raspberrypi,aarch64
-BpftraceProfiler.WriteBatched,95029,10,1,1,64,0,0,INFO,0.532759,0.529889,0.532826,0.533,0.533017,0.527861,0.533019,0.532029,0.0016039,0.00301469,1.87702e+06,1,0.1,2026-11-28T19:03:09Z,unknown,raspberrypi,aarch64
+BpftraceProfiler.WritePerLine,92,10,1,1,64,0,0,INFO,541.129,531.274,541.781,542.295,542.346,531.081,542.352,538.426,4.55233,0.00845489,1847.99,1,0.1,2026-12-13T22:51:39Z,unknown,raspberrypi,aarch64
+BpftraceProfiler.WriteBatched,93422,10,1,1,64,0,0,INFO,0.537592,0.53742,0.538098,0.538338,0.538362,0.536587,0.538365,0.537629,0.000434173,0.00080757,1.86015e+06,1,0.1,2026-12-13T22:51:40Z,unknown,raspberrypi,aarch64

@@ -845,7 +845,8 @@ public:
     if (profiledByNcu()) {
       printNotTimed(LABEL_STR.c_str());
     } else {
-      printStatsWithHints(LABEL_STR.c_str(), totalStats, result.callsPerSecond, cpuCfg_, IS_STABLE);
+      printStatsWithHints(LABEL_STR.c_str(), totalStats, result.callsPerSecond, cpuCfg_, IS_STABLE,
+                          TestKind::GPU);
     }
 
     const std::string THROTTLING = nvml_telemetry::throttlingWarning(nvmlReadings);

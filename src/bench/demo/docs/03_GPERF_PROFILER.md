@@ -112,30 +112,30 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from GperfProfiler
 [ RUN      ] GperfProfiler.JoinV0
-[target-time] 50.000 ms -> cycles=50 (calibrated 981.9050 us/call, batch of 2)
-[GperfProfiler.JoinV0]  994.447 us/call  CV=0.2%  ~1.0K calls/s  (p10=994.077 p90=997.232 sd=2.277)
-[       OK ] GperfProfiler.JoinV0 (515 ms)
+[target-time] 50.000 ms -> cycles=51 (calibrated 974.1410 us/call, batch of 4)
+[GperfProfiler.JoinV0]  975.650 us/call  CV=0.1%  ~1.0K calls/s  (p10=974.443 p90=977.445 sd=1.136)
+[       OK ] GperfProfiler.JoinV0 (519 ms)
 [ RUN      ] GperfProfiler.JoinV1
-[target-time] 50.000 ms -> cycles=2473 (calibrated 20.2119 us/call, batch of 64)
-[GperfProfiler.JoinV1]  20.642 us/call  CV=2.3%  ~48.4K calls/s  (p10=19.845 p90=20.923 sd=0.475)
-[       OK ] GperfProfiler.JoinV1 (508 ms)
-[----------] 2 tests from GperfProfiler (1024 ms total)
+[target-time] 50.000 ms -> cycles=2531 (calibrated 19.7498 us/call, batch of 64)
+[GperfProfiler.JoinV1]  21.013 us/call  CV=1.6%  ~47.6K calls/s  (p10=20.839 p90=21.041 sd=0.335)
+[       OK ] GperfProfiler.JoinV1 (531 ms)
+[----------] 2 tests from GperfProfiler (1056 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1024 ms total)
+[==========] 2 tests from 1 test suite ran. (1056 ms total)
 [  PASSED  ] 2 tests.
 
 ======================================================================
 Test                   Median (us)     CV%     Calls/s  Status
 ----------------------------------------------------------------------
-GperfProfiler.JoinV0       994.447    0.2%        1.0K  OK
-GperfProfiler.JoinV1        20.642    2.3%       48.4K  OK
+GperfProfiler.JoinV0       975.650    0.1%        1.0K  OK
+GperfProfiler.JoinV1        21.013    1.6%       47.6K  OK
 ----------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
-`joinV0` takes 994.4 us per call and `joinV1` 20.6 us, 48 times less, and each
-median is steady within its run (CV 0.2% and 2.3%). The next three steps take
+`joinV0` takes 975.7 us per call and `joinV1` 21.0 us, 46 times less, and each
+median is steady within its run (CV 0.1% and 1.6%). The next three steps take
 one profile per version and read it.
 
 ## Step 2: Profile the Slow Version
@@ -154,24 +154,24 @@ Note: Google Test filter = GperfProfiler.JoinV0
 [----------] Global test environment set-up.
 [----------] 1 test from GperfProfiler
 [ RUN      ] GperfProfiler.JoinV0
-[target-time] 200.000 ms -> cycles=204 (calibrated 975.7010 us/call, batch of 2)
-PROFILE: interrupts/evictions/bytes = 198/33/12872
-[GperfProfiler.JoinV0]  977.559 us/call  CV=0.0%  ~1.0K calls/s  (p10=977.331 p90=978.097 sd=0.338)
-[       OK ] GperfProfiler.JoinV0 (2024 ms)
-[----------] 1 test from GperfProfiler (2024 ms total)
+[target-time] 200.000 ms -> cycles=213 (calibrated 936.6515 us/call, batch of 4)
+PROFILE: interrupts/evictions/bytes = 199/16/11392
+[GperfProfiler.JoinV0]  938.007 us/call  CV=0.1%  ~1.1K calls/s  (p10=937.389 p90=939.626 sd=0.872)
+[       OK ] GperfProfiler.JoinV0 (2031 ms)
+[----------] 1 test from GperfProfiler (2032 ms total)
 
 [----------] Global test environment tear-down
-[==========] 1 test from 1 test suite ran. (2024 ms total)
+[==========] 1 test from 1 test suite ran. (2032 ms total)
 [  PASSED  ] 1 test.
 ```
 
 `bench run` starts the binary with `--profile gperf`, as its `Running:` line
 shows; gperftools runs inside the benchmark's own process, so nothing wraps it.
-The `PROFILE:` line is gperftools reporting as it stops: 198 samples. The
+The `PROFILE:` line is gperftools reporting as it stops: 199 samples. The
 profile is `GperfProfiler.JoinV0.gperf/cpu.prof`, under the directory
 `bench run` ran from.
 
-198 samples for 204 calls x 10 repeats x 977.559 us = 1.99 s of measured time
+199 samples for 213 calls x 10 repeats x 938.007 us = 2.00 s of measured time
 is 100 per second, and the profile says so itself: the fourth number in its
 header is the sampling period, in microseconds.
 
@@ -193,50 +193,37 @@ google-pprof --text ./build/bin/ptests/BenchDemo_03_GperfProfiler GperfProfiler.
 ```
 
 Captured output, cut after the last function with samples of its own. The
-rows below that have none of their own, only samples in what they called:
-`operator new` and `_int_free`, whose samples are in the allocator rows above,
-the chain of callers out to `_start`, and more `(inline)` rows. Three of them
-are kept:
+rows below that have none of their own, only samples in what they called: the
+chain of callers out to `_start`, and more `(inline)` rows. One of them is
+kept:
 
 ```
 Using local file ./build/bin/ptests/BenchDemo_03_GperfProfiler.
 Using local file GperfProfiler.JoinV0.gperf/cpu.prof.
-Total: 198 samples
-     121  61.1%  61.1%      121  61.1% __memcpy_generic
-      26  13.1%  74.2%       30  15.2% _int_malloc
-       6   3.0%  77.3%        6   3.0% __GI___libc_free
-       5   2.5%  79.8%        5   2.5% unlink_chunk
-       3   1.5%  81.3%        4   2.0% _int_free_create_chunk
-       3   1.5%  82.8%        3   1.5% checked_request2size
-       3   1.5%  84.3%        3   1.5% operator delete@@CXXABI_1.3.9
-       3   1.5%  85.9%        3   1.5% std::__cxx11::basic_string::_M_data (inline)
-       3   1.5%  87.4%        3   1.5% std::__once_callable@@GLIBCXX_3.4.11
-       3   1.5%  88.9%      124  62.6% std::char_traits::copy (inline)
-       2   1.0%  89.9%        7   3.5% _int_free_merge_chunk
-       2   1.0%  90.9%        4   2.0% std::__cxx11::basic_string::_M_is_local (inline)
-       2   1.0%  91.9%        2   1.0% tcache_available
-       1   0.5%  92.4%       33  16.7% __GI___libc_malloc
-       1   0.5%  92.9%        1   0.5% _init
-       1   0.5%  93.4%        1   0.5% _int_free_check
-       1   0.5%  93.9%        1   0.5% _int_free_chunk
-       1   0.5%  94.4%        1   0.5% _int_free_maybe_consolidate
-       1   0.5%  94.9%        1   0.5% alloc_perturb
-       1   0.5%  95.5%        1   0.5% free_perturb
-       1   0.5%  96.0%        1   0.5% get_max_fast
-       1   0.5%  96.5%       58  29.3% std::__cxx11::basic_string::_M_append (inline)
-       1   0.5%  97.0%       22  11.1% std::__cxx11::basic_string::_M_destroy (inline)
-       1   0.5%  97.5%      125  63.1% std::__cxx11::basic_string::_S_copy (inline)
-       1   0.5%  98.0%        4   2.0% std::__cxx11::basic_string::operator= (inline)
+Total: 199 samples
+     139  69.8%  69.8%      139  69.8% __memcpy_generic
+      20  10.1%  79.9%       23  11.6% _int_malloc
+       8   4.0%  83.9%       12   6.0% _int_free_merge_chunk
+       4   2.0%  85.9%       28  14.1% __GI___libc_malloc
+       4   2.0%  87.9%        4   2.0% std::__cxx11::basic_string::_M_data (inline)
+       4   2.0%  89.9%        4   2.0% unlink_chunk
+       3   1.5%  91.5%       33  16.6% operator new@@GLIBCXX_3.4
+       2   1.0%  92.5%        2   1.0% __GI___libc_free
+       2   1.0%  93.5%        2   1.0% _int_free_create_chunk
+       2   1.0%  94.5%        2   1.0% _int_free_maybe_consolidate
+       2   1.0%  95.5%        2   1.0% alloc_perturb
+       1   0.5%  96.0%        1   0.5% _init
+       1   0.5%  96.5%       15   7.5% _int_free
+       1   0.5%  97.0%        1   0.5% checked_request2size
+       1   0.5%  97.5%        1   0.5% std::__cxx11::basic_string::_M_capacity (inline)
+       1   0.5%  98.0%        1   0.5% std::__cxx11::basic_string::size (inline)
        1   0.5%  98.5%        1   0.5% std::char_traits::assign (inline)
-       1   0.5%  99.0%        1   0.5% tag_new_usable
-       1   0.5%  99.5%        1   0.5% tcache_get_n
-       1   0.5% 100.0%        1   0.5% tcache_try_malloc
+       1   0.5%  99.0%      140  70.4% std::char_traits::copy (inline)
+       1   0.5%  99.5%        1   0.5% tcache_try_malloc
+       1   0.5% 100.0%      198  99.5% vernier::bench::demo::joinV0
 ...
-       0   0.0% 100.0%       39  19.7% operator new@@GLIBCXX_3.4
+       0   0.0% 100.0%      185  93.0% std::operator+ (inline)
 ...
-       0   0.0% 100.0%      182  91.9% std::operator+ (inline)
-...
-       0   0.0% 100.0%      194  98.0% vernier::bench::demo::joinV0
 ```
 
 Each row is one function. `flat` counts the samples taken while that
@@ -250,35 +237,33 @@ calls it. The join example is compiled with line tables (`-g`), which
 walkthroughs 07 and 14 need to name its source lines, and from them pprof tells
 the copied code apart and gives it a row under the name it has in the source.
 Its samples are still the calling function's machine code. So
-`vernier::bench::demo::joinV0` has no samples in its own row, while the eight
+`vernier::bench::demo::joinV0`'s own row holds 1 sample, while the five
 `(inline)` rows with samples, the string code the compiler placed inside it
-(`basic_string::_M_data`, `char_traits::copy` and the others), hold 13:
-`joinV0`'s machine code holds 13 of the 198 samples, 6.6%.
+(`basic_string::_M_data`, `char_traits::copy` and the others), hold 8 more:
+`joinV0`'s machine code holds 9 of the 199 samples, 4.5%.
 
 Read it from the function you wrote:
 
-- `vernier::bench::demo::joinV0` is on the stack of 194 samples (98.0%), and
-  its machine code holds 13 (6.6%). Nearly all of V0's time is spent in
-  calls that `joinV0` makes, not in its loop.
+- `vernier::bench::demo::joinV0` is on the stack of 198 samples (99.5%), and
+  its machine code holds 9 (4.5%). Nearly all of V0's time is spent in calls
+  that `joinV0` makes, not in its loop.
 - The top row is the C library's `memcpy` (`__memcpy_generic` on this rig), at
-  61.1%: copying. `out + part` copies everything joined so far, once per part.
+  69.8%: copying. `out + part` copies everything joined so far, once per part.
 - Most of the other rows are the allocator: `operator new` and the C library's
-  `malloc` internals under it (`operator new`'s `cum` is 19.7%), and the free
-  path (`operator delete`, `__GI___libc_free`, the `_int_free` rows,
-  `unlink_chunk`). The allocator's rows hold 60 samples between them, 30.3%:
-  two temporary strings are made and thrown away for every part.
+  `malloc` internals under it (`operator new`'s `cum` is 16.6%), and the free
+  path (`__GI___libc_free`, the `_int_free` rows, `unlink_chunk`). The
+  allocator's rows hold 50 samples between them, 25.1%: two temporary strings
+  are made and thrown away for every part.
 - The `(inline)` rows without samples of their own say which part of the
-  source led there: `std::operator+ (inline)` is on the stack of 91.9% of the
+  source led there: `std::operator+ (inline)` is on the stack of 93.0% of the
   samples, the `out + part + sep` of `joinV0`'s loop.
 
 So the profile names the function to change, and says what its time goes on:
-copying and allocating, about two to one.
+copying and allocating, about three to one.
 
-Two rows are not functions. `_init` (0.5%) is the last name before the binary's
+One row is not a function. `_init` (0.5%) is the last name before the binary's
 procedure linkage table, the stubs through which it calls into the C library,
-and pprof gives a sample the nearest name below its address. The three samples
-in `std::__once_callable`, a variable in the C++ library, are the same
-stand-in for code there that has no name of its own.
+and pprof gives a sample the nearest name below its address.
 
 ## Step 4: Confirm the Fix
 
@@ -371,8 +356,8 @@ itself. Counted this way, 124 of the 208 samples have `joinV1` as their
 innermost frame: the 59.6% above.
 
 The percentages are shares of each run's own time, so to compare two runs,
-multiply by the time per call: V0 spent about 597 us of its 977.6 us per call
-in `memcpy` (61.1%), V1 about 7.2 us of its 21.0 us (34.1%).
+multiply by the time per call: V0 spent about 655 us of its 938.0 us per call
+in `memcpy` (69.8%), V1 about 7.2 us of its 21.0 us (34.1%).
 
 ## Profiling Your Own Code
 
@@ -408,12 +393,12 @@ in `memcpy` (61.1%), V1 about 7.2 us of its 21.0 us (34.1%).
 
 | Reading                  | On this rig                                                                              | Elsewhere                                                                             |
 | ------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| V1 against V0            | 48x faster here; 46.1x to 50.8x over twelve runs                                         | tens of times faster in an optimized build                                            |
-| `joinV0` in V0's profile | 6.6% own, 98.0% on the stack; 1.5% to 6.5% and 95.5% to 99.5% in the check's ten runs    | should match: a small own share, on the stack of nearly every sample                  |
+| V1 against V0            | 46x faster here; 44.2x to 52.7x over twelve runs                                         | tens of times faster in an optimized build                                            |
+| `joinV0` in V0's profile | 4.5% own, 99.5% on the stack; 1.5% to 6.5% and 95.5% to 99.5% in the check's ten runs    | should match: a small own share, on the stack of nearly every sample                  |
 | `joinV1` in V1's profile | 59.6% own, 93.8% on the stack; 56.5% to 69.5% and 96.0% to 98.0% in the check's ten runs | a large own share                                                                     |
-| the rest of V0's samples | `memcpy` 61.1%, the allocator 30.3%                                                      | the same kinds of function; their names depend on the C library and its debug symbols |
+| the rest of V0's samples | `memcpy` 69.8%, the allocator 25.1%                                                      | the same kinds of function; their names depend on the C library and its debug symbols |
 | sampling rate            | 100 per second of CPU time                                                               | the same default                                                                      |
-| absolute times           | V0 994.4 and V1 20.6 us/call; 959.8 to 1000.1 and 19.5 to 21.0 over twelve runs          | will differ                                                                           |
+| absolute times           | V0 975.7 and V1 21.0 us/call; 927.7 to 1058.3 and 18.8 to 21.0 over twelve runs          | will differ                                                                           |
 
 "Own" is the function's machine code, its row and the `(inline)` rows inside
 it, counted from the stacks as step 4 does. The twelve runs are step 1's
@@ -429,12 +414,13 @@ step 4's profile of V1 does on the stack.
   report.** Without the C library's debug symbols, pprof knows only the names
   the library exports, and gives each sample the nearest one below its address.
   With `libc6-dbg`'s files out of sight, step 3's command on step 2's profile
-  showed `__xpg_strerror_r@@GLIBC_2.17` at 61.1%, the row that is
+  showed `__xpg_strerror_r@@GLIBC_2.17` at 69.8%, the row that is
   `__memcpy_generic` above, and the allocator as `__default_morecore`,
   `timer_settime`, `malloc` and `__libc_free`. The `joinV0` row and the
-  `(inline)` rows did not change, because the benchmark's own names are in its
-  binary. Install the C library's debug symbols (`libc6-dbg` on Debian) and read
-  the same profile again.
+  `(inline)` rows kept their names, `flat` and `cum`, because the benchmark's
+  own names are in its binary; only the `sum%` of the five `(inline)` rows with
+  samples moved, with the rows sorted above them. Install the C library's debug
+  symbols (`libc6-dbg` on Debian) and read the same profile again.
 - **No `(inline)` rows, and `joinV1`'s own row holds most of V1's samples.**
   The join example was built without its line tables, or stripped. The machine
   code is the same and so is the split between the functions; the report only
@@ -480,8 +466,8 @@ Output for step 1's `run1.csv`:
 ```
 Test                      Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 --------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-GperfProfiler.JoinV0     992.93300     994.44700    +1.51400     +0.2%      0.1%      0.2%  neutral
-GperfProfiler.JoinV1      19.61670      20.64230    +1.02560     +5.2%      1.4%      2.3%  REGRESSION
+GperfProfiler.JoinV0     947.90900     975.65000   +27.74100     +2.9%      0.1%      0.1%  neutral
+GperfProfiler.JoinV1      19.82750      21.01280    +1.18530     +6.0%      1.8%      1.6%  REGRESSION
 
   1 regression(s)  1 neutral
 
@@ -492,11 +478,11 @@ GperfProfiler.JoinV1      19.61670      20.64230    +1.02560     +5.2%      1.4%
 
 The reference is a run of step 1's command by the same binary on this rig,
 and nothing changed between the two runs, yet V1's row is labelled
-`REGRESSION`: its median came out 5.2% above the reference's, past the 5%
-threshold the labels are drawn at, while V0's moved 0.2% and is `neutral`.
+`REGRESSION`: its median came out 6.0% above the reference's, past the 5%
+threshold the labels are drawn at, while V0's moved 2.9% and is `neutral`.
 `Base CV` and `Cand CV` are each run's spread across its own repeats. Over the
-twelve runs of step 1's command, V0's median ranged from 959.8 to 1000.1
-us/call, 4.2%, and V1's from 19.5 to 21.0 us/call, 7.5%, with nothing changed,
+twelve runs of step 1's command, V0's median ranged from 927.7 to 1058.3
+us/call, 14.1%, and V1's from 18.8 to 21.0 us/call, 11.6%, with nothing changed,
 which is more than either run's CV says. The CSVs' `hostname` column records
 the host name the writing process saw: the board's, `raspberrypi`, in the
 reference and in step 1's `run1.csv` alike. What should hold is the ratio

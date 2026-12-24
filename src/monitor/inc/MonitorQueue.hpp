@@ -10,13 +10,19 @@
  *  - Overflow drops the sample and increments a counter
  */
 
+#include "src/monitor/inc/MonitorConfig.hpp"
 #include "src/monitor/inc/MonitorTag.hpp"
 
 #include <cstddef>
 #include <cstdint>
 
+#include <algorithm>
 #include <atomic>
+#include <limits>
 #include <new>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 namespace vernier {
@@ -28,12 +34,16 @@ namespace monitor {
 class MonitorQueue {
 public:
   /**
-   * @brief Construct a queue with the given capacity (will be rounded to power of 2).
+   * @brief Construct a queue of @p capacity cells, rounded up to a power of 2
+   * of at least @p minimum, and of 2 at least, once.
    * @param capacity Desired queue capacity.
+   * @param minimum The fewest cells, a power of 2; below 2, 2.
+   * @throws std::length_error, before any cell is made, when that power of 2
+   * is past the largest a std::size_t holds.
    * @note NOT RT-safe: Heap allocation during construction.
    */
-  explicit MonitorQueue(std::size_t capacity)
-      : mask_{roundUp(capacity) - 1}, cells_(roundUp(capacity)), dropped_{0} {
+  explicit MonitorQueue(std::size_t capacity, std::size_t minimum = 2)
+      : mask_{cellsFor(capacity, minimum) - 1}, cells_(mask_ + 1), dropped_{0} {
     for (std::size_t i = 0; i < cells_.size(); ++i) {
       cells_[i].seq.store(i, std::memory_order_relaxed);
     }
@@ -120,22 +130,29 @@ public:
   [[nodiscard]] std::size_t capacity() const noexcept { return mask_ + 1; }
 
 private:
+  // tryPush() and tryPop() copy a Sample into and out of a cell by assignment,
+  // lock-free and noexcept: only a plain memory copy can neither allocate nor
+  // throw there.
+  static_assert(std::is_trivially_copyable_v<Sample>,
+                "MonitorQueue copies Sample on its lock-free path: keep it trivially copyable");
+
   struct Cell {
     std::atomic<std::size_t> seq;
     Sample data;
   };
 
-  static std::size_t roundUp(std::size_t v) noexcept {
-    if (v < 2)
-      v = 2;
-    v--;
-    v |= v >> 1;
-    v |= v >> 2;
-    v |= v >> 4;
-    v |= v >> 8;
-    v |= v >> 16;
-    v |= v >> 32;
-    return v + 1;
+  /// The cells of a queue asked for @p capacity with @p minimum. Two at
+  /// least: in one cell a second push would take the place of a sample not
+  /// yet popped.
+  static std::size_t cellsFor(std::size_t capacity, std::size_t minimum) {
+    constexpr std::size_t LARGEST_POWER = (std::numeric_limits<std::size_t>::max() >> 1) + 1;
+    const std::size_t LEAST = std::max(minimum, std::size_t{2});
+    if (std::max(capacity, LEAST) > LARGEST_POWER) {
+      throw std::length_error("vernier::monitor: a queue of " +
+                              std::to_string(std::max(capacity, LEAST)) +
+                              " cells rounds up past the largest power of 2 a std::size_t holds");
+    }
+    return roundUpPow2(capacity, LEAST);
   }
 
   const std::size_t mask_;

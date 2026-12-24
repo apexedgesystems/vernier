@@ -10,7 +10,7 @@
 A timer says how long a function takes. heaptrack says where it asks the
 allocator for memory, and how often. This walkthrough profiles the `join`
 example from [Demo 01](01_BASIC_WORKFLOW.md): on this rig `joinV0` takes about
-51 times as long as `joinV1`, and heaptrack shows how differently the two use
+49 times as long as `joinV1`, and heaptrack shows how differently the two use
 the allocator. `joinV0` calls it 1,995 times per call, `joinV1` once.
 
 ## What is heaptrack?
@@ -26,8 +26,8 @@ allocations, and by leaks.
 Its cost is paid per allocation, because each one is recorded with its call
 stack. Code that seldom allocates runs close to full speed; code that
 allocates constantly slows down in proportion. In the runs below, `joinV0`
-took 4,206 us per call under heaptrack against 995 us without it, 4.2 times
-as long, and `joinV1` 28.9 us against 19.6 us, 1.5 times. Time the code
+took 4,206 us per call under heaptrack against 975 us without it, 4.3 times
+as long, and `joinV1` 28.9 us against 19.9 us, 1.4 times. Time the code
 without heaptrack, and use heaptrack to count.
 
 It sees only what goes through the malloc family. Memory mapped directly with
@@ -130,31 +130,31 @@ Captured output:
 [----------] Global test environment set-up.
 [----------] 2 tests from Heaptrack
 [ RUN      ] Heaptrack.JoinV0
-[target-time] 50.000 ms -> cycles=50 (calibrated 995.6930 us/call, batch of 2)
-[Heaptrack.JoinV0]  994.784 us/call  CV=0.2%  ~1.0K calls/s  (p10=994.068 p90=996.062 sd=1.993)
-[       OK ] Heaptrack.JoinV0 (515 ms)
+[target-time] 50.000 ms -> cycles=51 (calibrated 972.7392 us/call, batch of 4)
+[Heaptrack.JoinV0]  975.469 us/call  CV=0.1%  ~1.0K calls/s  (p10=975.011 p90=976.464 sd=1.074)
+[       OK ] Heaptrack.JoinV0 (519 ms)
 [ RUN      ] Heaptrack.JoinV1
-[target-time] 50.000 ms -> cycles=2569 (calibrated 19.4587 us/call, batch of 64)
-[Heaptrack.JoinV1]  19.614 us/call  CV=0.2%  ~51.0K calls/s  (p10=19.552 p90=19.665 sd=0.042)
-[       OK ] Heaptrack.JoinV1 (506 ms)
-[----------] 2 tests from Heaptrack (1022 ms total)
+[target-time] 50.000 ms -> cycles=2511 (calibrated 19.9115 us/call, batch of 64)
+[Heaptrack.JoinV1]  19.937 us/call  CV=2.2%  ~50.2K calls/s  (p10=19.837 p90=20.957 sd=0.444)
+[       OK ] Heaptrack.JoinV1 (509 ms)
+[----------] 2 tests from Heaptrack (1029 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (1022 ms total)
+[==========] 2 tests from 1 test suite ran. (1029 ms total)
 [  PASSED  ] 2 tests.
 
 ==================================================================
 Test               Median (us)     CV%     Calls/s  Status
 ------------------------------------------------------------------
-Heaptrack.JoinV0       994.784    0.2%        1.0K  OK
-Heaptrack.JoinV1        19.614    0.2%       51.0K  OK
+Heaptrack.JoinV0       975.469    0.1%        1.0K  OK
+Heaptrack.JoinV1        19.937    2.2%       50.2K  OK
 ------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
 
 This is Demo 01's measurement under this demo's test names: `joinV0` takes
-994.8 us per call and `joinV1` 19.6 us, 51 times less, with the spread inside
-the run (`CV`) at 0.2% for each. Nothing in these lines says why. The next
+975.5 us per call and `joinV1` 19.9 us, 49 times less, with the spread inside
+the run (`CV`) at 0.1% and 2.2%. Nothing in these lines says why. The next
 step asks the allocator.
 
 ## Step 2: Profile
@@ -210,7 +210,7 @@ heaptrack-v0/BenchDemo_15_HeaptrackProfiler.heaptrack/run.zst
 
 `allocations: 204088` counts the whole process: the 102 calls of `joinV0`,
 and whatever GoogleTest and the harness allocated around them. The time on
-the result line is one repeat under heaptrack, the 4.2 times from above; it
+the result line is one repeat under heaptrack, the 4.3 times from above; it
 is not a measurement of `joinV0`.
 
 ## Step 3: Read the Report
@@ -375,9 +375,9 @@ same from `joinV0` to `joinV1`.
 | ------------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | allocations per call, `joinV0` | 1,995, in one entry whose stacks lead to `joinV0`                     | should match with the same standard library; the entries depend on what the compiler inlined |
 | allocations per call, `joinV1` | 1                                                                     | should match                                                                                 |
-| `joinV0` / `joinV1` time       | 51x here; 46x to 51x over seven runs                                  | tens of times in an optimized build                                                          |
-| time under heaptrack           | `joinV0` 4.2x, `joinV1` 1.5x its time without heaptrack               | grows with the allocation rate; depends on the machine                                       |
-| absolute times                 | 994.8 and 19.6 us/call (955 to 1037 and 19.6 to 20.8 over seven runs) | will differ                                                                                  |
+| `joinV0` / `joinV1` time       | 49x here; 45x to 50x over seven runs                                  | tens of times in an optimized build                                                          |
+| time under heaptrack           | `joinV0` 4.3x, `joinV1` 1.4x its time without heaptrack               | grows with the allocation rate; depends on the machine                                       |
+| absolute times                 | 975.5 and 19.9 us/call (945 to 1020 and 19.2 to 21.2 over seven runs) | will differ                                                                                  |
 
 The ranges are seven runs of step 1's command, the run shown there among
 them; they describe those runs and are not a bound a run has to meet. The
@@ -450,10 +450,10 @@ Captured output, for step 1's `run1.csv`:
 ```
 Test                  Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ----------------  ------------  ------------  ----------  --------  --------  --------  ------------
-Heaptrack.JoinV0    1000.10000     994.78400    -5.31600     -0.5%      0.1%      0.2%  neutral
-Heaptrack.JoinV1      20.80110      19.61370    -1.18740     -5.7%      1.5%      0.2%  IMPROVEMENT
+Heaptrack.JoinV0     983.52200     975.46900    -8.05300     -0.8%      0.1%      0.1%  neutral
+Heaptrack.JoinV1      20.87630      19.93680    -0.93950     -4.5%      2.8%      2.2%  neutral
 
-  1 improvement(s)  1 neutral
+  2 neutral
 
   Labels compare the median change against the 5.0% threshold.
   They describe the difference between two runs, not a significance test;
@@ -462,13 +462,13 @@ Heaptrack.JoinV1      20.80110      19.61370    -1.18740     -5.7%      1.5%    
 
 The reference is a run of step 1's command by the same build on this board.
 As the note under the table says, a label only compares the median change
-with the threshold: `joinV1`'s median is 5.7% below the reference's, past the
-5% threshold, so its row reads `IMPROVEMENT`, although nothing changed between
-the two runs. The reference's own `joinV1` median, 20.80 us, is above that of
-each of the seven runs of step 1's command, and against it five of the seven
-label `joinV1` `IMPROVEMENT`. The seven put `joinV0` between 4.5% below the
-reference and 3.7% above, every one `neutral`, and `joinV1` between 5.7% and
-0.1% below: read the medians and the CV columns yourself. The reference holds
+with the threshold: `joinV0`'s median is 0.8% below the reference's and
+`joinV1`'s 4.5% below, both inside the 5% threshold, so both rows read
+`neutral`. Against the reference, one of the seven runs of step 1's command
+labels `joinV1` `IMPROVEMENT`, 8.1% below it, although nothing changed between
+the runs. The seven put `joinV0` between 4.0% below the reference and 3.7%
+above, every one `neutral`, and `joinV1` between 8.1% below and 1.6% above:
+read the medians and the CV columns yourself. The reference holds
 times, not allocation counts; the counts are checked by the example's unit
 tests, below.
 
