@@ -1262,4 +1262,5 @@ std::unique_ptr<Profiler> makePlannedPerfProfiler(const PerfConfig& cfg,
 
 VERNIER_REGISTER_READINESS_BACKEND("perf", ::vernier::bench::checkPerfRequest,
                                    ::vernier::bench::makePlannedPerfProfiler,
-                                   "Install linux-tools-$(uname -r) or run outside Docker.")
+                                   "Install linux-tools-$(uname -r) or run outside Docker.",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

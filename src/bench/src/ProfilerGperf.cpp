@@ -914,4 +914,4 @@ VERNIER_REGISTER_READINESS_BACKEND("gperf", ::vernier::bench::checkGperfRequest,
                                    ::vernier::bench::makePlannedGperfProfiler,
                                    "Install libgperftools-dev and rebuild.",
                                    ::vernier::bench::SAMPLING_RATE_VARIABLE, "CPUPROFILE",
-                                   "HEAPPROFILE")
+                                   "HEAPPROFILE", ::vernier::bench::ScopeReading::RUNTIME_ONLY)

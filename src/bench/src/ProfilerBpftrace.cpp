@@ -2029,4 +2029,4 @@ VERNIER_REGISTER_READINESS_BACKEND("bpftrace", ::vernier::bench::checkBpftraceRe
                                    ::vernier::bench::makePlannedBpftraceProfiler,
                                    "Install bpftrace; see BENCH_SUDO for privileges.",
                                    "PERF_BPF_SUDO", "PERF_BPF_SCRIPTS", "PERF_BPF_FMT", "PERF_BPF",
-                                   "PERF_BPF_OUT")
+                                   "PERF_BPF_OUT", ::vernier::bench::ScopeReading::RUNTIME_ONLY)

@@ -497,4 +497,5 @@ std::unique_ptr<Profiler> makePlannedHeaptrackProfiler(const PerfConfig& cfg,
 
 VERNIER_REGISTER_READINESS_BACKEND("heaptrack", ::vernier::bench::checkHeaptrackRequest,
                                    ::vernier::bench::makePlannedHeaptrackProfiler,
-                                   "apt install heaptrack (low-overhead heap profiler).")
+                                   "apt install heaptrack (low-overhead heap profiler).",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

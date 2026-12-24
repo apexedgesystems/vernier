@@ -630,4 +630,4 @@ VERNIER_REGISTER_READINESS_BACKEND(
     ::vernier::bench::makePlannedJemallocProfiler,
     "Use a jemalloc built with profiling (configure --enable-prof), preloaded: bench run "
     "--profile jemalloc wraps the benchmark.",
-    "LD_LIBRARY_PATH", "LD_PRELOAD", "MALLOC_CONF")
+    "LD_LIBRARY_PATH", "LD_PRELOAD", "MALLOC_CONF", ::vernier::bench::ScopeReading::RUNTIME_ONLY)

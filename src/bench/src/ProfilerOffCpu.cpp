@@ -1033,4 +1033,5 @@ std::unique_ptr<Profiler> makePlannedOffCpuProfiler(const PerfConfig& cfg,
 
 VERNIER_REGISTER_READINESS_BACKEND("offcpu", ::vernier::bench::checkOffCpuRequest,
                                    ::vernier::bench::makePlannedOffCpuProfiler,
-                                   "Install bpftrace; see BENCH_SUDO for privileges.")
+                                   "Install bpftrace; see BENCH_SUDO for privileges.",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

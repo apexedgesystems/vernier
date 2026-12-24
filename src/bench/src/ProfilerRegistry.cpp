@@ -194,12 +194,14 @@ void ProfilerRegistry::registerBackend(std::string name, Factory factory, EnvChe
 
 void ProfilerRegistry::registerReadinessBackend(std::string name, ReadinessCheck check,
                                                 PlannedFactory factory, std::string unavailableHint,
-                                                std::vector<std::string> contextKeys) {
+                                                std::vector<std::string> contextKeys,
+                                                ScopeReading scopeReading) {
   Entry entry;
   entry.readiness = std::move(check);
   entry.planned = std::move(factory);
   entry.unavailableHint = std::move(unavailableHint);
   entry.contextKeys = std::move(contextKeys);
+  entry.scopeReading = scopeReading;
   backends_[std::move(name)] = std::move(entry);
   ++generation_;
 }
@@ -207,12 +209,13 @@ void ProfilerRegistry::registerReadinessBackend(std::string name, ReadinessCheck
 bool ProfilerRegistry::registerReadinessBackendIfAbsent(std::string name, ReadinessCheck check,
                                                         PlannedFactory factory,
                                                         std::string unavailableHint,
-                                                        std::vector<std::string> contextKeys) {
+                                                        std::vector<std::string> contextKeys,
+                                                        ScopeReading scopeReading) {
   if (backends_.count(name) != 0) {
     return false;
   }
   registerReadinessBackend(std::move(name), std::move(check), std::move(factory),
-                           std::move(unavailableHint), std::move(contextKeys));
+                           std::move(unavailableHint), std::move(contextKeys), scopeReading);
   return true;
 }
 
@@ -528,7 +531,11 @@ ProfilerRegistry::DoctorReports ProfilerRegistry::doctorReports(const PerfConfig
   const ReadinessRequest REQUEST = requestFor(NAME, cfg, ReadinessScope::PREFLIGHT, CTX);
   ReadinessRequest asRow = REQUEST;
   asRow.scope = ReadinessScope::DEFAULT_INVENTORY;
-  if (asRow.identity() == inventoryRequest(NAME).identity()) {
+  const auto ENTRY = backends_.find(NAME);
+  const bool DECIDED_ALIKE =
+      ENTRY != backends_.end() &&
+      (!ENTRY->second.readiness || ENTRY->second.scopeReading == ScopeReading::RUNTIME_ONLY);
+  if (DECIDED_ALIKE && asRow.identity() == inventoryRequest(NAME).identity()) {
     for (const auto& [ROW, REPORT] : reports.rows) {
       if (ROW == NAME) {
         reports.selected.emplace(REQUEST, REPORT);
