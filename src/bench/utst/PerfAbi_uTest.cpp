@@ -230,8 +230,8 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(NsightProfiler), 320U);
   // The GPU stats libbench_cuda hands back in each result, and the five
   // structs version 9 took members from.
-  EXPECT_EQ(sizeof(GpuStats), 384U);
-  EXPECT_EQ(sizeof(GpuDeviceInfo), 40U);
+  EXPECT_EQ(sizeof(GpuStats), 416U);
+  EXPECT_EQ(sizeof(GpuDeviceInfo), 72U);
   EXPECT_EQ(sizeof(OccupancyMetrics), 24U);
   EXPECT_EQ(sizeof(ClockSpeedProfile), 12U);
   EXPECT_EQ(sizeof(CuptiKernelStats), 24U);

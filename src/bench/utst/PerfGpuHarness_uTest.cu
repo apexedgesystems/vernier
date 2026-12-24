@@ -4037,7 +4037,7 @@ TEST_F(PerfGpuHarnessTest, CudaHandleRecorderForwardsTheSymbolTheHarnessCalls) {
   ASSERT_EQ(cudaDeviceSynchronize(), cudaSuccess);
 
   const std::vector<bt::CudaForwardedCall> CALLS = bt::cudaHandleRecorderForwarding();
-  ASSERT_EQ(CALLS.size(), 18U);
+  ASSERT_EQ(CALLS.size(), 19U);
   for (const bt::CudaForwardedCall& CALL : CALLS) {
     SCOPED_TRACE(CALL.api);
     std::printf("[recorder] CUDART_VERSION %d: %s is %s, forwarded to %s in %s\n", CUDART_VERSION,
@@ -4602,4 +4602,88 @@ TEST_F(PerfGpuHarnessTest, LegacyDefaultStreamWorkIsTimed) {
     EXPECT_GE(RESULT.kernelTimeUs, 0.9 * static_cast<double>(SPIN_NS) / 1000.0)
         << "a 200 us spin on the legacy default stream read " << RESULT.kernelTimeUs << " us";
   }
+}
+
+/* ----------------------------- What a Result Holds ----------------------------- */
+
+namespace {
+
+/**
+ * @brief Device @p id as the runtime describes it, read as GpuDeviceInfo
+ *        documents: its properties, and its attributes for the clock rates
+ *        (kHz) and the memory bus width.
+ */
+ub::GpuDeviceInfo runtimeDeviceInfo(int id) {
+  cudaDeviceProp prop{};
+  EXPECT_EQ(cudaGetDeviceProperties(&prop, id), cudaSuccess);
+  int clockKHz = 0;
+  int memoryClockKHz = 0;
+  int busWidth = 0;
+  EXPECT_EQ(cudaDeviceGetAttribute(&clockKHz, cudaDevAttrClockRate, id), cudaSuccess);
+  EXPECT_EQ(cudaDeviceGetAttribute(&memoryClockKHz, cudaDevAttrMemoryClockRate, id), cudaSuccess);
+  EXPECT_EQ(cudaDeviceGetAttribute(&busWidth, cudaDevAttrGlobalMemoryBusWidth, id), cudaSuccess);
+  ub::GpuDeviceInfo info;
+  info.name = prop.name;
+  info.computeCapability[0] = prop.major;
+  info.computeCapability[1] = prop.minor;
+  info.totalMemoryMB = prop.totalGlobalMem / (1024 * 1024);
+  info.smCount = prop.multiProcessorCount;
+  info.maxThreadsPerSM = prop.maxThreadsPerMultiProcessor;
+  info.clockRateMHz = clockKHz / 1000;
+  info.memoryClockRateMHz = memoryClockKHz / 1000;
+  info.memoryBusWidthBits = busWidth;
+  return info;
+}
+
+/** @brief Each of @p got's fields is @p want's. */
+void expectSameDevice(const ub::GpuDeviceInfo& got, const ub::GpuDeviceInfo& want) {
+  EXPECT_EQ(got.name, want.name);
+  EXPECT_EQ(got.computeCapability[0], want.computeCapability[0]);
+  EXPECT_EQ(got.computeCapability[1], want.computeCapability[1]);
+  EXPECT_EQ(got.totalMemoryMB, want.totalMemoryMB);
+  EXPECT_EQ(got.smCount, want.smCount);
+  EXPECT_EQ(got.maxThreadsPerSM, want.maxThreadsPerSM);
+  EXPECT_EQ(got.clockRateMHz, want.clockRateMHz);
+  EXPECT_EQ(got.memoryClockRateMHz, want.memoryClockRateMHz);
+  EXPECT_EQ(got.memoryBusWidthBits, want.memoryBusWidthBits);
+}
+
+} // namespace
+
+/**
+ * @test A result's device is the runtime's own figures for it: a kernel
+ *       measurement's for the case's device, and, under the emulated second
+ *       device, a two-device measurement's for each device, device 1's being
+ *       device 0's, which it runs on
+ */
+TEST_F(PerfGpuHarnessTest, DeviceInfoIsTheRuntimesFigures) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuDeviceInfo") + ".Kernel", cfg_};
+  const int OWN = perf.gpuConfig().deviceId;
+  const ub::GpuDeviceInfo WANT = runtimeDeviceInfo(OWN);
+  EXPECT_GT(WANT.totalMemoryMB, 0U);
+  EXPECT_GT(WANT.smCount, 0);
+  EXPECT_GT(WANT.maxThreadsPerSM, 0);
+  const ub::PerfGpuResult RESULT = perf.cudaKernel(data.launch(), "saxpy").measure();
+  static_cast<void>(lastRow());
+  {
+    SCOPED_TRACE("the kernel measurement");
+    expectSameDevice(RESULT.stats.deviceInfo, WANT);
+  }
+  EXPECT_EQ(cudaGetLastError(), cudaSuccess);
+
+  if (!bt::cudaHandleRecorderAvailable()) {
+    GTEST_SKIP() << bt::cudaHandleRecorderUnavailableReason();
+  }
+  const ub::GpuDeviceInfo DEVICE_0 = runtimeDeviceInfo(0);
+  ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
+  const CallerDevice CALLER(0);
+  const ub::MultiGpuResult MULTI = perf.cudaKernelMultiGpu(2, noKernel).measure();
+  static_cast<void>(lastRow());
+  ASSERT_EQ(MULTI.perDevice.size(), 2U);
+  for (const ub::PerfGpuResult& DEVICE : MULTI.perDevice) {
+    SCOPED_TRACE("device " + std::to_string(DEVICE.deviceId));
+    expectSameDevice(DEVICE.stats.deviceInfo, DEVICE_0);
+  }
+  EXPECT_EQ(cudaGetLastError(), cudaSuccess);
 }

@@ -258,7 +258,7 @@ std::printf("Copy rate: %.2f GB/s\n", result.stats.transfers.bandwidthGBs());
 ```cpp
 struct GpuStats {
   Stats cpuStats{};                                 // Per-repeat round-trip times
-  GpuDeviceInfo deviceInfo{};                       // GPU model, compute capability
+  GpuDeviceInfo deviceInfo{};                       // GPU model, compute capability, memory, SMs, clocks
   MemoryTransferProfile transfers{};                // H2D/D2H bytes and timing
   OccupancyMetrics occupancy{};                     // Launch shape and its occupancy estimate
   ClockSpeedProfile clocks{};                       // NVML SM clocks: start, end and maximum
@@ -275,6 +275,11 @@ struct GpuStats {
 - **transfers, occupancy, clocks, powerThermal, cupti**: Always present; a
   value the run could not read is 0 here and an empty cell in the CSV (see
   [What Gets Measured?](#what-gets-measured))
+- **deviceInfo**: Always present: the device's name, compute capability,
+  memory (`totalMemoryMB`), SM count and threads per SM from its
+  `cudaDeviceProp`, and its clock rates and memory bus width
+  (`clockRateMHz`, `memoryClockRateMHz`, `memoryBusWidthBits`) from the
+  runtime's device attributes, each 0 when the runtime does not report it
 - **multiGpu**: Only when using `cudaKernelMultiGpu()`
 - **p2pProfile**: Only when P2P transfers are measured
 - **unifiedMemory**: Only when the measurement asked for unified-memory

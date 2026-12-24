@@ -524,7 +524,7 @@ struct PerfGpuResult {
 
 struct GpuStats {
   Stats cpuStats{};                    // Per-repeat round-trip times
-  GpuDeviceInfo deviceInfo{};          // GPU model, compute capability
+  GpuDeviceInfo deviceInfo{};          // GPU model, compute capability, memory, SMs, clocks
   MemoryTransferProfile transfers{};   // H2D/D2H bytes and bandwidthGBs()
   OccupancyMetrics occupancy{};        // Launch shape and its occupancy estimate
   ClockSpeedProfile clocks{};          // NVML SM clocks: start, end and maximum

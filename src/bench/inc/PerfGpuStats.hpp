@@ -16,12 +16,23 @@ namespace bench {
 /* ----------------------------- Device Info ----------------------------- */
 
 /**
- * @brief The measured device, as a GPU row's gpuModel and computeCapability
- *        cells name it.
+ * @brief The measured device, as the CUDA runtime describes it: a GPU row's
+ *        gpuModel and computeCapability cells name it.
+ *
+ * The name, compute capability, memory, SM count and threads per SM are the
+ * device's cudaDeviceProp; the clock rates and the bus width are the
+ * runtime's device attributes (cudaDeviceGetAttribute()), each 0 when the
+ * runtime does not report it.
  */
 struct GpuDeviceInfo {
   std::string name;           ///< Device name (e.g., "NVIDIA RTX 4090")
   int computeCapability[2]{}; ///< Compute capability (major, minor)
+  size_t totalMemoryMB{};     ///< Total global memory (MB)
+  int smCount{};              ///< Number of streaming multiprocessors
+  int maxThreadsPerSM{};      ///< Max threads per SM
+  int clockRateMHz{};         ///< GPU clock rate (MHz)
+  int memoryClockRateMHz{};   ///< Memory clock rate (MHz)
+  int memoryBusWidthBits{};   ///< Memory bus width (bits)
 };
 
 /* ----------------------------- Transfer Metrics ----------------------------- */

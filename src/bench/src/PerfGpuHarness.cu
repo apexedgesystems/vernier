@@ -514,12 +514,33 @@ private:
   void* memory_ = nullptr;
 };
 
-/** @brief What a GPU row says of the device whose properties are @p prop. */
-GpuDeviceInfo deviceInfoOf(const cudaDeviceProp& prop) {
+/**
+ * @brief The runtime's attribute @p attribute of device @p deviceId, or 0 when
+ *        the runtime does not report it; the failed call's error is read
+ *        back, so no later CUDA call reports it.
+ */
+int deviceAttribute(cudaDeviceAttr attribute, int deviceId) {
+  int value = 0;
+  if (cudaDeviceGetAttribute(&value, attribute, deviceId) != cudaSuccess) {
+    static_cast<void>(cudaGetLastError());
+    return 0;
+  }
+  return value;
+}
+
+/** @brief Device @p deviceId, whose properties are @p prop, as GpuDeviceInfo describes it. */
+GpuDeviceInfo deviceInfoOf(const cudaDeviceProp& prop, int deviceId) {
   GpuDeviceInfo info;
   info.name = prop.name;
   info.computeCapability[0] = prop.major;
   info.computeCapability[1] = prop.minor;
+  info.totalMemoryMB = prop.totalGlobalMem / (1024 * 1024);
+  info.smCount = prop.multiProcessorCount;
+  info.maxThreadsPerSM = prop.maxThreadsPerMultiProcessor;
+  // The clock rates are in kHz.
+  info.clockRateMHz = deviceAttribute(cudaDevAttrClockRate, deviceId) / 1000;
+  info.memoryClockRateMHz = deviceAttribute(cudaDevAttrMemoryClockRate, deviceId) / 1000;
+  info.memoryBusWidthBits = deviceAttribute(cudaDevAttrGlobalMemoryBusWidth, deviceId);
   return info;
 }
 
@@ -841,7 +862,7 @@ public:
     }
 
     result.stats.cpuStats = totalStats;
-    result.stats.deviceInfo = deviceInfoOf(dev.prop);
+    result.stats.deviceInfo = deviceInfoOf(dev.prop, dev.deviceId);
     result.stats.clocks = clocks;
     result.stats.powerThermal = powerThermal;
     result.stats.cupti = kernelRecords;
@@ -1017,7 +1038,7 @@ public:
             // the occupancy estimate, read after its measured repeats.
             cudaDeviceProp prop;
             CUDA_CHECK(cudaGetDeviceProperties(&prop, dev));
-            devResult.stats.deviceInfo = deviceInfoOf(prop);
+            devResult.stats.deviceInfo = deviceInfoOf(prop, dev);
             if (hasLaunchConfig) {
               calculateOccupancy(devResult.stats.occupancy, block, sharedMemBytes, prop);
             }
