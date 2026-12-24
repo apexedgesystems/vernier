@@ -11,10 +11,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
   headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
-- **Breaking:** `--profile bpftrace` refuses `PERF_BPF_OUT` and a
-  `PERF_BPF_FMT` other than `text` or `json`. Pass
-  `--profile-output-dir <dir>` instead of `PERF_BPF_OUT`, and set
-  `PERF_BPF_FMT` to `text` or `json` or unset it.
+- **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
+  takes `PERF_BPF_FMT` only as `text` or `json`, in any case, or empty for
+  `text`. Pass `--profile-output-dir <dir>` instead of `PERF_BPF_OUT`, and set
+  `PERF_BPF_FMT` to one of those or unset it.
   ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **Breaking:** `--profile offcpu` and `--profile bpftrace` refuse
   `--profile-args`, which neither reads. Drop it; bpftrace's scripts are
