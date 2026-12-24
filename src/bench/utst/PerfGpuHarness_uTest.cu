@@ -45,6 +45,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -2707,6 +2708,51 @@ TEST_F(PerfGpuHarnessTest, MultiGpuOccupancyCellOnlyWithALaunchConfiguration) {
   ASSERT_EQ(WITH.perDevice.size(), 1U);
   ASSERT_TRUE(ROW.occupancy.has_value());
   EXPECT_DOUBLE_EQ(*ROW.occupancy, WITH.perDevice[0].stats.occupancy.achievedOccupancy);
+}
+
+/**
+ * @test gridSize is the blocks of the grid withLaunchConfig() names, from
+ *       either builder, for a one-, two- and three-dimensional grid; INT_MAX for
+ *       a grid of more blocks than an int holds; 0 without a launch
+ *       configuration
+ */
+TEST_F(PerfGpuHarnessTest, GridSizeIsTheBlocksOfTheLaunchConfiguration) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuGridSize") + ".Kernel", cfg_};
+  const ub::PerfGpuCase::KernelFn LAUNCH = data.launch();
+  const auto ON_DEVICE = [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); };
+
+  {
+    vernier::bench::test::StderrCapture capture;
+    EXPECT_EQ(perf.cudaKernel(LAUNCH, "saxpy").measure().stats.occupancy.gridSize, 0);
+    const ub::MultiGpuResult MULTI = perf.cudaKernelMultiGpu(1, ON_DEVICE).measure();
+    ASSERT_EQ(MULTI.perDevice.size(), 1U);
+    EXPECT_EQ(MULTI.perDevice[0].stats.occupancy.gridSize, 0);
+  }
+
+  // The callable launches its own shape; the configuration is what the
+  // estimate reads, so a grid larger than any launch here costs nothing.
+  struct Shape {
+    dim3 grid;
+    int blocks;
+  };
+  const Shape SHAPES[] = {
+      {dim3(7), 7},
+      {dim3(7, 5), 35},
+      {dim3(7, 5, 3), 105},
+      {dim3(2048, 2048, 1024), std::numeric_limits<int>::max()},
+  };
+  for (const Shape& SHAPE : SHAPES) {
+    const std::string WHAT = std::to_string(SHAPE.grid.x) + " x " + std::to_string(SHAPE.grid.y) +
+                             " x " + std::to_string(SHAPE.grid.z);
+    const ub::PerfGpuResult ONE =
+        perf.cudaKernel(LAUNCH, "saxpy").withLaunchConfig(SHAPE.grid, BLOCK_DIM).measure();
+    EXPECT_EQ(ONE.stats.occupancy.gridSize, SHAPE.blocks) << WHAT;
+    const ub::MultiGpuResult MULTI =
+        perf.cudaKernelMultiGpu(1, ON_DEVICE).withLaunchConfig(SHAPE.grid, BLOCK_DIM).measure();
+    ASSERT_EQ(MULTI.perDevice.size(), 1U) << WHAT;
+    EXPECT_EQ(MULTI.perDevice[0].stats.occupancy.gridSize, SHAPE.blocks) << WHAT << ", multi-GPU";
+  }
 }
 
 namespace {

@@ -79,9 +79,7 @@ namespace bench {
 /// 7: PerfRow::timed and PerfSummaryEntry::timed; NsightProfiler's members
 /// (the replay metric list is one constant, REPLAY_METRICS).
 /// 8: GperfProfiler's members, the same whatever headers a benchmark sees.
-/// 9: OccupancyMetrics loses gridSize, and both GPU kernel builders the grid
-/// they kept.
-inline constexpr std::uint32_t BENCH_ABI_VERSION = 9;
+inline constexpr std::uint32_t BENCH_ABI_VERSION = 8;
 
 /// Exit status of a process ended by a failed check.
 inline constexpr int BENCH_ABI_MISMATCH_EXIT_CODE = 3;

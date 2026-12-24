@@ -88,6 +88,7 @@ struct MemoryTransferProfile {
  */
 struct OccupancyMetrics {
   int blockSize{};        ///< Threads per block used
+  int gridSize{};         ///< Blocks per grid used (INT_MAX for more than an int holds)
   int activeWarpsPerSM{}; ///< Warps per SM the launch shape can keep resident (estimated)
   int maxWarpsPerSM{};    ///< Max possible warps per SM
   /// The estimate, activeWarpsPerSM over maxWarpsPerSM [0.0-1.0], published as

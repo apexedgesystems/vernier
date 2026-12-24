@@ -332,7 +332,8 @@ estimate still reads the bound the estimate found.
 
 Nor does it count the grid: one block and thousands of blocks of the same
 shape get the same figure, although one block runs on a single SM and
-thousands spread over all of them.
+thousands spread over all of them. `OccupancyMetrics::gridSize` holds the
+grid's blocks, at most `INT_MAX`.
 
 **Interpretation:** the figure estimates the most the launch shape allows; it
 is not a measure of how busy the GPU was, so it grades neither the kernel nor

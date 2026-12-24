@@ -67,9 +67,10 @@ public:
 
   /**
    * @brief The launch shape the callable launches with, for the occupancy
-   *        estimate (GpuStats::occupancy, the CSV's occupancy cell): the block
-   *        and the dynamic shared memory each block declares are read, the
-   *        grid is not. Without it the occupancy stays empty.
+   *        estimate (GpuStats::occupancy, the CSV's occupancy cell): the
+   *        estimate reads the block and the dynamic shared memory each block
+   *        declares, and OccupancyMetrics::gridSize holds the grid's blocks.
+   *        Without it the occupancy stays empty.
    */
   inline CudaKernelBuilder& withLaunchConfig(dim3 grid, dim3 block, size_t sharedMemBytes = 0);
 
@@ -106,6 +107,7 @@ private:
   std::string label_;
   std::vector<Transfer> h2d_;
   std::vector<Transfer> d2h_;
+  dim3 grid_{};
   dim3 block_{};
   size_t sharedMemBytes_ = 0;
   bool hasLaunchConfig_ = false;
@@ -126,7 +128,7 @@ public:
   /**
    * @brief The launch shape each device's callable launches with, for each
    *        device's occupancy estimate, as CudaKernelBuilder::withLaunchConfig()
-   *        reads it: the block and the dynamic shared memory, not the grid.
+   *        reads it.
    */
   inline MultiGpuKernelBuilder& withLaunchConfig(dim3 grid, dim3 block, size_t sharedMemBytes = 0);
 
@@ -178,6 +180,7 @@ private:
   int deviceCount_;
   MultiGpuKernelFn kernel_;
   std::string label_;
+  dim3 grid_{};
   dim3 block_{};
   size_t sharedMemBytes_ = 0;
   bool hasLaunchConfig_ = false;
@@ -319,8 +322,9 @@ inline CudaKernelBuilder& CudaKernelBuilder::withDeviceToHost(const void* src, v
   return *this;
 }
 
-inline CudaKernelBuilder& CudaKernelBuilder::withLaunchConfig(dim3 /*grid*/, dim3 block,
+inline CudaKernelBuilder& CudaKernelBuilder::withLaunchConfig(dim3 grid, dim3 block,
                                                               size_t sharedMemBytes) {
+  grid_ = grid;
   block_ = block;
   sharedMemBytes_ = sharedMemBytes;
   hasLaunchConfig_ = true;
@@ -337,8 +341,9 @@ inline MultiGpuKernelBuilder::MultiGpuKernelBuilder(PerfGpuCaseImpl* impl, int d
     : impl_(impl), deviceCount_(deviceCount), kernel_(std::move(kernel)), label_(std::move(label)) {
 }
 
-inline MultiGpuKernelBuilder& MultiGpuKernelBuilder::withLaunchConfig(dim3 /*grid*/, dim3 block,
+inline MultiGpuKernelBuilder& MultiGpuKernelBuilder::withLaunchConfig(dim3 grid, dim3 block,
                                                                       size_t sharedMemBytes) {
+  grid_ = grid;
   block_ = block;
   sharedMemBytes_ = sharedMemBytes;
   hasLaunchConfig_ = true;

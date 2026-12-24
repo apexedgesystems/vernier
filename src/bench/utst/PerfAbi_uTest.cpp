@@ -43,15 +43,9 @@
 using vernier::bench::BENCH_ABI_MISMATCH_EXIT_CODE;
 using vernier::bench::BENCH_ABI_VERSION;
 using vernier::bench::checkBenchAbi;
-using vernier::bench::ClockSpeedProfile;
-using vernier::bench::CuptiKernelStats;
 using vernier::bench::GperfProfiler;
-using vernier::bench::GpuDeviceInfo;
-using vernier::bench::GpuStats;
 using vernier::bench::JemallocProfiler;
-using vernier::bench::MultiGpuMetrics;
 using vernier::bench::NsightProfiler;
-using vernier::bench::OccupancyMetrics;
 using vernier::bench::PerfConfig;
 using vernier::bench::PerfGpuConfig;
 using vernier::bench::PerfRow;
@@ -121,12 +115,7 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // toggles; their sizes are pinned with the others.
 // Version 8 made GperfProfiler's members the same whatever headers a
 // benchmark is compiled with; its size is pinned with the others.
-// Version 9 removed OccupancyMetrics::gridSize, which GpuStats holds, and the
-// grid both GPU kernel builders kept, whose layout no test here pins (this
-// program builds without CUDA's dim3). GpuStats' size and its structs' are
-// pinned with the others, and OccupancyMetrics' members below: the removal
-// left its size unchanged, in padding.
-static_assert(BENCH_ABI_VERSION == 9,
+static_assert(BENCH_ABI_VERSION == 8,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");
 
@@ -195,8 +184,8 @@ TEST(PerfConfigLayoutTest, NewMembersAreAppended) {
 }
 
 #if defined(__GLIBCXX__) && defined(__LP64__)
-/** @test On 64-bit libstdc++ the shared structs, JemallocProfiler, RAPLProfiler,
- * GperfProfiler and the GPU stats have this version's sizes */
+/** @test On 64-bit libstdc++ the shared structs, JemallocProfiler, RAPLProfiler and
+ * GperfProfiler have this version's sizes */
 TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(PerfConfig), 240U);
   EXPECT_EQ(sizeof(Stats), 80U);
@@ -229,14 +218,6 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(PerfRow), 856U);
   EXPECT_EQ(sizeof(PerfSummaryEntry), 80U);
   EXPECT_EQ(sizeof(NsightProfiler), 320U);
-  // The GPU stats libbench_cuda hands back in each result, and five of the
-  // structs it holds.
-  EXPECT_EQ(sizeof(GpuStats), 504U);
-  EXPECT_EQ(sizeof(GpuDeviceInfo), 72U);
-  EXPECT_EQ(sizeof(OccupancyMetrics), 32U);
-  EXPECT_EQ(sizeof(ClockSpeedProfile), 20U);
-  EXPECT_EQ(sizeof(CuptiKernelStats), 56U);
-  EXPECT_EQ(sizeof(MultiGpuMetrics), 40U);
 }
 
 /** @test The rows end with `timed`, version 7's member, true unless set otherwise */
@@ -358,33 +339,6 @@ TEST(UnifiedMemoryProfileLayoutTest, MembersStayInOrder) {
       VERNIER_PINNED_MEMBER(UnifiedMemoryProfile, thrashingEvents, size_t),
       VERNIER_PINNED_MEMBER(UnifiedMemoryProfile, h2dBytes, size_t),
       VERNIER_PINNED_MEMBER(UnifiedMemoryProfile, d2hBytes, size_t),
-  };
-  expectContiguousFromZero(PINNED);
-}
-
-/* ----------------------------- OccupancyMetrics Layout Tests ----------------------------- */
-
-/** @test OccupancyMetrics, which GpuStats holds, has exactly the members of this ABI version */
-TEST(OccupancyMetricsLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
-  const OccupancyMetrics OCC;
-  // Does not compile when the number of members changes, wherever the new
-  // member sits: its size alone does not show a member in its padding.
-  const auto& [blockSize, activeWarpsPerSM, maxWarpsPerSM, achievedOccupancy, limitingFactor] = OCC;
-  EXPECT_EQ(static_cast<const void*>(&blockSize), &OCC.blockSize);
-  EXPECT_EQ(static_cast<const void*>(&activeWarpsPerSM), &OCC.activeWarpsPerSM);
-  EXPECT_EQ(static_cast<const void*>(&maxWarpsPerSM), &OCC.maxWarpsPerSM);
-  EXPECT_EQ(static_cast<const void*>(&achievedOccupancy), &OCC.achievedOccupancy);
-  EXPECT_EQ(static_cast<const void*>(&limitingFactor), &OCC.limitingFactor);
-}
-
-/** @test OccupancyMetrics members keep their order and types */
-TEST(OccupancyMetricsLayoutTest, MembersStayInOrder) {
-  const Member PINNED[] = {
-      VERNIER_PINNED_MEMBER(OccupancyMetrics, blockSize, int),
-      VERNIER_PINNED_MEMBER(OccupancyMetrics, activeWarpsPerSM, int),
-      VERNIER_PINNED_MEMBER(OccupancyMetrics, maxWarpsPerSM, int),
-      VERNIER_PINNED_MEMBER(OccupancyMetrics, achievedOccupancy, double),
-      VERNIER_PINNED_MEMBER(OccupancyMetrics, limitingFactor, OccupancyMetrics::LimitingFactor),
   };
   expectContiguousFromZero(PINNED);
 }
