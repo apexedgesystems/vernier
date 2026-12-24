@@ -6,17 +6,18 @@
  * before it switches anything on, which attaches CUPTI to the process; CUPTI
  * fills our buffers with activity records from kernel-launch threads; stop()
  * walks the records to populate the aggregate metrics and detaches CUPTI, as
- * CuptiCollector::stop() says, so a launch made between two windows runs
- * without it. Every CUPTI call's result is checked: a refusal to register, or
- * to detach, ends collection for every collector of the process; a refusal to
- * switch kernel records on leaves the collector unavailable with the reason;
- * a refusal of the unified-memory counters leaves the window without them,
- * with the reason; a failed flush, dropped records, records CUPTI could not
- * read, a caller's device not made current again or, in a window recording
- * kernels, no record at all leave the window without stats, with the problem
- * named. A window can record the counters alone (collectKernelRecords(false)):
- * it switches no kernel kind on and reads no kernel record. Kernel records
- * that do not switch off, or a failed flush, end collection too, and
+ * CuptiCollector::stop() says, so a launch made after a window that detached
+ * runs without it. Every CUPTI call's result is checked: a refusal to
+ * register, or to detach, ends collection for every collector of the process;
+ * a refusal to switch kernel records on leaves the collector unavailable with
+ * the reason; a refusal of the unified-memory counters leaves the window
+ * without them, with the reason; device work CUDA did not finish, a failed
+ * flush, dropped records, records CUPTI could not read, a caller's device not
+ * made current again or, in a window recording kernels, no record at all
+ * leave the window without stats, with the problem named. A window can record
+ * the counters alone (collectKernelRecords(false)): it switches no kernel
+ * kind on and reads no kernel record. Kernel records that do not switch off,
+ * a failed flush or device work CUDA did not finish end collection too, and
  * unified-memory counters that do not switch off end the counters for the
  * process: what CUPTI still holds or records would reach a later window.
  */
@@ -192,9 +193,10 @@ struct Aggregator {
   bool enabled{false};
   bool countsKernels{false};       ///< The window recording kernels reads their records
   bool countsUnifiedMemory{false}; ///< The window recording the counters reads their records
-  /// Why no later window of this process collects (CUPTI refused the
-  /// callbacks or the detach, a flush failed, or kernel records did not
-  /// switch off); empty while windows collect.
+  /// Why no later window of this process collects (CUDA did not finish a
+  /// window's work or could not wait for it, CUPTI refused the callbacks or
+  /// the detach, a flush failed, or kernel records did not switch off); empty
+  /// while windows collect.
   std::string collectionEnded;
   /// Why no window of this process records the unified-memory counters any
   /// more (their kind did not switch off); empty while windows can.
@@ -660,8 +662,8 @@ void CuptiCollector::stop() {
   const CUptiResult COUNTED = cuptiActivityGetNumDroppedRecords(nullptr, 0, &droppedUnbuffered);
 
   // Aggregate under the mutex. A buffer CUPTI completes after this finds the
-  // aggregator disabled and is freed unread; after a failed flush or disable
-  // no window of the process enables it again (below).
+  // aggregator disabled and is freed unread; once collection has ended no
+  // window of the process enables it again (below).
   std::vector<KernelRecord> snapshot;
   UnifiedMemoryTally unifiedMemory;
   std::size_t dropped = 0;

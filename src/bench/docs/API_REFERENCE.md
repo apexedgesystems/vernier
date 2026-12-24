@@ -922,11 +922,12 @@ measured callable `cycles` times more, at most 1000, untimed, with CUPTI
 recording kernels, and the five cells describe those launches; no timed launch
 runs while CUPTI records kernels. The cells stay empty where the collector
 cannot or must not run (a build without CUPTI, `VERNIER_DISABLE_CUPTI=1`, an
-nsys or ncu session, CUPTI refusing the collector, or a CUPTI window of the
-process that did not finish its device work, stop recording kernels, flush
-its records or detach) and for a batch whose records are not known to be
-complete, and the run says why
-on stderr
+nsys or ncu session, CUPTI refusing the collector, or the rest of the process
+after a CUPTI window that did not finish its device work, flush its records,
+stop recording kernels or detach) and for a batch whose records are not known
+to be complete, its device work unfinished or its flush failed included, and
+the run says why on stderr. A batch whose kernel records did not switch off,
+or whose detach CUPTI refused, keeps its cells when its records are complete
 ([CUPTI in-process kernel metrics](GPU_GUIDE.md#cupti-in-process-kernel-metrics)).
 
 ### Multi-GPU Columns

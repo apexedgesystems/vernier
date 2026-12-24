@@ -15,10 +15,11 @@
  * of it on the host, how much depending on the core the launching thread runs
  * on (GPU_GUIDE.md gives the figures measured on a laptop's performance and
  * efficiency cores). Each window attaches CUPTI to the process when it starts
- * and detaches it when it stops (cuptiFinalize()), so a launch made between
- * two windows runs without CUPTI. The harness therefore times no launch in
- * a kernel-records window: its kernel records come from an untimed batch of
- * the measured launches after the timed repeats. Asked to
+ * and detaches it when it stops (cuptiFinalize()), so a launch made after a
+ * window that detached runs without CUPTI; stop() says when a window does not
+ * detach. The harness therefore times no launch in a kernel-records window:
+ * its kernel records come from an untimed batch of the measured launches
+ * after the timed repeats. Asked to
  * (collectUnifiedMemory()), a window also records CUPTI's unified-memory
  * counters: page faults on the GPU and on the host, migrations each way with
  * their bytes and times, and thrashing (UnifiedMemoryProfile says what each
@@ -192,20 +193,23 @@ public:
    * call come after the work it recorded has finished and its buffers are
    * flushed; a window an exception ended may still have launches running.
    * When CUDA does not finish the work, or a device cannot be made current to
-   * wait for it, the window has no stats and names CUDA's error, and the
-   * device in a window over several (windowProblem()), read back so that no
-   * later CUDA call reports it; its kinds are switched off and its buffers
-   * flushed as on any stop; collection ends for the process; and CUPTI is not
-   * detached: it stays attached, with nothing switched on, and no later
-   * window attaches it. A failed flush ends the window the same way: no
-   * stats, collection ended, CUPTI not detached. When every wait finished but
-   * the device current before cannot be made current again, the window has
-   * no stats and no counters either and names that device and CUDA's error
-   * (windowProblem()); the rest of the stop, the flush, the switch-off and
-   * the detach, is that of a window whose work finished, and this alone does
-   * not end collection. After a failed wait as well, the wait stays the
-   * reason. The switch's error is read back either way, and the device last
-   * made current stays current.
+   * wait for it, the window has no stats and no counters and names CUDA's
+   * error, and the device in a window over several (windowProblem()), read
+   * back so that no later CUDA call reports it; the stop still flushes the
+   * buffers and tries to switch the window's kinds off, which can fail too;
+   * collection ends for the process; and CUPTI is not detached: it stays
+   * attached, with nothing switched on unless a kind did not switch off, and
+   * no later window attaches it. A failed flush ends the window the same way:
+   * no stats and no counters, collection ended, CUPTI not detached. Kernel
+   * records that do not switch off, or a detach CUPTI refuses, end collection
+   * for the process as well, but the window keeps its stats and counters when
+   * its records are complete. When every wait finished but the device current
+   * before cannot be made current again, the window has no stats and no
+   * counters and names that device and CUDA's error (windowProblem()); the
+   * rest of the stop, the flush, the switch-off and the detach, is that of a
+   * window whose work finished, and this alone does not end collection. After
+   * a failed wait as well, the wait stays the reason. The switch's error is
+   * read back either way, and the device last made current stays current.
    */
   void stop();
 

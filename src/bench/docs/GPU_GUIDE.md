@@ -1276,11 +1276,13 @@ CUPTI's Activity API fills per-launch register count, static + dynamic shared
 memory, and launch count into the GPU CSV section on every GPU run, with no
 `--profile` flag, except where the collector cannot or must not run: a build
 without CUPTI, `VERNIER_DISABLE_CUPTI=1`, an nsys or ncu session (below),
-CUPTI refusing the collector, or a CUPTI window of the process that did not
-finish its device work, stop recording kernels, flush its records or detach,
-which ends collection for the rest of the process. There the cells stay empty
-and the run says why, as it does for a test whose batch's records are not
-known to be complete. The columns:
+CUPTI refusing the collector, or the rest of the process after a CUPTI window
+that did not finish its device work, flush its records, stop recording kernels
+or detach. There the cells stay empty and the run says why, as it does for a
+test whose batch's records are not known to be complete, its device work
+unfinished or its flush failed included. A batch whose kernel records did not
+switch off, or whose detach CUPTI refused, keeps its cells when its records
+are complete. The columns:
 
 | Column                  | Meaning                                                 |
 | ----------------------- | ------------------------------------------------------- |
@@ -1304,7 +1306,8 @@ two kernels), not the timed ones. The callable runs `cycles x repeats` times
 timed and those calls more, so a callable with side effects sees them all. No
 batch runs where the collector does not collect (an nsys or ncu session,
 `VERNIER_DISABLE_CUPTI=1`, a build without CUPTI, CUPTI refusing the
-collector), so a tool that holds CUPTI sees no extra launch. What the batch
+collector, collection ended for the process), so a tool that holds CUPTI sees
+no extra launch. What the batch
 adds to one measurement on the laptop's RTX 5000 Ada, at 1000 cycles: its
 window's steps (the attach, the records switched on, the flush, the records
 switched off, the detach; see below), about 9 to 10.5 ms with the launching
@@ -1320,8 +1323,12 @@ CPU.
 CUPTI to the process when it starts, the collector registering its callbacks
 before it switches anything on, and detaches it when it stops
 (`cuptiFinalize()`); a case's construction makes no CUPTI call, and no timed
-launch runs in a kernel-records window, so a launch between two windows runs
-without CUPTI. Under `--capture-um` the counters' window spans the timed
+launch runs in a kernel-records window, so a launch after a window that detached
+runs without CUPTI. A window whose device work did not finish or whose flush
+failed does not detach: it tries to switch its kinds off, which can fail too and
+leave a kind recording. After it, or after a detach CUPTI refused, CUPTI stays
+attached, so the process's later launches run with it attached, and no later
+window collects. Under `--capture-um` the counters' window spans the timed
 repeats, so those launches run with CUPTI attached. On the Jetson AGX Thor,
 with the clocks locked, the launching thread on CPU 13 and each run a process
 of its own, a 16 x 256 store at 200 cycles measured after a CUPTI window read
