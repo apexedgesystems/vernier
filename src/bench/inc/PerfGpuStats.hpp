@@ -190,6 +190,11 @@ struct PowerThermalProfile {
 struct MultiGpuMetrics {
   int deviceCount = 1;
   double loadImbalance = 0.0; ///< Max/Min device time ratio (ideal=1.0)
+  /// Whether peer access is on between the measured devices: true when
+  /// withP2PAccess() asked for it and, afterwards, at least one ordered pair
+  /// of them has it, enabled by this measurement or by an earlier one; false
+  /// when it was not asked for or no pair has it.
+  bool p2pEnabled = false;
   double p2pBandwidthGBs = 0.0;
 };
 

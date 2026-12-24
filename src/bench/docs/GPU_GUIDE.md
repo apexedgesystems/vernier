@@ -861,9 +861,12 @@ the efficiency, as does time the devices lose to what they share.
 Test peer-to-peer transfer bandwidth between GPUs. The example needs two GPUs,
 the first able to reach the second's memory. On a machine with one,
 `measure()` throws `std::invalid_argument`; on two without that access,
-nothing is copied, so the bandwidth is 0 and the check fails; the console's
-`P2P enabled: yes` says that the test asked for peer access
-(`withP2PAccess()`), not that a pair of devices has it.
+nothing is copied, so the bandwidth is 0 and the check fails. After
+`withP2PAccess()`, `MultiGpuMetrics::p2pEnabled` is true, and the console's
+`P2P enabled:` line reads `yes`, when at least one ordered pair of the
+measured devices has peer access, enabled by this measurement or an earlier
+one; with no pair it is false and the line reads `no`. Without
+`withP2PAccess()` it is false and the line is not printed.
 
 ```cpp
 PERF_GPU_TEST(P2P, Bandwidth) {

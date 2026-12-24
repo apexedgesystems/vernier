@@ -3806,8 +3806,9 @@ TEST_F(PerfGpuHarnessTest, P2PTimingBetweenTwoPeerDevicesTimesTheCopy) {
  * @test withP2PAccess() leaves the caller's device current and no error.
  *       Under the emulated second device, with device 0 the caller's, two
  *       two-device measurements each enable peer access both ways, the second
- *       finding it enabled already: the caller's device is current after
- *       each, and cudaGetLastError() has nothing to report
+ *       finding it enabled already: each reports P2P enabled, the caller's
+ *       device is current after each, and cudaGetLastError() has nothing to
+ *       report
  */
 TEST_F(PerfGpuHarnessTest, WithP2PAccessRestoresTheDeviceAndLeavesNoError) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -3819,9 +3820,11 @@ TEST_F(PerfGpuHarnessTest, WithP2PAccessRestoresTheDeviceAndLeavesNoError) {
   ASSERT_EQ(currentDevice(), 0);
   for (const char* pass : {"access enabled", "access enabled already"}) {
     SCOPED_TRACE(pass);
-    EXPECT_NO_THROW(
-        static_cast<void>(perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure()));
+    ub::MultiGpuResult result;
+    EXPECT_NO_THROW(result = perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure());
     static_cast<void>(lastRow());
+    ASSERT_TRUE(result.aggregatedStats.multiGpu.has_value());
+    EXPECT_TRUE(result.aggregatedStats.multiGpu->p2pEnabled);
     EXPECT_EQ(currentDevice(), 0) << "the caller's device is not current again";
     EXPECT_EQ(cudaGetLastError(), cudaSuccess);
   }
@@ -3833,8 +3836,9 @@ TEST_F(PerfGpuHarnessTest, WithP2PAccessRestoresTheDeviceAndLeavesNoError) {
  * @test withP2PAccess() whose enable of a pair fails leaves no error either.
  *       Under the emulated second device, with device 0 the caller's, the
  *       first enable fails with cudaErrorTooManyPeers: the measurement goes
- *       on, the other pair's enable is still made, the caller's device is
- *       current again, and cudaGetLastError() has nothing to report
+ *       on, the other pair's enable is still made, so P2P is reported
+ *       enabled, the caller's device is current again, and cudaGetLastError()
+ *       has nothing to report
  */
 TEST_F(PerfGpuHarnessTest, WithP2PAccessThatCannotEnableAPairLeavesNoError) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -3844,13 +3848,48 @@ TEST_F(PerfGpuHarnessTest, WithP2PAccessThatCannotEnableAPairLeavesNoError) {
   ScopedRecording recording(bt::CudaSetupFailure::PeerAccess, bt::CudaDevices::EmulatedPeer);
   const CallerDevice CALLER(0);
   ASSERT_EQ(currentDevice(), 0);
-  EXPECT_NO_THROW(
-      static_cast<void>(perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure()));
+  ub::MultiGpuResult result;
+  EXPECT_NO_THROW(result = perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure());
   static_cast<void>(lastRow());
+  ASSERT_TRUE(result.aggregatedStats.multiGpu.has_value());
+  EXPECT_TRUE(result.aggregatedStats.multiGpu->p2pEnabled) << "the other pair has access";
   EXPECT_EQ(currentDevice(), 0) << "the caller's device is not current again";
   EXPECT_EQ(cudaGetLastError(), cudaSuccess);
   const bt::CudaHandleCounts COUNTS = recording.stop();
   EXPECT_EQ(COUNTS.peerAccessEnables, 2) << "the enable after the failed one was not made";
+}
+
+/**
+ * @test P2P is reported enabled only when a pair has it: under the emulated
+ *       second device, a two-device measurement that did not ask for peer
+ *       access reports it off and makes no enable, and one whose every enable
+ *       fails with cudaErrorTooManyPeers reports it off too, after trying both
+ *       pairs
+ */
+TEST_F(PerfGpuHarnessTest, P2PIsReportedEnabledOnlyWhenAPairHasIt) {
+  if (!bt::cudaHandleRecorderAvailable()) {
+    GTEST_SKIP() << bt::cudaHandleRecorderUnavailableReason();
+  }
+  ub::PerfGpuCase perf{uniqueSuite("GpuP2PAccess") + ".Reported", cfg_};
+  const CallerDevice CALLER(0);
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
+    const ub::MultiGpuResult NOT_ASKED = perf.cudaKernelMultiGpu(2, noKernel).measure();
+    static_cast<void>(lastRow());
+    ASSERT_TRUE(NOT_ASKED.aggregatedStats.multiGpu.has_value());
+    EXPECT_FALSE(NOT_ASKED.aggregatedStats.multiGpu->p2pEnabled) << "not asked for";
+    EXPECT_EQ(recording.stop().peerAccessEnables, 0);
+  }
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::EveryPeerAccess, bt::CudaDevices::EmulatedPeer);
+    const ub::MultiGpuResult REFUSED =
+        perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure();
+    static_cast<void>(lastRow());
+    ASSERT_TRUE(REFUSED.aggregatedStats.multiGpu.has_value());
+    EXPECT_FALSE(REFUSED.aggregatedStats.multiGpu->p2pEnabled) << "every enable refused";
+    EXPECT_EQ(cudaGetLastError(), cudaSuccess);
+    EXPECT_EQ(recording.stop().peerAccessEnables, 2);
+  }
 }
 
 /**

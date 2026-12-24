@@ -945,9 +945,7 @@ public:
     result.label = std::move(label);
     result.perDevice.reserve(deviceCount);
 
-    if (enableP2P) {
-      enablePeerToPeer(deviceCount);
-    }
+    const bool P2P_ENABLED = enableP2P && enablePeerToPeer(deviceCount);
 
     if (p2pTestBytes > 0 && p2pSrcDevice >= 0 && p2pDstDevice >= 0) {
       result.aggregatedStats.p2pProfile =
@@ -1100,6 +1098,7 @@ public:
     MultiGpuMetrics mgpu;
     mgpu.deviceCount = deviceCount;
     mgpu.loadImbalance = (minTime > 0.0) ? (maxTime / minTime) : 1.0;
+    mgpu.p2pEnabled = P2P_ENABLED;
     if (result.aggregatedStats.p2pProfile.has_value()) {
       mgpu.p2pBandwidthGBs = result.aggregatedStats.p2pProfile->bandwidthGBs();
     }
@@ -1122,7 +1121,7 @@ public:
       std::printf("Load imbalance: %.2f (ideal=1.0)\n", mgpu.loadImbalance);
     }
     if (enableP2P) {
-      std::printf("P2P enabled: yes\n");
+      std::printf("P2P enabled: %s\n", P2P_ENABLED ? "yes" : "no");
       if (mgpu.p2pBandwidthGBs > 0.0 && !profiledByNcu()) {
         std::printf("P2P bandwidth: %.2f GB/s\n", mgpu.p2pBandwidthGBs);
       }
@@ -1272,18 +1271,21 @@ private:
     return *slot;
   }
 
-  void enablePeerToPeer(int deviceCount) {
+  /** @brief Enables peer access between the devices; true when a pair has it afterwards. */
+  bool enablePeerToPeer(int deviceCount) {
     // Access is enabled from the device that will read, made current only
     // for a pair that can have it, and the caller's device is current again
     // after; nothing here throws. The switch to that device can fail even so
     // (a device another process holds in exclusive-process mode cannot be
     // made current), and its pair is then skipped. An enable that does not
     // succeed leaves its pair as it was (access an earlier call enabled
-    // stands; a pair the runtime refuses stays without it). Either way the
-    // other pairs are still tried, and the failed switch's or enable's
-    // answer is read here rather than left for the caller.
+    // stands, and the pair counts as having it; a pair the runtime refuses
+    // stays without it). Either way the other pairs are still tried, and the
+    // failed switch's or enable's answer is read here rather than left for
+    // the caller.
     int caller = -1;
     const bool KNOWN_CALLER = cudaGetDevice(&caller) == cudaSuccess;
+    bool anyPair = false;
     for (int i = 0; i < deviceCount; ++i) {
       for (int j = 0; j < deviceCount; ++j) {
         if (i == j || !canAccessPeer(i, j)) {
@@ -1293,14 +1295,17 @@ private:
           static_cast<void>(cudaGetLastError());
           continue;
         }
-        if (cudaDeviceEnablePeerAccess(j, 0) != cudaSuccess) {
+        const cudaError_t ENABLED = cudaDeviceEnablePeerAccess(j, 0);
+        if (ENABLED != cudaSuccess) {
           static_cast<void>(cudaGetLastError());
         }
+        anyPair = anyPair || ENABLED == cudaSuccess || ENABLED == cudaErrorPeerAccessAlreadyEnabled;
       }
     }
     if (KNOWN_CALLER) {
       cudaSetDevice(caller);
     }
+    return anyPair;
   }
 
   P2PTransferProfile measureP2PBandwidth(int srcDev, int dstDev, size_t bytes) {

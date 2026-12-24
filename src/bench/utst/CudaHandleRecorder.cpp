@@ -681,7 +681,8 @@ cudaDeviceEnablePeerAccess(int peerDevice, unsigned int flags) {
     vt::Record& r = vt::record();
     const std::lock_guard<std::mutex> LOCK(r.mutex);
     const int CALL = ++r.peerAccessEnables;
-    fails = r.failure == vt::CudaSetupFailure::PeerAccess && CALL == 1;
+    fails = (r.failure == vt::CudaSetupFailure::PeerAccess && CALL == 1) ||
+            r.failure == vt::CudaSetupFailure::EveryPeerAccess;
     first = !fails && r.peerAccess.insert({DEVICE, peerDevice}).second;
   }
   if (fails) {
