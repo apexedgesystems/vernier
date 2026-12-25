@@ -6,7 +6,6 @@
  */
 
 #include <string>
-#include <vector>
 #include <optional>
 #include <algorithm>
 #include "src/bench/inc/PerfStats.hpp"
@@ -18,7 +17,13 @@ namespace bench {
 /* ----------------------------- Device Info ----------------------------- */
 
 /**
- * @brief GPU device information captured at test start.
+ * @brief The measured device, as the CUDA runtime describes it: a GPU row's
+ *        gpuModel and computeCapability cells name it.
+ *
+ * The name, compute capability, memory, SM count and threads per SM are the
+ * device's cudaDeviceProp; the clock rates and the bus width are the
+ * runtime's device attributes (cudaDeviceGetAttribute()), each 0 when the
+ * runtime does not report it.
  */
 struct GpuDeviceInfo {
   std::string name;           ///< Device name (e.g., "NVIDIA RTX 4090")
@@ -75,14 +80,15 @@ struct MemoryTransferProfile {
  * @brief The harness's occupancy estimate for a launch configuration.
  *
  * Filled only for a kernel measured with withLaunchConfig(); all zero
- * otherwise. The estimate counts the SM's thread and block limits and the
- * shared memory the launch configuration declares, not registers or static
- * shared memory, and is not a measurement: Nsight Compute measures the
- * occupancy a kernel achieves.
+ * otherwise. The estimate counts a block's threads in whole warps against the
+ * SM's warp and block limits, and the dynamic shared memory the launch
+ * configuration declares, in 128-byte units and with the runtime's reserve
+ * for each block; not registers or static shared memory. It is not a
+ * measurement: Nsight Compute measures the occupancy a kernel achieves.
  */
 struct OccupancyMetrics {
   int blockSize{};        ///< Threads per block used
-  int gridSize{};         ///< Blocks per grid used
+  int gridSize{};         ///< Blocks per grid used (INT_MAX for more than an int holds)
   int activeWarpsPerSM{}; ///< Warps per SM the launch shape can keep resident (estimated)
   int maxWarpsPerSM{};    ///< Max possible warps per SM
   /// The estimate, activeWarpsPerSM over maxWarpsPerSM [0.0-1.0], published as
@@ -91,21 +97,32 @@ struct OccupancyMetrics {
   double achievedOccupancy{};
 
   enum class LimitingFactor { Unknown, Registers, SharedMemory, Warps, BlockSize };
+  /// The limit that sets the estimate's resident blocks: Warps, the SM's
+  /// warps; BlockSize, the SM's limit on resident blocks; SharedMemory, the
+  /// dynamic shared memory each block declares, with its reserve. When two
+  /// give the same count, the first of Warps, BlockSize, SharedMemory is
+  /// named, so SharedMemory only when the shared memory alone holds the
+  /// blocks below the other two. Unknown without a launch configuration.
+  /// Never Registers: the estimate does not count registers or static shared
+  /// memory, which can hold a kernel below it, so a kernel they limit still
+  /// reads the limit the estimate found.
   LimitingFactor limitingFactor = LimitingFactor::Unknown;
 };
 
 /**
- * @brief Clock speed monitoring (throttling detection).
+ * @brief The SM and memory clocks around the measured window (throttling
+ *        detection).
  *
  * NVML samples at the measured window's start and end. A field is 0 where NVML
- * reported nothing; the CSV cells built from these fields are then empty and
- * the run names the readings NVML did not report.
+ * reported nothing; the CSV cells built from the SM clock fields are then
+ * empty and the run names the readings NVML did not report. The memory clock
+ * has no CSV cell.
  */
 struct ClockSpeedProfile {
   int smClockMHzStart{};
   int smClockMHzEnd{};
-  int memClockMHzStart{};
-  int memClockMHzEnd{};
+  int memClockMHzStart{}; ///< NVML's memory clock at the window's start (MHz)
+  int memClockMHzEnd{};   ///< NVML's memory clock at the window's end (MHz)
   int boostClockMHz{};
 
   [[nodiscard]] bool isThrottling(double threshold = 0.10) const {
@@ -144,11 +161,25 @@ struct PowerThermalProfile {
   int temperatureCStart{}; ///< GPU core temperature at start (Celsius)
   int temperatureCEnd{};   ///< GPU core temperature at end (Celsius)
 
-  /** The mean of the two readings: not an average over the window, which no mean of them is. */
-  [[nodiscard]] double avgPowerDrawW() const { return (powerDrawWStart + powerDrawWEnd) * 0.5; }
+  /**
+   * The mean of the start and end readings, not an average power over the
+   * window. 0 when either reading is 0 (not reported).
+   */
+  [[nodiscard]] double avgPowerDrawW() const {
+    if (powerDrawWStart == 0.0 || powerDrawWEnd == 0.0)
+      return 0.0;
+    return (powerDrawWStart + powerDrawWEnd) * 0.5;
+  }
 
-  /** Temperature delta over the measure window (positive = warmed up). */
-  [[nodiscard]] int temperatureDeltaC() const { return temperatureCEnd - temperatureCStart; }
+  /**
+   * Temperature delta over the measure window (positive = warmed up). 0 when
+   * either reading is 0 (not reported), as when the two are equal.
+   */
+  [[nodiscard]] int temperatureDeltaC() const {
+    if (temperatureCStart == 0 || temperatureCEnd == 0)
+      return 0;
+    return temperatureCEnd - temperatureCStart;
+  }
 };
 
 /* ----------------------------- Multi-GPU ----------------------------- */
@@ -164,6 +195,10 @@ struct MultiGpuMetrics {
   /// pass on another number.
   double scalingEfficiency = 0.0;
   double loadImbalance = 0.0; ///< Max/Min device time ratio (ideal=1.0)
+  /// Whether peer access is on between the measured devices: true when
+  /// withP2PAccess() asked for it and, afterwards, at least one ordered pair
+  /// of them has it, enabled by this measurement or by an earlier one; false
+  /// when it was not asked for or no pair has it.
   bool p2pEnabled = false;
   double p2pBandwidthGBs = 0.0;
 
@@ -246,7 +281,8 @@ struct UnifiedMemoryProfile {
    * @param kernelTimeUs Median kernel time per call (us)
    * @param cycles Number of launches migrationTimeUs spans (for one harness
    *        measurement, its cycles times its repeats)
-   * @return Migration overhead percentage [0-100+]
+   * @return Migration overhead percentage [0-100+]; 0 when @p kernelTimeUs
+   *         or @p cycles is not above 0
    */
   [[nodiscard]] double migrationOverheadPct(double kernelTimeUs, int cycles) const {
     if (kernelTimeUs <= 0.0 || cycles <= 0)
@@ -273,6 +309,10 @@ struct GpuStats {
   /// CUPTI is unavailable.
   CuptiKernelStats cupti{};
 
+  /// The kernel, transfer and total time of the result these stats belong to
+  /// (PerfGpuResult's kernelTimeUs, transferTimeUs and totalTimeUs, a
+  /// multi-GPU device's included); 0 in a multi-GPU measurement's
+  /// aggregatedStats, which has no time of its own.
   double kernelTimeMedianUs{};
   double transferTimeMedianUs{};
   double totalTimeMedianUs{};
@@ -283,12 +323,16 @@ struct GpuStats {
 
   /// Unified Memory counters over the measurement's window (see
   /// UnifiedMemoryProfile): set when PerfGpuConfig::captureUnifiedMemory asks
-  /// for them and CUPTI records them completely; empty otherwise. The window
+  /// for them, CUPTI records them completely and, in a multi-GPU measurement,
+  /// the caller's device is made current again; empty otherwise. The window
   /// spans a kernel measurement's declared copies and timed launches, or a
   /// multi-GPU measurement's device launches, not the warmup or the host code
   /// around them.
   std::optional<UnifiedMemoryProfile> unifiedMemory{};
 
+  /// The transfers' bandwidth (MemoryTransferProfile::bandwidthGBs()) as a
+  /// percentage of @p peakBandwidthGBs; 0 when the peak is not above 0 or the
+  /// measurement declared no transfer.
   [[nodiscard]] double memoryBandwidthUtilization(double peakBandwidthGBs) const {
     const double ACHIEVED = transfers.bandwidthGBs();
     return (peakBandwidthGBs > 0.0) ? (100.0 * ACHIEVED / peakBandwidthGBs) : 0.0;

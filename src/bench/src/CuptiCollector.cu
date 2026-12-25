@@ -2,20 +2,24 @@
  * @file CuptiCollector.cu
  * @brief CUPTI Activity API implementation.
  *
- * Buffer-based model: register two callbacks; CUPTI fills our buffers with
- * activity records from kernel-launch threads; we walk the records in
- * stop() to populate the aggregate metrics. Every CUPTI call's result is
- * checked: a refusal to register, or to switch kernel records on, leaves the
- * collector unavailable with the reason; a refusal of the unified-memory
- * counters leaves the window without them, with the reason; a failed flush,
- * dropped records, records CUPTI could not read or, in a window recording
- * kernels, no record at all leave the window without stats, with the problem
- * named. A window can record the counters alone (collectKernelRecords(false)):
- * it switches no kernel kind on and reads no kernel record. Kernel records
- * that do not switch off, or a failed flush, end collection for every
- * collector of the process, and unified-memory counters that do not switch
- * off end the counters the same way: what CUPTI still holds or records would
- * reach a later window.
+ * Buffer-based model, one attach per window: start() registers two callbacks
+ * before it switches anything on, which attaches CUPTI to the process; CUPTI
+ * fills our buffers with activity records from kernel-launch threads; stop()
+ * walks the records to populate the aggregate metrics and detaches CUPTI, as
+ * CuptiCollector::stop() says, so a launch made after a window that detached
+ * runs without it. Every CUPTI call's result is checked: a refusal to
+ * register, or to detach, ends collection for every collector of the process;
+ * a refusal to switch kernel records on leaves the collector unavailable with
+ * the reason; a refusal of the unified-memory counters leaves the window
+ * without them, with the reason; device work CUDA did not finish, a failed
+ * flush, dropped records, records CUPTI could not read, a caller's device not
+ * made current again or, in a window recording kernels, no record at all
+ * leave the window without stats, with the problem named. A window can record
+ * the counters alone (collectKernelRecords(false)): it switches no kernel
+ * kind on and reads no kernel record. Kernel records that do not switch off,
+ * a failed flush or device work CUDA did not finish end collection too, and
+ * unified-memory counters that do not switch off end the counters for the
+ * process: what CUPTI still holds or records would reach a later window.
  */
 
 #include "src/bench/inc/CuptiCollector.hpp"
@@ -25,9 +29,7 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -36,13 +38,12 @@
 // The build decides (src/bench/CMakeLists.txt): COMPAT_CUPTI_AVAILABLE is 1
 // only when libcupti is linked. The presence of cupti.h decides nothing; it
 // sits in the CUDA toolkit's main include directory with or without the
-// library.
+// library. The CUPTI stand-in's tests (utst/fake_cupti/) give both headers
+// their own, with the runtime calls made outside a device build's code.
 #if defined(COMPAT_CUPTI_AVAILABLE) && COMPAT_CUPTI_AVAILABLE
 #define VERNIER_HAS_CUPTI 1
 #include <cupti.h>
-#if defined(__CUDACC__)
 #include <cuda_runtime.h>
-#endif
 #else
 #define VERNIER_HAS_CUPTI 0
 #endif
@@ -116,11 +117,12 @@ constexpr CUpti_ActivityUnifiedMemoryCounterKind UNIFIED_MEMORY_KINDS[] = {
     CUPTI_ACTIVITY_UNIFIED_MEMORY_COUNTER_KIND_THRASHING,
 };
 
+/// What a window keeps of one kernel record: plain values, which the
+/// completion callback copies into the vector each window reserves.
 struct KernelRecord {
   std::uint16_t registersPerThread{0};
   std::uint32_t staticSmemBytes{0};
   std::uint32_t dynamicSmemBytes{0};
-  std::string name;
 };
 
 /**
@@ -185,6 +187,7 @@ struct UnifiedMemoryTally {
 struct Aggregator {
   std::mutex mtx;
   std::vector<KernelRecord> records;
+  std::string firstKernelName;             ///< This window's first kernel record's name
   UnifiedMemoryTally unifiedMemory;        ///< This window's unified-memory records
   std::size_t dropped{0};                  ///< Records CUPTI dropped in this window
   CUptiResult droppedCount{CUPTI_SUCCESS}; ///< The first failed count of them, if any
@@ -192,8 +195,10 @@ struct Aggregator {
   bool enabled{false};
   bool countsKernels{false};       ///< The window recording kernels reads their records
   bool countsUnifiedMemory{false}; ///< The window recording the counters reads their records
-  /// Why no window of this process collects any more (a flush failed, or
-  /// kernel records did not switch off); empty while windows collect.
+  /// Why no later window of this process collects (CUDA did not finish a
+  /// window's work or could not wait for it, CUPTI refused the callbacks or
+  /// the detach, a flush failed, or kernel records did not switch off); empty
+  /// while windows collect.
   std::string collectionEnded;
   /// Why no window of this process records the unified-memory counters any
   /// more (their kind did not switch off); empty while windows can.
@@ -220,6 +225,7 @@ struct Aggregator {
   /** @brief Empties the window's records and counts (call with mtx held). */
   void clearWindow() {
     records.clear();
+    firstKernelName.clear();
     unifiedMemory = {};
     dropped = 0;
     droppedCount = CUPTI_SUCCESS;
@@ -238,6 +244,87 @@ std::string collectionEnded() {
   return aggregator().collectionEnded;
 }
 
+/** @brief Ends collection for the process with @p why, unless it has already ended. */
+void endCollection(const std::string& why) {
+  std::lock_guard<std::mutex> guard(aggregator().mtx);
+  if (aggregator().collectionEnded.empty()) {
+    aggregator().collectionEnded = why;
+  }
+}
+
+/**
+ * @brief Detaches CUPTI from the process (cuptiFinalize()): the last CUPTI
+ *        call of a window that attached it. A refusal ends collection for the
+ *        process, quoted by its number: any CUPTI call after it, the name
+ *        cuptiGetResultString() gives included, attaches CUPTI again.
+ * @return Empty when CUPTI detached; otherwise why collection ended.
+ */
+std::string detach() {
+  const CUptiResult DETACHED = cuptiFinalize();
+  if (DETACHED == CUPTI_SUCCESS) {
+    return {};
+  }
+  const std::string ENDS = "CUPTI did not detach (CUPTI result " +
+                           std::to_string(static_cast<long long>(DETACHED)) + ")";
+  endCollection(ENDS);
+  return ENDS;
+}
+
+/**
+ * @brief @p what, the device when @p device is one, and CUDA's name for
+ *        @p error, which is read back from cudaGetLastError() so that no
+ *        later CUDA call reports it as its own.
+ */
+std::string cudaFailure(const std::string& what, int device, cudaError_t error) {
+  static_cast<void>(cudaGetLastError());
+  return what + (device < 0 ? "" : " on device " + std::to_string(device)) + " (" +
+         cudaGetErrorName(error) + ")";
+}
+
+/**
+ * @brief Waits for the window's work (cudaDeviceSynchronize()), first in
+ *        CuptiCollector::stop(), which says why: the current device's when
+ *        @p devices is 0; otherwise each of devices 0 to @p devices - 1 made
+ *        current in turn for its wait, a device that fails keeping none of
+ *        the others from theirs, and the device current before made current
+ *        again. Each failure is read back from cudaGetLastError().
+ * @param[out] notRestored Set when the device current before could not be
+ *             made current again: that device and CUDA's error.
+ * @return Empty when the work finished; otherwise the first failure: why the
+ *         window's records, and collection, end.
+ */
+std::string finishDeviceWork(int devices, std::string& notRestored) {
+  constexpr const char* NOT_FINISHED = "CUDA did not finish the window's work";
+  constexpr const char* NOT_WAITED = "CUDA could not wait for the window's work";
+  if (devices == 0) {
+    const cudaError_t FINISHED = cudaDeviceSynchronize();
+    return (FINISHED == cudaSuccess) ? std::string() : cudaFailure(NOT_FINISHED, -1, FINISHED);
+  }
+  int caller = 0;
+  const cudaError_t NAMED = cudaGetDevice(&caller);
+  if (NAMED != cudaSuccess) {
+    return cudaFailure(NOT_WAITED, -1, NAMED);
+  }
+  std::string first;
+  for (int device = 0; device < devices; ++device) {
+    std::string failed;
+    const cudaError_t SWITCHED = cudaSetDevice(device);
+    if (SWITCHED != cudaSuccess) {
+      failed = cudaFailure(NOT_WAITED, device, SWITCHED);
+    } else if (const cudaError_t FINISHED = cudaDeviceSynchronize(); FINISHED != cudaSuccess) {
+      failed = cudaFailure(NOT_FINISHED, device, FINISHED);
+    }
+    if (first.empty()) {
+      first = failed;
+    }
+  }
+  if (const cudaError_t RESTORED = cudaSetDevice(caller); RESTORED != cudaSuccess) {
+    notRestored = cudaFailure(
+        "CUDA could not make device " + std::to_string(caller) + " current again", -1, RESTORED);
+  }
+  return first;
+}
+
 /** @brief CUPTI's name for @p result, or its number when CUPTI gives none. */
 std::string resultName(CUptiResult result) {
   const char* text = nullptr;
@@ -248,28 +335,27 @@ std::string resultName(CUptiResult result) {
 }
 
 /**
- * @brief Has this process use unified memory once, before CUPTI first
- *        records its counters here.
+ * @brief Has the process use unified memory after CUPTI attached, before a
+ *        window configures the counters.
  *
- * In a process that never allocated managed memory, CUPTI switches
- * CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER on at once and takes about 2 s to
- * switch it off, every window; once the process has used unified memory, the
- * two take about 20 and 12 ms (CUDA 13.1, driver 580). One 4 KiB managed
- * allocation, freed at once, is that use. Built only where CUDA compiles this
- * file: the CUPTI stand-in's tests have no device.
+ * CUPTI records the counters, and switches
+ * CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER on and off in about 20 and 12 ms,
+ * once the process has used unified memory since CUPTI attached (CUDA 13.1,
+ * driver 580). Without that use it takes about 2 s to switch the kind off, and
+ * a window attached after a detach reads every counter as zero, whatever
+ * managed memory the process used before. One 4 KiB managed allocation, freed
+ * at once, is that use; each window asking for the counters makes it, since
+ * each window attaches CUPTI anew. Built only where CUDA compiles this file:
+ * the CUPTI stand-in's tests have no device.
  */
-void engageUnifiedMemoryOnce() {
+void engageUnifiedMemory() {
 #if defined(__CUDACC__)
-  static const bool ENGAGED = [] {
-    void* page = nullptr;
-    if (cudaMallocManaged(&page, 4096) == cudaSuccess) {
-      cudaFree(page);
-    } else {
-      static_cast<void>(cudaGetLastError()); // no managed memory here: nothing to engage
-    }
-    return true;
-  }();
-  static_cast<void>(ENGAGED);
+  void* page = nullptr;
+  if (cudaMallocManaged(&page, 4096) == cudaSuccess) {
+    cudaFree(page);
+  } else {
+    static_cast<void>(cudaGetLastError()); // no managed memory here: nothing to engage
+  }
 #endif
 }
 
@@ -338,8 +424,12 @@ extern "C" void CUPTIAPI cuptiBufferCompleted(CUcontext ctx, uint32_t streamId, 
       r.registersPerThread = k->registersPerThread;
       r.staticSmemBytes = k->staticSharedMemory;
       r.dynamicSmemBytes = k->dynamicSharedMemory;
-      r.name = k->name ? k->name : "?";
-      agg.records.push_back(std::move(r));
+      // The window's first record alone gives its name: one string copied a
+      // window, not one a record.
+      if (agg.records.empty()) {
+        agg.firstKernelName = k->name ? k->name : "?";
+      }
+      agg.records.push_back(r);
     } else if (record->kind == CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER &&
                agg.countsUnifiedMemory) {
       agg.unifiedMemory.add(*reinterpret_cast<CUpti_ActivityUnifiedMemoryCounter2*>(record));
@@ -371,14 +461,16 @@ struct CuptiCollector::Impl {
   bool unifiedMemoryRunning{false}; ///< This window switched the counters' kind on
   std::string unifiedMemoryRefusal; ///< Why the last window that was to record them did not
   std::optional<UnifiedMemoryProfile> unifiedMemory; ///< The last window's counters
+  int windowDevices{0}; ///< start(int)'s devices, each waited for at stop(); 0, the current one
 
 #if VERNIER_HAS_CUPTI
   /**
-   * @brief Asks CUPTI for this window's unified-memory counters: the five
-   *        kinds configured, then their activity kind switched on. A refusal
-   *        leaves the window without them and says why; kernel records go on.
-   *        After a window of this process whose counters did not switch off,
-   *        no window asks again.
+   * @brief Asks CUPTI for this window's unified-memory counters, after the
+   *        window's attach: unified memory used (engageUnifiedMemory()), the
+   *        five kinds configured, then their activity kind switched on. A
+   *        refusal leaves the window without them and says why; kernel
+   *        records go on. After a window of this process whose counters did
+   *        not switch off, no window asks again.
    */
   void startUnifiedMemory() {
     {
@@ -388,7 +480,7 @@ struct CuptiCollector::Impl {
         return;
       }
     }
-    engageUnifiedMemoryOnce();
+    engageUnifiedMemory();
     CUpti_ActivityUnifiedMemoryCounterConfig config[std::size(UNIFIED_MEMORY_KINDS)];
     for (std::size_t i = 0; i < std::size(UNIFIED_MEMORY_KINDS); ++i) {
       // The scope and device id are deprecated (CUDA 7.0): the counters are
@@ -425,16 +517,16 @@ struct CuptiCollector::Impl {
 };
 
 CuptiCollector::CuptiCollector(bool forceDisabled) {
-  // Decide before acquiring or registering anything: registering the
-  // callbacks, before any cuptiActivityEnable, is already enough to keep an
-  // nsys session from recording kernels (observed with nsys 2025.3.2), so a
-  // later check in start() would come too late. The decision is
-  // profiler_env::cuptiMustYield() (the explicit override or an nsys/ncu
-  // session), the one the GPU harness passes in as forceDisabled, so a direct
-  // caller gets the same rule; an explicit forceDisabled request wins over it.
-  // An invalid VERNIER_DISABLE_CUPTI throws here, a configuration error,
-  // before any CUPTI call, in a build without CUPTI too. Leaving available_
-  // false keeps start()/stop()/stats() as safe no-ops.
+  // Only the decision, and no CUPTI call: each window registers the callbacks
+  // at its start(), and registering them, before any cuptiActivityEnable, is
+  // already enough to keep an nsys session from recording kernels (observed
+  // with nsys 2025.3.2), so a collector that stands down never registers. The
+  // decision is profiler_env::cuptiMustYield() (the explicit override or an
+  // nsys/ncu session), the one the GPU harness passes in as forceDisabled, so
+  // a direct caller gets the same rule; an explicit forceDisabled request wins
+  // over it. An invalid VERNIER_DISABLE_CUPTI throws here, a configuration
+  // error, before any CUPTI call, in a build without CUPTI too. Leaving
+  // available_ false keeps start()/stop()/stats() as safe no-ops.
   const bool YIELD = forceDisabled || profiler_env::cuptiMustYield();
   impl_ = new Impl();
   if (YIELD) {
@@ -449,14 +541,6 @@ CuptiCollector::CuptiCollector(bool forceDisabled) {
   if (!impl_->unavailableReason.empty()) {
     return;
   }
-  const CUptiResult REGISTERED =
-      cuptiActivityRegisterCallbacks(cuptiBufferRequested, cuptiBufferCompleted);
-  if (REGISTERED != CUPTI_SUCCESS) {
-    impl_->unavailableReason =
-        "CUPTI refused the collector's activity callbacks (" + resultName(REGISTERED) + ")";
-    return;
-  }
-  aggregator().records.reserve(RECORD_RESERVE);
   available_ = true;
 #else
   impl_->unavailableReason = "this build has no CUPTI";
@@ -487,11 +571,14 @@ const std::string& CuptiCollector::unifiedMemoryRefusal() const noexcept {
 
 const std::string& CuptiCollector::windowProblem() const noexcept { return impl_->windowProblem; }
 
-void CuptiCollector::start() {
+void CuptiCollector::start() { start(0); }
+
+void CuptiCollector::start(int deviceCount) {
   if (running_)
     return;
   // A new window: nothing of the last one carries over, also when this one
   // collects nothing.
+  impl_->windowDevices = (deviceCount > 0) ? deviceCount : 0;
   stats_ = {};
   impl_->windowProblem.clear();
   impl_->unifiedMemory.reset();
@@ -501,29 +588,39 @@ void CuptiCollector::start() {
   if (!available_)
     return;
 #if VERNIER_HAS_CUPTI
-  std::string ended;
-  {
-    std::lock_guard<std::mutex> guard(aggregator().mtx);
-    ended = aggregator().collectionEnded;
-    if (ended.empty()) {
-      aggregator().clearWindow();
-      aggregator().countsKernels = impl_->kernelRecordsAsked;
-      aggregator().countsUnifiedMemory = false;
-      aggregator().enabled = true;
-    }
-  }
   // Another collector of this process ended collection since this one was
   // built.
-  if (!ended.empty()) {
+  const std::string ENDED = collectionEnded();
+  if (!ENDED.empty()) {
     available_ = false;
-    impl_->unavailableReason = ended;
+    impl_->unavailableReason = ENDED;
     return;
+  }
+  // The attach: the window's first CUPTI call registers the callbacks, before
+  // anything is switched on. A refusal ends collection for the process.
+  const CUptiResult REGISTERED =
+      cuptiActivityRegisterCallbacks(cuptiBufferRequested, cuptiBufferCompleted);
+  if (REGISTERED != CUPTI_SUCCESS) {
+    available_ = false;
+    impl_->unavailableReason =
+        "CUPTI refused the collector's activity callbacks (" + resultName(REGISTERED) + ")";
+    endCollection(impl_->unavailableReason);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> guard(aggregator().mtx);
+    aggregator().clearWindow();
+    aggregator().records.reserve(RECORD_RESERVE);
+    aggregator().countsKernels = impl_->kernelRecordsAsked;
+    aggregator().countsUnifiedMemory = false;
+    aggregator().enabled = true;
   }
   // CONCURRENT_KERNEL records only, unless the window is for the counters
   // alone. KERNEL records would serialize every kernel the GPU runs while
   // they are on (cupti_activity.h), so kernels a launch runs on two streams at
   // once would be timed one after the other; the two kinds exclude each other
-  // (CUPTI_ERROR_NOT_COMPATIBLE).
+  // (CUPTI_ERROR_NOT_COMPATIBLE). A refusal leaves the collector unavailable
+  // and detaches CUPTI again: the window does not run.
   if (impl_->kernelRecordsAsked) {
     const CUptiResult ENABLED = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
     if (ENABLED != CUPTI_SUCCESS) {
@@ -535,6 +632,7 @@ void CuptiCollector::start() {
       available_ = false;
       impl_->unavailableReason =
           "CUPTI refused to record kernel activity (" + resultName(ENABLED) + ")";
+      static_cast<void>(detach());
       return;
     }
     impl_->kernelRecordsRunning = true;
@@ -551,6 +649,10 @@ void CuptiCollector::stop() {
     return;
 
 #if VERNIER_HAS_CUPTI
+  // In the order the header gives: the window's work first.
+  std::string notRestored;
+  const std::string UNFINISHED = finishDeviceWork(impl_->windowDevices, notRestored);
+
   // 1 = force: partly filled buffers are handed over too. The flush comes
   // before either kind is switched off: switched off first, the
   // unified-memory kind loses the window's device-side records (the
@@ -568,9 +670,10 @@ void CuptiCollector::stop() {
   const CUptiResult COUNTED = cuptiActivityGetNumDroppedRecords(nullptr, 0, &droppedUnbuffered);
 
   // Aggregate under the mutex. A buffer CUPTI completes after this finds the
-  // aggregator disabled and is freed unread; after a failed flush or disable
-  // no window of the process enables it again (below).
+  // aggregator disabled and is freed unread; once collection has ended no
+  // window of the process enables it again (below).
   std::vector<KernelRecord> snapshot;
+  std::string firstKernelName;
   UnifiedMemoryTally unifiedMemory;
   std::size_t dropped = 0;
   CUptiResult droppedCount = CUPTI_SUCCESS;
@@ -583,18 +686,24 @@ void CuptiCollector::stop() {
     aggregator().countsUnifiedMemory = false;
     snapshot = std::move(aggregator().records);
     aggregator().records.clear();
+    firstKernelName = std::move(aggregator().firstKernelName);
+    aggregator().firstKernelName.clear();
     unifiedMemory = aggregator().unifiedMemory;
     dropped = aggregator().dropped;
     droppedCount = aggregator().droppedCount;
     walkError = aggregator().walkError;
   }
 
-  // Kernel records still on would arrive after this window, and a buffer a
-  // failed flush did not hand over may come later: either would be read into
-  // the next window of any collector of this process, so collection ends for
-  // the process, and every collector says why.
+  // Records of work CUDA did not finish, kernel records still on, or a
+  // buffer a failed flush did not hand over may arrive after this window:
+  // each would be read into the next window of any collector of this
+  // process, so collection ends for the process, and every collector says
+  // why. Unfinished work is the first reason: CUPTI's own failures can
+  // follow from it.
   std::string ends;
-  if (DISABLED != CUPTI_SUCCESS) {
+  if (!UNFINISHED.empty()) {
+    ends = UNFINISHED;
+  } else if (DISABLED != CUPTI_SUCCESS) {
     ends = "CUPTI did not stop recording kernel activity (" + resultName(DISABLED) + ")";
   } else if (FLUSHED != CUPTI_SUCCESS) {
     ends = "CUPTI failed to flush its activity buffers (" + resultName(FLUSHED) + ")";
@@ -602,10 +711,7 @@ void CuptiCollector::stop() {
   if (!ends.empty()) {
     available_ = false;
     impl_->unavailableReason = ends;
-    std::lock_guard<std::mutex> guard(aggregator().mtx);
-    if (aggregator().collectionEnded.empty()) {
-      aggregator().collectionEnded = ends;
-    }
+    endCollection(ends);
   }
   // Unified-memory records still on reach no later window (the aggregator
   // reads them only in a window that switched their kind on itself), and no
@@ -621,8 +727,14 @@ void CuptiCollector::stop() {
   }
 
   // A count or a median from part of a window is not published: the window
-  // reports no launch and no counter, and names what went wrong.
-  if (FLUSHED != CUPTI_SUCCESS) {
+  // reports no launch and no counter, and names what went wrong. Nor is one
+  // from a window that left another device current than its caller's, which
+  // would otherwise read as clean.
+  if (!UNFINISHED.empty()) {
+    impl_->windowProblem = UNFINISHED;
+  } else if (!notRestored.empty()) {
+    impl_->windowProblem = notRestored;
+  } else if (FLUSHED != CUPTI_SUCCESS) {
     impl_->windowProblem =
         "CUPTI failed to flush its activity buffers (" + resultName(FLUSHED) + ")";
   } else if (droppedCount != CUPTI_SUCCESS) {
@@ -656,13 +768,8 @@ void CuptiCollector::stop() {
   stats_ = {};
   if (impl_->windowProblem.empty() && !snapshot.empty()) {
     stats_.kernelLaunches = snapshot.size();
-    stats_.firstKernelName = snapshot.front().name;
 
-    auto medianU16 = [](std::vector<std::uint16_t>& v) -> std::uint16_t {
-      std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
-      return v[v.size() / 2];
-    };
-    auto medianU32 = [](std::vector<std::uint32_t>& v) -> std::uint32_t {
+    auto median = [](auto& v) {
       std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
       return v[v.size() / 2];
     };
@@ -681,10 +788,23 @@ void CuptiCollector::stop() {
       if (r.registersPerThread > regsMax)
         regsMax = r.registersPerThread;
     }
-    stats_.registersMedian = medianU16(regs);
+    stats_.registersMedian = median(regs);
     stats_.registersMax = regsMax;
-    stats_.staticSmemBytes = medianU32(ssmem);
-    stats_.dynamicSmemBytes = medianU32(dsmem);
+    stats_.staticSmemBytes = median(ssmem);
+    stats_.dynamicSmemBytes = median(dsmem);
+    stats_.firstKernelName = std::move(firstKernelName);
+  }
+
+  // The detach, also after a window that ended collection, so that CUPTI
+  // stays attached to no later launch; none after unfinished work or a
+  // failed flush (the header's stop()). A refusal ends collection; the
+  // records are already read.
+  if (UNFINISHED.empty() && FLUSHED == CUPTI_SUCCESS) {
+    const std::string NOT_DETACHED = detach();
+    if (!NOT_DETACHED.empty() && available_) {
+      available_ = false;
+      impl_->unavailableReason = NOT_DETACHED;
+    }
   }
 #endif
 

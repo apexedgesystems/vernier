@@ -9,7 +9,11 @@
  * numbers, each with its UUID, and, for each reading of each device, what the
  * first call and every later call answer (a window's start and its end), and
  * the stand-in counts initialisations and shutdowns. Result codes and texts
- * are NVML's.
+ * are NVML's, checked against NVML 13.580.178.04 (driver 580.178.04, an RTX
+ * 5000 Ada laptop GPU): each code below has NVML's value and the text
+ * nvmlErrorString gives it, a value NVML has no name for (50, for one) is
+ * "Unknown Error" there and here, and a UUID no device has is
+ * NVML_ERROR_NOT_FOUND.
  */
 
 #include <cstring>
@@ -166,6 +170,7 @@ inline nvmlReturn_t nvmlDeviceGetTemperature(nvmlDevice_t device, nvmlTemperatur
   return fake_nvml::answer(device->temperatureC, celsius);
 }
 
+/** @brief NVML's text for each code above, and "Unknown Error" for any other value, as NVML's. */
 inline const char* nvmlErrorString(nvmlReturn_t result) {
   switch (result) {
   case NVML_SUCCESS:
@@ -185,7 +190,7 @@ inline const char* nvmlErrorString(nvmlReturn_t result) {
   case NVML_ERROR_UNKNOWN:
     return "Unknown Error";
   }
-  return nullptr;
+  return "Unknown Error";
 }
 
 #endif // VERNIER_BENCH_UTST_FAKE_NVML_H

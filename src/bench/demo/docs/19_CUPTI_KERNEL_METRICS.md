@@ -40,9 +40,9 @@ The test's warmup runs before all of this.
 **In Vernier:** no flag. Every kernel test of a GPU build does this, and
 `--csv` writes the row. A cell its source cannot fill (a build without
 CUPTI, CUPTI standing down for an Nsight session, NVML that does not answer)
-is empty, never 0, and the run says so on stderr: CUPTI standing down at
-every measurement, what else holds for the whole run once per process, and
-what concerns one measurement with the test's name.
+is empty, never 0, and the run says so on stderr: CUPTI standing down and
+what else holds for the whole run once per process, and what concerns one
+measurement with the test's name.
 
 **Needs:** a CUDA device, the toolkit on `PATH`, and a GPU build: see the
 rig's [setup](../../docs/rigs/RIG_THOR_AGX.md#2-one-time-setup) and
@@ -107,22 +107,22 @@ Note: Google Test filter = NsightProfiler.Kernel*
 [----------] 2 tests from NsightProfiler
 [ RUN      ] NsightProfiler.KernelOneThreadPerBlock
 [gpu] NVML reported no SM clock, maximum SM clock, power draw, power limit or GPU temperature (Not Supported): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
-[NsightProfiler.KernelOneThreadPerBlock]  2994.106 us/call  CV=0.0%  ~334 calls/s  (p10=2993.820 p90=2994.732 sd=0.495)
-[       OK ] NsightProfiler.KernelOneThreadPerBlock (881 ms)
+[NsightProfiler.KernelOneThreadPerBlock]  2994.586 us/call  CV=0.0%  ~334 calls/s  (p10=2994.133 p90=2995.332 sd=0.662)
+[       OK ] NsightProfiler.KernelOneThreadPerBlock (3818 ms)
 [ RUN      ] NsightProfiler.Kernel256ThreadsPerBlock
-[NsightProfiler.Kernel256ThreadsPerBlock]  20.622 us/call  CV=0.7%  ~48.5K calls/s  (p10=20.561 p90=20.870 sd=0.151)
-[       OK ] NsightProfiler.Kernel256ThreadsPerBlock (28 ms)
-[----------] 2 tests from NsightProfiler (909 ms total)
+[NsightProfiler.Kernel256ThreadsPerBlock]  20.623 us/call  CV=2.3%  ~48.5K calls/s  (p10=20.573 p90=20.978 sd=0.487)
+[       OK ] NsightProfiler.Kernel256ThreadsPerBlock (24 ms)
+[----------] 2 tests from NsightProfiler (3842 ms total)
 
 [----------] Global test environment tear-down
-[==========] 2 tests from 1 test suite ran. (909 ms total)
+[==========] 2 tests from 1 test suite ran. (3842 ms total)
 [  PASSED  ] 2 tests.
 
 =========================================================================================
 Test                                      Median (us)     CV%     Calls/s  Status
 -----------------------------------------------------------------------------------------
-NsightProfiler.KernelOneThreadPerBlock       2994.106    0.0%         334  OK
-NsightProfiler.Kernel256ThreadsPerBlock        20.622    0.7%       48.5K  OK
+NsightProfiler.KernelOneThreadPerBlock       2994.586    0.0%         334  OK
+NsightProfiler.Kernel256ThreadsPerBlock        20.623    2.3%       48.5K  OK
 -----------------------------------------------------------------------------------------
 2 tests | 2 stable | 0 unstable
 ```
@@ -130,7 +130,7 @@ NsightProfiler.Kernel256ThreadsPerBlock        20.622    0.7%       48.5K  OK
 What to read: the `[gpu]` line first. It holds for the whole run, so it is
 printed once, at the first measurement, and it names the six NVML cells that
 stay empty in both rows and why: NVML on this rig answers `Not Supported` to
-each reading. Then the medians: 2,994.1 us per launch at one thread per block,
+each reading. Then the medians: 2,994.6 us per launch at one thread per block,
 20.62 us at 256, 145.2 times as long.
 
 ## Step 2: Read the GPU Columns
@@ -149,8 +149,8 @@ awk -F, -v cols=test,wallMedian,kernelTimeUs,transferTimeUs,h2dBytes,d2hBytes,oc
 
 ```
 test                   NsightProfiler.KernelOneThreadPerBlock  NsightProfiler.Kernel256ThreadsPerBlock
-wallMedian             2994.11                                 20.6216
-kernelTimeUs           2994.105530                             20.621600
+wallMedian             2994.59                                 20.6232
+kernelTimeUs           2994.586372                             20.623200
 transferTimeUs         0.000000                                0.000000
 h2dBytes               0                                       0
 d2hBytes               0                                       0
@@ -171,14 +171,15 @@ memBandwidthGBs        -                                       -
 ```
 
 The header row names the rest: the device and its compute capability, the
-multi-GPU columns, which a single-GPU test leaves empty except `deviceCount`,
-1, and the unified-memory columns, empty in a run without `--capture-um`.
+multi-GPU columns, which a single-GPU test leaves empty except `deviceId`, the
+device it ran on, and `deviceCount`, 1, and the unified-memory columns, empty
+in a run without `--capture-um`.
 
 ## Where Each Column Comes From
 
 | Column                                          | Source                                                                                                                                            | What it covers                                                                                             | Here                                                       |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `kernelTimeUs`                                  | CUDA events before the first and after the last of `--cycles` launches, divided by the cycle count; the median of the `--repeats` samples         | the stream from the first launch to the end of the last, per launch: the kernels and any time between them | 2,994.1 and 20.62 us                                       |
+| `kernelTimeUs`                                  | CUDA events before the first and after the last of `--cycles` launches, divided by the cycle count; the median of the `--repeats` samples         | the stream from the first launch to the end of the last, per launch: the kernels and any time between them | 2,994.6 and 20.62 us                                       |
 | `wallMedian`                                    | the same samples, plus each repeat's copy legs                                                                                                    | one call: the copies in, one launch, the copies out                                                        | the kernel time, to the printed digits: no copies declared |
 | `transferTimeUs`, `h2dBytes`, `d2hBytes`        | event pairs around the copies the test declares, and their bytes                                                                                  | declared copies only                                                                                       | 0: none declared, so none timed                            |
 | `occupancy`                                     | the harness's estimate (below)                                                                                                                    | the launch configuration and the device's limits, not the run                                              | 0.5 and 1.0                                                |
@@ -214,9 +215,11 @@ this GPU holds 1,536 threads (48 warps) and at most 24 blocks, limits
 walkthrough 11's Nsight Compute report reads too. One thread per block is one
 warp per block, and 24 blocks are 24 warps: 0.5. Blocks of 256 threads are 8
 warps each, and 6 of them fill the 1,536 threads: 48 warps, 1.0.
-The estimate counts the thread and block limits and the dynamic shared memory
-the launch declares, not registers or the kernel's static shared memory, and
-it knows nothing of how the kernel then runs. Nsight Compute measures the
+The estimate counts the warps an SM holds, a block's threads rounded up to
+whole warps, the SM's block limit and the dynamic shared memory the launch
+declares, taken in 128-byte units with the runtime's reserve for each block;
+it counts no registers and no static shared memory, and it knows nothing of
+how the kernel then runs. Nsight Compute measures the
 occupancy a kernel achieves; walkthrough 11 reads it for these two shapes
 ([Step 4 there](11_NSIGHT_PROFILER.md#step-4-what-limits-the-kernel-nsight-compute)),
 below the estimate in both. In code the estimate is
@@ -229,10 +232,10 @@ the timed launches and the warmup excluded. The registers are what each thread
 was given at launch: 16 per thread, where the kernel compiles to 10 (Step 3).
 Turning the collector off changes the times by little here. With it off (the
 override in [If It Does Not Match](#if-it-does-not-match)), the kernel read
-2,995.9 us at one thread per block and 20.58 us at 256; with it on, the five
+2,994.5 us at one thread per block and 20.58 us at 256; with it on, the five
 locked runs [What Should Reproduce](#what-should-reproduce) counts read
-2,987.8 to 2,994.1 us and 20.58 to 20.62 us. The one-thread kernel with it off
-is 1.8 us above the slowest of them, less than the 6.3 us they spread over.
+2,989.5 to 2,998.4 us and 20.58 to 20.64 us. Both readings with it off fall
+inside those ranges.
 
 **The NVML cells are readings at the window's ends.** NVML is read once at
 each end of the measured repeats: the clock and temperature cells are the
@@ -242,7 +245,7 @@ publishes it only for a window of 1.5 s or more, a rule of its own. On this
 rig NVML finds the device, which it looks up by the CUDA device's UUID, and
 answers `Not Supported` to every reading, so all six cells are empty. On a GPU
 whose NVML answers, they are filled, the power draw only for a long enough
-window. Step 1's windows are shorter: 200 launches of 2,994 us, about 0.6 s,
+window. Step 1's windows are shorter: 200 launches of 2,995 us, about 0.6 s,
 at one thread per block, and about 4 ms at 256. On such a GPU its `powerDrawW`
 stays empty, and the run says so once, in a `[gpu]` line of its own.
 
@@ -259,7 +262,7 @@ Captured output, with the lines above the kernel's entry cut:
 Resource usage:
  Common:
   GLOBAL:0
- Function _ZN7vernier5bench4demo47_GLOBAL__N__c239d6f4_14_SaxpyKernel_cu_2e849e8111saxpyKernelEfPKfPfm:
+ Function _ZN7vernier5bench4demo47_GLOBAL__N__1c4ae2d6_14_SaxpyKernel_cu_2e849e8111saxpyKernelEfPKfPfm:
   REG:10 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:928 TEXTURE:0 SURFACE:0 SAMPLER:0
 ```
 
@@ -299,10 +302,10 @@ Running: nsys profile -o bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profil
 [nsight] this process runs under nsys, which writes the report when the process exits.
 [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
 [gpu] NVML reported no SM clock, maximum SM clock, power draw, power limit or GPU temperature (Not Supported): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
-[NsightProfiler.KernelOneThreadPerBlock]  2888.096 us/call  CV=0.1%  ~346 calls/s  (p10=2887.758 p90=2890.579 sd=1.572)
-[       OK ] NsightProfiler.KernelOneThreadPerBlock (412 ms)
+[NsightProfiler.KernelOneThreadPerBlock]  2889.229 us/call  CV=0.0%  ~346 calls/s  (p10=2888.160 p90=2890.895 sd=1.407)
+[       OK ] NsightProfiler.KernelOneThreadPerBlock (397 ms)
 ...
-[bench] nsight wrote bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep (127340 bytes)
+[bench] nsight wrote bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep (129904 bytes)
 [nsight] wrote the nsys stats summaries into bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight
 ```
 
@@ -317,7 +320,7 @@ and the report script it runs, and the report's title):
 ...
  Time (%)  Total Time (ns)  Instances   Avg (ns)     Med (ns)    Min (ns)   Max (ns)   StdDev (ns)                                             Name
  --------  ---------------  ---------  -----------  -----------  ---------  ---------  -----------  ------------------------------------------------------------------------------------------
-    100.0      205,293,440         71  2,891,456.9  2,888,992.0  2,858,272  3,239,616     43,174.6  vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)
+    100.0      205,418,592         71  2,893,219.6  2,889,312.0  2,866,400  3,304,224     50,634.1  vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)
 ```
 
 The same command with `--gtest_filter=NsightProfiler.Kernel256ThreadsPerBlock`
@@ -333,7 +336,7 @@ the result line:
 [bench] removed bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/cuda_gpu_mem_size_sum.txt from a previous run
 [bench] removed bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/cuda_gpu_mem_time_sum.txt from a previous run
 ...
-[NsightProfiler.Kernel256ThreadsPerBlock]  24.816 us/call  CV=0.5%  ~40.3K calls/s  (p10=24.694 p90=24.952 sd=0.131)
+[NsightProfiler.Kernel256ThreadsPerBlock]  24.798 us/call  CV=0.7%  ~40.3K calls/s  (p10=24.690 p90=25.017 sd=0.170)
 ...
 ```
 
@@ -343,7 +346,7 @@ Its `cuda_gpu_kern_sum.txt`, cut the same way:
 ...
  Time (%)  Total Time (ns)  Instances  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)                                             Name
  --------  ---------------  ---------  --------  --------  --------  --------  -----------  ------------------------------------------------------------------------------------------
-    100.0        1,618,912         71  22,801.6  22,432.0    22,336    40,288      2,250.6  vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)
+    100.0        1,619,264         71  22,806.5  22,400.0    22,336    40,032      2,209.1  vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)
 ```
 
 Each test ran 71 kernels: 11 warmup launches and the 60 measured (20 cycles
@@ -351,15 +354,15 @@ times 3 repeats). Within each run:
 
 | Shape                 | events, per launch | Nsight Systems, median kernel | difference |
 | --------------------- | ------------------ | ----------------------------- | ---------- |
-| one thread per block  | 2,888.1 us         | 2,889.0 us                    | 0.03%      |
-| 256 threads per block | 24.82 us           | 22.43 us                      | 2.4 us     |
+| one thread per block  | 2,889.2 us         | 2,889.3 us                    | 0.003%     |
+| 256 threads per block | 24.80 us           | 22.40 us                      | 2.4 us     |
 
 For the 3 ms kernel the two agree. For the 22 us kernel the events also hold
 the time on the stream between one kernel and the next, which a kernel's own
 duration leaves out: 2.4 us a launch here.
 
-Both runs also differ from Step 1's run without a profiler: 24.82 against
-20.62 us at 256 threads, 2,888 against 2,994 us at one. A run under a profiler
+Both runs also differ from Step 1's run without a profiler: 24.80 against
+20.62 us at 256 threads, 2,889 against 2,995 us at one. A run under a profiler
 is a run of its own, so set `kernelTimeUs` against the kernel durations of the
 same run.
 
@@ -367,29 +370,29 @@ same run.
 
 | Reading                                    | On this rig                                                                                                      | Elsewhere                                                                  |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| one thread vs 256 per block, per launch    | 145.2x; 144.9x to 145.4x over five runs, clocks locked; 141.4x to 145.2x over three, clocks left to the governor | one thread per block stays far slower; the size depends on the GPU         |
+| one thread vs 256 per block, per launch    | 145.2x; 144.9x to 145.7x over five runs, clocks locked; 141.6x to 145.4x over three, clocks left to the governor | one thread per block stays far slower; the size depends on the GPU         |
 | `cuptiKernelLaunches`                      | 20 in both rows (`--cycles`, at most 1,000)                                                                      | the same wherever CUPTI collects                                           |
 | `cuptiRegistersMedian` / compiled          | 16 / 10                                                                                                          | the compiled count depends on the compiler and architecture                |
 | `occupancy`                                | 0.5 and 1.0                                                                                                      | depends on the SM's limits                                                 |
 | NVML cells                                 | all six empty, `Not Supported`                                                                                   | filled where NVML answers; `powerDrawW` only for a window of 1.5 s or more |
-| `kernelTimeUs` vs Nsight Systems, same run | 0.03 to 0.13% apart at one thread per block; 2.4 to 3.5 us a launch apart at 256 (three runs of each)            | close for long kernels; the gap between launches shows on short ones       |
-| absolute times                             | 2,994.1 / 20.62 us                                                                                               | will differ                                                                |
+| `kernelTimeUs` vs Nsight Systems, same run | 0.003 to 0.08% apart at one thread per block; 2.4 to 3.8 us a launch apart at 256 (three runs of each)           | close for long kernels; the gap between launches shows on short ones       |
+| absolute times                             | 2,994.6 / 20.62 us                                                                                               | will differ                                                                |
 
 The eight runs are Step 1's command: Step 1's own, the reference and three
 more with the clocks locked, and three with the clocks left to the governor.
 The non-timing cells were the same in all eight. The three runs of each shape
 under Nsight Systems are Step 4's and two more of the same commands. The
 ranges describe those runs; another run can land outside them. The 256-thread
-kernel is the noisiest reading on the page: its within-run CV ran from 0.3% to
-1.1% over the locked runs and from 2.1% to 3.2% with the clocks left to the
+kernel is the noisiest reading on the page: its within-run CV ran from 0.6% to
+3.8% over the locked runs and from 2.5% to 3.7% with the clocks left to the
 governor, against 0.0% for the one-thread kernel.
 
 ## If It Does Not Match
 
 - **The `cupti*` cells are empty.** The common causes each say so. Inside an
-  Nsight session (Step 4), or with `VERNIER_DISABLE_CUPTI=1`, every
-  measurement prints a line saying so. Step 1's command with the override,
-  writing a CSV of its own:
+  Nsight session (Step 4), or with `VERNIER_DISABLE_CUPTI=1`, the run prints a
+  line saying so, once. Step 1's command with the override, writing a CSV of
+  its own:
 
   ```bash
   VERNIER_DISABLE_CUPTI=1 taskset -c 13 ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --gtest_filter='NsightProfiler.Kernel*' --cycles 20 --repeats 10 --csv cupti_off.csv
@@ -403,11 +406,10 @@ governor, against 0.0% for the one-thread kernel.
   [ RUN      ] NsightProfiler.KernelOneThreadPerBlock
   [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
   [gpu] NVML reported no SM clock, maximum SM clock, power draw, power limit or GPU temperature (Not Supported): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
-  [NsightProfiler.KernelOneThreadPerBlock]  2995.922 us/call  CV=0.0%  ~334 calls/s  (p10=2995.541 p90=2996.295 sd=0.340)
-  [       OK ] NsightProfiler.KernelOneThreadPerBlock (805 ms)
+  [NsightProfiler.KernelOneThreadPerBlock]  2994.501 us/call  CV=0.0%  ~334 calls/s  (p10=2994.066 p90=2995.422 sd=0.671)
+  [       OK ] NsightProfiler.KernelOneThreadPerBlock (795 ms)
   [ RUN      ] NsightProfiler.Kernel256ThreadsPerBlock
-  [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
-  [NsightProfiler.Kernel256ThreadsPerBlock]  20.580 us/call  CV=0.8%  ~48.6K calls/s  (p10=20.534 p90=20.942 sd=0.172)
+  [NsightProfiler.Kernel256ThreadsPerBlock]  20.583 us/call  CV=0.3%  ~48.6K calls/s  (p10=20.537 p90=20.658 sd=0.072)
   ...
   ```
 
@@ -420,7 +422,7 @@ governor, against 0.0% for the one-thread kernel.
   ```
 
   The timing cells are measured either way, since the events time the repeats
-  whatever the collector does: the override run read 2,995.9 and 20.58 us.
+  whatever the collector does: the override run read 2,994.5 and 20.58 us.
 
 - **`occupancy` is empty.** A kernel measured without `withLaunchConfig` has
   no launch shape to estimate from, and the run names it at each measurement.
@@ -482,8 +484,8 @@ Captured output, with Step 1's `kernel_metrics.csv` as the candidate:
 ```
 Test                                         Baseline     Candidate       Delta         %   Base CV   Cand CV        Result
 ---------------------------------------  ------------  ------------  ----------  --------  --------  --------  ------------
-NsightProfiler.Kernel256ThreadsPerBlock      20.58400      20.62160    +0.03760     +0.2%      1.1%      0.7%  neutral
-NsightProfiler.KernelOneThreadPerBlock     2992.71000    2994.11000    +1.40000     +0.0%      0.0%      0.0%  neutral
+NsightProfiler.Kernel256ThreadsPerBlock      20.63600      20.62320    -0.01280     -0.1%      3.7%      2.3%  neutral
+NsightProfiler.KernelOneThreadPerBlock     2989.48000    2994.59000    +5.11000     +0.2%      0.0%      0.0%  neutral
 
   2 neutral
 
@@ -527,18 +529,20 @@ An ordinary test run includes the check, and every test it runs should pass:
 ctest --test-dir build -L demo
 ```
 
-On this rig, run as an ordinary user, the label selects 177 tests. 170 pass,
-`KernelColumns.MatchTheirSources` among them. Six skip, each saying why: the
-two jemalloc checks (this rig's jemalloc is built without profiling), the
-bpftrace check (the kernel has no `syscalls` tracepoints), the RAPL check
-(RAPL reads Intel's energy registers), the NVTX check (`nsys` could not write
-`/tmp/nvidia`, the state [If It Does Not Match](#if-it-does-not-match)
-describes) and the bank-conflict check (Nsight Compute may not read the GPU's
-counters as this user). One fails, walkthrough 16's
-`OffCpu.CapturesTheLockWait`: of the coarse-lock case's 1,092 sleeping
-switch-outs it finds none in the lock under `addUnderCoarseLock`. The one
-stack it resolves is the main thread's wait in `std::thread::join`; the other
-1,086 switch-outs' stacks are unresolved addresses.
+On this rig, run as an ordinary user with `TMPDIR` set to a folder of your
+own (`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), the label selects
+179 tests. 173 pass, `KernelColumns.MatchTheirSources` among them. Five skip,
+each saying why: the two jemalloc checks (this rig's jemalloc is built without
+profiling), the bpftrace check (the kernel has no `syscalls` tracepoints), the
+RAPL check (RAPL reads Intel's energy registers) and the bank-conflict check
+(Nsight Compute may not read the GPU's counters as this user). One fails,
+walkthrough 16's `OffCpu.CapturesTheLockWait`: of the coarse-lock case's 1,206
+sleeping switch-outs it finds none in the lock under `addUnderCoarseLock`. The
+one stack it resolves is the main thread's wait in `std::thread::join`; the
+other 1,201 switch-outs' stacks are unresolved addresses. Run without that
+`TMPDIR` while `/tmp/nvidia` is root's, the NVTX check skips as well (`nsys`
+could not write there, the state [If It Does Not Match](#if-it-does-not-match)
+describes).
 
 The demo's timing tests are not registered: what they measure belongs to the
 machine they run on.

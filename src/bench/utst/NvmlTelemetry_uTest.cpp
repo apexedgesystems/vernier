@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,7 @@ using vernier::bench::nvml_telemetry::Cells;
 using vernier::bench::nvml_telemetry::cellsOf;
 using vernier::bench::nvml_telemetry::fillProfiles;
 using vernier::bench::nvml_telemetry::missingReadingsStatement;
+using vernier::bench::nvml_telemetry::processSession;
 using vernier::bench::nvml_telemetry::Session;
 using vernier::bench::nvml_telemetry::throttlingWarning;
 using vernier::bench::nvml_telemetry::uuidText;
@@ -45,13 +48,14 @@ fn::Script startThenEnd(fn::Answer first, fn::Answer later) { return fn::Script{
 
 /**
  * @brief A device that reports every reading: SM clock 1800 then 1700 MHz
- *        (maximum 2000), power 20 then 30 W (limit 150 W), 50 then 53 C.
+ *        (maximum 2000), memory clock 7001 then 6001 MHz, power 20 then 30 W
+ *        (limit 150 W), 50 then 53 C.
  */
 fn::Device reportingDevice() {
   fn::Device d;
   d.uuid = REPORTING_UUID;
   d.smClock = startThenEnd({NVML_SUCCESS, 1800}, {NVML_SUCCESS, 1700});
-  d.memClock = fn::Script::always({NVML_SUCCESS, 7001});
+  d.memClock = startThenEnd({NVML_SUCCESS, 7001}, {NVML_SUCCESS, 6001});
   d.maxSmClock = fn::Script::always({NVML_SUCCESS, 2000});
   d.powerMw = startThenEnd({NVML_SUCCESS, 20000}, {NVML_SUCCESS, 30000});
   d.powerLimitMw = fn::Script::always({NVML_SUCCESS, 150000});
@@ -278,6 +282,7 @@ TEST_F(NvmlTelemetry, DifferentFailuresAreNamedEach) {
 TEST_F(NvmlTelemetry, ProfilesKeepZeroWhereNotReported) {
   fn::Device device = reportingDevice();
   device.smClock = startThenEnd({NVML_SUCCESS, 1800}, {NVML_ERROR_UNKNOWN, 0});
+  device.memClock = startThenEnd(NOT_SUPPORTED, {NVML_SUCCESS, 6001});
   device.powerLimitMw = fn::Script::always(NOT_SUPPORTED);
   const WindowReadings W = windowOf(device);
   ClockSpeedProfile clocks{};
@@ -285,8 +290,13 @@ TEST_F(NvmlTelemetry, ProfilesKeepZeroWhereNotReported) {
   fillProfiles(W, clocks, powerThermal);
   EXPECT_EQ(clocks.smClockMHzStart, 1800);
   EXPECT_EQ(clocks.smClockMHzEnd, 0);
-  EXPECT_EQ(clocks.memClockMHzStart, 7001);
-  EXPECT_EQ(clocks.memClockMHzEnd, 7001);
+  EXPECT_EQ(clocks.memClockMHzStart, 0);
+  EXPECT_EQ(clocks.memClockMHzEnd, 6001);
+  ClockSpeedProfile reportedClocks{};
+  PowerThermalProfile reportedPower{};
+  fillProfiles(windowOf(reportingDevice()), reportedClocks, reportedPower);
+  EXPECT_EQ(reportedClocks.memClockMHzStart, 7001) << "the memory clock at the window's start";
+  EXPECT_EQ(reportedClocks.memClockMHzEnd, 6001) << "the memory clock at the window's end";
   EXPECT_EQ(clocks.boostClockMHz, 2000);
   EXPECT_EQ(powerThermal.powerDrawWStart, 20.0);
   EXPECT_EQ(powerThermal.powerDrawWEnd, 30.0);
@@ -302,6 +312,7 @@ TEST_F(NvmlTelemetry, AWindowReadsTheLimitsOnce) {
   static_cast<void>(windowOf(reportingDevice()));
   const fn::Device& device = fn::behaviour().devices.front();
   EXPECT_EQ(device.smClock.calls, 2);
+  EXPECT_EQ(device.memClock.calls, 2);
   EXPECT_EQ(device.powerMw.calls, 2);
   EXPECT_EQ(device.temperatureC.calls, 2);
   EXPECT_EQ(device.maxSmClock.calls, 1);
@@ -386,6 +397,45 @@ TEST_F(NvmlTelemetry, TheDeviceIsTheOneWithTheCudaDevicesUuid) {
         << "reporting device numbered second: " << REPORTING_SECOND;
     EXPECT_EQ(missingReadingsStatement(w), "");
   }
+}
+
+/**
+ * @test The process's session for a device is opened once, for every case of
+ *       that device, and kept: two requests for one UUID get one session and
+ *       one nvmlInit, a request for another device opens its own, nothing is
+ *       shut down while they are kept, and a request with capture off opens
+ *       nothing. Each run of the case asks for UUIDs of its own, since the
+ *       process keeps every session it opened
+ */
+TEST_F(NvmlTelemetry, TheCasesOfOneDeviceShareOneSession) {
+  static unsigned run = 0;
+  ++run;
+  const auto UUID = [](unsigned device) {
+    char text[41];
+    std::snprintf(text, sizeof(text), "GPU-5e551000-0000-0000-%04x-%012x", run & 0xffffU, device);
+    return std::string(text);
+  };
+  fn::Device first = reportingDevice();
+  first.uuid = UUID(1);
+  fn::Device second = reportingDevice();
+  second.uuid = UUID(2);
+  fn::behaviour().devices = {first, second};
+
+  const std::shared_ptr<const Session> FIRST = processSession(true, first.uuid);
+  const std::shared_ptr<const Session> AGAIN = processSession(true, first.uuid);
+  ASSERT_TRUE(FIRST->ready()) << FIRST->unavailableReason();
+  EXPECT_EQ(FIRST.get(), AGAIN.get()) << "a second case of the device opened a session of its own";
+  EXPECT_EQ(fn::calls().inits, 1);
+
+  const std::shared_ptr<const Session> SECOND = processSession(true, second.uuid);
+  ASSERT_TRUE(SECOND->ready()) << SECOND->unavailableReason();
+  EXPECT_NE(SECOND.get(), FIRST.get()) << "another device got the first device's session";
+  EXPECT_EQ(fn::calls().inits, 2);
+
+  const std::shared_ptr<const Session> OFF = processSession(false, first.uuid);
+  EXPECT_FALSE(OFF->ready());
+  EXPECT_EQ(fn::calls().inits, 2) << "capture off opened NVML";
+  EXPECT_EQ(fn::calls().shutdowns, 0) << "a kept session was shut down";
 }
 
 /* ----------------------------- UUID ----------------------------- */

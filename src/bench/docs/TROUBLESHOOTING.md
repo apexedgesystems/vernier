@@ -405,9 +405,10 @@ own, even where CUPTI is unavailable, and neither does a run without
 profiler the benchmark constructs itself reports one, or when a GPU benchmark
 is given `--capture-um` where CUPTI cannot record the unified-memory counters
 (a GPU whose CUPTI refuses them, as the Jetson AGX Thor's does; an Nsight
-session; `VERNIER_DISABLE_CUPTI=1`; a build without CUPTI) or a measurement's
-records are incomplete ([GPU guide](GPU_GUIDE.md#unified-memory-counters)),
-and the tests passed; when tests fail, their status stands. The report then
+session; `VERNIER_DISABLE_CUPTI=1`; a build without CUPTI), a measurement's
+records are incomplete or a multi-GPU measurement could not make the caller's
+device current again ([GPU guide](GPU_GUIDE.md#unified-memory-counters)), and
+the tests passed; when tests fail, their status stands. The report then
 reads `[profile] a profile failed` and lists what failed. A benchmark with its
 own `main()` returns this status from `ProfilerRegistry::finishRun()`, called
 after `RUN_ALL_TESTS()` as in
@@ -1054,7 +1055,14 @@ ls -la profile.nsys-rep Suite.Case.nsight/
 **4. `nsys` runs but the report has no GPU activity**: nsys completes without
 error and writes a `.nsys-rep`, yet `nsys stats --report cuda_gpu_kern_sum`
 reports "does not contain CUDA kernel data" and `bench nsight-parse` writes 0
-rows. Two distinct, fixable causes:
+rows. `bench run --profile nsight` warns for each summary that came back
+empty, and the run goes on:
+
+```text
+[nsight] warning: cuda_gpu_kern_sum has no rows for bench-out/test.nsight/profile.nsys-rep: SKIPPED: bench-out/test.nsight/profile.sqlite does not contain CUDA kernel data.; see "nsys runs but the report has no GPU activity" in TROUBLESHOOTING.md
+```
+
+Two distinct, fixable causes:
 
 - **Build toolkit ahead of the driver.** A binary built with a CUDA toolkit
   whose minor version is higher than the CUDA the driver provides (the "CUDA

@@ -414,11 +414,11 @@ EXPECT_STABLE_CV_CPU(result, cfg)
 
 ```cpp
 PERF_GPU_TEST(SuiteName, TestName)       // General GPU test
-PERF_GPU_THROUGHPUT(SuiteName, TestName) // Throughput-focused test
-PERF_GPU_LATENCY(SuiteName, TestName)    // Latency-focused test
-PERF_GPU_COMPARISON(SuiteName, TestName) // CPU vs GPU comparison
-PERF_GPU_BANDWIDTH(SuiteName, TestName)  // Memory bandwidth test
-PERF_GPU_SCALING(SuiteName, TestName)    // Multi-GPU scaling test
+PERF_GPU_THROUGHPUT(SuiteName, TestName) // Another name for PERF_GPU_TEST
+PERF_GPU_LATENCY(SuiteName, TestName)    // Another name for PERF_GPU_TEST
+PERF_GPU_COMPARISON(SuiteName, TestName) // Another name for PERF_GPU_TEST
+PERF_GPU_BANDWIDTH(SuiteName, TestName)  // Another name for PERF_GPU_TEST
+PERF_GPU_SCALING(SuiteName, TestName)    // Another name for PERF_GPU_TEST
 
 PERF_GPU_GUARD(varName)               // Create scoped PerfGpuCase
 PERF_GPU_MAIN()                          // Main with GPU support
@@ -438,6 +438,8 @@ PerfResult cpuBaseline(CpuFn fn, std::string label = "cpu_baseline");
 CudaKernelBuilder cudaKernel(KernelFn kernel, std::string label = "cuda_kernel");
 
 // Multi-GPU builder. MultiGpuKernelFn = std::function<void(int deviceId, cudaStream_t)>.
+// Devices 0 to deviceCount - 1; measure() throws std::invalid_argument, before
+// any hook, for a deviceCount below 1 or above the devices this process sees.
 MultiGpuKernelBuilder cudaKernelMultiGpu(int deviceCount, MultiGpuKernelFn kernel,
                                          std::string label = "multi_gpu_kernel");
 
@@ -525,15 +527,15 @@ struct PerfGpuResult {
 
 struct GpuStats {
   Stats cpuStats{};                    // Per-repeat round-trip times
-  GpuDeviceInfo deviceInfo{};          // GPU model, compute capability
+  GpuDeviceInfo deviceInfo{};          // GPU model, compute capability, memory, SMs, clocks
   MemoryTransferProfile transfers{};   // H2D/D2H bytes and bandwidthGBs()
-  OccupancyMetrics occupancy{};        // Launch shape and its occupancy estimate
-  ClockSpeedProfile clocks{};          // NVML SM/memory clocks at start and end
+  OccupancyMetrics occupancy{};        // Launch shape, occupancy estimate, its limiting factor
+  ClockSpeedProfile clocks{};          // NVML SM and memory clocks at start and end, SM maximum
   PowerThermalProfile powerThermal{};  // NVML power and temperature at start and end
   CuptiKernelStats cupti{};            // In-process per-launch kernel metrics
-  double kernelTimeMedianUs{};
-  double transferTimeMedianUs{};
-  double totalTimeMedianUs{};
+  double kernelTimeMedianUs{};         // The result's kernelTimeUs (0 in aggregatedStats)
+  double transferTimeMedianUs{};       // The result's transferTimeUs (0 in aggregatedStats)
+  double totalTimeMedianUs{};          // The result's totalTimeUs (0 in aggregatedStats)
   std::optional<MultiGpuMetrics> multiGpu{};        // Only in cudaKernelMultiGpu()
   std::optional<P2PTransferProfile> p2pProfile{};   // Only with P2P transfers
   std::optional<UnifiedMemoryProfile> unifiedMemory{}; // Only under --capture-um
@@ -926,20 +928,22 @@ measured callable `cycles` times more, at most 1000, untimed, with CUPTI
 recording kernels, and the five cells describe those launches; no timed launch
 runs while CUPTI records kernels. The cells stay empty where the collector
 cannot or must not run (a build without CUPTI, `VERNIER_DISABLE_CUPTI=1`, an
-nsys or ncu session, CUPTI refusing the collector, or a CUPTI window of the
-process that did not stop recording kernels or flush its records) and
-for a batch whose records are not known to be complete, and the run says why
-on stderr
+nsys or ncu session, CUPTI refusing the collector, or the rest of the process
+after a CUPTI window that did not finish its device work, flush its records,
+stop recording kernels or detach) and for a batch whose records are not known
+to be complete, its device work unfinished or its flush failed included, and
+the run says why on stderr. A batch whose kernel records did not switch off,
+or whose detach CUPTI refused, keeps its cells when its records are complete
 ([CUPTI in-process kernel metrics](GPU_GUIDE.md#cupti-in-process-kernel-metrics)).
 
 ### Multi-GPU Columns
 
-| Column               | Type   | Description                                                                                                                                     |
-| -------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `deviceId`           | int    | In a single-device row, the device named with `withDeviceId()`, empty when the case's own device (`--gpu-device`) ran it; -1 in a multi-GPU row |
-| `deviceCount`        | int    | Number of GPUs used                                                                                                                             |
-| `multiGpuEfficiency` | double | Not measured: always empty                                                                                                                      |
-| `p2pBandwidthGBs`    | double | Peer-to-peer bandwidth                                                                                                                          |
+| Column               | Type   | Description                                                                                                                                                    |
+| -------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deviceId`           | int    | In a single-device row, the device the measurement ran on: the one named with `withDeviceId()`, else the case's own (`--gpu-device`); empty in a multi-GPU row |
+| `deviceCount`        | int    | Number of GPUs used                                                                                                                                            |
+| `multiGpuEfficiency` | double | Not measured: always empty                                                                                                                                     |
+| `p2pBandwidthGBs`    | double | Peer-to-peer bandwidth                                                                                                                                         |
 
 ### Unified Memory Columns
 

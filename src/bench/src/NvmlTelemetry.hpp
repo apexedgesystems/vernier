@@ -29,6 +29,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -293,7 +296,7 @@ inline std::string uuidText(const char* bytes) {
 }
 
 /**
- * @brief NVML opened for one device, for the life of a GPU test case.
+ * @brief NVML opened for one device, for as long as the session lives.
  *
  * Opening checks each step and keeps the reason when it cannot sample; each
  * reading keeps NVML's result.
@@ -434,6 +437,26 @@ private:
   bool ready_ = false; ///< The device's handle was found
   std::string reason_; ///< Why the session samples nothing
 };
+
+/**
+ * @brief The process's NVML session for the device @p uuid: opened at its
+ *        first request and kept until the process exits, so every GPU case
+ *        of one device opens NVML once. A request with @p capture false gets
+ *        a session of its own that opens nothing.
+ */
+inline std::shared_ptr<const Session> processSession(bool capture, const std::string& uuid) {
+  if (!capture) {
+    return std::make_shared<const Session>(false, uuid);
+  }
+  static std::mutex mutex;
+  static std::map<std::string, std::shared_ptr<const Session>> sessions;
+  const std::lock_guard<std::mutex> LOCK(mutex);
+  std::shared_ptr<const Session>& session = sessions[uuid];
+  if (!session) {
+    session = std::make_shared<const Session>(true, uuid);
+  }
+  return session;
+}
 
 } // namespace nvml_telemetry
 } // namespace bench

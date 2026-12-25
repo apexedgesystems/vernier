@@ -258,15 +258,15 @@ std::printf("Copy rate: %.2f GB/s\n", result.stats.transfers.bandwidthGBs());
 ```cpp
 struct GpuStats {
   Stats cpuStats{};                                 // Per-repeat round-trip times
-  GpuDeviceInfo deviceInfo{};                       // GPU model, compute capability
+  GpuDeviceInfo deviceInfo{};                       // GPU model, compute capability, memory, SMs, clocks
   MemoryTransferProfile transfers{};                // H2D/D2H bytes and timing
-  OccupancyMetrics occupancy{};                     // Launch shape and its occupancy estimate
-  ClockSpeedProfile clocks{};                       // NVML SM/memory clocks at start and end
+  OccupancyMetrics occupancy{};                     // Launch shape, occupancy estimate, limiting factor
+  ClockSpeedProfile clocks{};                       // NVML SM and memory clocks at start and end
   PowerThermalProfile powerThermal{};               // NVML power and temperature at start and end
   CuptiKernelStats cupti{};                         // CUPTI launch, register and shared-memory counts
-  double kernelTimeMedianUs{};                      // Kernel execution time
-  double transferTimeMedianUs{};                    // Transfer time
-  double totalTimeMedianUs{};                       // Total time
+  double kernelTimeMedianUs{};                      // The result's kernelTimeUs
+  double transferTimeMedianUs{};                    // The result's transferTimeUs
+  double totalTimeMedianUs{};                       // The result's totalTimeUs
   std::optional<MultiGpuMetrics> multiGpu{};        // Only in cudaKernelMultiGpu()
   std::optional<P2PTransferProfile> p2pProfile{};   // Only with P2P transfers
   std::optional<UnifiedMemoryProfile> unifiedMemory{}; // Only under --capture-um
@@ -277,7 +277,22 @@ struct GpuStats {
 
 - **transfers, occupancy, clocks, powerThermal, cupti**: Always present; a
   value the run could not read is 0 here and an empty cell in the CSV (see
-  [What Gets Measured?](#what-gets-measured))
+  [What Gets Measured?](#what-gets-measured)). `clocks` also holds NVML's
+  memory clock at the window's start and end (`memClockMHzStart`,
+  `memClockMHzEnd`), which has no CSV cell, and `cupti` the name of the
+  batch's first kernel as CUPTI reports it (`firstKernelName`), empty where
+  the other CUPTI cells are. `powerThermal.avgPowerDrawW()` is the mean of the
+  two power readings, not an average over the window, and
+  `temperatureDeltaC()` the end's temperature minus the start's; each is 0
+  when either reading is 0 (not reported).
+- **deviceInfo**: Always present: the device's name, compute capability,
+  memory (`totalMemoryMB`), SM count and threads per SM from its
+  `cudaDeviceProp`, and its clock rates and memory bus width
+  (`clockRateMHz`, `memoryClockRateMHz`, `memoryBusWidthBits`) from the
+  runtime's device attributes, each 0 when the runtime does not report it
+- **kernelTimeMedianUs, transferTimeMedianUs, totalTimeMedianUs**: The
+  result's `kernelTimeUs`, `transferTimeUs` and `totalTimeUs`, a multi-GPU
+  device's result included; 0 in a multi-GPU measurement's `aggregatedStats`
 - **multiGpu**: Only when using `cudaKernelMultiGpu()`
 - **p2pProfile**: Only when P2P transfers are measured
 - **unifiedMemory**: Only when the measurement asked for unified-memory
@@ -293,36 +308,39 @@ shape lets the kernel fill, which the harness computes when a test declares
 `.withLaunchConfig()`: from the block size, the SM's thread and block limits
 and the dynamic shared memory the launch declares.
 
-**Formula:** `min(1, warps per block x blocks per SM / max warps per SM)`,
-with warps per block the block's threads over 32 rounded up, max warps per SM
-the SM's thread limit over 32, and blocks per SM the smallest of the SM's
-thread limit over the block's threads, the SM's block limit, and the SM's
-shared memory over the declared dynamic shared memory, each rounded down (the
-last only when the launch declares some).
+**Formula:** `warps per block x blocks per SM / max warps per SM`, with warps
+per block the block's threads over 32 rounded up, max warps per SM the SM's
+thread limit over 32, and blocks per SM the smallest of max warps per SM over
+warps per block, the SM's block limit, and the SM's shared memory over a
+block's share of it, each rounded down (the last only when the launch
+declares some). A block's share is the declared dynamic shared memory rounded
+up to a multiple of 128 bytes, plus the shared memory the runtime reserves for
+each block: the CUDA runtime's own calculation counts warps, blocks and
+dynamic shared memory the same way.
 
-What it leaves out can make it overstate what the launch shape allows:
+What it leaves out can make it overstate what the launch shape allows: the
+kernel's registers and static shared memory.
 
-- The kernel's registers and static shared memory.
-- Partial warps: a block whose size is not a multiple of 32 still takes
-  whole warps, but the thread limit is applied to its threads, so the
-  estimate can count more such blocks than fit; it then reads 1.0. On the
-  laptop's RTX 5000 Ada (1,536 threads, 48 warps per SM), blocks of 129, 200
-  and 300 threads read 1.0 where the CUDA runtime's calculation gives 0.94,
-  0.88 and 0.83 (45, 42 and 40 warps).
-- The shared memory the runtime reserves for each block, 1 KiB there: a
-  256-thread block declaring 33,792 bytes reads 0.5 (3 blocks) where the
-  runtime gives 0.33 (2 blocks).
+`OccupancyMetrics::limitingFactor` names the bound that sets blocks per SM:
+`Warps` (max warps per SM over warps per block), `BlockSize` (the SM's block
+limit) or `SharedMemory` (the SM's shared memory over a block's share). On a
+tie it names the first of the three, so `SharedMemory` only when the shared
+memory alone holds the blocks below the other two bounds. It is `Unknown`
+without `.withLaunchConfig()`, and never `Registers`: the estimate does not
+count registers or static shared memory, so a kernel they hold below the
+estimate still reads the bound the estimate found.
 
 Nor does it count the grid: one block and thousands of blocks of the same
 shape get the same figure, although one block runs on a single SM and
-thousands spread over all of them.
+thousands spread over all of them. `OccupancyMetrics::gridSize` holds the
+grid's blocks, at most `INT_MAX`.
 
 **Interpretation:** the figure estimates the most the launch shape allows; it
 is not a measure of how busy the GPU was, so it grades neither the kernel nor
 the GPU's use. A low figure says the block size or the declared shared memory
 holds the warps an SM can take below its maximum; a high one does not rule
-out a lower limit, for the reasons above. The CUDA runtime's
-`cudaOccupancyMaxActiveBlocksPerMultiprocessor()` counts those three (see
+out a lower limit from the registers or static shared memory, which the CUDA
+runtime's `cudaOccupancyMaxActiveBlocksPerMultiprocessor()` counts too (see
 [Understanding Occupancy](#understanding-occupancy)); for the occupancy a
 kernel achieves, and whether occupancy is what limits it, measure with a
 kernel profiler ([Profiling GPU Code](#profiling-gpu-code)).
@@ -399,6 +417,9 @@ bytes over 2,082.048 us are 6,043.5 bytes per microsecond, 6.04 GB/s.
 - Pageable host memory copies more slowly than pinned memory
   (`cudaMallocHost`)
 - A test that declares no copies has no copy rate: its cell is empty
+- `GpuStats::memoryBandwidthUtilization(peakGBs)` gives the copy rate as a
+  percentage of a peak you pass, the link's for the comparison above; 0 when
+  the peak is not above 0 or the test declares no copies
 
 ---
 
@@ -408,11 +429,11 @@ bytes over 2,082.048 us are 6,043.5 bytes per microsecond, 6.04 GB/s.
 
 ```cpp
 PERF_GPU_TEST(Suite, Name)           // General GPU test
-PERF_GPU_THROUGHPUT(Suite, Name)     // Throughput-focused test
-PERF_GPU_LATENCY(Suite, Name)        // Latency-focused test
-PERF_GPU_COMPARISON(Suite, Name)     // CPU vs GPU comparison
-PERF_GPU_BANDWIDTH(Suite, Name)      // Memory bandwidth test
-PERF_GPU_SCALING(Suite, Name)        // Multi-GPU scaling test
+PERF_GPU_THROUGHPUT(Suite, Name)     // Another name for PERF_GPU_TEST
+PERF_GPU_LATENCY(Suite, Name)        // Another name for PERF_GPU_TEST
+PERF_GPU_COMPARISON(Suite, Name)     // Another name for PERF_GPU_TEST
+PERF_GPU_BANDWIDTH(Suite, Name)      // Another name for PERF_GPU_TEST
+PERF_GPU_SCALING(Suite, Name)        // Another name for PERF_GPU_TEST
 
 PERF_GPU_GUARD(varName)           // Create scoped PerfGpuCase
 PERF_GPU_MAIN()                      // Main function with GPU flag parsing
@@ -746,9 +767,9 @@ column.
 ### Basic Multi-GPU Test
 
 Test performance across multiple GPUs. `cudaKernelMultiGpu(n, ...)` measures
-device ids 0 to n-1, each in a thread of its own; an id past the machine's
-devices is measured on device 0, so the example's four devices need a machine
-that has them:
+device ids 0 to n-1, each in a thread of its own; its `measure()` throws
+`std::invalid_argument` for an n past the machine's devices, so the example's
+four devices need a machine that has them:
 
 ```cpp
 PERF_GPU_TEST(MyKernel, MultiGpu) {
@@ -770,7 +791,7 @@ PERF_GPU_TEST(MyKernel, MultiGpu) {
   // Benchmark across all GPUs
   auto result = perf.cudaKernelMultiGpu(DEVICE_COUNT,
     [&](int dev, cudaStream_t s) {
-      // This lambda runs once per device (in parallel)
+      // Called once per cycle of each repeat, on each device's own thread
       myKernel<<<grid, block, 0, s>>>(d_data[dev], N);
     }, "multi_gpu_kernel")
     .withLaunchConfig(grid, block)
@@ -806,14 +827,18 @@ PERF_GPU_TEST(MyKernel, MultiGpu) {
 Scaling efficiency measures how well your code uses multiple GPUs. The harness
 does not measure it: it needs the time one device takes on the whole job, and
 a multi-GPU measurement times each device on its own share only, so
-`MultiGpuMetrics::scalingEfficiency` stays 0 and the CSV's `multiGpuEfficiency`
-cell stays empty. Nor does the multi-GPU row hold the time the devices take
-together: its `wallMedian` is the first device's median, and each device's
-interval starts on its own, with no start the devices share, so neither that
-median nor the slowest device's is that time. To compute the efficiency, time
-the whole job yourself both ways, with the same boundaries: from one start
-before any device begins to one end after the last device finishes, once with
-the whole job on one device and once split across the N devices:
+`MultiGpuMetrics::scalingEfficiency` stays 0 and the CSV's
+`multiGpuEfficiency` cell stays empty. `scalingQuality()` is the mean of
+`min(1, scalingEfficiency)` and the balance score, `1 / max(1, loadImbalance)`:
+with the efficiency 0 it is at most 0.5, and only the balance moves it. Nor
+does the multi-GPU row hold the time
+the devices take together: its `wallMedian` is the first device's median, and
+each device's interval starts on its own, with no start the devices share, so
+neither that median nor the slowest device's is that time. To compute the
+efficiency, time the whole job yourself both ways, with the same boundaries:
+from one start before any device begins to one end after the last device
+finishes, once with the whole job on one device and once split across the N
+devices:
 
 ```
 scaling efficiency = single_gpu_time / (num_devices * multi_gpu_time) * 100%
@@ -842,10 +867,14 @@ the efficiency, as does time the devices lose to what they share.
 ### P2P Bandwidth Testing
 
 Test peer-to-peer transfer bandwidth between GPUs. The example needs two GPUs,
-the first able to reach the second's memory. On a machine with one, nothing is
-copied, so the bandwidth is 0 and the check fails; the console's
-`P2P enabled: yes` says that the test asked for peer access
-(`withP2PAccess()`), not that a pair of devices has it.
+the first able to reach the second's memory. On a machine with one,
+`measure()` throws `std::invalid_argument`; on two without that access,
+nothing is copied, so the bandwidth is 0 and the check fails. After
+`withP2PAccess()`, `MultiGpuMetrics::p2pEnabled` is true, and the console's
+`P2P enabled:` line reads `yes`, when at least one ordered pair of the
+measured devices has peer access, enabled by this measurement or an earlier
+one; with no pair it is false and the line reads `no`. Without
+`withP2PAccess()` it is false and the line is not printed.
 
 ```cpp
 PERF_GPU_TEST(P2P, Bandwidth) {
@@ -876,7 +905,8 @@ PERF_GPU_TEST(P2P, Bandwidth) {
 
 ### Multi-GPU CSV Schema
 
-Additional columns when using multi-GPU:
+The columns a multi-GPU row fills; a single-device kernel row has
+`deviceCount` 1 and the other two empty:
 
 | Column               | Type   | Description                          |
 | -------------------- | ------ | ------------------------------------ |
@@ -965,7 +995,8 @@ kernel on managed pages already on the GPU. The counters are the process's,
 so a multi-GPU measurement, which records them over its devices' launches,
 counts every device's. `isThrashing()` and `migrationOverheadPct()` are
 arithmetic over the counts, not CUPTI's report. The counts reach the result
-and the CSV; the run prints no line for them, as for the other GPU cells.
+and the CSV; the run
+prints no line for them, as for the other GPU cells.
 
 `GpuUnifiedMemory.CountersFollowTheBuffer`
 ([`GpuUnifiedMemory_pTest.cu`](../ptst/gpu/GpuUnifiedMemory_pTest.cu)) checks
@@ -1001,21 +1032,27 @@ and, at the end of the run:
 [profile]   capture-um: unsupported: NVIDIA Thor: CUPTI refused to configure the unified-memory counters (CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED): umPageFaults, umH2DMigrations, umD2HMigrations, umMigrationTimeUs and umThrashing stay empty
 ```
 
-A measurement whose records are incomplete (CUPTI dropped some, for instance)
-fails the request for its test in the same way, naming the problem, and its
-cells stay empty. A failed test keeps its own status.
+A measurement whose records are incomplete (CUPTI dropped some, for instance),
+or a multi-GPU one whose window could not make the caller's device current
+again, fails the request for its test in the same way, naming the problem, and
+its cells stay empty. A failed test keeps its own status.
 
-**What the request costs.** Switching the counters on before the timed
-repeats, and flushing and switching them off after them, adds about 45 ms to
-each measurement on the laptop GPU, outside the timed interval. While the
-repeats run, CUPTI records every migration and fault and no kernel record
-(the CUPTI cells come from a batch after the repeats); on that GPU the
-sample's kernel medians with and without the request agreed within their
-run-to-run spread, and a 16 x 256 store through a one-device multi-GPU
-measurement read 1.76 against 1.85 us a launch with the request and without
-on a performance core, and 2.80 against 2.90 us on an efficiency core
-(medians of 20 alternating runs each, every run pinned to one CPU), but
-compare timings from runs made the same way.
+**What the request costs.** The counters' window, which attaches CUPTI and
+switches the counters on before the timed repeats, and flushes, switches them
+off and detaches after them
+([CUPTI in-process kernel metrics](#cupti-in-process-kernel-metrics)), adds
+about 58 ms to each measurement on the laptop GPU, outside the timed interval,
+with the launching thread on a performance core or an efficiency core (57.5 to
+58.5 ms: the medians of three sets of ten rounds, every run pinned to one
+CPU). While the repeats run, CUPTI is attached and records every migration
+and fault and no kernel record (the CUPTI cells come from a batch after the
+repeats), and its host time reaches the shortest kernels: on that GPU the
+sample's kernel medians with and without the request agreed within 0.6% (two
+sets of ten rounds), while a 16 x 256 store through a one-device multi-GPU
+measurement read 2 to 3% more a launch with the request than without on a
+performance core, and 8 to 14% more on an efficiency core (the settings
+alternating; the store's own figure moved by up to 0.4 us a launch from one
+set to another). Compare timings from runs made the same way.
 
 `--gpu-memory unified` asks for no counters. It selects managed memory for
 the tests that allocate by the selected strategy, such as
@@ -1282,11 +1319,13 @@ CUPTI's Activity API fills per-launch register count, static + dynamic shared
 memory, and launch count into the GPU CSV section on every GPU run, with no
 `--profile` flag, except where the collector cannot or must not run: a build
 without CUPTI, `VERNIER_DISABLE_CUPTI=1`, an nsys or ncu session (below),
-CUPTI refusing the collector, or a CUPTI window of the process that did not
-stop recording kernels or flush its records, which ends collection for the
-rest of the process. There the cells stay empty and the run says why,
-as it does for a test whose batch's records are not known to be complete. The
-columns:
+CUPTI refusing the collector, or the rest of the process after a CUPTI window
+that did not finish its device work, flush its records, stop recording kernels
+or detach. There the cells stay empty and the run says why, as it does for a
+test whose batch's records are not known to be complete, its device work
+unfinished or its flush failed included. A batch whose kernel records did not
+switch off, or whose detach CUPTI refused, keeps its cells when its records
+are complete. The columns:
 
 | Column                  | Meaning                                                 |
 | ----------------------- | ------------------------------------------------------- |
@@ -1310,37 +1349,48 @@ two kernels), not the timed ones. The callable runs `cycles x repeats` times
 timed and those calls more, so a callable with side effects sees them all. No
 batch runs where the collector does not collect (an nsys or ncu session,
 `VERNIER_DISABLE_CUPTI=1`, a build without CUPTI, CUPTI refusing the
-collector), so a tool that holds CUPTI sees no extra launch. What the batch
-adds to one measurement on the laptop's RTX 5000 Ada, at 1000 cycles: a few
-milliseconds for a 16 x 256 store (a microsecond kernel; 4.2 ms with the
-launching thread on a performance core and 3.3 ms on an efficiency core,
-medians of five rounds that spread by several milliseconds) and 1.0 s for a
-1 ms kernel, whose 1000 calls run once more; less in proportion at fewer
-cycles.
+collector, collection ended for the process), so a tool that holds CUPTI sees
+no extra launch. What the batch
+adds to one measurement on the laptop's RTX 5000 Ada, at 1000 cycles: its
+window's steps (the attach, the records switched on, the flush, the records
+switched off, the detach; see below), about 9 to 10.5 ms with the launching
+thread on a performance core and 11 to 13 ms on an efficiency core, measured
+with one launch in the window; then a few milliseconds for the launches of a
+16 x 256 store (a microsecond kernel; 2.5 to 3.5 ms and 5.5 to 6.5 ms for 999
+launches, spreading by several milliseconds) and 1.0 s for a 1 ms kernel,
+whose 1000 calls run once more; less in proportion at fewer cycles. The ranges
+are those of the medians of three sets of ten rounds, every run pinned to one
+CPU.
 
-**What CUPTI still leaves on the timed launches.** Host time, which reaches
-only kernels shorter than the host's launch interval, and how much depends
-on the core the launching thread runs on. The collector's registration with
-CUPTI, at a case's construction, leaves none the measurements could tell
-from their run-to-run spread: with the collector on and stood down, a
-16 x 256 store at 200 cycles read 1.84 against 1.80 us a launch on a
-performance core and 2.73 against 2.43 us on an efficiency core (medians of
-20 alternating runs; the differences per pair of runs spread from -0.7 to
-+1.1 us), and over 100 fresh processes on each core the median difference
-between the two was 0.02 us or less. Once a CUPTI batch has run in the
-process, a launch takes more, because a stopped CUPTI window leaves host cost
-on every later launch of the process: about 0.3 us more on a performance core
-(1.98 against 1.72 us) and about 0.9 us more on an efficiency core (3.48
-against 2.57 us). Kernels longer than the launch interval (walkthroughs 10
-and 19's SAXPY over 1 Mi floats, a 1 ms spin) read within 1.5% of their time
-with the collector stood down on either core (medians over the rounds), as
-long as the host keeps the GPU fed: on a busy core the launch interval grows,
-and so does the set of kernels that host time reaches. Every figure here is a
-median of runs pinned to one CPU, a process each, the settings alternating;
+**What CUPTI leaves on the timed launches.** Each CUPTI window attaches
+CUPTI to the process when it starts, the collector registering its callbacks
+before it switches anything on, and detaches it when it stops
+(`cuptiFinalize()`); a case's construction makes no CUPTI call, and no timed
+launch runs in a kernel-records window, so a launch after a window that detached
+runs without CUPTI. A window whose device work did not finish or whose flush
+failed does not detach: it tries to switch its kinds off, which can fail too and
+leave a kind recording. After it, or after a detach CUPTI refused, CUPTI stays
+attached, so the process's later launches run with it attached, and no later
+window collects. Under `--capture-um` the counters' window spans the timed
+repeats, so those launches run with CUPTI attached. On the Jetson AGX Thor,
+with the clocks locked, the launching thread on CPU 13 and each run a process
+of its own, a 16 x 256 store at 200 cycles measured after a CUPTI window read
+2.326 us a launch against 2.269 us with the collector stood down (medians of
+nine rounds, 2.5% apart: from 0.02 us less to 0.13 us more by round, more in
+seven of the nine, where a second stood-down run of each round read from
+0.07 us less to 0.05 us more than the first). There a window's attach took
+about 10.8 ms and its stop, from the wait for the device's work to the
+detach, about 2.6 ms (medians), outside the timed repeats; a window asking for
+the unified-memory counters also allocates and frees 4 KiB of managed memory
+after its attach, about 0.1 ms.
 `GpuCollectorCost`
 ([`GpuCollectorCost_pTest.cu`](../ptst/gpu/GpuCollectorCost_pTest.cu)) takes
-them on another machine. For the shortest kernels, compare runs made
-the same way, on the same kind of core, or set `VERNIER_DISABLE_CUPTI=1`.
+these figures on another machine: the launch figures as its cases print them,
+and the laptop's costs above as a case's milliseconds against the same case's
+in the other setting, in the second and third of three runs of it in one
+process (`--gtest_repeat=3`; the first carries the process's start); for the
+shortest kernels, compare runs made the same way, on the same kind of core,
+or set `VERNIER_DISABLE_CUPTI=1`.
 
 Removes the need to spawn `ncu` as an external process for the metrics it
 captures (which is fragile inside container PID namespaces). For the

@@ -1,12 +1,14 @@
 /**
  * @file NvtxRangeRecorder.cpp
- * @brief A stand-in NVTX tool: records every range the process pushes and pops.
+ * @brief A stand-in NVTX tool: records every range the process pushes and
+ *        pops, and every mark it emits with a name.
  *
  * When a module first calls NVTX, nvtx3 loads the library NVTX_INJECTION64_PATH
  * names and calls its InitializeInjectionNvtx2, which may replace the module's
- * NVTX functions with its own. This one replaces the push and the pop with
- * functions that append to one process-wide log. The process links this library
- * and nvtx3 opens the same file, so both reach the same log.
+ * NVTX functions with its own. This one replaces the push, the pop and the
+ * named mark with functions that append to one process-wide log. The process
+ * links this library and nvtx3 opens the same file, so both reach the same
+ * log.
  *
  * Built as a shared library of its own, for ProfilerNsightRange_uTest.cu.
  */
@@ -44,19 +46,24 @@ thread_local int openRanges = 0;
 
 /* ----------------------------- NVTX Functions ----------------------------- */
 
-int NVTX_API recordPushA(const char* message) {
+/** @brief Appends one event of @p kind, named @p name, from the calling thread. */
+void record(NvtxEventKind kind, const char* name) {
   const std::lock_guard<std::mutex> LOCK(logMutex());
-  eventLog().push_back({true, message != nullptr ? message : "", std::this_thread::get_id()});
+  eventLog().push_back({kind, name != nullptr ? name : "", std::this_thread::get_id()});
   eventCount.fetch_add(1);
+}
+
+int NVTX_API recordPushA(const char* message) {
+  record(NvtxEventKind::PUSH, message);
   return openRanges++;
 }
 
 int NVTX_API recordPop() {
-  const std::lock_guard<std::mutex> LOCK(logMutex());
-  eventLog().push_back({false, "", std::this_thread::get_id()});
-  eventCount.fetch_add(1);
+  record(NvtxEventKind::POP, nullptr);
   return --openRanges;
 }
+
+void NVTX_API recordMarkA(const char* message) { record(NvtxEventKind::MARK, message); }
 
 } // namespace
 
@@ -85,8 +92,8 @@ int nvtxRecorderModules() { return modulesAttached.load(); }
 
 /**
  * @brief Called by nvtx3 once per module that calls NVTX, with that module's
- *        export table: installs the recording push and pop in its function
- *        table. Returning 0 leaves the module's NVTX calls as no-ops.
+ *        export table: installs the recording push, pop and mark in its
+ *        function table. Returning 0 leaves the module's NVTX calls as no-ops.
  */
 extern "C" __attribute__((visibility("default"))) int
 InitializeInjectionNvtx2(NvtxGetExportTableFunc_t getExportTable) {
@@ -103,6 +110,8 @@ InitializeInjectionNvtx2(NvtxGetExportTableFunc_t getExportTable) {
       reinterpret_cast<NvtxFunctionPointer>(&vernier::bench::test::recordPushA);
   *table[NVTX_CBID_CORE_RangePop] =
       reinterpret_cast<NvtxFunctionPointer>(&vernier::bench::test::recordPop);
+  *table[NVTX_CBID_CORE_MarkA] =
+      reinterpret_cast<NvtxFunctionPointer>(&vernier::bench::test::recordMarkA);
   vernier::bench::test::modulesAttached.fetch_add(1);
   return 1;
 }

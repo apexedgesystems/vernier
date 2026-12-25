@@ -1,7 +1,9 @@
 /**
  * @file ProfilerNsightRange_uTest.cu
  * @brief The Nsight backend's NVTX range opens when a measurement starts and
- *        closes when it ends, on every path a measurement takes.
+ *        closes when it ends, on every path a measurement takes; and the
+ *        NVTX macros a benchmark annotates itself with push, pop and mark
+ *        what they name.
  *
  * Under --profile nsight the guard attaches the Nsight backend, which pushes an
  * NVTX range named after the test when a measurement starts and pops it when
@@ -14,7 +16,9 @@
  * on the test's thread, before the measurement returned: not when the case or
  * the process ended. A measurement that fails pops its range before its
  * exception reaches the caller, and the case's next measurement pushes a range
- * of its own.
+ * of its own. The macro cases (NvtxMacroTest) call BENCH_NVTX_SCOPE and
+ * BENCH_NVTX_MARK from the test itself, through the same recorder, with no
+ * backend and no device.
  *
  * Notes:
  *  - NSYS_PROFILING_SESSION_ID, which nsys exports to the process it starts,
@@ -24,17 +28,19 @@
  *    call notes how many pushes and pops the recorder had received when it
  *    ran, because the multi-GPU path launches on a worker thread while the
  *    range belongs to the test's.
- *  - The GPU cases need a CUDA device and skip without one; the CPU case does
- *    not.
+ *  - The GPU cases need a CUDA device and skip without one; the CPU and macro
+ *    cases do not.
  *  - Every case skips in a process another NVTX tool already watches
  *    (NVTX_INJECTION64_PATH naming another library, as under nsys), quoting the
  *    variable: that tool receives the ranges instead.
  *  - A build without the toolkit's nvtx3 headers emits no range at all: there
  *    vernier_nvtx_enable() defines COMPAT_NVTX_AVAILABLE=0, so Nvtx.hpp's
  *    VERNIER_NVTX_USABLE is 0 and the backend's push and pop compile to
- *    nothing. This test is built only where the headers are.
+ *    nothing, and so do the macros. This test is built only where the headers
+ *    are.
  */
 
+#include "src/bench/inc/Nvtx.hpp"
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
 #include "src/bench/utst/NvtxRangeRecorder.hpp"
@@ -60,6 +66,7 @@
 namespace ub = vernier::bench;
 
 using vernier::bench::test::clearNvtxRangeEvents;
+using vernier::bench::test::NvtxEventKind;
 using vernier::bench::test::NvtxRangeEvent;
 using vernier::bench::test::nvtxRangeEventCount;
 using vernier::bench::test::nvtxRangeEvents;
@@ -121,12 +128,22 @@ const RecorderInjection& recorderInjection() {
   return STATE;
 }
 
-/** @brief The events on one line, "push A; pop", for comparisons and messages. */
+/** @brief The events on one line, "push A; mark B; pop", for comparisons and messages. */
 std::string describe(const std::vector<NvtxRangeEvent>& events) {
   std::string line;
   for (const NvtxRangeEvent& event : events) {
     line += line.empty() ? "" : "; ";
-    line += event.push ? "push " + event.name : "pop";
+    switch (event.kind) {
+    case NvtxEventKind::PUSH:
+      line += "push " + event.name;
+      break;
+    case NvtxEventKind::MARK:
+      line += "mark " + event.name;
+      break;
+    case NvtxEventKind::POP:
+      line += "pop";
+      break;
+    }
   }
   return line;
 }
@@ -350,6 +367,21 @@ protected:
       GTEST_SKIP() << "no CUDA device available";
     }
     ub::ensureBenchGpuAbi();
+  }
+};
+
+/**
+ * @brief The recorder named before the case calls NVTX itself, its log empty:
+ *        no backend, no tool and no device.
+ */
+class NvtxMacroTest : public ::testing::Test {
+protected:
+  void SetUp() override {
+    if (!recorderInjection().installed) {
+      GTEST_SKIP() << "another NVTX tool watches this process (NVTX_INJECTION64_PATH="
+                   << recorderInjection().otherTool << ") and receives its ranges";
+    }
+    clearNvtxRangeEvents();
   }
 };
 
@@ -577,4 +609,43 @@ TEST_F(NsightRangeTest, AFailedCpuMeasurementPopsItsRangeBeforeTheCallerRecovers
   const std::size_t AT_RETURN = nvtxRangeEventCount();
 
   expectARangeOfItsOwnAfter(NAME, seen, WARMUP, CYCLES * REPEATS, AT_RETURN);
+}
+
+/* ----------------------------- Macro Tests ----------------------------- */
+
+/**
+ * @test BENCH_NVTX_SCOPE pushes its range, named as given, where it is
+ *       declared and pops it where its scope ends: two nested scopes give
+ *       push outer, push inner, pop, pop on the calling thread, the inner
+ *       range popped before the outer scope's next statement
+ */
+TEST_F(NvtxMacroTest, NestedScopesPushAndPopInOrder) {
+  std::size_t inOuter = 0;
+  std::size_t inInner = 0;
+  std::size_t afterInner = 0;
+  {
+    BENCH_NVTX_SCOPE("outer");
+    inOuter = nvtxRangeEventCount();
+    {
+      BENCH_NVTX_SCOPE("inner");
+      inInner = nvtxRangeEventCount();
+    }
+    afterInner = nvtxRangeEventCount();
+  }
+  const std::vector<NvtxRangeEvent> EVENTS = nvtxRangeEvents();
+
+  EXPECT_EQ(describe(EVENTS), "push outer; push inner; pop; pop");
+  EXPECT_TRUE(allOnThisThread(EVENTS)) << "a range was pushed or popped on another thread";
+  EXPECT_EQ(inOuter, 1U) << "the outer range was not pushed where its scope was declared";
+  EXPECT_EQ(inInner, 2U) << "the inner range was not pushed where its scope was declared";
+  EXPECT_EQ(afterInner, 3U) << "the inner range was not popped where its scope ended";
+}
+
+/** @test BENCH_NVTX_MARK emits one mark, named as given, on the calling thread, and no range */
+TEST_F(NvtxMacroTest, MarkEmitsOneMarkOfItsName) {
+  BENCH_NVTX_MARK("epoch_start");
+  const std::vector<NvtxRangeEvent> EVENTS = nvtxRangeEvents();
+
+  EXPECT_EQ(describe(EVENTS), "mark epoch_start");
+  EXPECT_TRUE(allOnThisThread(EVENTS)) << "the mark was emitted on another thread";
 }

@@ -14,11 +14,16 @@
  * program gets WORKER_START_SANITIZER, naming that sanitizer, from the build's
  * SANITIZER setting: a definition here would start every thread past the
  * runtime, so the file then defines none and that test skips, naming the
- * sanitizer. The cases on where CUPTI records note each activity kind the
- * collector switches on or off, and the measured callable's calls by then,
- * through the cuptiActivityEnable and cuptiActivityDisable this file defines:
- * the order shows which launches a window spanned, with no clock. Without a
- * device every test skips.
+ * sanitizer. The cases on where CUPTI records note each step the collector
+ * takes with CUPTI (an attach, an activity kind switched on or off, a
+ * detach), and the measured callable's calls by then, through the
+ * cuptiActivityRegisterCallbacks, cuptiActivityEnable, cuptiActivityDisable
+ * and cuptiFinalize this file defines: the order shows which launches a window
+ * spanned, and that none ran while CUPTI attached or detached, with no clock.
+ * The cases on a multi-GPU window's stop trace, through the recorder, its
+ * waits for each device's work and the cuptiActivityFlushAll and
+ * cuptiFinalize this file defines, in order. Without a device every test
+ * skips.
  *
  * Each test uses a test-name prefix of its own where process-wide state is
  * involved (the per-suite CPU baseline, the probe backend's call log), so the
@@ -40,11 +45,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -484,9 +489,11 @@ TEST_F(PerfGpuHarnessTest, SpeedupCellIsEmptyWithoutBaseline) {
  * @test The multi-GPU path reads the same suite baseline: each device's
  *       speedup is the baseline over its time, the result's total is their
  *       sum, and the row's speedupVsCpu is the baseline over the row's own
- *       wallMedian. No scaling efficiency is measured: the field stays 0 and
- *       the multiGpuEfficiency cell empty. With one device the sum and the
- *       row's quotient agree; with more the row's stays the quotient
+ *       wallMedian. No scaling efficiency is measured: the multiGpuEfficiency
+ *       cell stays empty and MultiGpuMetrics::scalingEfficiency 0, with a
+ *       baseline as without, so scalingQuality() is half the balance score.
+ *       With one device the sum and the row's quotient agree; with more the
+ *       row's stays the quotient
  */
 TEST_F(PerfGpuHarnessTest, MultiGpuScalingUsesTheSuiteBaseline) {
   const std::string SUITE = uniqueSuite("GpuMultiBaseline");
@@ -512,8 +519,10 @@ TEST_F(PerfGpuHarnessTest, MultiGpuScalingUsesTheSuiteBaseline) {
   const double DEVICE_TIME = RESULT.perDevice[0].kernelTimeUs;
   EXPECT_NEAR(RESULT.totalSpeedupVsCpu, CPU.stats.median / DEVICE_TIME, 1e-9);
   ASSERT_TRUE(RESULT.aggregatedStats.multiGpu.has_value());
-  EXPECT_EQ(RESULT.aggregatedStats.multiGpu->scalingEfficiency, 0.0)
-      << "a scaling efficiency was computed from the CPU speedups";
+  const ub::MultiGpuMetrics& MGPU = *RESULT.aggregatedStats.multiGpu;
+  EXPECT_EQ(MGPU.scalingEfficiency, 0.0) << "not measured";
+  EXPECT_DOUBLE_EQ(MGPU.scalingQuality(), 0.5 / std::max(1.0, MGPU.loadImbalance));
+  EXPECT_LE(MGPU.scalingQuality(), 0.5);
 
   const ub::PerfRow ROW = lastRow();
   ASSERT_TRUE(ROW.speedupVsCpu.has_value());
@@ -535,7 +544,6 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuRowWithoutABaselineHasNoEfficiencyCell) {
   const ub::MultiGpuResult RESULT =
       gpuCase.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }).measure();
   ASSERT_TRUE(RESULT.aggregatedStats.multiGpu.has_value());
-  EXPECT_EQ(RESULT.aggregatedStats.multiGpu->scalingEfficiency, 0.0);
   const ub::PerfRow ROW = lastRow();
   EXPECT_FALSE(ROW.speedupVsCpu.has_value());
   EXPECT_FALSE(ROW.multiGpuEfficiency.has_value())
@@ -552,21 +560,17 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuRowWithoutABaselineHasNoEfficiencyCell) {
 TEST_F(PerfGpuHarnessTest, TwoBaselinesInASuiteLeaveTheSpeedupEmpty) {
   SaxpyFixtureData data;
 
+  // The suite is ambiguous because two of its cases record a baseline,
+  // whatever their medians are: a rule that kept either one would set the cell.
   const std::string CHEAP_FIRST_SUITE = uniqueSuite("GpuTwoBaselines");
-  const double CHEAP = recordBaseline(CHEAP_FIRST_SUITE, "CheapBaseline", 1);
-  const double EXPENSIVE = recordBaseline(CHEAP_FIRST_SUITE, "ExpensiveBaseline", 8);
+  (void)recordBaseline(CHEAP_FIRST_SUITE, "CheapBaseline", 1);
+  (void)recordBaseline(CHEAP_FIRST_SUITE, "ExpensiveBaseline", 8);
   const KernelOutcome CHEAP_FIRST = measureKernelCase(CHEAP_FIRST_SUITE, data);
 
   const std::string CHEAP_LAST_SUITE = uniqueSuite("GpuTwoBaselines");
   (void)recordBaseline(CHEAP_LAST_SUITE, "ExpensiveBaseline", 8);
   (void)recordBaseline(CHEAP_LAST_SUITE, "CheapBaseline", 1);
   const KernelOutcome CHEAP_LAST = measureKernelCase(CHEAP_LAST_SUITE, data);
-
-  // Precondition: the two baselines are far enough apart that a last-writer
-  // rule shows up as a different number, not as noise. The expensive case does
-  // eight times the work of the cheap one; the bound is a quarter of that, so
-  // neither clock behaviour nor cache warmth can bring the two together.
-  ASSERT_GT(EXPENSIVE, 2.0 * CHEAP) << "the two baselines must differ clearly";
 
   EXPECT_DOUBLE_EQ(CHEAP_FIRST.speedup, CHEAP_LAST.speedup)
       << "the speedup depends on which baseline case ran last";
@@ -579,10 +583,8 @@ TEST_F(PerfGpuHarnessTest, TwoBaselinesInASuiteLeaveTheSpeedupEmpty) {
 TEST_F(PerfGpuHarnessTest, CaseBaselineWinsOverAnAmbiguousSuite) {
   SaxpyFixtureData data;
   const std::string SUITE = uniqueSuite("GpuOwnBaselineWins");
-  const double CHEAP = recordBaseline(SUITE, "CheapBaseline", 1);
-  const double EXPENSIVE = recordBaseline(SUITE, "ExpensiveBaseline", 8);
-  // Eight times the work, asserted at twice: see the order test above.
-  ASSERT_GT(EXPENSIVE, 2.0 * CHEAP) << "the two baselines must differ clearly";
+  (void)recordBaseline(SUITE, "CheapBaseline", 1);
+  (void)recordBaseline(SUITE, "ExpensiveBaseline", 8);
 
   ub::PerfGpuCase gpuCase{SUITE + ".KernelWithOwnBaseline", cfg_};
   std::vector<float> x(ELEMENTS, 1.0F);
@@ -979,8 +981,10 @@ struct YieldEnvCleared {
   ScopedEnv ncuSession{"NV_NSIGHT_INJECTION_PORT_BASE", nullptr};
 };
 
-/** @brief The stderr line the harness prints when the collector stood down. */
-constexpr const char* YIELD_LINE = "[gpu] in-process CUPTI collection disabled";
+/** @brief The stderr line the harness prints, once per process, when the collector stood down. */
+constexpr const char* YIELD_LINE =
+    "[gpu] in-process CUPTI collection disabled for this run (external Nsight session or "
+    "VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.";
 
 } // namespace
 
@@ -1002,7 +1006,7 @@ TEST_F(PerfGpuHarnessTest, CuptiCollectsWithoutASessionWhateverTheSpelling) {
   }
 }
 
-/** @test Each kind of Nsight session stands the collector down, and says so */
+/** @test Each kind of Nsight session stands the collector down */
 TEST_F(PerfGpuHarnessTest, CuptiStandsDownUnderASession) {
   const YieldEnvCleared CLEARED;
   SaxpyFixtureData data;
@@ -1019,17 +1023,8 @@ TEST_F(PerfGpuHarnessTest, CuptiStandsDownUnderASession) {
                   {"NV_NSIGHT_INJECTION_PORT_BASE", "49152"}};
   for (const auto& session : SESSIONS) {
     const ScopedEnv SET(session.name, session.value);
-    std::string captured;
-    std::size_t launches = 0;
-    {
-      vernier::bench::test::StderrCapture capture;
-      launches = cuptiLaunches(uniqueSuite("GpuCuptiSession"), "", data);
-      captured = capture.text();
-    }
-    EXPECT_EQ(launches, 0U) << session.name << "=" << session.value;
-    EXPECT_NE(captured.find(YIELD_LINE), std::string::npos)
-        << session.name << "=" << session.value << ", stderr said:\n"
-        << captured;
+    EXPECT_EQ(cuptiLaunches(uniqueSuite("GpuCuptiSession"), "", data), 0U)
+        << session.name << "=" << session.value;
   }
 }
 
@@ -1134,6 +1129,48 @@ TEST_F(PerfGpuHarnessTest, NsightComputeLeavesTheMultiGpuCellsEmpty) {
   EXPECT_EQ(PRINTED.find("Scaling efficiency"), std::string::npos) << PRINTED;
 }
 
+/**
+ * @test Each row names its device, on a timed row and on the untimed row
+ *       Nsight Compute leaves: a plain measurement's row and result name the
+ *       case's device when no withDeviceId() named another; a multi-GPU row's
+ *       gpuModel and computeCapability are device 0's name and compute
+ *       capability, and its deviceId stays empty
+ */
+TEST_F(PerfGpuHarnessTest, EachRowNamesItsDevice) {
+  cudaDeviceProp prop{};
+  ASSERT_EQ(cudaGetDeviceProperties(&prop, 0), cudaSuccess);
+  const std::string MODEL = prop.name;
+  const std::string CAPABILITY = std::to_string(prop.major) + "." + std::to_string(prop.minor);
+  SaxpyFixtureData data;
+  const ub::PerfGpuCase::KernelFn LAUNCH = data.launch();
+  for (const bool UNDER_NCU : {false, true}) {
+    SCOPED_TRACE(UNDER_NCU ? "under Nsight Compute" : "timed");
+    const YieldEnvCleared CLEARED;
+    std::optional<ScopedEnv> ncu;
+    if (UNDER_NCU) {
+      ncu.emplace("VERNIER_EXTERNAL_WRAP", "ncu");
+    }
+    ub::PerfGpuCase plain{uniqueSuite("GpuPlainRowDevice") + ".Kernel", cfg_};
+    const int CASE_DEVICE = plain.gpuConfig().deviceId;
+    plain.cudaWarmup(LAUNCH);
+    const ub::PerfGpuResult RESULT = plain.cudaKernel(LAUNCH, "saxpy").measure();
+    const ub::PerfRow ROW = lastRow();
+    EXPECT_EQ(RESULT.deviceId, CASE_DEVICE);
+    EXPECT_EQ(ROW.timed, !UNDER_NCU);
+    EXPECT_EQ(ROW.deviceId, std::optional<int>(CASE_DEVICE));
+
+    ub::PerfGpuCase multi{uniqueSuite("GpuMultiGpuNamesDevice") + ".MultiGpu", cfg_};
+    static_cast<void>(
+        multi.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }).measure());
+    const ub::PerfRow MULTI_ROW = lastRow();
+    EXPECT_EQ(MULTI_ROW.timed, !UNDER_NCU);
+    EXPECT_EQ(MULTI_ROW.gpuModel, std::optional<std::string>(MODEL));
+    EXPECT_EQ(MULTI_ROW.computeCapability, std::optional<std::string>(CAPABILITY));
+    EXPECT_FALSE(MULTI_ROW.deviceId.has_value())
+        << "a multi-GPU row names device " << MULTI_ROW.deviceId.value_or(-99);
+  }
+}
+
 /** @test VERNIER_DISABLE_CUPTI set to a false spelling, in any case, or to nothing keeps it on */
 TEST_F(PerfGpuHarnessTest, CuptiDisableZeroFalseOrEmptyKeepsCollecting) {
   const YieldEnvCleared CLEARED;
@@ -1164,7 +1201,7 @@ TEST_F(PerfGpuHarnessTest, CuptiDisableFalseDoesNotOverrideASession) {
   }
 }
 
-/** @test VERNIER_DISABLE_CUPTI set to a true spelling, in any case, stands it down, and says so */
+/** @test VERNIER_DISABLE_CUPTI set to a true spelling, in any case, stands it down */
 TEST_F(PerfGpuHarnessTest, CuptiDisableTrueSpellingsStandItDown) {
   const YieldEnvCleared CLEARED;
   SaxpyFixtureData data;
@@ -1173,16 +1210,8 @@ TEST_F(PerfGpuHarnessTest, CuptiDisableTrueSpellingsStandItDown) {
   }
   for (const char* value : {"1", "TRUE", "yes", "On"}) {
     const ScopedEnv DISABLE("VERNIER_DISABLE_CUPTI", value);
-    std::string captured;
-    std::size_t launches = 0;
-    {
-      vernier::bench::test::StderrCapture capture;
-      launches = cuptiLaunches(uniqueSuite("GpuCuptiDisableOn"), "", data);
-      captured = capture.text();
-    }
-    EXPECT_EQ(launches, 0U) << "VERNIER_DISABLE_CUPTI='" << value << "'";
-    EXPECT_NE(captured.find(YIELD_LINE), std::string::npos) << value << ", stderr said:\n"
-                                                            << captured;
+    EXPECT_EQ(cuptiLaunches(uniqueSuite("GpuCuptiDisableOn"), "", data), 0U)
+        << "VERNIER_DISABLE_CUPTI='" << value << "'";
   }
 }
 
@@ -1251,83 +1280,85 @@ constexpr CUpti_ActivityKind KERNEL_RECORDS = CUPTI_ACTIVITY_KIND_CONCURRENT_KER
 /// CUPTI's unified-memory counters.
 constexpr CUpti_ActivityKind UM_COUNTERS = CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER;
 
-/** @brief A CUPTI activity kind switched on or off after the measured callable's first calls. */
-struct KindSwitch {
-  bool on{};
-  CUpti_ActivityKind kind{};
-  long afterCalls{}; ///< The measured callable's calls made before the switch
-
-  bool operator==(const KindSwitch&) const = default;
-};
-
-/** @brief "kind 10 on after 30 calls", for a failed comparison. */
-void PrintTo(const KindSwitch& s, std::ostream* os) {
-  *os << "kind " << static_cast<int>(s.kind) << (s.on ? " on" : " off") << " after " << s.afterCalls
-      << " calls";
+/**
+ * @brief The steps of one CUPTI window that switches @p kind, as CuptiSteps
+ *        records them: in fake_cupti's log form ("register", "enable 10",
+ *        "disable 10", "finalize"), each followed by " after " and the
+ *        measured callable's calls made before it. The window opens after
+ *        @p opened calls and closes after @p closed.
+ */
+std::vector<std::string> windowSteps(CUpti_ActivityKind kind, long opened, long closed) {
+  const std::string KIND = std::to_string(static_cast<int>(kind));
+  const std::string OPENED = " after " + std::to_string(opened);
+  const std::string CLOSED = " after " + std::to_string(closed);
+  return {"register" + OPENED, "enable " + KIND + OPENED, "disable " + KIND + CLOSED,
+          "finalize" + CLOSED};
 }
 
 /**
- * @brief What the program's cuptiActivityEnable and cuptiActivityDisable
- *        (below) note while a KindSwitches records. Never destroyed: CUPTI may
- *        switch a kind until the process exits.
+ * @brief What the program's cuptiActivityRegisterCallbacks,
+ *        cuptiActivityEnable, cuptiActivityDisable and cuptiFinalize (below)
+ *        note while a CuptiSteps records. Never destroyed: CUPTI may be
+ *        called until the process exits.
  */
-struct KindSwitchState {
+struct CuptiStepState {
   std::mutex mtx;
   bool recording{false};
-  std::vector<KindSwitch> switches;
+  std::vector<std::string> steps;
   std::atomic<long> calls{0};
 };
 
-KindSwitchState& kindSwitchState() {
-  static KindSwitchState* const STATE = new KindSwitchState;
+CuptiStepState& cuptiStepState() {
+  static CuptiStepState* const STATE = new CuptiStepState;
   return *STATE;
 }
 
-/** @brief Notes one switch, while a KindSwitches records. */
-void noteKindSwitch(bool on, CUpti_ActivityKind kind) {
-  KindSwitchState& state = kindSwitchState();
+/** @brief Notes @p step and the calls made before it, while a CuptiSteps records. */
+void noteCuptiStep(const std::string& step) {
+  CuptiStepState& state = cuptiStepState();
   const std::lock_guard<std::mutex> GUARD(state.mtx);
   if (state.recording) {
-    state.switches.push_back({on, kind, state.calls.load()});
+    state.steps.push_back(step + " after " + std::to_string(state.calls.load()));
   }
 }
 
 /**
- * @brief For its scope, the CUPTI activity kinds the process switches on and
- *        off, in order, each with the count of countCall() calls made by then:
- *        the measured callable calls countCall() once per call, so a switch's
- *        count says which launches came before it, without a clock.
+ * @brief For its scope, the collector's CUPTI steps (attach, a kind on or off,
+ *        detach, as windowSteps() writes them), in order, each with the count
+ *        of countCall() calls made by then: the measured callable calls
+ *        countCall() once per call, so a step's count says which launches
+ *        came before it, without a clock.
  */
-class KindSwitches {
+class CuptiSteps {
 public:
-  KindSwitches() {
-    KindSwitchState& state = kindSwitchState();
+  CuptiSteps() {
+    CuptiStepState& state = cuptiStepState();
     const std::lock_guard<std::mutex> GUARD(state.mtx);
-    state.switches.clear();
+    state.steps.clear();
     state.calls.store(0);
     state.recording = true;
   }
 
-  ~KindSwitches() {
-    KindSwitchState& state = kindSwitchState();
+  ~CuptiSteps() {
+    CuptiStepState& state = cuptiStepState();
     const std::lock_guard<std::mutex> GUARD(state.mtx);
     state.recording = false;
   }
 
-  KindSwitches(const KindSwitches&) = delete;
-  KindSwitches& operator=(const KindSwitches&) = delete;
+  CuptiSteps(const CuptiSteps&) = delete;
+  CuptiSteps& operator=(const CuptiSteps&) = delete;
 
   /** @brief Counts one call of the measured callable. */
-  static void countCall() { kindSwitchState().calls.fetch_add(1); }
+  static void countCall() { cuptiStepState().calls.fetch_add(1); }
 
   /** @brief The callable's calls so far. */
-  [[nodiscard]] long calls() const { return kindSwitchState().calls.load(); }
+  [[nodiscard]] long calls() const { return cuptiStepState().calls.load(); }
 
-  /** @brief The switches so far. */
-  [[nodiscard]] std::vector<KindSwitch> switches() const {
-    KindSwitchState& state = kindSwitchState();
+  /** @brief The steps so far. */
+  [[nodiscard]] std::vector<std::string> steps() const {
+    CuptiStepState& state = cuptiStepState();
     const std::lock_guard<std::mutex> GUARD(state.mtx);
-    return state.switches;
+    return state.steps;
   }
 };
 
@@ -1343,16 +1374,29 @@ template <typename Fn> Fn nextCupti(const char* name) {
 
 } // namespace
 
-// The program's cuptiActivityEnable and cuptiActivityDisable. libbench_cuda
+// The program's cuptiActivityRegisterCallbacks, cuptiActivityEnable,
+// cuptiActivityDisable, cuptiActivityFlushAll and cuptiFinalize. libbench_cuda
 // imports them from libcupti, and the dynamic linker binds an import to the
-// program's own definition before any library's, so the collector's switches
-// arrive here; each is noted while a KindSwitches records and passed on to
-// libcupti's. The harness has no hook for this.
+// program's own definition before any library's, so the collector's calls
+// arrive here and are passed on to libcupti's: the attach, the kinds and the
+// detach are noted while a CuptiSteps records, and the flush and the detach
+// in the recorder's trace, among its CUDA calls. The harness has no hook for
+// this.
+extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
+cuptiActivityRegisterCallbacks(CUpti_BuffersCallbackRequestFunc requested,
+                               CUpti_BuffersCallbackCompleteFunc completed) {
+  using Fn =
+      CUptiResult(CUPTIAPI*)(CUpti_BuffersCallbackRequestFunc, CUpti_BuffersCallbackCompleteFunc);
+  static const Fn REAL = nextCupti<Fn>("cuptiActivityRegisterCallbacks");
+  noteCuptiStep("register");
+  return REAL(requested, completed);
+}
+
 extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
 cuptiActivityEnable(CUpti_ActivityKind kind) {
   using Fn = CUptiResult(CUPTIAPI*)(CUpti_ActivityKind);
   static const Fn REAL = nextCupti<Fn>("cuptiActivityEnable");
-  noteKindSwitch(true, kind);
+  noteCuptiStep("enable " + std::to_string(static_cast<int>(kind)));
   return REAL(kind);
 }
 
@@ -1360,8 +1404,24 @@ extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
 cuptiActivityDisable(CUpti_ActivityKind kind) {
   using Fn = CUptiResult(CUPTIAPI*)(CUpti_ActivityKind);
   static const Fn REAL = nextCupti<Fn>("cuptiActivityDisable");
-  noteKindSwitch(false, kind);
+  noteCuptiStep("disable " + std::to_string(static_cast<int>(kind)));
   return REAL(kind);
+}
+
+extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI
+cuptiActivityFlushAll(uint32_t flag) {
+  using Fn = CUptiResult(CUPTIAPI*)(uint32_t);
+  static const Fn REAL = nextCupti<Fn>("cuptiActivityFlushAll");
+  vernier::bench::test::traceCall("cuptiActivityFlushAll");
+  return REAL(flag);
+}
+
+extern "C" __attribute__((visibility("default"))) CUptiResult CUPTIAPI cuptiFinalize() {
+  using Fn = CUptiResult(CUPTIAPI*)();
+  static const Fn REAL = nextCupti<Fn>("cuptiFinalize");
+  noteCuptiStep("finalize");
+  vernier::bench::test::traceCall("cuptiFinalize");
+  return REAL();
 }
 
 /* ----------------------------- CUPTI and Concurrent Kernels ----------------------------- */
@@ -1418,10 +1478,11 @@ private:
  * @test Kernels a launch runs on two streams at once are recorded with CUPTI's
  *       CONCURRENT_KERNEL kind, under which they still run at the same time
  *       (the KERNEL kind would serialize them, cupti_activity.h), and only in
- *       the batch: for a fork/join of two spins the kind is switched on after
- *       the timed calls and off after the batch, whose records hold both
- *       kernels of each of its calls. No timed launch runs under kernel
- *       records, so none is timed one kernel after the other
+ *       the batch: for a fork/join of two spins CUPTI is attached and the kind
+ *       switched on after the timed calls, the kind switched off and CUPTI
+ *       detached after the batch, whose records hold both kernels of each of
+ *       its calls. No timed launch runs under kernel records, so none is timed
+ *       one kernel after the other
  */
 TEST_F(PerfGpuHarnessTest, AForkJoinIsRecordedWithTheConcurrentKind) {
   const YieldEnvCleared CLEARED;
@@ -1435,10 +1496,10 @@ TEST_F(PerfGpuHarnessTest, AForkJoinIsRecordedWithTheConcurrentKind) {
   const ub::PerfGpuCase::KernelFn LAUNCH = FORK_JOIN.launch();
   ub::PerfGpuCase perf{uniqueSuite("GpuCuptiConcurrent") + ".ForkJoin", cfg};
   perf.cudaWarmup(LAUNCH);
-  const KindSwitches SWITCHES;
+  const CuptiSteps STEPS;
   const ub::PerfGpuResult RESULT = perf.cudaKernel(
                                            [&LAUNCH](cudaStream_t s) {
-                                             KindSwitches::countCall();
+                                             CuptiSteps::countCall();
                                              LAUNCH(s);
                                            },
                                            "fork_join")
@@ -1446,8 +1507,7 @@ TEST_F(PerfGpuHarnessTest, AForkJoinIsRecordedWithTheConcurrentKind) {
   static_cast<void>(lastRow());
   const long TIMED = static_cast<long>(cfg.cycles) * cfg.repeats;
   const long BATCH = static_cast<long>(batchCalls(cfg.cycles));
-  EXPECT_EQ(SWITCHES.switches(), (std::vector<KindSwitch>{{true, KERNEL_RECORDS, TIMED},
-                                                          {false, KERNEL_RECORDS, TIMED + BATCH}}));
+  EXPECT_EQ(STEPS.steps(), windowSteps(KERNEL_RECORDS, TIMED, TIMED + BATCH));
   EXPECT_EQ(RESULT.stats.cupti.kernelLaunches, 2 * batchCalls(cfg.cycles))
       << "the collector's batch did not record both kernels of each of its calls";
 }
@@ -1534,11 +1594,12 @@ TEST_F(PerfGpuHarnessTest, AWindowWithoutAKernelRecordIsStatedForItsTest) {
 using PerfGpuHarnessDeathTest = PerfGpuHarnessTest;
 
 /**
- * @test A collector that cannot collect is stated once per process, in the
- *       collector's words and naming the cells it leaves empty, and those cells
- *       are empty; a collector that can collect fills them and states nothing
+ * @test Where CUPTI collects, the collector fills both rows' CUPTI cells and
+ *       states nothing. In a GPU build without CUPTI the same case expects the
+ *       collector's reason stated once per process, naming the cells it leaves
+ *       empty, and those cells empty
  */
-TEST_F(PerfGpuHarnessDeathTest, ACollectorThatCannotCollectIsStatedOnce) {
+TEST_F(PerfGpuHarnessDeathTest, ACollectorThatCollectsFillsItsCellsAndStatesNothing) {
   const YieldEnvCleared CLEARED;
   const ub::CuptiCollector PROBE(false);
   const std::string STATEMENT =
@@ -1552,6 +1613,23 @@ TEST_F(PerfGpuHarnessDeathTest, ACollectorThatCannotCollectIsStatedOnce) {
   const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(reportCuptiStatements(cfg_, STATEMENT), ::testing::ExitedWithCode(0), EXPECTED);
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
+}
+
+/**
+ * @test A collector that stands down is said once per process, however many
+ *       cases measure: the line once, no other CUPTI statement, no CUPTI cell
+ *       filled
+ */
+TEST_F(PerfGpuHarnessDeathTest, ACollectorThatStandsDownIsStatedOncePerProcess) {
+  const YieldEnvCleared CLEARED;
+  const ScopedEnv DISABLE("VERNIER_DISABLE_CUPTI", "1");
+  // "threadsafe" re-executes the test binary for the child, so no stand-down
+  // before this case has said the line in the process that counts it.
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(reportCuptiStatements(cfg_, YIELD_LINE), ::testing::ExitedWithCode(0),
+              "statements=1 emptyCuptiLines=0 filledRows=0");
   GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 
@@ -2015,17 +2093,19 @@ TEST_F(PerfGpuHarnessTest, ExplicitCopiesAreNoMigrations) {
 }
 
 /**
- * @test Under --capture-um, a kernel reading a managed buffer the host wrote is
- *       seen faulting and migrating it: at least one GPU fault group, at least
- *       one host-to-device migration of at least the buffer's bytes and at most
- *       those rounded up to unified memory's 2 MiB blocks, nothing back to the
- *       host while the kernel only reads, a time for the transfers, no
- *       thrashing, and no failure recorded. Through the real CSV writer the
- *       row's five um* cells are those counts. Skipped, with CUPTI's or the
- *       collector's words, on a device where a collector asked for the
- *       counters is refused them
+ * @test Under --capture-um, in every window and not only the first one CUPTI
+ *       attaches for, a kernel reading a managed buffer the host wrote is seen
+ *       faulting and migrating it: in each of three measurements of one case,
+ *       the host writing the buffer again before each, at least one GPU fault
+ *       group, at least one host-to-device migration of at least the buffer's
+ *       bytes and at most those rounded up to unified memory's 2 MiB blocks,
+ *       nothing back to the host while the kernel only reads, a time for the
+ *       transfers, no thrashing, and no failure recorded. Through the real CSV
+ *       writer each row's five um* cells are those counts. Skipped, with
+ *       CUPTI's or the collector's words, on a device where a collector asked
+ *       for the counters is refused them
  */
-TEST_F(PerfGpuHarnessTest, ManagedBufferCountersAreObserved) {
+TEST_F(PerfGpuHarnessTest, ManagedBufferCountersAreObservedInEveryWindow) {
   const YieldEnvCleared CLEARED;
   const std::string REFUSED = unifiedMemoryRefusedHere();
   if (!REFUSED.empty()) {
@@ -2034,45 +2114,47 @@ TEST_F(PerfGpuHarnessTest, ManagedBufferCountersAreObserved) {
   const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
   const ManagedFloats MANAGED(ELEMENTS);
   ASSERT_NE(MANAGED.data, nullptr) << "cudaMallocManaged failed";
-  for (int i = 0; i < ELEMENTS; ++i) {
-    MANAGED.data[i] = 1.0F; // the host's write leaves every page on the host
-  }
   SaxpyFixtureData data;
   float* x = MANAGED.data;
   float* y = data.deviceY();
-  ub::PerfGpuCase perf{uniqueSuite("GpuUnifiedMemoryObserved") + ".Read", cfg_};
-
-  ub::PerfGpuResult result;
-  {
-    vernier::bench::test::StderrCapture capture; // a refusal's report, if any
-    result = perf.cudaKernel(
-                     [x, y](cudaStream_t s) {
-                       saxpyKernel<<<(ELEMENTS + BLOCK - 1) / BLOCK, BLOCK, 0, s>>>(2.0F, x, y,
-                                                                                    ELEMENTS);
-                     },
-                     "managed_read")
-                 .measure();
-  }
-  ASSERT_TRUE(result.stats.unifiedMemory.has_value())
-      << "this device's CUPTI records the counters, and the measurement carries none";
-  EXPECT_EQ(unifiedMemoryFailures(), 0U);
-  const ub::UnifiedMemoryProfile& UM = *result.stats.unifiedMemory;
   const std::size_t BYTES = SaxpyFixtureData::bytes();
-  EXPECT_GE(UM.pageFaults, 1U) << "the first launch touched pages that were on the host";
-  EXPECT_GE(UM.h2dMigrations, 1U);
-  EXPECT_GE(UM.h2dBytes, BYTES) << "less than the buffer reached the device";
-  EXPECT_LE(UM.h2dBytes, upTo2MiB(BYTES)) << "more moved than the buffer's blocks hold";
-  EXPECT_EQ(UM.d2hMigrations, 0U) << "pages went back to the host while the kernel only read";
-  EXPECT_EQ(UM.d2hBytes, 0U);
-  EXPECT_GT(UM.migrationTimeUs, 0.0) << "migrations recorded without a time";
-  EXPECT_EQ(UM.thrashingEvents, 0U) << "thrashing recorded for a kernel that only read";
-  const std::vector<std::map<std::string, std::string>> ROWS = writeRowsAndRead();
-  ASSERT_EQ(ROWS.size(), 1U);
-  EXPECT_EQ(ROWS[0].at("umPageFaults"), std::to_string(UM.pageFaults));
-  EXPECT_EQ(ROWS[0].at("umH2DMigrations"), std::to_string(UM.h2dMigrations));
-  EXPECT_EQ(ROWS[0].at("umD2HMigrations"), "0");
-  EXPECT_EQ(ROWS[0].at("umMigrationTimeUs"), std::to_string(UM.migrationTimeUs));
-  EXPECT_EQ(ROWS[0].at("umThrashing"), "0");
+  ub::PerfGpuCase perf{uniqueSuite("GpuUnifiedMemoryObserved") + ".Read", cfg_};
+  for (int m = 1; m <= 3; ++m) {
+    SCOPED_TRACE("measurement " + std::to_string(m));
+    for (int i = 0; i < ELEMENTS; ++i) {
+      MANAGED.data[i] = 1.0F; // the host's write leaves every page on the host
+    }
+    ub::PerfGpuResult result;
+    {
+      vernier::bench::test::StderrCapture capture; // a refusal's report, if any
+      result = perf.cudaKernel(
+                       [x, y](cudaStream_t s) {
+                         saxpyKernel<<<(ELEMENTS + BLOCK - 1) / BLOCK, BLOCK, 0, s>>>(2.0F, x, y,
+                                                                                      ELEMENTS);
+                       },
+                       "managed_read")
+                   .measure();
+    }
+    ASSERT_TRUE(result.stats.unifiedMemory.has_value())
+        << "this device's CUPTI records the counters, and the measurement carries none";
+    EXPECT_EQ(unifiedMemoryFailures(), 0U);
+    const ub::UnifiedMemoryProfile& UM = *result.stats.unifiedMemory;
+    EXPECT_GE(UM.pageFaults, 1U) << "the first launch touched pages that were on the host";
+    EXPECT_GE(UM.h2dMigrations, 1U);
+    EXPECT_GE(UM.h2dBytes, BYTES) << "less than the buffer reached the device";
+    EXPECT_LE(UM.h2dBytes, upTo2MiB(BYTES)) << "more moved than the buffer's blocks hold";
+    EXPECT_EQ(UM.d2hMigrations, 0U) << "pages went back to the host while the kernel only read";
+    EXPECT_EQ(UM.d2hBytes, 0U);
+    EXPECT_GT(UM.migrationTimeUs, 0.0) << "migrations recorded without a time";
+    EXPECT_EQ(UM.thrashingEvents, 0U) << "thrashing recorded for a kernel that only read";
+    const std::vector<std::map<std::string, std::string>> ROWS = writeRowsAndRead();
+    ASSERT_EQ(ROWS.size(), 1U);
+    EXPECT_EQ(ROWS[0].at("umPageFaults"), std::to_string(UM.pageFaults));
+    EXPECT_EQ(ROWS[0].at("umH2DMigrations"), std::to_string(UM.h2dMigrations));
+    EXPECT_EQ(ROWS[0].at("umD2HMigrations"), "0");
+    EXPECT_EQ(ROWS[0].at("umMigrationTimeUs"), std::to_string(UM.migrationTimeUs));
+    EXPECT_EQ(ROWS[0].at("umThrashing"), "0");
+  }
 }
 
 namespace {
@@ -2096,10 +2178,9 @@ __global__ void contendKernel(int* pages, int stride, unsigned long long duratio
  * @test Thrashing that CUPTI records sets the row's umThrashing cell: a kernel
  *       and the host writing the same 32 managed pages at once for 20 ms, in
  *       one measured launch, give at least one thrashing record and the cell 1
- *       (CUPTI's report, not UnifiedMemoryProfile::isThrashing()'s ratio of
- *       migrations to faults). Skipped where a collector
- *       asked for the counters is refused them, or where the host cannot write
- *       managed memory while a kernel runs
+ *       (CUPTI's report). Skipped where a collector asked for the counters is
+ *       refused them, or where the host cannot write managed memory while a
+ *       kernel runs
  */
 TEST_F(PerfGpuHarnessTest, CuptiThrashingSetsTheThrashingCell) {
   const YieldEnvCleared CLEARED;
@@ -2339,10 +2420,11 @@ struct DeviceFloats {
  * @test measure() calls the callable cycles x repeats times in its timed
  *       repeats and, with the collector on, min(cycles, 1000) times more in an
  *       untimed batch, whose launches the cupti* cells count. No timed launch
- *       runs while CUPTI records kernels: the kernel records are switched on
- *       after the last timed call and off after the batch, and no other kind
- *       is switched. With the collector stood down there is no batch and no
- *       switch
+ *       runs while CUPTI records kernels, or while it attaches or detaches:
+ *       the case's construction takes no CUPTI step, CUPTI is attached and the
+ *       kernel records switched on after the last timed call, and the records
+ *       switched off and CUPTI detached after the batch; no other kind is
+ *       switched. With the collector stood down there is no batch and no step
  */
 TEST_F(PerfGpuHarnessTest, TheCuptiCellsComeFromABatchAfterTheRepeats) {
   const YieldEnvCleared CLEARED;
@@ -2368,30 +2450,84 @@ TEST_F(PerfGpuHarnessTest, TheCuptiCellsComeFromABatchAfterTheRepeats) {
     if (RUN.collectorOff) {
       off.emplace("VERNIER_DISABLE_CUPTI", "1");
     }
+    // Recorded from before the case is built: its construction's steps count too.
+    const CuptiSteps STEPS;
     ub::PerfGpuCase perf{uniqueSuite("GpuCuptiBatch") + ".Case", cfg};
-    const KindSwitches SWITCHES;
     const ub::PerfGpuResult RESULT = perf.cudaKernel(
                                              [out](cudaStream_t s) {
-                                               KindSwitches::countCall();
+                                               CuptiSteps::countCall();
                                                storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out);
                                              },
                                              "store")
                                          .measure();
     static_cast<void>(lastRow());
     const long TIMED = static_cast<long>(RUN.cycles) * RUN.repeats;
-    EXPECT_EQ(SWITCHES.calls(), TIMED + RUN.batch);
+    EXPECT_EQ(STEPS.calls(), TIMED + RUN.batch);
     EXPECT_EQ(RESULT.stats.cupti.kernelLaunches, static_cast<std::size_t>(RUN.batch));
-    const std::vector<KindSwitch> BATCH_ONLY{{true, KERNEL_RECORDS, TIMED},
-                                             {false, KERNEL_RECORDS, TIMED + RUN.batch}};
-    EXPECT_EQ(SWITCHES.switches(), RUN.collectorOff ? std::vector<KindSwitch>{} : BATCH_ONLY);
+    EXPECT_EQ(STEPS.steps(), RUN.collectorOff
+                                 ? std::vector<std::string>{}
+                                 : windowSteps(KERNEL_RECORDS, TIMED, TIMED + RUN.batch));
   }
 }
 
 /**
+ * @test A callable that throws at its first call in the CUPTI batch, inside a
+ *       window that records kernels: the exception reaches the caller, no row
+ *       is published, and the harness's window closer stops the window, so
+ *       the kernel records are switched off and CUPTI detached after the
+ *       throw; the case's next measurement counts only its own batch
+ */
+TEST_F(PerfGpuHarnessTest, AThrowInTheCuptiBatchClosesItsWindow) {
+  const YieldEnvCleared CLEARED;
+  if (!ub::CuptiCollector(false).isAvailable()) {
+    GTEST_SKIP() << "this build collects no CUPTI records";
+  }
+  const DeviceFloats OUT(STORE_BLOCKS * BLOCK);
+  ASSERT_NE(OUT.data, nullptr);
+  float* out = OUT.data;
+  ub::PerfConfig cfg = cfg_;
+  cfg.cycles = 10;
+  cfg.repeats = 3;
+  const long TIMED = static_cast<long>(cfg.cycles) * cfg.repeats;
+  const char* const THROWN = "the batch's first call threw";
+
+  const CuptiSteps STEPS;
+  ub::PerfGpuCase perf{uniqueSuite("GpuThrowInBatch") + ".Case", cfg};
+  long calls = 0;
+  try {
+    static_cast<void>(perf.cudaKernel(
+                              [out, &calls, TIMED, THROWN](cudaStream_t s) {
+                                CuptiSteps::countCall();
+                                if (++calls == TIMED + 1) {
+                                  throw std::runtime_error(THROWN);
+                                }
+                                storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out);
+                              },
+                              "store")
+                          .measure());
+    ADD_FAILURE() << "the batch's exception did not reach the caller";
+  } catch (const std::runtime_error& e) {
+    EXPECT_STREQ(e.what(), THROWN);
+  }
+  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value())
+      << "the failed measurement published a row";
+  EXPECT_EQ(STEPS.steps(), windowSteps(KERNEL_RECORDS, TIMED, TIMED + 1));
+
+  const ub::PerfGpuResult NEXT =
+      perf.cudaKernel([out](cudaStream_t s) { storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out); },
+                      "store")
+          .measure();
+  static_cast<void>(lastRow());
+  EXPECT_EQ(NEXT.stats.cupti.kernelLaunches, batchCalls(cfg.cycles))
+      << "the next batch counted launches it did not make";
+}
+
+/**
  * @test Under --capture-um the counters' window spans the timed repeats and
- *       records no kernel: measure() switches the unified-memory counters on
- *       before its first timed call and off after its last, and the kernel
- *       records only over the batch after them
+ *       records no kernel: measure() attaches CUPTI and switches the
+ *       unified-memory counters on before its first timed call, switches them
+ *       off and detaches after its last, and attaches again for the kernel
+ *       records over the batch after them only
  */
 TEST_F(PerfGpuHarnessTest, TheCountersWindowOverTheRepeatsRecordsNoKernel) {
   const YieldEnvCleared CLEARED;
@@ -2407,28 +2543,28 @@ TEST_F(PerfGpuHarnessTest, TheCountersWindowOverTheRepeatsRecordsNoKernel) {
   cfg.cycles = 10;
   cfg.repeats = 3;
   ub::PerfGpuCase perf{uniqueSuite("GpuCountersWindow") + ".Kernel", cfg};
-  const KindSwitches SWITCHES;
+  const CuptiSteps STEPS;
   const ub::PerfGpuResult RESULT = perf.cudaKernel(
                                            [out](cudaStream_t s) {
-                                             KindSwitches::countCall();
+                                             CuptiSteps::countCall();
                                              storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out);
                                            },
                                            "store")
                                        .measure();
   static_cast<void>(lastRow());
-  EXPECT_EQ(SWITCHES.switches(), (std::vector<KindSwitch>{{true, UM_COUNTERS, 0},
-                                                          {false, UM_COUNTERS, 30},
-                                                          {true, KERNEL_RECORDS, 30},
-                                                          {false, KERNEL_RECORDS, 40}}));
+  std::vector<std::string> twoWindows = windowSteps(UM_COUNTERS, 0, 30);
+  const std::vector<std::string> KERNELS = windowSteps(KERNEL_RECORDS, 30, 40);
+  twoWindows.insert(twoWindows.end(), KERNELS.begin(), KERNELS.end());
+  EXPECT_EQ(STEPS.steps(), twoWindows);
   EXPECT_TRUE(RESULT.stats.unifiedMemory.has_value()) << "the window recorded no counters";
   EXPECT_EQ(RESULT.stats.cupti.kernelLaunches, 10U);
 }
 
 /**
  * @test A multi-GPU measurement under --capture-um records the counters
- *       alone: it switches the unified-memory counters on before its devices'
- *       first launch and off after their last, and never switches the kernel
- *       records on
+ *       alone: it attaches CUPTI and switches the unified-memory counters on
+ *       before its devices' first launch, switches them off and detaches after
+ *       their last, and never switches the kernel records on
  */
 TEST_F(PerfGpuHarnessTest, AMultiGpuCountersWindowRecordsNoKernel) {
   const YieldEnvCleared CLEARED;
@@ -2444,17 +2580,16 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuCountersWindowRecordsNoKernel) {
   cfg.cycles = 10;
   cfg.repeats = 3;
   ub::PerfGpuCase perf{uniqueSuite("GpuCountersWindow") + ".MultiGpu", cfg};
-  const KindSwitches SWITCHES;
+  const CuptiSteps STEPS;
   const ub::MultiGpuResult RESULT =
       perf.cudaKernelMultiGpu(1,
                               [out](int, cudaStream_t s) {
-                                KindSwitches::countCall();
+                                CuptiSteps::countCall();
                                 storeKernel<<<STORE_BLOCKS, BLOCK, 0, s>>>(out);
                               })
           .measure();
   static_cast<void>(lastRow());
-  EXPECT_EQ(SWITCHES.switches(),
-            (std::vector<KindSwitch>{{true, UM_COUNTERS, 0}, {false, UM_COUNTERS, 30}}));
+  EXPECT_EQ(STEPS.steps(), windowSteps(UM_COUNTERS, 0, 30));
   EXPECT_TRUE(RESULT.aggregatedStats.unifiedMemory.has_value())
       << "the window recorded no counters";
 }
@@ -2510,8 +2645,8 @@ TEST_F(PerfGpuHarnessTest, BandwidthCellOnlyWhenBytesMoved) {
 
 /**
  * @test A row without a launch configuration has no occupancy cell and the run
- *       names its test; with one, the cell is the harness's estimate, the warps
- *       the shape keeps resident over the SM's maximum
+ *       names its test; with one, the cell is the measurement's estimate
+ *       (OccupancyMatchesTheRuntimeCalculator holds its value to the runtime's)
  */
 TEST_F(PerfGpuHarnessTest, OccupancyCellOnlyWithALaunchConfiguration) {
   SaxpyFixtureData data;
@@ -2520,14 +2655,16 @@ TEST_F(PerfGpuHarnessTest, OccupancyCellOnlyWithALaunchConfiguration) {
   perf.cudaWarmup(data.launch());
 
   std::string captured;
+  ub::PerfGpuResult plain;
   {
     vernier::bench::test::StderrCapture capture;
-    static_cast<void>(perf.cudaKernel(data.launch(), "saxpy").measure());
+    plain = perf.cudaKernel(data.launch(), "saxpy").measure();
     captured = capture.text();
   }
   const ub::PerfRow WITHOUT = lastRow();
   EXPECT_FALSE(WITHOUT.occupancy.has_value())
       << "the occupancy cell holds " << WITHOUT.occupancy.value_or(-1.0);
+  EXPECT_EQ(plain.stats.occupancy.limitingFactor, ub::OccupancyMetrics::LimitingFactor::Unknown);
   EXPECT_NE(captured.find(noLaunchConfigLine(NAME)), std::string::npos) << "stderr said:\n"
                                                                         << captured;
 
@@ -2539,13 +2676,12 @@ TEST_F(PerfGpuHarnessTest, OccupancyCellOnlyWithALaunchConfiguration) {
   ASSERT_GT(OCC.maxWarpsPerSM, 0);
   ASSERT_TRUE(ROW.occupancy.has_value());
   EXPECT_DOUBLE_EQ(*ROW.occupancy, OCC.achievedOccupancy);
-  EXPECT_DOUBLE_EQ(*ROW.occupancy, static_cast<double>(OCC.activeWarpsPerSM) / OCC.maxWarpsPerSM);
 }
 
 /**
  * @test The multi-GPU row follows the same rule: no occupancy cell without a
- *       launch configuration, with the run naming its test, and the estimate
- *       with one
+ *       launch configuration, with the run naming its test, and the device's
+ *       estimate with one
  */
 TEST_F(PerfGpuHarnessTest, MultiGpuOccupancyCellOnlyWithALaunchConfiguration) {
   SaxpyFixtureData data;
@@ -2572,6 +2708,232 @@ TEST_F(PerfGpuHarnessTest, MultiGpuOccupancyCellOnlyWithALaunchConfiguration) {
   ASSERT_EQ(WITH.perDevice.size(), 1U);
   ASSERT_TRUE(ROW.occupancy.has_value());
   EXPECT_DOUBLE_EQ(*ROW.occupancy, WITH.perDevice[0].stats.occupancy.achievedOccupancy);
+}
+
+/**
+ * @test gridSize is the blocks of the grid withLaunchConfig() names, from
+ *       either builder, for a one-, two- and three-dimensional grid; INT_MAX for
+ *       a grid of more blocks than an int holds; 0 without a launch
+ *       configuration
+ */
+TEST_F(PerfGpuHarnessTest, GridSizeIsTheBlocksOfTheLaunchConfiguration) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuGridSize") + ".Kernel", cfg_};
+  const ub::PerfGpuCase::KernelFn LAUNCH = data.launch();
+  const auto ON_DEVICE = [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); };
+
+  {
+    vernier::bench::test::StderrCapture capture;
+    EXPECT_EQ(perf.cudaKernel(LAUNCH, "saxpy").measure().stats.occupancy.gridSize, 0);
+    const ub::MultiGpuResult MULTI = perf.cudaKernelMultiGpu(1, ON_DEVICE).measure();
+    ASSERT_EQ(MULTI.perDevice.size(), 1U);
+    EXPECT_EQ(MULTI.perDevice[0].stats.occupancy.gridSize, 0);
+  }
+
+  // The callable launches its own shape; the configuration is what the
+  // estimate reads, so a grid larger than any launch here costs nothing.
+  struct Shape {
+    dim3 grid;
+    int blocks;
+  };
+  const Shape SHAPES[] = {
+      {dim3(7), 7},
+      {dim3(7, 5), 35},
+      {dim3(7, 5, 3), 105},
+      {dim3(2048, 2048, 1024), std::numeric_limits<int>::max()},
+  };
+  for (const Shape& SHAPE : SHAPES) {
+    const std::string WHAT = std::to_string(SHAPE.grid.x) + " x " + std::to_string(SHAPE.grid.y) +
+                             " x " + std::to_string(SHAPE.grid.z);
+    const ub::PerfGpuResult ONE =
+        perf.cudaKernel(LAUNCH, "saxpy").withLaunchConfig(SHAPE.grid, BLOCK_DIM).measure();
+    EXPECT_EQ(ONE.stats.occupancy.gridSize, SHAPE.blocks) << WHAT;
+    const ub::MultiGpuResult MULTI =
+        perf.cudaKernelMultiGpu(1, ON_DEVICE).withLaunchConfig(SHAPE.grid, BLOCK_DIM).measure();
+    ASSERT_EQ(MULTI.perDevice.size(), 1U) << WHAT;
+    EXPECT_EQ(MULTI.perDevice[0].stats.occupancy.gridSize, SHAPE.blocks) << WHAT << ", multi-GPU";
+  }
+}
+
+namespace {
+
+/** @brief The kernel the occupancy cases launch: dynamic shared memory only, few registers. */
+__global__ void occupancyKernel(int* out) {
+  extern __shared__ unsigned char shared[];
+  if (out != nullptr && threadIdx.x == 0 && blockIdx.x == 0) {
+    shared[0] = 1;
+    out[0] = shared[0];
+  }
+}
+
+/** @brief A launch shape whose occupancy the runtime is asked for. */
+struct OccupancyShape {
+  std::string name;      ///< For the test's messages
+  int blockSize;         ///< Threads per block
+  size_t sharedMemBytes; ///< Dynamic shared memory per block
+};
+
+/**
+ * @brief Block sizes that are not a multiple of a warp, one that is, one warp,
+ *        which the SM's block limit decides, and two sizes of dynamic shared
+ *        memory taken from @p prop, so that on any device one is decided by
+ *        the reserve per block and one by the 128-byte unit.
+ */
+std::vector<OccupancyShape> occupancyShapes(const cudaDeviceProp& prop) {
+  std::vector<OccupancyShape> shapes = {
+      {"block 129", 129, 0}, {"block 200", 200, 0}, {"block 256", 256, 0}, {"block 300", 300, 0}};
+  // One-warp blocks: the SM's warps would hold more of them than the SM
+  // takes, so its block limit decides, with no shared memory and with 1024
+  // bytes a block, which would leave room for many more.
+  shapes.push_back({"block 32", 32, 0});
+  shapes.push_back({"block 32, 1024 bytes", 32, 1024});
+  // A sixth of the SM's shared memory in whole units: six 256-thread blocks
+  // fit by warps and by bytes, five once each block's reserve is counted.
+  const size_t SIXTH = prop.sharedMemPerMultiprocessor / 6 / 128 * 128;
+  shapes.push_back({"block 256, " + std::to_string(SIXTH) + " bytes", 256, SIXTH});
+  // The most a 64-thread block may declare for T blocks per SM with the
+  // reserve, at the first T from the warp limit down where that is not
+  // whole units: T blocks fit by bytes, T - 1 once the size is rounded up.
+  const int WARP_BLOCKS =
+      std::min(prop.maxThreadsPerMultiProcessor / 32 / 2, prop.maxBlocksPerMultiProcessor);
+  for (int t = WARP_BLOCKS; t > 1; --t) {
+    const size_t BYTES = prop.sharedMemPerMultiprocessor / t - prop.reservedSharedMemPerBlock;
+    if (BYTES % 128 != 0) {
+      shapes.push_back({"block 64, " + std::to_string(BYTES) + " bytes", 64, BYTES});
+      break;
+    }
+  }
+  return shapes;
+}
+
+/**
+ * @brief The runtime's occupancy for @p shape: the warps of the blocks
+ *        cudaOccupancyMaxActiveBlocksPerMultiprocessor keeps resident, over
+ *        the SM's maximum; -1 when the runtime does not answer.
+ */
+double runtimeOccupancy(const cudaDeviceProp& prop, const OccupancyShape& shape) {
+  int blocks = 0;
+  if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, occupancyKernel, shape.blockSize,
+                                                    shape.sharedMemBytes) != cudaSuccess) {
+    return -1.0;
+  }
+  const int WARPS_PER_BLOCK = (shape.blockSize + 31) / 32;
+  return static_cast<double>(blocks * WARPS_PER_BLOCK) /
+         static_cast<double>(prop.maxThreadsPerMultiProcessor / 32);
+}
+
+/**
+ * @brief What limits the runtime's figure for @p shape, named as
+ *        OccupancyMetrics::limitingFactor names it: the SM's warps when one
+ *        more block's warps would not fit, else the SM's block limit when the
+ *        runtime keeps that many blocks, else the dynamic shared memory when
+ *        the runtime keeps more blocks without it; Unknown when none of these
+ *        holds, or the runtime does not answer.
+ */
+ub::OccupancyMetrics::LimitingFactor runtimeLimit(const cudaDeviceProp& prop,
+                                                  const OccupancyShape& shape) {
+  using Factor = ub::OccupancyMetrics::LimitingFactor;
+  int blocks = 0;
+  int withoutShared = 0;
+  if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, occupancyKernel, shape.blockSize,
+                                                    shape.sharedMemBytes) != cudaSuccess ||
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(&withoutShared, occupancyKernel,
+                                                    shape.blockSize, 0) != cudaSuccess) {
+    return Factor::Unknown;
+  }
+  const int WARPS_PER_BLOCK = (shape.blockSize + 31) / 32;
+  if ((blocks + 1) * WARPS_PER_BLOCK > prop.maxThreadsPerMultiProcessor / 32) {
+    return Factor::Warps;
+  }
+  if (blocks == prop.maxBlocksPerMultiProcessor) {
+    return Factor::BlockSize;
+  }
+  if (blocks < withoutShared) {
+    return Factor::SharedMemory;
+  }
+  return Factor::Unknown;
+}
+
+/** @brief The enumerator's name, for the test's messages. */
+const char* factorName(ub::OccupancyMetrics::LimitingFactor factor) {
+  using Factor = ub::OccupancyMetrics::LimitingFactor;
+  switch (factor) {
+  case Factor::Registers:
+    return "Registers";
+  case Factor::SharedMemory:
+    return "SharedMemory";
+  case Factor::Warps:
+    return "Warps";
+  case Factor::BlockSize:
+    return "BlockSize";
+  case Factor::Unknown:
+    break;
+  }
+  return "Unknown";
+}
+
+} // namespace
+
+/**
+ * @test The occupancy cell is the runtime's: for block sizes that are not a
+ *       multiple of a warp, for one-warp blocks the SM's block limit decides,
+ *       and for launches dynamic shared memory limits by its reserve per
+ *       block or by its 128-byte unit, a kernel row's and a multi-GPU row's
+ *       cell is the warps of the blocks
+ *       cudaOccupancyMaxActiveBlocksPerMultiprocessor keeps resident on the
+ *       case's device, over the SM's maximum, and the result's limiting factor
+ *       is what limits the runtime's figure: the SM's warps, its block limit
+ *       or the shared memory, each decided by at least one shape here
+ */
+TEST_F(PerfGpuHarnessTest, OccupancyMatchesTheRuntimeCalculator) {
+  ub::PerfGpuCase perf{uniqueSuite("GpuOccupancyRuntime") + ".Kernel", cfg_};
+  cudaDeviceProp prop{};
+  ASSERT_EQ(cudaGetDeviceProperties(&prop, perf.gpuConfig().deviceId), cudaSuccess);
+  ASSERT_GT(prop.maxThreadsPerMultiProcessor / 32, prop.maxBlocksPerMultiProcessor)
+      << "one-warp blocks are not decided by the block limit on this device";
+  const std::vector<OccupancyShape> SHAPES = occupancyShapes(prop);
+  ASSERT_EQ(SHAPES.size(), 8U) << "no shared-memory size the unit decides";
+  std::vector<ub::OccupancyMetrics::LimitingFactor> seen;
+  for (const OccupancyShape& SHAPE : SHAPES) {
+    SCOPED_TRACE(SHAPE.name);
+    const double EXPECTED = runtimeOccupancy(prop, SHAPE);
+    ASSERT_GT(EXPECTED, 0.0);
+    const ub::OccupancyMetrics::LimitingFactor LIMIT = runtimeLimit(prop, SHAPE);
+    ASSERT_NE(LIMIT, ub::OccupancyMetrics::LimitingFactor::Unknown)
+        << "no counted limit decides the runtime's figure";
+    seen.push_back(LIMIT);
+    const dim3 GRID_DIM(1);
+    const dim3 BLOCK_DIM(SHAPE.blockSize);
+    const ub::PerfGpuCase::KernelFn LAUNCH = [&](cudaStream_t s) {
+      occupancyKernel<<<GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes, s>>>(nullptr);
+    };
+    const ub::PerfGpuResult KERNEL_RESULT =
+        perf.cudaKernel(LAUNCH, "occupancy")
+            .withLaunchConfig(GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes)
+            .measure();
+    const ub::PerfRow KERNEL = lastRow();
+    ASSERT_TRUE(KERNEL.occupancy.has_value());
+    EXPECT_DOUBLE_EQ(*KERNEL.occupancy, EXPECTED) << "the kernel row";
+    EXPECT_STREQ(factorName(KERNEL_RESULT.stats.occupancy.limitingFactor), factorName(LIMIT))
+        << "the kernel result";
+    const ub::MultiGpuResult MULTI_RESULT =
+        perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); })
+            .withLaunchConfig(GRID_DIM, BLOCK_DIM, SHAPE.sharedMemBytes)
+            .measure();
+    const ub::PerfRow MULTI = lastRow();
+    ASSERT_TRUE(MULTI.occupancy.has_value());
+    EXPECT_DOUBLE_EQ(*MULTI.occupancy, EXPECTED) << "the multi-GPU row";
+    ASSERT_EQ(MULTI_RESULT.perDevice.size(), 1U);
+    EXPECT_STREQ(factorName(MULTI_RESULT.perDevice[0].stats.occupancy.limitingFactor),
+                 factorName(LIMIT))
+        << "the multi-GPU device's result";
+  }
+  for (const auto FACTOR : {ub::OccupancyMetrics::LimitingFactor::Warps,
+                            ub::OccupancyMetrics::LimitingFactor::BlockSize,
+                            ub::OccupancyMetrics::LimitingFactor::SharedMemory}) {
+    EXPECT_NE(std::find(seen.begin(), seen.end(), FACTOR), seen.end())
+        << "no shape here is limited by " << factorName(FACTOR);
+  }
 }
 
 /* ----------------------------- Device Selection ----------------------------- */
@@ -3496,8 +3858,9 @@ TEST_F(PerfGpuHarnessTest, P2PTimingBetweenTwoPeerDevicesTimesTheCopy) {
  * @test withP2PAccess() leaves the caller's device current and no error.
  *       Under the emulated second device, with device 0 the caller's, two
  *       two-device measurements each enable peer access both ways, the second
- *       finding it enabled already: the caller's device is current after
- *       each, and cudaGetLastError() has nothing to report
+ *       finding it enabled already: each reports P2P enabled, the caller's
+ *       device is current after each, and cudaGetLastError() has nothing to
+ *       report
  */
 TEST_F(PerfGpuHarnessTest, WithP2PAccessRestoresTheDeviceAndLeavesNoError) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -3509,9 +3872,11 @@ TEST_F(PerfGpuHarnessTest, WithP2PAccessRestoresTheDeviceAndLeavesNoError) {
   ASSERT_EQ(currentDevice(), 0);
   for (const char* pass : {"access enabled", "access enabled already"}) {
     SCOPED_TRACE(pass);
-    EXPECT_NO_THROW(
-        static_cast<void>(perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure()));
+    ub::MultiGpuResult result;
+    EXPECT_NO_THROW(result = perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure());
     static_cast<void>(lastRow());
+    ASSERT_TRUE(result.aggregatedStats.multiGpu.has_value());
+    EXPECT_TRUE(result.aggregatedStats.multiGpu->p2pEnabled);
     EXPECT_EQ(currentDevice(), 0) << "the caller's device is not current again";
     EXPECT_EQ(cudaGetLastError(), cudaSuccess);
   }
@@ -3523,8 +3888,9 @@ TEST_F(PerfGpuHarnessTest, WithP2PAccessRestoresTheDeviceAndLeavesNoError) {
  * @test withP2PAccess() whose enable of a pair fails leaves no error either.
  *       Under the emulated second device, with device 0 the caller's, the
  *       first enable fails with cudaErrorTooManyPeers: the measurement goes
- *       on, the other pair's enable is still made, the caller's device is
- *       current again, and cudaGetLastError() has nothing to report
+ *       on, the other pair's enable is still made, so P2P is reported
+ *       enabled, the caller's device is current again, and cudaGetLastError()
+ *       has nothing to report
  */
 TEST_F(PerfGpuHarnessTest, WithP2PAccessThatCannotEnableAPairLeavesNoError) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -3534,13 +3900,48 @@ TEST_F(PerfGpuHarnessTest, WithP2PAccessThatCannotEnableAPairLeavesNoError) {
   ScopedRecording recording(bt::CudaSetupFailure::PeerAccess, bt::CudaDevices::EmulatedPeer);
   const CallerDevice CALLER(0);
   ASSERT_EQ(currentDevice(), 0);
-  EXPECT_NO_THROW(
-      static_cast<void>(perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure()));
+  ub::MultiGpuResult result;
+  EXPECT_NO_THROW(result = perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure());
   static_cast<void>(lastRow());
+  ASSERT_TRUE(result.aggregatedStats.multiGpu.has_value());
+  EXPECT_TRUE(result.aggregatedStats.multiGpu->p2pEnabled) << "the other pair has access";
   EXPECT_EQ(currentDevice(), 0) << "the caller's device is not current again";
   EXPECT_EQ(cudaGetLastError(), cudaSuccess);
   const bt::CudaHandleCounts COUNTS = recording.stop();
   EXPECT_EQ(COUNTS.peerAccessEnables, 2) << "the enable after the failed one was not made";
+}
+
+/**
+ * @test P2P is reported enabled only when a pair has it: under the emulated
+ *       second device, a two-device measurement that did not ask for peer
+ *       access reports it off and makes no enable, and one whose every enable
+ *       fails with cudaErrorTooManyPeers reports it off too, after trying both
+ *       pairs
+ */
+TEST_F(PerfGpuHarnessTest, P2PIsReportedEnabledOnlyWhenAPairHasIt) {
+  if (!bt::cudaHandleRecorderAvailable()) {
+    GTEST_SKIP() << bt::cudaHandleRecorderUnavailableReason();
+  }
+  ub::PerfGpuCase perf{uniqueSuite("GpuP2PAccess") + ".Reported", cfg_};
+  const CallerDevice CALLER(0);
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
+    const ub::MultiGpuResult NOT_ASKED = perf.cudaKernelMultiGpu(2, noKernel).measure();
+    static_cast<void>(lastRow());
+    ASSERT_TRUE(NOT_ASKED.aggregatedStats.multiGpu.has_value());
+    EXPECT_FALSE(NOT_ASKED.aggregatedStats.multiGpu->p2pEnabled) << "not asked for";
+    EXPECT_EQ(recording.stop().peerAccessEnables, 0);
+  }
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::EveryPeerAccess, bt::CudaDevices::EmulatedPeer);
+    const ub::MultiGpuResult REFUSED =
+        perf.cudaKernelMultiGpu(2, noKernel).withP2PAccess().measure();
+    static_cast<void>(lastRow());
+    ASSERT_TRUE(REFUSED.aggregatedStats.multiGpu.has_value());
+    EXPECT_FALSE(REFUSED.aggregatedStats.multiGpu->p2pEnabled) << "every enable refused";
+    EXPECT_EQ(cudaGetLastError(), cudaSuccess);
+    EXPECT_EQ(recording.stop().peerAccessEnables, 2);
+  }
 }
 
 /**
@@ -3570,11 +3971,68 @@ TEST_F(PerfGpuHarnessTest, WithP2PAccessThatCannotSwitchToAPeerLeavesNoError) {
 }
 
 /**
+ * @test A multi-GPU measurement over more devices than this process sees, or
+ *       over none, is refused before anything runs: std::invalid_argument
+ *       naming the count and the devices present, no hook called and no row
+ *       published, for one device more than the process has, for 0 and for -1
+ */
+TEST_F(PerfGpuHarnessTest, MultiGpuCountAboveTheDevicesIsRefused) {
+  int count = 0;
+  ASSERT_EQ(cudaGetDeviceCount(&count), cudaSuccess);
+  for (const int ASKED : {count + 1, 0, -1}) {
+    SCOPED_TRACE("cudaKernelMultiGpu(" + std::to_string(ASKED) + ")");
+    ub::PerfGpuCase perf{uniqueSuite("GpuMultiGpuCount") + ".MultiGpu", cfg_};
+    int hooks = 0;
+    perf.setBeforeMeasureHook([&hooks](const ub::PerfGpuCase&) { ++hooks; });
+    perf.setAfterMeasureHook([&hooks](const ub::PerfGpuCase&, const ub::GpuStats&) { ++hooks; });
+    perf.setAbortMeasureHook([&hooks](const ub::PerfGpuCase&) { ++hooks; });
+    std::string refusal;
+    try {
+      static_cast<void>(perf.cudaKernelMultiGpu(ASKED, noKernel).measure());
+    } catch (const std::invalid_argument& e) {
+      refusal = e.what();
+    }
+    EXPECT_EQ(refusal, "cudaKernelMultiGpu(" + std::to_string(ASKED) + ") asks for " +
+                           std::to_string(ASKED) + " devices: this process sees " +
+                           std::to_string(count) + ", so a multi-GPU measurement takes 1 to " +
+                           std::to_string(count));
+    EXPECT_EQ(hooks, 0) << "a hook ran for a refused measurement";
+    EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value()) << "a row was published";
+  }
+}
+
+/**
+ * @test A device's thread that cannot make its device current ends the
+ *       measurement: once every thread has ended, std::runtime_error names
+ *       the test, the device and the runtime's error, and no row is published
+ */
+TEST_F(PerfGpuHarnessTest, AMultiGpuWorkerThatCannotSwitchFailsTheMeasurement) {
+  if (!bt::cudaHandleRecorderAvailable()) {
+    GTEST_SKIP() << bt::cudaHandleRecorderUnavailableReason();
+  }
+  const std::string NAME = uniqueSuite("GpuWorkerSwitch") + ".MultiGpu";
+  ub::PerfGpuCase perf{NAME, cfg_};
+  std::string failure;
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::WorkerSwitch, bt::CudaDevices::EmulatedPeer);
+    try {
+      static_cast<void>(perf.cudaKernelMultiGpu(2, noKernel).measure());
+    } catch (const std::runtime_error& e) {
+      failure = e.what();
+    }
+  }
+  EXPECT_EQ(failure, NAME + ": device 1 could not be made current in its thread: " +
+                         cudaGetErrorName(cudaErrorDevicesUnavailable) + " (" +
+                         cudaGetErrorString(cudaErrorDevicesUnavailable) + ")");
+  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value()) << "a row was published";
+}
+
+/**
  * @test Without a peer there is nothing to time and no error to leave: a copy
- *       to a device id that names no device, and peer access asked for over
- *       one device more than this machine has, each leave the caller's device
- *       current and nothing for cudaGetLastError(); the copy reports no access
- *       and no time, and allocates nothing
+ *       to a device id that names no device leaves the caller's device current
+ *       and nothing for cudaGetLastError(), reports no access and no time, and
+ *       allocates nothing; a measurement over one device more than this
+ *       machine has is refused before anything runs, and leaves the same
  */
 TEST_F(PerfGpuHarnessTest, P2PWithoutAPeerLeavesNoError) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -3602,8 +4060,10 @@ TEST_F(PerfGpuHarnessTest, P2PWithoutAPeerLeavesNoError) {
   {
     SCOPED_TRACE("peer access over " + std::to_string(count + 1) + " devices");
     static_cast<void>(cudaGetLastError());
-    static_cast<void>(perf.cudaKernelMultiGpu(count + 1, noKernel).withP2PAccess().measure());
-    static_cast<void>(lastRow());
+    EXPECT_THROW(
+        static_cast<void>(perf.cudaKernelMultiGpu(count + 1, noKernel).withP2PAccess().measure()),
+        std::invalid_argument);
+    EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value()) << "a row was published";
     EXPECT_EQ(cudaGetLastError(), cudaSuccess);
     EXPECT_EQ(currentDevice(), CALLER);
   }
@@ -3696,15 +4156,16 @@ private:
 } // namespace
 
 /**
- * @test The recorder forwards each of its sixteen calls to the symbol the
- *       harness's call is linked to. Once the harness has run all sixteen (a
- *       case with a high-priority stream and one with a plain one, each made
- *       and ended while recording, and a case timing a peer copy with peer
- *       access asked for, twice, the second finding access enabled, under the
- *       emulated second device), each call's definition is exported under a
- *       symbol, its forward looked that same symbol up, this process resolves
- *       it to the recorder, and the definition the forward found is that
- *       symbol in another file. Its lines name the toolkit the run exercised
+ * @test The recorder forwards each of its eighteen calls to the symbol the
+ *       harness's call is linked to. Once all eighteen have run (a case with
+ *       a high-priority stream and one with a plain one, each made and ended
+ *       while recording, a case timing a peer copy with peer access asked
+ *       for, twice, the second finding access enabled, under the emulated
+ *       second device, and a wait for the device's work), each call's
+ *       definition is exported under a symbol, its forward looked that same
+ *       symbol up, this process resolves it to the recorder, and the
+ *       definition the forward found is that symbol in another file. Its lines
+ *       name the toolkit the run exercised
  */
 TEST_F(PerfGpuHarnessTest, CudaHandleRecorderForwardsTheSymbolTheHarnessCalls) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -3737,9 +4198,10 @@ TEST_F(PerfGpuHarnessTest, CudaHandleRecorderForwardsTheSymbolTheHarnessCalls) {
     EXPECT_EQ(COPIED.allocationsMade, 4);
     EXPECT_EQ(COPIED.refusedCalls, 0);
   }
+  ASSERT_EQ(cudaDeviceSynchronize(), cudaSuccess);
 
   const std::vector<bt::CudaForwardedCall> CALLS = bt::cudaHandleRecorderForwarding();
-  ASSERT_EQ(CALLS.size(), 16U);
+  ASSERT_EQ(CALLS.size(), 19U);
   for (const bt::CudaForwardedCall& CALL : CALLS) {
     SCOPED_TRACE(CALL.api);
     std::printf("[recorder] CUDART_VERSION %d: %s is %s, forwarded to %s in %s\n", CUDART_VERSION,
@@ -3897,6 +4359,269 @@ TEST_F(PerfGpuHarnessTest, AFailingMultiGpuWorkerIsJoinedAndRethrown) {
   EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value());
 }
 
+/* ----------------------------- A Multi-GPU Window's Teardown ----------------------------- */
+
+namespace {
+
+/// How long device 1's launch spins: still running when its worker throws
+/// and its stream is destroyed.
+constexpr unsigned long long PENDING_SPIN_NS = 20'000'000;
+
+/// What device 1's worker throws once its launch is enqueued.
+constexpr const char* THROWN_AFTER_LAUNCH = "device 1's callable threw after its launch";
+
+/**
+ * @brief A multi-GPU callable: on device 1, a spin of PENDING_SPIN_NS
+ *        enqueued on the device's stream, then THROWN_AFTER_LAUNCH thrown; on
+ *        device 0, nothing.
+ */
+void throwAfterLaunchOnDeviceOne(int deviceId, cudaStream_t stream) {
+  if (deviceId == 1) {
+    spinKernel<<<1, 1, 0, stream>>>(PENDING_SPIN_NS);
+    throw std::runtime_error(THROWN_AFTER_LAUNCH);
+  }
+}
+
+/**
+ * @brief The recorder's trace of a window's teardown so far: each wait for a
+ *        device's work (cudaDeviceSynchronize, with the device current then,
+ *        and its error if it failed), the flush (cuptiActivityFlushAll) and
+ *        the detach (cuptiFinalize), in order.
+ */
+std::vector<std::string> teardownCalls() {
+  std::vector<std::string> calls;
+  for (const std::string& line : bt::cudaHandleTrace()) {
+    if (line.rfind("cudaDeviceSynchronize", 0) == 0 || line.rfind("cupti", 0) == 0) {
+      calls.push_back(line);
+    }
+  }
+  return calls;
+}
+
+/** @brief A two-device window's teardown: device 0's work, device 1's, the flush, the detach. */
+std::vector<std::string> twoDeviceTeardown() {
+  return {"cudaDeviceSynchronize with 0 current", "cudaDeviceSynchronize with 1 current",
+          "cuptiActivityFlushAll", "cuptiFinalize"};
+}
+
+/**
+ * @brief Why this test cannot watch a two-device window's teardown here, in
+ *        the recorder's or the collector's words; empty when it can.
+ */
+std::string teardownUnwatchable() {
+  if (!bt::cudaHandleRecorderAvailable()) {
+    return bt::cudaHandleRecorderUnavailableReason();
+  }
+  return unifiedMemoryRefusedHere();
+}
+
+/**
+ * @brief Measures throwAfterLaunchOnDeviceOne() over two devices under
+ *        --capture-um, device 0 the caller's and the recorder's emulated
+ *        device 1 failing its first wait; writes to stderr what the caller
+ *        caught, the window's teardown and a later collector's reason, then
+ *        one line of what the test expects of them; and exits 0.
+ */
+[[noreturn]] void reportAFailedWait(const ub::PerfConfig& cfg) {
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  ub::PerfGpuCase perf{uniqueSuite("GpuWaitFails") + ".MultiGpu", cfg};
+  std::string what;
+  std::vector<std::string> teardown;
+  cudaError_t left = cudaSuccess;
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::PeerSynchronize, bt::CudaDevices::EmulatedPeer);
+    const CallerDevice CALLER(0);
+    what = runtimeErrorOf([&] {
+      static_cast<void>(perf.cudaKernelMultiGpu(2, throwAfterLaunchOnDeviceOne).measure());
+    });
+    teardown = teardownCalls();
+    left = cudaGetLastError();
+  }
+  const ub::CuptiCollector LATER(false);
+  const std::vector<std::string> WAITED = {
+      "cudaDeviceSynchronize with 0 current",
+      "cudaDeviceSynchronize with 1 current -> cudaErrorIllegalAddress", "cuptiActivityFlushAll"};
+  const std::string ENDED =
+      "CUDA did not finish the window's work on device 1 (cudaErrorIllegalAddress)";
+  std::fprintf(stderr, "caught: %s\n", what.c_str());
+  for (const std::string& line : teardown) {
+    std::fprintf(stderr, "teardown: %s\n", line.c_str());
+  }
+  std::fprintf(stderr, "later collector: %s\n", LATER.unavailableReason().c_str());
+  const auto DETACHES = std::count(teardown.begin(), teardown.end(), "cuptiFinalize");
+  std::fprintf(stderr, "caught=%d waited=%d detached=%ld ended=%d errorLeft=%d\n",
+               what == THROWN_AFTER_LAUNCH, teardown == WAITED, static_cast<long>(DETACHES),
+               LATER.unavailableReason() == ENDED, left != cudaSuccess);
+  std::exit(0);
+}
+
+} // namespace
+
+/**
+ * @test Under --capture-um, a two-device measurement's window waits for each
+ *       device's work before its flush and its detach: with the recorder's
+ *       emulated device 1 current in the caller, the window's stop waits with
+ *       device 0 current, then with device 1 current, then flushes, then
+ *       detaches, and device 1 is current again after. Skipped where the
+ *       recorder cannot run, the collector does not collect or the device
+ *       records no counters
+ */
+TEST_F(PerfGpuHarnessTest, AMultiGpuWindowWaitsForEachDeviceBeforeItsDetach) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  ub::PerfGpuCase perf{uniqueSuite("GpuWindowTeardown") + ".MultiGpu", cfg_};
+  ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
+  const CallerDevice CALLER(1);
+
+  static_cast<void>(perf.cudaKernelMultiGpu(2, noKernel).measure());
+  static_cast<void>(lastRow());
+  EXPECT_EQ(currentDevice(), 1) << "the caller's device is not current again";
+  EXPECT_EQ(teardownCalls(), twoDeviceTeardown());
+  EXPECT_EQ(recording.stop().refusedCalls, 0);
+}
+
+/**
+ * @test Under --capture-um, a two-device measurement whose device-1 worker
+ *       throws once it enqueued a launch that still runs: with device 0 the
+ *       caller's, the window's stop, reached through that exception, still
+ *       waits for device 0's work, then device 1's, before its flush and its
+ *       detach; the worker's exception is the one the caller sees, device 0
+ *       is current again, no row is published, and collection goes on.
+ *       Skipped as the case above
+ */
+TEST_F(PerfGpuHarnessTest, AWorkerThatThrowsAfterItsLaunchIsWaitedForBeforeTheDetach) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  ub::PerfGpuCase perf{uniqueSuite("GpuWorkerThrowsAfterLaunch") + ".MultiGpu", cfg_};
+  ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
+  const CallerDevice CALLER(0);
+
+  const std::string WHAT = runtimeErrorOf([&] {
+    static_cast<void>(perf.cudaKernelMultiGpu(2, throwAfterLaunchOnDeviceOne).measure());
+  });
+  EXPECT_EQ(WHAT, THROWN_AFTER_LAUNCH) << "the worker's exception did not reach the caller";
+  EXPECT_EQ(currentDevice(), 0) << "the caller's device is not current again";
+  EXPECT_EQ(teardownCalls(), twoDeviceTeardown());
+  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value());
+  EXPECT_EQ(recording.stop().refusedCalls, 0);
+  const ub::CuptiCollector LATER(false);
+  EXPECT_TRUE(LATER.isAvailable()) << LATER.unavailableReason();
+}
+
+/**
+ * @test Under --capture-um, a two-device measurement whose device-1 worker
+ *       throws once it enqueued a launch, and whose wait for device 1's work
+ *       fails (the recorder's PeerSynchronize): the worker's exception is the
+ *       one the caller sees; the window waits for device 0, then for device
+ *       1, which fails, flushes, and does not detach; the wait's error is read
+ *       back; and collection ends for the process, a later collector naming
+ *       device 1 and CUDA's error. In a child process, as collection, once
+ *       ended, stays ended for the process. Skipped as the cases above
+ */
+TEST_F(PerfGpuHarnessDeathTest, ADeviceWhoseWorkIsNotFinishedEndsCollectionWithoutTheDetach) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const std::string SAVED_STYLE = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(reportAFailedWait(cfg_), ::testing::ExitedWithCode(0),
+              "caught=1 waited=1 detached=0 ended=1 errorLeft=0");
+  GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
+}
+
+namespace {
+
+/// What the device-0 worker of the second case below throws.
+constexpr const char* THROWN_ON_DEVICE_ZERO = "device 0's callable threw";
+
+/// A window over device 0 alone: its wait, the flush, the detach.
+const std::vector<std::string> ONE_DEVICE_TEARDOWN = {"cudaDeviceSynchronize with 0 current",
+                                                      "cuptiActivityFlushAll", "cuptiFinalize"};
+
+} // namespace
+
+/**
+ * @test Under --capture-um, a measurement over device 0 with the recorder's
+ *       emulated device 1 current in the caller, whose window cannot make
+ *       device 1 current again (the recorder's SecondPeerSwitch: the caller's
+ *       own switch is the first): the window waits, flushes and detaches, the
+ *       switch's error is read back, device 0 stays current, the row is
+ *       published with no unified-memory cell, the request fails for the
+ *       test, naming device 1 and CUDA's error, and collection goes on.
+ *       Skipped as the cases above
+ */
+TEST_F(PerfGpuHarnessTest, ACallersDeviceNotMadeCurrentAgainFailsTheCounters) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  const std::string NAME = uniqueSuite("GpuCallerNotRestored") + ".MultiGpu";
+  ub::PerfGpuCase perf{NAME, cfg_};
+  {
+    ScopedRecording recording(bt::CudaSetupFailure::SecondPeerSwitch,
+                              bt::CudaDevices::EmulatedPeer);
+    const CallerDevice CALLER(1);
+    const ub::MultiGpuResult RESULT = perf.cudaKernelMultiGpu(1, noKernel).measure();
+    EXPECT_EQ(currentDevice(), 0);
+    EXPECT_EQ(cudaGetLastError(), cudaSuccess) << "the switch's error was left waiting";
+    EXPECT_EQ(teardownCalls(), ONE_DEVICE_TEARDOWN);
+    EXPECT_FALSE(RESULT.aggregatedStats.unifiedMemory.has_value());
+  }
+  EXPECT_FALSE(hasUnifiedMemoryField(lastRow()));
+  const std::vector<ub::ProfileFailure> FAILURES = ub::ProfilerRegistry::instance().failures();
+  ASSERT_EQ(FAILURES.size(), 1U);
+  EXPECT_EQ(FAILURES[0].backend, "capture-um");
+  EXPECT_EQ(FAILURES[0].test, NAME);
+  EXPECT_EQ(FAILURES[0].result.report.message,
+            "completion: unusable: CUDA could not make device 1 current again "
+            "(cudaErrorDevicesUnavailable) in the measured window: umPageFaults, umH2DMigrations, "
+            "umD2HMigrations, umMigrationTimeUs and umThrashing stay empty");
+  const ub::CuptiCollector LATER(false);
+  EXPECT_TRUE(LATER.isAvailable()) << LATER.unavailableReason();
+}
+
+/**
+ * @test The case above with a device-0 worker that throws: its exception is
+ *       the one the caller sees, the window's stop reached through it waits,
+ *       flushes and detaches, the switch's error is read back, device 0 stays
+ *       current and no row is published. Skipped as the cases above
+ */
+TEST_F(PerfGpuHarnessTest, AWorkersExceptionStaysTheCallersWhenItsDeviceIsNotMadeCurrentAgain) {
+  const YieldEnvCleared CLEARED;
+  const std::string UNWATCHABLE = teardownUnwatchable();
+  if (!UNWATCHABLE.empty()) {
+    GTEST_SKIP() << UNWATCHABLE;
+  }
+  const ScopedGpuConfig CAPTURE(parsedGpuFlags({"--capture-um"}));
+  ub::PerfGpuCase perf{uniqueSuite("GpuWorkerThrowsNotRestored") + ".MultiGpu", cfg_};
+  ScopedRecording recording(bt::CudaSetupFailure::SecondPeerSwitch, bt::CudaDevices::EmulatedPeer);
+  const CallerDevice CALLER(1);
+
+  const std::string WHAT = runtimeErrorOf([&] {
+    static_cast<void>(
+        perf.cudaKernelMultiGpu(
+                1, [](int, cudaStream_t) { throw std::runtime_error(THROWN_ON_DEVICE_ZERO); })
+            .measure());
+  });
+  EXPECT_EQ(WHAT, THROWN_ON_DEVICE_ZERO) << "the worker's exception did not reach the caller";
+  EXPECT_EQ(currentDevice(), 0);
+  EXPECT_EQ(cudaGetLastError(), cudaSuccess) << "the switch's error was left waiting";
+  EXPECT_EQ(teardownCalls(), ONE_DEVICE_TEARDOWN);
+  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value());
+}
+
 /**
  * @test cudaWarmup() and a measurement that names no device run with the
  *       case's device current, whichever device the caller made current, and
@@ -4041,4 +4766,201 @@ TEST_F(PerfGpuHarnessTest, LegacyDefaultStreamWorkIsTimed) {
     EXPECT_GE(RESULT.kernelTimeUs, 0.9 * static_cast<double>(SPIN_NS) / 1000.0)
         << "a 200 us spin on the legacy default stream read " << RESULT.kernelTimeUs << " us";
   }
+}
+
+/* ----------------------------- What a Result Holds ----------------------------- */
+
+namespace {
+
+/**
+ * @brief Device @p id as the runtime describes it, read as GpuDeviceInfo
+ *        documents: its properties, and its attributes for the clock rates
+ *        (kHz) and the memory bus width.
+ */
+ub::GpuDeviceInfo runtimeDeviceInfo(int id) {
+  cudaDeviceProp prop{};
+  EXPECT_EQ(cudaGetDeviceProperties(&prop, id), cudaSuccess);
+  int clockKHz = 0;
+  int memoryClockKHz = 0;
+  int busWidth = 0;
+  EXPECT_EQ(cudaDeviceGetAttribute(&clockKHz, cudaDevAttrClockRate, id), cudaSuccess);
+  EXPECT_EQ(cudaDeviceGetAttribute(&memoryClockKHz, cudaDevAttrMemoryClockRate, id), cudaSuccess);
+  EXPECT_EQ(cudaDeviceGetAttribute(&busWidth, cudaDevAttrGlobalMemoryBusWidth, id), cudaSuccess);
+  ub::GpuDeviceInfo info;
+  info.name = prop.name;
+  info.computeCapability[0] = prop.major;
+  info.computeCapability[1] = prop.minor;
+  info.totalMemoryMB = prop.totalGlobalMem / (1024 * 1024);
+  info.smCount = prop.multiProcessorCount;
+  info.maxThreadsPerSM = prop.maxThreadsPerMultiProcessor;
+  info.clockRateMHz = clockKHz / 1000;
+  info.memoryClockRateMHz = memoryClockKHz / 1000;
+  info.memoryBusWidthBits = busWidth;
+  return info;
+}
+
+/** @brief Each of @p got's fields is @p want's. */
+void expectSameDevice(const ub::GpuDeviceInfo& got, const ub::GpuDeviceInfo& want) {
+  EXPECT_EQ(got.name, want.name);
+  EXPECT_EQ(got.computeCapability[0], want.computeCapability[0]);
+  EXPECT_EQ(got.computeCapability[1], want.computeCapability[1]);
+  EXPECT_EQ(got.totalMemoryMB, want.totalMemoryMB);
+  EXPECT_EQ(got.smCount, want.smCount);
+  EXPECT_EQ(got.maxThreadsPerSM, want.maxThreadsPerSM);
+  EXPECT_EQ(got.clockRateMHz, want.clockRateMHz);
+  EXPECT_EQ(got.memoryClockRateMHz, want.memoryClockRateMHz);
+  EXPECT_EQ(got.memoryBusWidthBits, want.memoryBusWidthBits);
+}
+
+} // namespace
+
+/**
+ * @test A result's device is the runtime's own figures for it: a kernel
+ *       measurement's for the case's device, and, under the emulated second
+ *       device, a two-device measurement's for each device, device 1's being
+ *       device 0's, which it runs on
+ */
+TEST_F(PerfGpuHarnessTest, DeviceInfoIsTheRuntimesFigures) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuDeviceInfo") + ".Kernel", cfg_};
+  const int OWN = perf.gpuConfig().deviceId;
+  const ub::GpuDeviceInfo WANT = runtimeDeviceInfo(OWN);
+  EXPECT_GT(WANT.totalMemoryMB, 0U);
+  EXPECT_GT(WANT.smCount, 0);
+  EXPECT_GT(WANT.maxThreadsPerSM, 0);
+  const ub::PerfGpuResult RESULT = perf.cudaKernel(data.launch(), "saxpy").measure();
+  static_cast<void>(lastRow());
+  {
+    SCOPED_TRACE("the kernel measurement");
+    expectSameDevice(RESULT.stats.deviceInfo, WANT);
+  }
+  EXPECT_EQ(cudaGetLastError(), cudaSuccess);
+
+  if (!bt::cudaHandleRecorderAvailable()) {
+    GTEST_SKIP() << bt::cudaHandleRecorderUnavailableReason();
+  }
+  const ub::GpuDeviceInfo DEVICE_0 = runtimeDeviceInfo(0);
+  ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
+  const CallerDevice CALLER(0);
+  const ub::MultiGpuResult MULTI = perf.cudaKernelMultiGpu(2, noKernel).measure();
+  static_cast<void>(lastRow());
+  ASSERT_EQ(MULTI.perDevice.size(), 2U);
+  for (const ub::PerfGpuResult& DEVICE : MULTI.perDevice) {
+    SCOPED_TRACE("device " + std::to_string(DEVICE.deviceId));
+    expectSameDevice(DEVICE.stats.deviceInfo, DEVICE_0);
+  }
+  EXPECT_EQ(cudaGetLastError(), cudaSuccess);
+}
+
+/**
+ * @test A result's memory clock is NVML's reading: where NVML reports the
+ *       device's memory clock, the window's start and end readings are each
+ *       above 0 and at most NVML's maximum memory clock where it reports one;
+ *       where it reports none, both are 0
+ */
+TEST_F(PerfGpuHarnessTest, MemoryClockIsNvmlsReading) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuMemoryClock") + ".Kernel", cfg_};
+  cudaDeviceProp prop{};
+  ASSERT_EQ(cudaGetDeviceProperties(&prop, perf.gpuConfig().deviceId), cudaSuccess);
+  const std::string UUID = ub::nvml_telemetry::uuidText(prop.uuid.bytes);
+  const ub::nvml_telemetry::Session SESSION(true, UUID);
+  if (!SESSION.ready()) {
+    GTEST_SKIP() << SESSION.unavailableReason();
+  }
+  ub::nvml_telemetry::WindowReadings own;
+  SESSION.readStart(own);
+  const ub::PerfGpuResult RESULT = perf.cudaKernel(data.launch(), "saxpy").measure();
+  static_cast<void>(lastRow());
+  const ub::ClockSpeedProfile& CLOCKS = RESULT.stats.clocks;
+  if (own.start.memClockMHz.value.value_or(0) == 0) {
+    EXPECT_EQ(CLOCKS.memClockMHzStart, 0) << own.start.memClockMHz.failure;
+    EXPECT_EQ(CLOCKS.memClockMHzEnd, 0) << own.start.memClockMHz.failure;
+    return;
+  }
+  EXPECT_GT(CLOCKS.memClockMHzStart, 0);
+  EXPECT_GT(CLOCKS.memClockMHzEnd, 0);
+#if COMPAT_NVML_AVAILABLE
+  nvmlDevice_t device{};
+  ASSERT_EQ(nvmlDeviceGetHandleByUUID(UUID.c_str(), &device), NVML_SUCCESS);
+  unsigned maxMHz = 0;
+  if (nvmlDeviceGetMaxClockInfo(device, NVML_CLOCK_MEM, &maxMHz) == NVML_SUCCESS) {
+    EXPECT_LE(CLOCKS.memClockMHzStart, static_cast<int>(maxMHz));
+    EXPECT_LE(CLOCKS.memClockMHzEnd, static_cast<int>(maxMHz));
+  }
+#endif
+}
+
+/**
+ * @test The stats' medians are the result's own figures: a kernel
+ *       measurement's kernel, transfer and total time, each multi-GPU
+ *       device's, and 0 in a multi-GPU measurement's aggregated stats
+ */
+TEST_F(PerfGpuHarnessTest, TheStatsMediansAreTheResultsFigures) {
+  SaxpyFixtureData data;
+  ub::PerfGpuCase perf{uniqueSuite("GpuStatsMedians") + ".Kernel", cfg_};
+  const ub::PerfGpuResult RESULT =
+      perf.cudaKernel(data.launch(), "saxpy")
+          .withHostToDevice(data.hostX(), data.deviceX(), SaxpyFixtureData::bytes())
+          .withDeviceToHost(data.deviceY(), data.hostY(), SaxpyFixtureData::bytes())
+          .measure();
+  static_cast<void>(lastRow());
+  ASSERT_GT(RESULT.transferTimeUs, 0.0);
+  EXPECT_EQ(RESULT.stats.kernelTimeMedianUs, RESULT.kernelTimeUs);
+  EXPECT_EQ(RESULT.stats.transferTimeMedianUs, RESULT.transferTimeUs);
+  EXPECT_EQ(RESULT.stats.totalTimeMedianUs, RESULT.totalTimeUs);
+
+  const ub::PerfGpuCase::KernelFn LAUNCH = data.launch();
+  const ub::MultiGpuResult MULTI =
+      perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }).measure();
+  static_cast<void>(lastRow());
+  ASSERT_EQ(MULTI.perDevice.size(), 1U);
+  const ub::PerfGpuResult& DEVICE = MULTI.perDevice[0];
+  ASSERT_GT(DEVICE.kernelTimeUs, 0.0);
+  EXPECT_EQ(DEVICE.stats.kernelTimeMedianUs, DEVICE.kernelTimeUs);
+  EXPECT_EQ(DEVICE.stats.transferTimeMedianUs, DEVICE.transferTimeUs);
+  EXPECT_EQ(DEVICE.stats.totalTimeMedianUs, DEVICE.totalTimeUs);
+  EXPECT_EQ(MULTI.aggregatedStats.kernelTimeMedianUs, 0.0);
+  EXPECT_EQ(MULTI.aggregatedStats.transferTimeMedianUs, 0.0);
+  EXPECT_EQ(MULTI.aggregatedStats.totalTimeMedianUs, 0.0);
+}
+
+/* ----------------------------- Other Names for PERF_GPU_TEST ----------------------------- */
+
+// A case declared with each, for the case after them, which finds each in GoogleTest's
+// registry. ctest does not run the three: gtest_add_tests finds a case by the TEST( spelling
+// in its source, which these names lack.
+
+/** @test A plain test declared with PERF_GPU_THROUGHPUT */
+PERF_GPU_THROUGHPUT(PerfGpuTestMacros, Throughput) {}
+
+/** @test A plain test declared with PERF_GPU_LATENCY */
+PERF_GPU_LATENCY(PerfGpuTestMacros, Latency) {}
+
+/** @test A plain test declared with PERF_GPU_BANDWIDTH */
+PERF_GPU_BANDWIDTH(PerfGpuTestMacros, Bandwidth) {}
+
+/**
+ * @test PERF_GPU_THROUGHPUT, PERF_GPU_LATENCY and PERF_GPU_BANDWIDTH each
+ *       registered a plain test, neither typed nor parameterized, under the
+ *       suite and name it was given
+ */
+TEST(PerfGpuTestMacrosTest, EachOtherNameRegistersAPlainTest) {
+  const ::testing::UnitTest& UNIT = *::testing::UnitTest::GetInstance();
+  const ::testing::TestSuite* suite = nullptr;
+  for (int i = 0; i < UNIT.total_test_suite_count(); ++i) {
+    if (std::strcmp(UNIT.GetTestSuite(i)->name(), "PerfGpuTestMacros") == 0) {
+      suite = UNIT.GetTestSuite(i);
+    }
+  }
+  ASSERT_NE(suite, nullptr);
+  std::vector<std::string> names;
+  for (int i = 0; i < suite->total_test_count(); ++i) {
+    const ::testing::TestInfo& INFO = *suite->GetTestInfo(i);
+    EXPECT_EQ(INFO.type_param(), nullptr) << INFO.name();
+    EXPECT_EQ(INFO.value_param(), nullptr) << INFO.name();
+    names.emplace_back(INFO.name());
+  }
+  std::sort(names.begin(), names.end());
+  EXPECT_EQ(names, (std::vector<std::string>{"Bandwidth", "Latency", "Throughput"}));
 }

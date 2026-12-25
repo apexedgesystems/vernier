@@ -1,9 +1,10 @@
 /**
  * @file CudaHandleRecorder.cpp
  * @brief The CUDA runtime calls that choose, pair and describe devices, make
- *        and release streams, events and device memory, and record, copy and
- *        time on them, defined in the test program: each one is recorded, made
- *        to fail on request or emulated, and passed on to libcudart's own.
+ *        and release streams, events and device memory, record, copy and time
+ *        on them, and wait for a device's work, defined in the test program:
+ *        each one is recorded, made to fail on request or emulated, and passed
+ *        on to libcudart's own.
  *
  * A C++ file, not CUDA: nvcc defines several of these calls for device code
  * itself (cuda_device_runtime_api.h), so a .cu file cannot define them. Linked
@@ -70,6 +71,8 @@ struct Record {
   int peerCopies = 0;                      ///< cudaMemcpyPeerAsync calls since the start
   int elapsedReads = 0;                    ///< cudaEventElapsedTime calls since the start
   int peerSwitches = 0;                    ///< The traced thread's switches to device 1
+  int workerSwitches = 0;                  ///< Other threads' switches to device 1
+  int peerSynchronizes = 0;                ///< cudaDeviceSynchronize calls with device 1 current
   int streamsMade = 0;                     ///< Streams made since the start
   int eventsMade = 0;                      ///< Events made since the start
   int allocationsMade = 0;                 ///< Allocations made since the start
@@ -161,6 +164,8 @@ void startCudaHandleRecording(CudaSetupFailure failure, CudaDevices devices) {
   r.peerCopies = 0;
   r.elapsedReads = 0;
   r.peerSwitches = 0;
+  r.workerSwitches = 0;
+  r.peerSynchronizes = 0;
   r.streamsMade = 0;
   r.eventsMade = 0;
   r.allocationsMade = 0;
@@ -195,6 +200,14 @@ std::vector<std::string> cudaHandleTrace() {
   return r.trace;
 }
 
+void traceCall(const std::string& call) {
+  Record& r = record();
+  const std::lock_guard<std::mutex> LOCK(r.mutex);
+  if (r.recording && r.tracedThread == std::this_thread::get_id()) {
+    r.trace.push_back(call);
+  }
+}
+
 std::vector<float> cudaElapsedTimes() {
   Record& r = record();
   const std::lock_guard<std::mutex> LOCK(r.mutex);
@@ -220,6 +233,8 @@ std::vector<CudaForwardedCall> cudaHandleRecorderForwarding() {
       VERNIER_RECORDER_INTERCEPTED(cudaEventCreate),
       VERNIER_RECORDER_INTERCEPTED(cudaEventDestroy),
       VERNIER_RECORDER_INTERCEPTED(cudaGetDeviceProperties),
+      VERNIER_RECORDER_INTERCEPTED(cudaDeviceGetAttribute),
+      VERNIER_RECORDER_INTERCEPTED(cudaGetDeviceCount),
       VERNIER_RECORDER_INTERCEPTED(cudaGetDevice),
       VERNIER_RECORDER_INTERCEPTED(cudaSetDevice),
       VERNIER_RECORDER_INTERCEPTED(cudaDeviceCanAccessPeer),
@@ -230,6 +245,7 @@ std::vector<CudaForwardedCall> cudaHandleRecorderForwarding() {
       VERNIER_RECORDER_INTERCEPTED(cudaEventRecord),
       VERNIER_RECORDER_INTERCEPTED(cudaEventElapsedTime),
       VERNIER_RECORDER_INTERCEPTED(cudaGetLastError),
+      VERNIER_RECORDER_INTERCEPTED(cudaDeviceSynchronize),
   };
 #undef VERNIER_RECORDER_INTERCEPTED
   std::vector<Forward> looked;
@@ -317,6 +333,10 @@ constexpr cudaError_t ENABLE_FAILED = cudaErrorTooManyPeers;
 /// for a device it cannot make current, such as one another process holds in
 /// exclusive-process mode.
 constexpr cudaError_t SWITCH_FAILED = cudaErrorDevicesUnavailable;
+
+/// What a failed wait with the emulated device current answers: the
+/// runtime's answer when a kernel of the device accessed an invalid address.
+constexpr cudaError_t WAIT_FAILED = cudaErrorIllegalAddress;
 
 /** @brief The device a thread made current in one emulated-peer recording. */
 struct ThreadDevice {
@@ -578,7 +598,24 @@ cudaGetDeviceProperties(cudaDeviceProp* prop, int device) {
   if (failsHere(&vt::Record::propertyReads, vt::CudaSetupFailure::Properties)) {
     return vt::injectedCudaError();
   }
-  return REAL(prop, device);
+  return REAL(prop, view().emulating ? runtimeDevice(device) : device);
+}
+
+/** @brief The runtime's attribute; device 1's is device 0's under an emulated-peer recording. */
+extern "C" __attribute__((visibility("default"))) cudaError_t
+cudaDeviceGetAttribute(int* value, cudaDeviceAttr attr, int device) {
+  static const auto REAL = VERNIER_RECORDER_FORWARD(cudaDeviceGetAttribute);
+  return REAL(value, attr, view().emulating ? runtimeDevice(device) : device);
+}
+
+/** @brief The runtime's count, and device 1 among it while an emulated-peer recording runs. */
+extern "C" __attribute__((visibility("default"))) cudaError_t cudaGetDeviceCount(int* count) {
+  static const auto REAL = VERNIER_RECORDER_FORWARD(cudaGetDeviceCount);
+  const cudaError_t RESULT = REAL(count);
+  if (RESULT == cudaSuccess && count != nullptr && view().emulating && *count <= EMULATED_DEVICE) {
+    *count = EMULATED_DEVICE + 1;
+  }
+  return RESULT;
 }
 
 extern "C" __attribute__((visibility("default"))) cudaError_t cudaGetDevice(int* device) {
@@ -598,7 +635,12 @@ extern "C" __attribute__((visibility("default"))) cudaError_t cudaSetDevice(int 
     return REAL(device);
   }
   if (VIEW.traced && device == EMULATED_DEVICE &&
-      failsHere(&vt::Record::peerSwitches, vt::CudaSetupFailure::PeerSwitch)) {
+      failsHere(&vt::Record::peerSwitches, vt::CudaSetupFailure::PeerSwitch,
+                vt::CudaSetupFailure::SecondPeerSwitch)) {
+    return answer(VIEW, SWITCH_FAILED);
+  }
+  if (!VIEW.traced && device == EMULATED_DEVICE &&
+      failsHere(&vt::Record::workerSwitches, vt::CudaSetupFailure::WorkerSwitch)) {
     return answer(VIEW, SWITCH_FAILED);
   }
   const cudaError_t RESULT = REAL(runtimeDevice(device));
@@ -639,7 +681,8 @@ cudaDeviceEnablePeerAccess(int peerDevice, unsigned int flags) {
     vt::Record& r = vt::record();
     const std::lock_guard<std::mutex> LOCK(r.mutex);
     const int CALL = ++r.peerAccessEnables;
-    fails = r.failure == vt::CudaSetupFailure::PeerAccess && CALL == 1;
+    fails = (r.failure == vt::CudaSetupFailure::PeerAccess && CALL == 1) ||
+            r.failure == vt::CudaSetupFailure::EveryPeerAccess;
     first = !fails && r.peerAccess.insert({DEVICE, peerDevice}).second;
   }
   if (fails) {
@@ -755,6 +798,22 @@ cudaEventElapsedTime(float* ms, cudaEvent_t start, cudaEvent_t end) {
       r.elapsedMs.push_back(*ms);
     }
   }
+  return RESULT;
+}
+
+extern "C" __attribute__((visibility("default"))) cudaError_t cudaDeviceSynchronize() {
+  static const auto REAL = VERNIER_RECORDER_FORWARD(cudaDeviceSynchronize);
+  const RecordingView VIEW = view();
+  if (!VIEW.recording) {
+    return REAL();
+  }
+  const int DEVICE = currentDevice(VIEW);
+  const bool FAILS =
+      VIEW.emulating && DEVICE == EMULATED_DEVICE &&
+      failsHere(&vt::Record::peerSynchronizes, vt::CudaSetupFailure::PeerSynchronize);
+  const cudaError_t RESULT = FAILS ? answer(VIEW, WAIT_FAILED) : REAL();
+  trace(VIEW,
+        "cudaDeviceSynchronize with " + std::to_string(DEVICE) + " current" + outcome(RESULT));
   return RESULT;
 }
 
