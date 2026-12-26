@@ -415,8 +415,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   holds its device, and a multi-GPU row's `gpuModel` and `computeCapability`
   are its first device's, whose time it reports, with `deviceId` empty
   instead of -1. ([#79](https://github.com/apexedgesystems/vernier/pull/79))
-- A launch configuration with a dimension of 0, or a block of more threads than
-  an `int` holds, leaves the `occupancy` cell empty and is named on stderr,
+- `withLaunchConfig()` with a dimension of 0, or a block of more threads than an
+  `int` holds, leaves the `occupancy` cell empty and names the shape on stderr,
   instead of giving a figure or ending the benchmark.
   ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - The `occupancy` cell no longer overstates occupancy for block sizes that are

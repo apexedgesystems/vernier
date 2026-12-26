@@ -4440,7 +4440,7 @@ TEST_F(PerfGpuHarnessTest, AFailedCudaCallIsNotLeftForTheNextMeasurement) {
 
   EXPECT_NO_THROW(static_cast<void>(perf.cudaKernel(data.launch(), "saxpy").measure()));
   static_cast<void>(lastRow());
-  static_cast<void>(cudaGetLastError());
+  static_cast<void>(cudaGetLastError()); // an error left above is not the next test's
 }
 
 /**
@@ -4794,7 +4794,7 @@ TEST_F(PerfGpuHarnessTest, ACallersDeviceNeverMadeCurrentAgainFailsTheMeasuremen
 }
 
 /**
- * @test What cannot keep the caller's device measures nothing. Under the
+ * @test What cannot keep the caller's device publishes nothing. Under the
  *       recorder's emulated second device, a refused lookup of the current
  *       device ends a measurement with peer access before any device is
  *       changed or any pair enabled; a refused switch back ends one after its
