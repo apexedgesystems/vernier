@@ -14,7 +14,7 @@ COMMON_MK_GUARD := 1
 # Recipes run under bash with pipefail and errexit so that a failure propagates
 # through a logging pipeline: the test recipes pipe ctest into tee, and without
 # pipefail the line's status would be tee's. A recipe that tolerates a status
-# says so explicitly (`|| true`, or a test of `$$?`).
+# says so explicitly (`|| true`).
 SHELL       := /bin/bash
 .SHELLFLAGS := -o pipefail -ec
 

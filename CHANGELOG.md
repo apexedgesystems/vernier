@@ -787,9 +787,10 @@ heaptrack` passed. It reports
   `make testp`, could not go red. Recipes run under bash with
   `-o pipefail -e`; a failing lane fails the target, and
   the parallel lane prints the failing test's output (`--output-on-failure`)
-  like the serial lanes. `ctest.log` is still written and
-  `make test-py` still accepts pytest's "no tests collected" status.
+  like the serial lanes. `ctest.log` is still written, and
+  `make test-py` fails when pytest collects no test.
   `make docker-disk-usage` succeeds when no vernier image exists.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **`make verify` leaves a host-built `tools/py/.venv` in place** -- its C++
   and Python lanes mount the checkout into images whose Poetry adopted an
   existing in-project environment, found its interpreter missing (a host

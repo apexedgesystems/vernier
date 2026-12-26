@@ -139,6 +139,39 @@ def test_a_pattern_led_by_a_dash_must_select_a_test_and_cannot_stand_alone(
     assert not (tree / "TestBench.json").exists()
 
 
+@pytest.mark.parametrize(
+    "patterns",
+    [
+        "GperfCheckTest.ReadsTheProfile:-GperfCheckTest.ReadsTheProfile",
+        "GperfCheckTest.*:-GperfCheckTest.FindsTheAnalyzer:-GperfCheckTest.ReadsTheProfile",
+        "DISABLED_HeapTest.*",
+    ],
+)
+def test_a_selection_that_leaves_no_test_to_run_fails_before_its_program_runs(
+    run_tool, program, tree, environment, patterns
+):
+    program("TestBench", CASES + [{"case": "DISABLED_HeapTest.ReadsTheProfile", "outcome": "pass"}])
+    done = run_tool("run-selection", "patterns", "TestBench=" + patterns, cwd=tree, env=environment)
+    assert (done.returncode, done.stderr) == (
+        1,
+        b"TestBench: the selection leaves no test to run\n",
+    )
+    assert not (tree / "TestBench.json").exists()
+
+
+def test_one_case_left_by_the_exclusions_runs(run_tool, program, tree, environment):
+    program("TestBench", CASES)
+    done = run_tool(
+        "run-selection",
+        "patterns",
+        "TestBench=GperfCheckTest.*:-GperfCheckTest.ReadsTheProfile",
+        cwd=tree,
+        env=environment,
+    )
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert report_cases(tree / "TestBench.json") == ["GperfCheckTest.FindsTheAnalyzer COMPLETED"]
+
+
 # =============================================================================
 # patterns: the run and its report
 # =============================================================================
@@ -268,6 +301,8 @@ def test_the_first_failing_name_gives_ctests_status_and_stops_the_run(run_tool, 
 def test_a_form_without_its_arguments_is_a_usage_error(run_tool, tree, environment):
     assert run_tool("run-selection", "patterns", cwd=tree, env=environment).returncode == 2
     assert run_tool("run-selection", "ctest", "X", cwd=tree, env=environment).returncode == 2
+    for blank in (["patterns", " "], ["ctest", "--log", "ctest.log", ""]):
+        assert run_tool("run-selection", *blank, cwd=tree, env=environment).returncode == 2
     for alone in (["--sanitizer", "asan"], ["--log", "sanitizer.log"]):
         arguments = ["class", *UNIT, *CLASSED, *alone, "TestBench"]
         assert run_tool("run-selection", *arguments, cwd=tree, env=environment).returncode == 2
@@ -352,6 +387,20 @@ def test_a_program_with_no_case_of_the_class_fails_before_it_runs(
     assert (done.returncode, done.stdout) == (1, b"")
     assert done.stderr == b"TestMonitor: the CTest inventory labels none of its cases component\n"
     assert not list(tree.glob("TestMonitor.*flags")) and not (tree / "TestMonitor.json").exists()
+
+
+def test_a_program_that_holds_none_of_the_cases_labelled_fails_before_it_runs(
+    run_tool, program, tree, environment, fixtures
+):
+    # The inventory labels unit cases of TestBench; this build of it has none.
+    program("TestBench", [{"case": "RaplRunTest.ReadsTheEnergyCounter", "outcome": "pass"}])
+    env = with_inventory(environment, fixtures)
+    done = run_tool("run-selection", "class", *UNIT, *CLASSED, "TestBench", cwd=tree, env=env)
+    assert (done.returncode, done.stderr) == (
+        1,
+        b"TestBench: the selection leaves no test to run\n",
+    )
+    assert not (tree / "TestBench.json").exists()
 
 
 def test_a_case_outside_every_classed_entry_is_named_and_fails_the_run(

@@ -66,8 +66,8 @@ RUST_TARGET_DIR ?= $(CURDIR)/$(BUILD_DIR)/rust-test-target
 # command-line case, each a benchmark run end to end. The lists are
 # space-separated: gtest patterns for TestBench, for the component cases among
 # them and for the fixture run, then CTest names. Each must select a test, so
-# a renamed suite fails its lane instead of leaving it, and no list may be
-# empty.
+# a renamed suite fails its lane instead of leaving it; no list may be empty,
+# and the unit lane's exclusions must leave a test to run.
 HEAP_BUILD_DIR      ?= build/native-linux-debug-heap
 HEAP_TEST_FILTERS   ?= GperfLifecycleTest.* GperfProfileReader.* TcmallocOptInTest.* \
                        TcmallocOptInDeathTest.* GperfCheckTest.* \
@@ -333,7 +333,7 @@ cuda-check:
 test-py:
 	$(call log,test,Running Python tools tests)
 	@cd "$(PY_TOOLS_DIR)" && poetry install --quiet \
-	  && (poetry run pytest -v tests ../build/py/tests || test $$? -eq 5)
+	  && poetry run pytest -v tests ../build/py/tests
 
 # Rust tools unit tests. Inherit CARGO_HOME (the dev image bakes an offline-ready
 # registry cache; locally it is ~/.cargo) so tests reuse the shared crate cache

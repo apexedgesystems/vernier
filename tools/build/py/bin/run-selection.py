@@ -8,7 +8,8 @@
 
 Run from inside a build tree. A program is named as under bin/tests, or as
 dtests/<name> for one under bin/dtests, and runs with the tree's lib folder
-first in LD_LIBRARY_PATH.
+first in LD_LIBRARY_PATH. A selection that leaves a program no test to run
+fails, named, before it starts: GoogleTest passes a run of none.
 
 patterns: each PROGRAM=PATTERN[:PATTERN]... word, in order, runs its program
 on its patterns, writing <name>.json; a pattern led by - leaves out the tests
@@ -28,7 +29,7 @@ ctest: each NAME runs as ctest -R '^NAME$', what it prints appended to LOG.
 
 Exit status: 0 when every selection passed; 1 when a rule above failed, or a
 program under --sanitizer; otherwise a program's or ctest's own nonzero
-status, which stops the run there; 2 on a usage error.
+status, which stops the run there; 2 on a usage error, blank arguments too.
 """
 
 import argparse
@@ -42,6 +43,8 @@ import sys
 SKIPPED = b'"result": "SKIPPED"'
 UNCLASSED = "has no class label in the CTest inventory, so no selection runs it"
 FIRST_FIELD = re.compile(rb"[ \t]*([^ \t]*)")
+# GoogleTest lists such a case and leaves it out of a run.
+DISABLED = re.compile(rb"(^|[./])DISABLED_")
 
 # A report must fail the run whatever options the caller gives the runtimes. A
 # runtime takes an option's last value, so the policy is appended to the
@@ -152,25 +155,34 @@ def run_copied(command, environment, log):
     return child.wait()
 
 
+def words(arguments):
+    """The arguments' words, in order; a run of none would pass, so none is a usage error."""
+    found = [word for argument in arguments for word in argument.split()]
+    if not found:
+        raise Stop(2, "run-selection: the arguments name nothing to run")
+    return found
+
+
 def selections(arguments):
     """Each PROGRAM=PATTERN[:PATTERN]... word as (program, [patterns])."""
-    for word in (w for argument in arguments for w in argument.split()):
+    for word in words(arguments):
         program, _, patterns = word.partition("=")
         yield program, [p for p in patterns.split(":") if p]
+
+
+def listed(path, selection, environment):
+    """The cases the program lists under a selection, a --gtest_filter or --gtest_flagfile."""
+    listing = run([path, "--gtest_list_tests", selection], stdout=subprocess.PIPE, env=environment)
+    if listing.returncode != 0:
+        raise Stop(status_of(listing.returncode))
+    return listed_cases(listing.stdout)
 
 
 def require_each_pattern(path, name, patterns, environment):
     if not any(not p.startswith("-") for p in patterns):
         raise Stop(1, "%s: the selection names no pattern" % name)
     for pattern in patterns:
-        listing = run(
-            [path, "--gtest_list_tests", "--gtest_filter=" + pattern.removeprefix("-")],
-            stdout=subprocess.PIPE,
-            env=environment,
-        )
-        if listing.returncode != 0:
-            raise Stop(status_of(listing.returncode))
-        if not any(line.startswith(b"  ") for line in listing.stdout.split(b"\n")):
+        if not listed(path, "--gtest_filter=" + pattern.removeprefix("-"), environment):
             raise Stop(1, "%s: %s selects no test" % (name, pattern))
 
 
@@ -202,19 +214,24 @@ def remove(path):
         raise Stop(1, "run-selection: cannot remove %s: %s" % (path, error.strerror))
 
 
+def launch(path, name, selection, environment):
+    """Run the program on a selection that leaves it a test to run; return its report's name."""
+    if all(DISABLED.search(case) for case in listed(path, selection, environment)):
+        raise Stop(1, "%s: the selection leaves no test to run" % name)
+    report = name + ".json"
+    remove(report)
+    done = run([path, selection, "--gtest_output=json:" + report], env=environment)
+    if done.returncode != 0:
+        raise Stop(status_of(done.returncode))
+    return report
+
+
 def run_patterns(arguments, no_skips):
     environment = tree_environment()
     for program, patterns in selections(arguments):
         path, name = program_path(program), os.path.basename(program)
         require_each_pattern(path, name, patterns, environment)
-        report = name + ".json"
-        remove(report)
-        done = run(
-            [path, "--gtest_filter=" + gtest_filter(patterns), "--gtest_output=json:" + report],
-            env=environment,
-        )
-        if done.returncode != 0:
-            raise Stop(status_of(done.returncode))
+        report = launch(path, name, "--gtest_filter=" + gtest_filter(patterns), environment)
         if no_skips:
             refuse_skips(name, report)
 
@@ -280,14 +297,7 @@ def run_class(programs, name_of_class, include, exclude, classed):
         write(
             unclassed_flags, "--gtest_filter=*-" + program_filter(inventory(["-L", classed]), path)
         )
-        listing = run(
-            [path, "--gtest_list_tests", "--gtest_flagfile=" + unclassed_flags],
-            stdout=subprocess.PIPE,
-            env=environment,
-        )
-        if listing.returncode != 0:
-            raise Stop(status_of(listing.returncode))
-        unclassed = listed_cases(listing.stdout)
+        unclassed = listed(path, "--gtest_flagfile=" + unclassed_flags, environment)
         if unclassed:
             raise Stop(
                 1, "\n".join("%s: %s %s" % (name, os.fsdecode(c), UNCLASSED) for c in unclassed)
@@ -298,13 +308,7 @@ def run_class(programs, name_of_class, include, exclude, classed):
             "%s: the cases the CTest inventory labels %s (%s)" % (name, name_of_class, flags),
             flush=True,
         )
-        report = name + ".json"
-        remove(report)
-        done = run(
-            [path, "--gtest_flagfile=" + flags, "--gtest_output=json:" + report], env=environment
-        )
-        if done.returncode != 0:
-            raise Stop(status_of(done.returncode))
+        launch(path, name, "--gtest_flagfile=" + flags, environment)
 
 
 def policy_environment(sanitizer, caller):
@@ -348,9 +352,9 @@ def run_sanitized(args):
 
 
 def run_ctest(log, arguments):
-    environment = tree_environment()
+    environment, names = tree_environment(), words(arguments)
     with open(log, "ab") as copy:
-        for name in (n for argument in arguments for n in argument.split()):
+        for name in names:
             pattern = "^%s$" % name.replace(".", "\\.")
             command = ["ctest", "--output-on-failure", "--no-tests=error", "-R", pattern]
             returncode = run_copied(command, environment, copy)

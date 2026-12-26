@@ -6,8 +6,9 @@ table at <program>.cases.json: [{"case": "Suite.Name", "outcome": "pass" |
 GoogleTest program reads: --gtest_list_tests, --gtest_filter=,
 --gtest_flagfile= (one flag a line, read where it stands) and
 --gtest_output=json:<file>; a filter selects as GoogleTest's does. A run
-prints each case's line, writes the report, and exits 1 when a case failed. A
-case that is killed ends the program by SIGTERM before any report is written.
+leaves out the DISABLED_ cases a listing shows, prints each other case's line,
+writes the report, and exits 1 when a case failed. A case that is killed ends
+the program by SIGTERM before any report is written.
 With STAND_IN_ENV set, it first prints LD_LIBRARY_PATH and each *SAN_OPTIONS
 variable it was given, as NAME=value lines (<unset> for one it was not); with
 STAND_IN_NO_REPORT set, it writes no report; a listing exits with the status
@@ -83,6 +84,8 @@ def main(arguments):
         return int(os.environ.get("STAND_IN_LIST_STATUS", "0"))
     results = []
     for c in chosen:
+        if re.search(r"(^|[./])DISABLED_", c["case"]):
+            continue
         print("[ RUN      ] " + c["case"], flush=True)
         if c.get("print"):
             print(c["print"], flush=True)
