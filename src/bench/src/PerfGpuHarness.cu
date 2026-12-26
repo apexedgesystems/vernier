@@ -34,16 +34,37 @@ namespace bench {
 // ============================================================================
 // CUDA error checking
 // ============================================================================
+// A failed call of the harness's own throws, and its error is read back from
+// cudaGetLastError(), so the case's next measurement is not refused for it
+// (requireNoErrorWaiting()).
+// ============================================================================
 
 #define CUDA_CHECK(call)                                                                           \
   do {                                                                                             \
     cudaError_t err = call;                                                                        \
     if (err != cudaSuccess) {                                                                      \
+      static_cast<void>(cudaGetLastError());                                                       \
       std::fprintf(stderr, "CUDA error at %s:%d: %s\n", __FILE__, __LINE__,                        \
                    cudaGetErrorString(err));                                                       \
       throw std::runtime_error(cudaGetErrorString(err));                                           \
     }                                                                                              \
   } while (0)
+
+namespace {
+
+/**
+ * @brief Throws std::runtime_error naming @p test, @p what failed and the
+ *        runtime's error, unless @p answer is cudaSuccess.
+ */
+void requireSuccess(cudaError_t answer, const std::string& test, const std::string& what) {
+  if (answer != cudaSuccess) {
+    static_cast<void>(cudaGetLastError());
+    throw std::runtime_error(test + ": " + what + ": " + cudaGetErrorName(answer) + " (" +
+                             cudaGetErrorString(answer) + ")");
+  }
+}
+
+} // namespace
 
 // ============================================================================
 // Refused launches
@@ -293,14 +314,14 @@ std::string deviceName(int deviceId) {
   return "CUDA device " + std::to_string(deviceId);
 }
 
-/** @brief The current CUDA device's number; the configured one when CUDA cannot say. */
-int currentDevice(const PerfGpuConfig& cfg) {
+/** @brief The current CUDA device's number; @p otherwise when CUDA cannot say. */
+int currentDevice(int otherwise) {
   int device = 0;
   if (cudaGetDevice(&device) == cudaSuccess) {
     return device;
   }
   static_cast<void>(cudaGetLastError());
-  return cfg.deviceId;
+  return otherwise;
 }
 
 /**
@@ -382,35 +403,53 @@ void stateIncompleteUnifiedMemory(const CuptiCollector& cupti, const std::string
 
 namespace {
 
+/** @brief Makes @p deviceId current again where nothing can be thrown: stderr says a refusal. */
+void makeCurrentAgain(int deviceId) noexcept {
+  const cudaError_t ANSWER = cudaSetDevice(deviceId);
+  if (ANSWER != cudaSuccess) {
+    static_cast<void>(cudaGetLastError());
+    std::fprintf(stderr, "[gpu] device %d could not be made current again: %s (%s)\n", deviceId,
+                 cudaGetErrorName(ANSWER), cudaGetErrorString(ANSWER));
+  }
+}
+
 /**
- * @brief Makes a device current for a scope and the caller's device current
- *        again when the scope ends, by return or by exception; a negative id
- *        changes nothing.
+ * @brief Keeps the caller's current device for a scope that runs on others:
+ *        it is current again when the scope ends, by return or by exception.
+ *
+ * Making one throws std::runtime_error naming the test when the caller's
+ * device cannot be read, before any device is changed, or the scope's device
+ * cannot be made current. A measurement calls restore() before it publishes,
+ * so a refused switch back ends it with no row; the scope's end, which cannot
+ * throw, tries that switch again.
  */
 class ScopedDevice {
 public:
-  explicit ScopedDevice(int deviceId) {
-    if (deviceId < 0) {
-      return;
-    }
-    CUDA_CHECK(cudaGetDevice(&caller_));
-    CUDA_CHECK(cudaSetDevice(deviceId));
-    active_ = true;
+  /** @brief Keeps the caller's device and changes none: the scope switches as it needs. */
+  explicit ScopedDevice(const std::string& test) : test_(test) {
+    requireSuccess(cudaGetDevice(&caller_), test_, "the current device could not be read");
   }
 
-  ~ScopedDevice() {
-    if (active_) {
-      // A destructor cannot throw; a failure here surfaces at the next CUDA call.
-      cudaSetDevice(caller_);
-    }
+  /** @brief Keeps the caller's device and makes @p deviceId current. */
+  ScopedDevice(const std::string& test, int deviceId) : ScopedDevice(test) {
+    requireSuccess(cudaSetDevice(deviceId), test_,
+                   "device " + std::to_string(deviceId) + " could not be made current");
+  }
+
+  ~ScopedDevice() { makeCurrentAgain(caller_); }
+
+  /** @brief Makes the caller's device current; throws std::runtime_error when it cannot be. */
+  void restore() {
+    requireSuccess(cudaSetDevice(caller_), test_,
+                   "device " + std::to_string(caller_) + " could not be made current again");
   }
 
   ScopedDevice(const ScopedDevice&) = delete;
   ScopedDevice& operator=(const ScopedDevice&) = delete;
 
 private:
+  const std::string& test_;
   int caller_ = -1;
-  bool active_ = false;
 };
 
 /**
@@ -610,9 +649,17 @@ public:
       : testName_(std::move(testName)), cpuCfg_(std::move(cpuCfg)),
         gpuCfg_(detail::getGlobalGpuConfig()) {
 
+    // A case leaves its device current, and a setup that fails the caller's.
+    int caller = 0;
+    CUDA_CHECK(cudaGetDevice(&caller));
     CUDA_CHECK(cudaSetDevice(gpuCfg_.deviceId));
-    own_ = std::make_unique<DeviceResources>(gpuCfg_.deviceId, gpuCfg_.useHighPriorityStream,
-                                             gpuCfg_.captureClockSpeeds);
+    try {
+      own_ = std::make_unique<DeviceResources>(gpuCfg_.deviceId, gpuCfg_.useHighPriorityStream,
+                                               gpuCfg_.captureClockSpeeds);
+    } catch (...) {
+      makeCurrentAgain(caller);
+      throw;
+    }
   }
 
   ~PerfGpuCaseImpl() {
@@ -664,7 +711,7 @@ public:
   void cudaWarmup(std::function<void(cudaStream_t)> kernel) {
     // The case's device is current while the warmup launches onto its stream,
     // and the caller's device again afterwards.
-    const ScopedDevice CURRENT(gpuCfg_.deviceId);
+    ScopedDevice current(testName_, gpuCfg_.deviceId);
     requireNoErrorWaiting(testName_, "cudaWarmup()");
     kernel(own_->stream);
     requireLaunchesAccepted(testName_, "cudaWarmup()");
@@ -675,6 +722,7 @@ public:
     }
     requireLaunchesAccepted(testName_, "cudaWarmup()");
     CUDA_CHECK(cudaStreamSynchronize(own_->stream));
+    current.restore();
   }
 
   PerfGpuResult measureKernel(std::function<void(cudaStream_t)> kernel,
@@ -692,7 +740,7 @@ public:
     if (deviceId != -1) {
       requireDevice(deviceId);
     }
-    const ScopedDevice CURRENT(deviceId == -1 ? gpuCfg_.deviceId : deviceId);
+    ScopedDevice current(testName_, deviceId == -1 ? gpuCfg_.deviceId : deviceId);
     DeviceResources& dev = (deviceId == -1) ? *own_ : resourcesFor(deviceId);
     requireNoErrorWaiting(testName_, "the measurement");
 
@@ -741,8 +789,9 @@ public:
 
     // Unified-memory counters, when asked for: a window that does not record
     // them fails the request.
-    const bool UM_RECORDED = gpuCfg_.captureUnifiedMemory &&
-                             stateUnifiedMemoryRequest(gpuCfg_, cupti_, currentDevice(gpuCfg_));
+    const bool UM_RECORDED =
+        gpuCfg_.captureUnifiedMemory &&
+        stateUnifiedMemoryRequest(gpuCfg_, cupti_, currentDevice(gpuCfg_.deviceId));
 
     for (int r = 0; r < cpuCfg_.repeats; ++r) {
       // A test that declares no transfer has no leg to time: an event pair
@@ -848,6 +897,9 @@ public:
       }
     }
 
+    // Nothing the harness does below runs on the measured device.
+    current.restore();
+
     auto kernelVals = kernelTimes;
     auto h2dVals = h2dTimes;
     auto d2hVals = d2hTimes;
@@ -947,16 +999,21 @@ public:
     // A failed peer copy, a device's thread that failed or any other
     // exception from here on ends the profiler window through the abort hook.
     AbortOnException abortOnException(*this);
+    // The peer setup, the copy and the counters' window each switch this
+    // thread's device. The caller's is current again after each of them, or
+    // the measurement ends there.
+    ScopedDevice caller(testName_);
 
     MultiGpuResult result;
     result.label = std::move(label);
     result.perDevice.reserve(deviceCount);
 
-    const bool P2P_ENABLED = enableP2P && enablePeerToPeer(deviceCount);
+    const bool P2P_ENABLED = enableP2P && enablePeerToPeer(deviceCount, caller);
 
     if (p2pTestBytes > 0 && p2pSrcDevice >= 0 && p2pDstDevice >= 0) {
       result.aggregatedStats.p2pProfile =
           measureP2PBandwidth(p2pSrcDevice, p2pDstDevice, p2pTestBytes);
+      caller.restore();
     }
 
     // Unified-memory counters, when asked for: the collector's window over
@@ -1000,14 +1057,9 @@ public:
           try {
             // A device this thread cannot make current ends its measurement:
             // the thread would otherwise launch on the device it started on.
-            const cudaError_t SWITCHED = cudaSetDevice(dev);
-            if (SWITCHED != cudaSuccess) {
-              static_cast<void>(cudaGetLastError());
-              throw std::runtime_error(
-                  testName_ + ": device " + std::to_string(dev) +
-                  " could not be made current in its thread: " + cudaGetErrorName(SWITCHED) + " (" +
-                  cudaGetErrorString(SWITCHED) + ")");
-            }
+            requireSuccess(cudaSetDevice(dev), testName_,
+                           "device " + std::to_string(dev) +
+                               " could not be made current in its thread");
 
             // Owned, so a worker that throws releases them on its device.
             const OwnedStream devStream(/*highPriority=*/false);
@@ -1082,6 +1134,7 @@ public:
         stateIncompleteUnifiedMemory(cupti_, testName_);
       }
       result.aggregatedStats.unifiedMemory = cupti_.unifiedMemory();
+      caller.restore();
     }
 
     result.perDevice = std::move(deviceResults);
@@ -1239,16 +1292,17 @@ private:
     }
 
     ~DeviceResources() {
-      int caller = -1;
-      const bool SWITCH = cudaGetDevice(&caller) == cudaSuccess && caller != deviceId;
-      if (SWITCH) {
-        cudaSetDevice(deviceId);
+      // The handles are destroyed even when this device cannot be made
+      // current or the current one cannot be read.
+      const int CALLER = currentDevice(deviceId);
+      if (CALLER != deviceId && cudaSetDevice(deviceId) != cudaSuccess) {
+        static_cast<void>(cudaGetLastError());
       }
       cudaEventDestroy(eventStart);
       cudaEventDestroy(eventStop);
       cudaStreamDestroy(stream);
-      if (SWITCH) {
-        cudaSetDevice(caller);
+      if (CALLER != deviceId) {
+        makeCurrentAgain(CALLER);
       }
     }
 
@@ -1278,11 +1332,14 @@ private:
     return *slot;
   }
 
-  /** @brief Enables peer access between the devices; true when a pair has it afterwards. */
-  bool enablePeerToPeer(int deviceCount) {
+  /**
+   * @brief Enables peer access between the devices; true when a pair has it
+   *        afterwards. Throws when @p caller's device cannot be made current
+   *        again.
+   */
+  bool enablePeerToPeer(int deviceCount, ScopedDevice& caller) {
     // Access is enabled from the device that will read, made current only
-    // for a pair that can have it, and the caller's device is current again
-    // after; nothing here throws. The switch to that device can fail even so
+    // for a pair that can have it. The switch to that device can fail even so
     // (a device another process holds in exclusive-process mode cannot be
     // made current), and its pair is then skipped. An enable that does not
     // succeed leaves its pair as it was (access an earlier call enabled
@@ -1290,8 +1347,6 @@ private:
     // stays without it). Either way the other pairs are still tried, and the
     // failed switch's or enable's answer is read here rather than left for
     // the caller.
-    int caller = -1;
-    const bool KNOWN_CALLER = cudaGetDevice(&caller) == cudaSuccess;
     bool anyPair = false;
     for (int i = 0; i < deviceCount; ++i) {
       for (int j = 0; j < deviceCount; ++j) {
@@ -1309,9 +1364,7 @@ private:
         anyPair = anyPair || ENABLED == cudaSuccess || ENABLED == cudaErrorPeerAccessAlreadyEnabled;
       }
     }
-    if (KNOWN_CALLER) {
-      cudaSetDevice(caller);
-    }
+    caller.restore();
     return anyPair;
   }
 
@@ -1332,9 +1385,9 @@ private:
     // and freed with its own device current, and every handle is released,
     // in reverse order, by return or by exception; the device current here
     // is current again after.
-    const ScopedDevice ON_DESTINATION(dstDev);
+    const ScopedDevice ON_DESTINATION(testName_, dstDev);
     const OwnedDeviceMemory dst(bytes);
-    const ScopedDevice ON_SOURCE(srcDev);
+    const ScopedDevice ON_SOURCE(testName_, srcDev);
     const OwnedDeviceMemory src(bytes);
     const OwnedStream stream(/*highPriority=*/false);
     const OwnedEvent start;

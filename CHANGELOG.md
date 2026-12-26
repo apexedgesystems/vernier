@@ -408,7 +408,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - `cudaKernelMultiGpu()` throws `std::invalid_argument` for a device count
   outside 1 to the number of devices the process sees, and a multi-GPU
-  measurement fails when one of its devices cannot be made current.
+  measurement fails when one of its devices cannot be made current, or the
+  caller's device cannot be made current again.
   ([#79](https://github.com/apexedgesystems/vernier/pull/79))
 - GPU rows name the device they measured: a single-device row's `deviceId`
   holds its device, and a multi-GPU row's `gpuModel` and `computeCapability`

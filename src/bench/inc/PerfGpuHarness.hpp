@@ -78,7 +78,7 @@ public:
    * @brief Measure on CUDA device @p deviceId instead of the case's device
    *        (--gpu-device); -1, the default, keeps the case's device.
    *
-   * The named device is current while measure() runs and the caller's device
+   * The named device is current while measure() measures and the caller's device
    * is current again when it returns or throws. The kernel callable gets that
    * device's stream, and the transfers, timing, telemetry and the row's device
    * columns are that device's; the launch's buffers must be on, or reachable
@@ -89,15 +89,17 @@ public:
   inline CudaKernelBuilder& withDeviceId(int deviceId);
 
   /**
-   * @brief Run the measurement, with its device current, and publish its row.
+   * @brief Run the measurement, with its device current, then publish its row,
+   *        with the caller's device current again.
    *
    * Throws std::runtime_error naming the test when the CUDA runtime refused a
    * launch of the measured repeats (a block larger than the device allows,
-   * more shared memory than it has): the error is read from
-   * cudaGetLastError(), which then reports nothing. Also throws, before the
-   * before hook, when an earlier CUDA call left an error waiting in
-   * cudaGetLastError(); that error stays there. Either way no row is
-   * published and the after hook does not run.
+   * more shared memory than it has), when the caller's current device cannot
+   * be read, before any device is changed, and when it cannot be made current
+   * again: the error is read from cudaGetLastError(), which then reports
+   * nothing. Also throws, before the before hook, when an earlier CUDA call
+   * left an error waiting in cudaGetLastError(); that error stays there. In
+   * each case no row is published and the after hook does not run.
    */
   PerfGpuResult measure();
 
@@ -141,8 +143,8 @@ public:
    * it cannot answer for; access an earlier measurement enabled stays
    * enabled, and a pair whose enable fails stays without access while the
    * other pairs are still enabled. None of these answers is left for the
-   * caller's next cudaGetLastError(), and nothing throws. The caller's
-   * current device is current again afterwards.
+   * caller's next cudaGetLastError(), and none throws. The caller's current
+   * device is current again afterwards, or measure() throws.
    */
   inline MultiGpuKernelBuilder& withP2PAccess();
 
@@ -167,11 +169,14 @@ public:
    *
    * Throws std::invalid_argument, before the before hook and with nothing
    * run, when the device count is below 1 or above the CUDA devices this
-   * process sees. An error in a device's thread (its device that cannot be
-   * made current, a launch the runtime refused, a CUDA call that failed) ends
-   * that device's measurement. Once every thread has ended, the first such
-   * error, by device, is rethrown here, no row is published and the after
-   * hook does not run.
+   * process sees. Throws std::runtime_error naming the test when the calling
+   * thread's current device cannot be read, before any device is changed, or
+   * cannot be made current again after the peer setup, the copy or the
+   * unified-memory counters' window. An error in a device's thread (its device
+   * that cannot be made current, a launch the runtime refused, a CUDA call
+   * that failed) ends that device's measurement; once every thread has ended,
+   * the first such error, by device, is rethrown here. After any of these no
+   * row is published and the after hook does not run.
    */
   MultiGpuResult measure();
 
@@ -259,7 +264,8 @@ public:
    * @brief Run @p kernel on the case's stream once and wait, then
    *        PerfGpuConfig::gpuWarmup times more and wait, with the case's
    *        device current. Throws std::runtime_error naming the test when the
-   *        runtime refused a launch, or when an earlier CUDA call left an
+   *        runtime refused a launch, when the caller's current device cannot be
+   *        read or made current again, or when an earlier CUDA call left an
    *        error waiting in cudaGetLastError().
    */
   void cudaWarmup(KernelFn kernel);

@@ -70,6 +70,7 @@ struct Record {
   int mallocs = 0;                         ///< cudaMalloc calls since the start
   int peerCopies = 0;                      ///< cudaMemcpyPeerAsync calls since the start
   int elapsedReads = 0;                    ///< cudaEventElapsedTime calls since the start
+  int lookups = 0;                         ///< The traced thread's cudaGetDevice calls
   int peerSwitches = 0;                    ///< The traced thread's switches to device 1
   int workerSwitches = 0;                  ///< Other threads' switches to device 1
   int peerSynchronizes = 0;                ///< cudaDeviceSynchronize calls with device 1 current
@@ -163,6 +164,7 @@ void startCudaHandleRecording(CudaSetupFailure failure, CudaDevices devices) {
   r.mallocs = 0;
   r.peerCopies = 0;
   r.elapsedReads = 0;
+  r.lookups = 0;
   r.peerSwitches = 0;
   r.workerSwitches = 0;
   r.peerSynchronizes = 0;
@@ -329,9 +331,9 @@ constexpr cudaError_t REFUSED = cudaErrorInvalidResourceHandle;
 /// answer when the resources peer access needs are exhausted.
 constexpr cudaError_t ENABLE_FAILED = cudaErrorTooManyPeers;
 
-/// What a failed switch to the emulated device answers: the runtime's answer
-/// for a device it cannot make current, such as one another process holds in
-/// exclusive-process mode.
+/// What a failed lookup of the current device, or a failed switch to or from
+/// the emulated one, answers: the runtime's answer for a device it cannot make
+/// current, such as one another process holds in exclusive-process mode.
 constexpr cudaError_t SWITCH_FAILED = cudaErrorDevicesUnavailable;
 
 /// What a failed wait with the emulated device current answers: the
@@ -432,6 +434,13 @@ bool failsHere(int vt::Record::* calls, vt::CudaSetupFailure first,
   const int CALL = ++(r.*calls);
   return (r.failure == first && CALL == 1) ||
          (second != vt::CudaSetupFailure::None && r.failure == second && CALL == 2);
+}
+
+/** @brief True while the recording fails every call of the kind @p failure names. */
+bool failsEvery(vt::CudaSetupFailure failure) {
+  vt::Record& r = vt::record();
+  const std::lock_guard<std::mutex> LOCK(r.mutex);
+  return r.recording && r.failure == failure;
 }
 
 /** @brief " -> <error name>" after a call that failed; nothing after one that succeeded. */
@@ -620,6 +629,10 @@ extern "C" __attribute__((visibility("default"))) cudaError_t cudaGetDeviceCount
 
 extern "C" __attribute__((visibility("default"))) cudaError_t cudaGetDevice(int* device) {
   const RecordingView VIEW = view();
+  if (VIEW.emulating && VIEW.traced &&
+      failsHere(&vt::Record::lookups, vt::CudaSetupFailure::Lookup)) {
+    return answer(VIEW, SWITCH_FAILED);
+  }
   if (VIEW.emulating && device != nullptr && threadDevice.generation == VIEW.generation &&
       threadDevice.device >= 0) {
     *device = threadDevice.device;
@@ -641,6 +654,10 @@ extern "C" __attribute__((visibility("default"))) cudaError_t cudaSetDevice(int 
   }
   if (!VIEW.traced && device == EMULATED_DEVICE &&
       failsHere(&vt::Record::workerSwitches, vt::CudaSetupFailure::WorkerSwitch)) {
+    return answer(VIEW, SWITCH_FAILED);
+  }
+  if (VIEW.traced && device == RUNTIME_DEVICE && currentDevice(VIEW) == EMULATED_DEVICE &&
+      failsEvery(vt::CudaSetupFailure::EveryReturnSwitch)) {
     return answer(VIEW, SWITCH_FAILED);
   }
   const cudaError_t RESULT = REAL(runtimeDevice(device));

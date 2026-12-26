@@ -34,13 +34,14 @@
  * a failed enable (CudaSetupFailure::PeerAccess, or EveryPeerAccess for each
  * enable, after which the pair stays without access), a failed switch to
  * device 1 (CudaSetupFailure::PeerSwitch or SecondPeerSwitch on the thread
- * that started the recording, CudaSetupFailure::WorkerSwitch on any other,
- * after which the thread's device is unchanged) and a failed wait with device
- * 1 current (CudaSetupFailure::PeerSynchronize) are the thread's last error,
- * as the runtime's own errors are, until cudaGetLastError() reads it. The
- * rules are the CUDA programming guide's; that a driver applies them between
- * two GPUs, and anything about a copy between two GPUs, is outside what this
- * shows.
+ * that started the recording, CudaSetupFailure::WorkerSwitch on any other) or
+ * back from it to device 0 (CudaSetupFailure::EveryReturnSwitch), after which
+ * the thread's device is unchanged, a failed lookup of that device
+ * (CudaSetupFailure::Lookup) and a failed wait with device 1 current
+ * (CudaSetupFailure::PeerSynchronize) are the thread's last error, as the
+ * runtime's own errors are, until cudaGetLastError() reads it. The rules are
+ * the CUDA programming guide's; that a driver applies them between two GPUs,
+ * and anything about a copy between two GPUs, is outside what this shows.
  *
  * Test support for PerfGpuHarness_uTest.cu; not part of the benchmark library.
  * It needs ELF symbol binding: elsewhere available() is false.
@@ -57,24 +58,28 @@ namespace test {
 
 /* ----------------------------- Types ----------------------------- */
 
-/** @brief The setup or timed step a recording makes fail, once. */
+/** @brief The setup or timed step a recording makes fail: once, or each time for an Every one. */
 enum class CudaSetupFailure {
-  None,             ///< Nothing fails
-  FirstEvent,       ///< The first cudaEventCreate of the recording
-  SecondEvent,      ///< The second cudaEventCreate of the recording
-  Properties,       ///< The first cudaGetDeviceProperties of the recording
-  FirstAllocation,  ///< The first cudaMalloc of the recording
-  SecondAllocation, ///< The second cudaMalloc of the recording
-  FirstStream,      ///< The first stream the recording sees made
-  PeerCopy,         ///< The first cudaMemcpyPeerAsync of the recording
-  ElapsedTime,      ///< The first cudaEventElapsedTime of the recording
-  PeerAccess,       ///< The first enable between the emulated peers (cudaErrorTooManyPeers)
-  EveryPeerAccess,  ///< Every enable between the emulated peers (cudaErrorTooManyPeers)
-  PeerSwitch,       ///< The traced thread's first switch to device 1 (cudaErrorDevicesUnavailable)
-  SecondPeerSwitch, ///< The traced thread's second switch to device 1 (cudaErrorDevicesUnavailable)
-  WorkerSwitch,     ///< Another thread's first switch to device 1 (cudaErrorDevicesUnavailable)
-  PeerSynchronize,  ///< The first cudaDeviceSynchronize with device 1 current
-                    ///< (cudaErrorIllegalAddress)
+  None,              ///< Nothing fails
+  FirstEvent,        ///< The first cudaEventCreate of the recording
+  SecondEvent,       ///< The second cudaEventCreate of the recording
+  Properties,        ///< The first cudaGetDeviceProperties of the recording
+  FirstAllocation,   ///< The first cudaMalloc of the recording
+  SecondAllocation,  ///< The second cudaMalloc of the recording
+  FirstStream,       ///< The first stream the recording sees made
+  PeerCopy,          ///< The first cudaMemcpyPeerAsync of the recording
+  ElapsedTime,       ///< The first cudaEventElapsedTime of the recording
+  PeerAccess,        ///< The first enable between the emulated peers (cudaErrorTooManyPeers)
+  EveryPeerAccess,   ///< Every enable between the emulated peers (cudaErrorTooManyPeers)
+  Lookup,            ///< The traced thread's first cudaGetDevice (cudaErrorDevicesUnavailable)
+  PeerSwitch,        ///< The traced thread's first switch to device 1 (cudaErrorDevicesUnavailable)
+  SecondPeerSwitch,  ///< The traced thread's second switch to device 1
+                     ///< (cudaErrorDevicesUnavailable)
+  EveryReturnSwitch, ///< Every switch of the traced thread from device 1 to device 0
+                     ///< (cudaErrorDevicesUnavailable)
+  WorkerSwitch,      ///< Another thread's first switch to device 1 (cudaErrorDevicesUnavailable)
+  PeerSynchronize,   ///< The first cudaDeviceSynchronize with device 1 current
+                     ///< (cudaErrorIllegalAddress)
 };
 
 /** @brief The devices a recording shows the process. */
@@ -127,7 +132,7 @@ std::string cudaHandleRecorderUnavailableReason();
 
 /**
  * @brief Starts a recording: forgets the last one's counts and trace, shows
- *        the process @p devices, and makes @p failure fail once, with
+ *        the process @p devices, and makes @p failure fail, with
  *        injectedCudaError() or the error its enumerator names. The calling
  *        thread's handle calls are traced.
  */

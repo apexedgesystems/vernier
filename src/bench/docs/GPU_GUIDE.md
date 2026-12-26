@@ -1748,7 +1748,9 @@ error is waiting in `cudaGetLastError()`, and names it; read that error where
 the call was made. A multi-GPU measurement rethrows the first device's error
 once every device's thread has ended. A measurement and `cudaWarmup()` make the
 case's device current while they launch, and the caller's device current
-again afterwards.
+again afterwards. They throw as well, with no row published, when the caller's
+device cannot be read, before any device is changed, or cannot be made current
+again.
 
 ---
 
