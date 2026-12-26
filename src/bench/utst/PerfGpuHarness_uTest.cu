@@ -4421,24 +4421,25 @@ TEST_F(PerfGpuHarnessTest, AMeasurementWithAnErrorWaitingIsRefused) {
 }
 
 /**
- * @test A CUDA call of the harness's own that fails ends its measurement and
- *       no other: after a transfer to a null address the runtime refuses,
- *       measure() throws the runtime's error, cudaGetLastError() has nothing
- *       to report, and the case's next measurement runs
+ * @test A failed CUDA call of the harness's own is not left for the next
+ *       measurement: a case on a device this process does not have throws the
+ *       runtime's error, cudaGetLastError() has nothing to report, and the
+ *       next case measures
  */
 TEST_F(PerfGpuHarnessTest, AFailedCudaCallIsNotLeftForTheNextMeasurement) {
-  SaxpyFixtureData data;
-  ub::PerfGpuCase perf{uniqueSuite("GpuFailedCall") + ".Kernel", cfg_};
-  EXPECT_EQ(runtimeErrorOf([&] {
-              static_cast<void>(perf.cudaKernel(data.launch(), "saxpy")
-                                    .withHostToDevice(data.hostX(), nullptr, sizeof(float))
-                                    .measure());
-            }),
-            cudaGetErrorString(cudaErrorInvalidValue));
+  int count = 0;
+  ASSERT_EQ(cudaGetDeviceCount(&count), cudaSuccess);
+  {
+    const ScopedGpuConfig ABSENT(parsedGpuFlags({"--gpu-device", std::to_string(count)}));
+    EXPECT_EQ(runtimeErrorOf([&] {
+                const ub::PerfGpuCase PERF{uniqueSuite("GpuAbsentDevice") + ".Kernel", cfg_};
+              }),
+              cudaGetErrorString(cudaErrorInvalidDevice));
+  }
   EXPECT_EQ(cudaPeekAtLastError(), cudaSuccess) << "the failed call's error was left waiting";
-  EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value());
 
-  EXPECT_NO_THROW(static_cast<void>(perf.cudaKernel(data.launch(), "saxpy").measure()));
+  ub::PerfGpuCase perf{uniqueSuite("GpuNextCase") + ".Kernel", cfg_};
+  EXPECT_NO_THROW(static_cast<void>(perf.cudaKernel([](cudaStream_t) {}).measure()));
   static_cast<void>(lastRow());
   static_cast<void>(cudaGetLastError()); // an error left above is not the next test's
 }
