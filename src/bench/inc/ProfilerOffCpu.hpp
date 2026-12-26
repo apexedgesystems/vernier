@@ -82,7 +82,7 @@
  * count is 0 and the dump, whole, holds no stack: no thread of this process
  * slept in that window; an error otherwise, the output kept: no arm
  * acknowledgement, or one for other ids, or a stop line before it; a tracer
- * that ended before the stop, could not be stopped, was killed or was not
+ * that ended before the stop or after SIGKILL, could not be stopped or was not
  * seen to end with status 0 (bpftrace_tool::reportStop() says how it ended,
  * and an end this process could not observe, as when it ignores SIGCHLD or
  * sets SA_NOCLDWAIT, never counts as status 0); measured repeats that ended

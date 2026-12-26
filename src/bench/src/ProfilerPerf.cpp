@@ -1087,10 +1087,10 @@ void PerfStatProfiler::afterMeasure(const Stats& /*s*/) {
   }
   if (STOP.stoppedBy != SIGINT) {
     fail(ReadinessCause::UNUSABLE,
-         std::string{"perf did not finish writing within "} +
-             std::to_string(PERF_WRITE_WAIT_MS / 1000) + " s of SIGINT and was stopped by " +
-             (STOP.stoppedBy == SIGTERM ? "SIGTERM" : "SIGKILL") +
-             ", so its output may be incomplete",
+         "perf had not ended " + std::to_string(PERF_WRITE_WAIT_MS / 1000) +
+             " s after SIGINT, and then ended (" +
+             endText(STOP.waitStatus, STOP.statusObtained, STOP.statusLoss) +
+             "), so its output may be incomplete",
          ReadinessStage::COMPLETION);
     return;
   }

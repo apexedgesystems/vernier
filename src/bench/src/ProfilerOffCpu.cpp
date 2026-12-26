@@ -840,12 +840,14 @@ void OffCpuProfiler::stopBpftrace() {
   const std::optional<bpftrace_tool::WindowAck>& DISARMED = CAPTURE->watch.disarmed();
   if (STOPPED.stillAlive || STOPPED.stoppedBy == SIGKILL) {
     // What the stop saw of the tracer; a signal refused on the way is named
-    // beside it, as the cause.
+    // beside it. Of one still running, whose output is not final, nothing is
+    // said of the growth.
     const bpftrace_tool::OutputGrowth GROWTH =
-        bpftrace_tool::outputGrowth(outputPath_, SIZE_AT_STOP);
+        STOPPED.stillAlive ? bpftrace_tool::OutputGrowth::UNKNOWN
+                           : bpftrace_tool::outputGrowth(outputPath_, SIZE_AT_STOP);
     const StopDelivery* const REFUSED = refusedDelivery(STOPPED);
     std::string detail = STOPPED.stillAlive
-                             ? "the tracer could not be stopped and still runs; its output is "
+                             ? "the tracer could not be stopped and still runs; its output may be "
                                "incomplete"
                              : bpftrace_tool::killedTracer(STOPPED, GROWTH);
     std::string remedy = bpftrace_tool::STOP_CHECK_HINT;
@@ -856,7 +858,7 @@ void OffCpuProfiler::stopBpftrace() {
                    : std::string{};
     } else if (GROWTH == bpftrace_tool::OutputGrowth::GREW) {
       remedy = "Output that grows during the stop may be bpftrace printing the off-CPU stacks, "
-               "which it does on SIGINT; the stop gives it " +
+               "which it does on SIGINT; the stop gives it at most " +
                std::to_string(
                    (bpftrace_tool::STOP_INTERRUPT_WAIT_MS + bpftrace_tool::STOP_TERMINATE_WAIT_MS) /
                    1000) +

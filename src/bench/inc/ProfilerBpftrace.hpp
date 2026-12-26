@@ -227,20 +227,22 @@ std::string grantRemedy(const BpftraceRoute& route, const ReadinessContext& ctx)
  * How the tracer ended decides, as for the readiness probe, not the signal it
  * ended after: bpftrace exits with status 0 once it has printed its maps, on
  * SIGINT or SIGTERM. A tracer seen to end so, at the stop or before it, is
- * complete, whatever its stderr holds (warnings included). Any other end is
- * not, and is printed: one still running, killed (as killedTracer() says,
+ * complete, whatever its stderr holds (warnings included), unless it ended
+ * only after SIGKILL (HelperStopResult::stoppedBy). Any other end is not, and
+ * is printed: one still running, one after SIGKILL (as killedTracer() says,
  * with outputGrowth() of @p outputPath against @p outputSizeAtStop, the size
  * it had when the stop began), gone without a status this process could
  * read (HelperStopResult::statusObtained false: it ignores SIGCHLD, sets
  * SA_NOCLDWAIT, or another wait took it; said with describeStatusLoss(), and
  * the files kept named), ended by a signal it did not handle, or exited with
- * another status, each with the line of its error output at @p errorPath (""
- * when none is kept) that says why, or with "nothing on its stderr".
- * @p outputPath, when given, is named with it among the files kept. Each
- * refused delivery is printed too, and a tracer that ended only on SIGTERM.
- * @return nullopt when the tracer was seen to end with status 0; otherwise
- *         the Error (UNUSABLE) whose message, after its cause word, is the
- *         line printed.
+ * another status. The last three quote the line of the error output at
+ * @p errorPath ("" when none is kept) that says why, and the last two say
+ * "nothing on its stderr" where that file was read and is blank. @p outputPath,
+ * when given, is named with it among the files kept. Each delivery refused or
+ * not known is printed too, and a tracer that exited with status 0 only after
+ * SIGTERM.
+ * @return nullopt when the capture is complete; otherwise the Error (UNUSABLE)
+ *         whose message, after its cause word, is the line printed.
  */
 std::optional<ReadinessResult>
 reportStop(const char* tag, const std::string& what, const HelperStopResult& stop,
@@ -264,12 +266,13 @@ OutputGrowth outputGrowth(const std::string& outputPath,
                           std::optional<std::uintmax_t> outputSizeAtStop);
 
 /**
- * @brief What the stop saw of a tracer it killed: the signals it had not
- * ended after (each delivered, or not known to be refused, before SIGKILL),
- * that it was killed (that it ended after SIGKILL, where its status could not
- * be read), that its output is incomplete, and @p growth. Output can grow
- * while a tracer prints its maps; the words say what the sizes showed, not
- * why.
+ * @brief What the stop saw of a tracer that ended once SIGKILL was tried: the
+ * signals it had not ended after (each delivered, or not known to be refused,
+ * before SIGKILL); that it was killed, where its wait status shows a death by
+ * SIGKILL, else the exit or the signal that status shows, or that its end was
+ * not observed and why; that its output may be incomplete; and @p growth.
+ * Output can grow while a tracer prints its maps; the words say what the
+ * sizes showed, not why.
  */
 std::string killedTracer(const HelperStopResult& stop, OutputGrowth growth);
 

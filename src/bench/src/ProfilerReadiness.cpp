@@ -1929,10 +1929,11 @@ HelperStopResult OwnedHelper::stop() {
       const ReadinessContext CTX = policy_.context ? *policy_.context : ReadinessContext::capture();
       const ProbeResult PROBE = runBoundedProbe(ARGV, 5000, CTX);
       delivery.delivered = PROBE.succeeded();
-      if (PROBE.endUnobserved()) {
-        // Neither delivered nor refused, as far as this process can see: the
-        // stop waits for the helper as after a delivery, so a signal that did
-        // arrive keeps its chance to end it (a tracer's flush on SIGINT).
+      if (PROBE.started && !PROBE.exited) {
+        // Not seen to exit, so neither delivered nor refused, as far as this
+        // process can see: the stop waits for the helper as after a delivery,
+        // so a signal that did arrive keeps its chance to end it (a tracer's
+        // flush on SIGINT).
         delivery.statusObtained = false;
         delivery.statusLoss = PROBE.statusLoss;
         delivery.detail = PROBE.describe();

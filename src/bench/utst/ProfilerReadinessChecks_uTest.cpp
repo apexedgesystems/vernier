@@ -279,7 +279,7 @@ vernier::bench::HelperStopResult stoppedAfter(const std::vector<std::pair<int, S
 /**
  * @test A tracer the stop killed is reported by what the stop saw: the
  * signals it had not ended after (one sudo refused is not among them), that
- * its output is incomplete, and whether that output grew during the stop,
+ * its output may be incomplete, and whether that output grew during the stop,
  * did not, or cannot be told (no size from when the stop began, or none
  * after it). Printing its maps is offered as a possible cause of the growth,
  * not as the fact.
@@ -292,11 +292,11 @@ TEST(BpfStopTest, KilledTracerIsReportedByWhatTheStopSaw) {
   const std::string OUTPUT = dir.writeFile("probe.txt", "armed\n@c: 1\n");
   const std::string GONE = dir.path() + "/gone.txt";
   const std::string KILLED = "the tracer had not ended after SIGINT and SIGTERM and was killed; "
-                             "its output is incomplete, and ";
+                             "its output may be incomplete, and ";
   const std::string MAPS = "Output that grows during the stop may be bpftrace printing its maps, "
-                           "which it does on SIGINT; the stop gives it 6 s, SIGTERM included: "
-                           "keep the script's maps smaller, or clear() in its END block the ones "
-                           "it need not print.";
+                           "which it does on SIGINT; the stop gives it at most 6 s, SIGTERM "
+                           "included: keep the script's maps smaller, or clear() in its END block "
+                           "the ones it need not print.";
   const std::string CHECK = "bpftrace prints its maps on SIGINT, then exits with status 0; check "
                             "that this build does.";
   struct Case {
@@ -338,18 +338,21 @@ TEST(BpfStopTest, KilledTracerIsReportedByWhatTheStopSaw) {
   const std::string PRINTED = err.text();
   ASSERT_TRUE(R.has_value());
   EXPECT_EQ(R->report.message, "unusable: probe: the tracer had not ended after SIGINT and was "
-                               "killed; its output is incomplete, and did not grow during the "
+                               "killed; its output may be incomplete, and did not grow during the "
                                "stop");
   EXPECT_EQ(PRINTED, "[bpftrace] probe: could not deliver SIGTERM to tracer 4242: sudo -n -- kill "
                      "-15 4242: sudo: a password is required\n[bpftrace] probe: the tracer had not "
-                     "ended after SIGINT and was killed; its output is incomplete, and did not "
+                     "ended after SIGINT and was killed; its output may be incomplete, and did not "
                      "grow during the stop\n");
 }
 
 /**
  * @test A stop's report claims only what it saw: a tracer had not ended after
- * a signal it was given time for, not after a SIGINT sudo refused, and one
- * gone after SIGKILL was killed only where its status was read.
+ * a signal it was given time for, not after a SIGINT sudo refused, and its
+ * stderr held nothing only where it was read. Once SIGKILL was tried, a tracer
+ * was killed only where its wait status says so: an exit, another signal and
+ * an end not observed are said as such, and fail the capture alike. Of one
+ * still running nothing is said of its output's growth, here seen.
  */
 TEST(BpfStopTest, SignalNotGivenAndEndNotReadAreNotClaimed) {
   using vernier::bench::BpftraceRoute;
@@ -357,30 +360,52 @@ TEST(BpfStopTest, SignalNotGivenAndEndNotReadAreNotClaimed) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   const std::string OUTPUT = dir.writeFile("probe.txt", "armed\n@c: 1\n");
+  const std::string SILENT = dir.writeFile("probe.err.txt", "");
   const std::string LAST = "[bpftrace] probe: ";
   const std::vector<std::pair<int, Sent>> INT_REFUSED{{SIGINT, Sent::REFUSED},
                                                       {SIGTERM, Sent::DELIVERED}};
+  const std::vector<std::pair<int, Sent>> KILL_TRIED{
+      {SIGINT, Sent::NOT_OBSERVED}, {SIGTERM, Sent::NOT_OBSERVED}, {SIGKILL, Sent::NOT_OBSERVED}};
+  vernier::bench::HelperStopResult running =
+      stoppedAfter(KILL_TRIED, vernier::bench::HELPER_STATUS_UNAVAILABLE);
+  running.reaped = false;
+  running.stillAlive = true;
+  running.stoppedBy = 0;
+  const std::string LATE = "the tracer had not ended after SIGINT and SIGTERM and ";
+  const std::string GREW = "; its output may be incomplete, and grew during the stop";
   struct Case {
     vernier::bench::HelperStopResult stop;
+    std::string errorPath;
     std::string says;
+    bool complete = false;
   };
   const std::vector<Case> CASES = {
-      {stoppedAfter(INT_REFUSED, 0), "the tracer stopped on SIGTERM with status 0"},
-      {stoppedAfter(INT_REFUSED, 3 << 8),
+      {stoppedAfter(INT_REFUSED, 0), "", "the tracer exited with status 0 after SIGTERM", true},
+      {stoppedAfter(INT_REFUSED, 3 << 8), "",
+       "the tracer exited with status 3 after SIGTERM; its output may be incomplete"},
+      {stoppedAfter(INT_REFUSED, 3 << 8), SILENT,
        "the tracer exited with status 3 after SIGTERM, with nothing on its stderr; its output may "
        "be incomplete"},
-      {stoppedAfter({{SIGINT, Sent::NOT_OBSERVED},
-                     {SIGTERM, Sent::NOT_OBSERVED},
-                     {SIGKILL, Sent::NOT_OBSERVED}},
-                    vernier::bench::HELPER_STATUS_UNAVAILABLE),
-       "the tracer had not ended after SIGINT and SIGTERM and ended after SIGKILL; its output is "
-       "incomplete, and did not grow during the stop"},
+      {stoppedAfter(KILL_TRIED, SIGKILL), "", LATE + "was killed" + GREW},
+      {stoppedAfter(KILL_TRIED, 0), "",
+       LATE + "exited with status 0 after SIGKILL was tried" + GREW},
+      {stoppedAfter(KILL_TRIED, 3 << 8), "",
+       LATE + "exited with status 3 after SIGKILL was tried" + GREW},
+      {stoppedAfter(KILL_TRIED, SIGTERM), "",
+       LATE + "ended on signal 15 after SIGKILL was tried" + GREW},
+      {stoppedAfter(KILL_TRIED, vernier::bench::HELPER_STATUS_UNAVAILABLE), "",
+       LATE +
+           "was gone after SIGKILL was tried, its end not observed: its exit status was not "
+           "read" +
+           GREW},
+      {running, "",
+       "the tracer is still running and its output may be incomplete; stop it with: kill -9 <pid>"},
   };
   for (const Case& c : CASES) {
     StderrCapture err;
-    const auto R = reportStop("bpftrace", "probe", c.stop, BpftraceRoute{}, "", OUTPUT, 12);
+    const auto R = reportStop("bpftrace", "probe", c.stop, BpftraceRoute{}, c.errorPath, OUTPUT, 6);
     const std::string PRINTED = err.text();
-    EXPECT_EQ(R.has_value(), c.stop.waitStatus != 0) << c.says;
+    EXPECT_EQ(R.has_value(), !c.complete) << c.says;
     EXPECT_TRUE(PRINTED.ends_with(LAST + c.says + "\n")) << PRINTED;
     if (R) {
       EXPECT_EQ(R->report.message, "unusable: probe: " + c.says);

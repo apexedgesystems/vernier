@@ -364,22 +364,23 @@ TEST_F(PerfLifecycleTest, EndDuringTheWindowFails) {
             "output covers part of it at most: perf: Error: the target process exited");
 }
 
-/** @test A perf that ignores SIGINT is stopped by SIGTERM, and its output does not count. */
+/** @test A perf that ignores SIGINT and ends on SIGTERM is reported by its status, and fails. */
 TEST_F(PerfLifecycleTest, SigtermStopFails) {
   const Window W = window("ignore-int");
   ASSERT_EQ(W.failures.size(), 1U);
   EXPECT_EQ(W.failures[0].result.stage, ReadinessStage::COMPLETION);
   EXPECT_EQ(W.failures[0].result.report.message,
-            "completion: unusable: perf did not finish writing within 5 s of SIGINT and was "
-            "stopped by SIGTERM, so its output may be incomplete");
+            "completion: unusable: perf had not ended 5 s after SIGINT, and then ended (exit "
+            "status 143), so its output may be incomplete");
 }
 
-/** @test A perf that ignores SIGINT and SIGTERM is killed, and its output does not count. */
+/** @test A perf that ignores SIGINT and SIGTERM is killed, as its status says, and fails. */
 TEST_F(PerfLifecycleTest, HangIsKilledAndFails) {
   const Window W = window("hang");
   ASSERT_EQ(W.failures.size(), 1U);
-  EXPECT_NE(W.failures[0].result.report.message.find("was stopped by SIGKILL"), std::string::npos)
-      << W.failures[0].result.report.message;
+  EXPECT_EQ(W.failures[0].result.report.message,
+            "completion: unusable: perf had not ended 5 s after SIGINT, and then ended (signal 9), "
+            "so its output may be incomplete");
 }
 
 /** @test stat.txt holding an error message instead of counts fails (a zero count would not). */

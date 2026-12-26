@@ -562,9 +562,10 @@ struct StopDelivery {
   int signal = 0;
   pid_t target = -1;
   bool delivered = false; ///< Proven: kill(2) returned 0, or the sudo kill exited 0.
-  /// The sudo kill's end was read; false when it was reaped elsewhere
-  /// (statusLoss says why): then the signal is neither proven delivered nor
-  /// proven refused, and the stop waits for the helper as after a delivery.
+  /// False when the sudo kill was not seen to exit: reaped elsewhere
+  /// (statusLoss says why), still running at its bound, or ended by a signal.
+  /// Then the signal is neither proven delivered nor proven refused, and the
+  /// stop waits for the helper as after a delivery.
   bool statusObtained = true;
   StatusLoss statusLoss = StatusLoss::NONE; ///< Why the sudo kill's status was not read.
   std::string command;                      ///< "kill(2)" or the exact sudo command line.
@@ -578,8 +579,11 @@ struct StopDelivery {
 struct HelperStopResult {
   bool wasRunning = false; ///< The helper was alive when the stop began.
   std::vector<StopDelivery> deliveries;
-  bool reaped = false;     ///< The helper's process was reaped, here or elsewhere.
-  int stoppedBy = 0;       ///< The last delivered signal before it ended; 0 if none.
+  bool reaped = false; ///< The helper's process was reaped, here or elsewhere.
+  /// The signal in whose wait the helper was seen to have ended, delivered or
+  /// not known to be refused; 0 if none. It says when it ended, not what ended
+  /// it: waitStatus does.
+  int stoppedBy = 0;
   bool stillAlive = false; ///< Every step was tried and it still runs.
   /// Its wait status when reaped here; HELPER_STATUS_UNAVAILABLE when it
   /// still runs or was reaped elsewhere, which says nothing of how it ended.

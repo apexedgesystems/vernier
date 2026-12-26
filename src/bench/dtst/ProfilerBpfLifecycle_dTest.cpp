@@ -1395,7 +1395,7 @@ TEST_F(BpfCheckTest, BpftraceTracerRefusedAtStartIsAFailedCapture) {
 }
 
 /**
- * @test A tracer killed at the stop leaves an incomplete capture, said as
+ * @test A tracer killed at the stop fails its capture, said as
  * the stop saw it: it had not ended after SIGINT (the SIGTERM sudo refused
  * is not among the signals it outlived), and its output did not grow.
  */
@@ -1411,7 +1411,7 @@ TEST_F(BpfCheckTest, BpftraceKilledTracerIsAFailedCapture) {
   EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(RUN.outcome->report.message,
             "unusable: script 'probe_script': the tracer had not ended after SIGINT and was "
-            "killed; its output is incomplete, and did not grow during the stop");
+            "killed; its output may be incomplete, and did not grow during the stop");
   for (const pid_t PID : tracerPids(dir_)) {
     EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
     endIfLeft(PID);
@@ -1544,7 +1544,7 @@ TEST_F(BpfCheckTest, BpftraceCaptureWithoutItsTracersStatusIsNotComplete) {
                               "discards its children's exit statuses";
   const auto UNOBSERVED = [](const std::string& why, bool error) {
     return "unusable: script 'probe_script': the tracer's end could not be observed: " + why +
-           "; nothing shows that it printed its maps, so its output may be incomplete" +
+           "; its output may be incomplete" +
            (error ? "; its error output says: ERROR: failed to flush report" : "");
   };
   struct Case {
@@ -2373,11 +2373,11 @@ TEST_F(BpfCheckTest, BpftraceKilledWhileItsOutputGrewSaysSo) {
   EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(RUN.outcome->report.message,
             "unusable: script 'probe_script': the tracer had not ended after SIGINT and SIGTERM "
-            "and was killed; its output is incomplete, and grew during the stop");
+            "and was killed; its output may be incomplete, and grew during the stop");
   EXPECT_EQ(RUN.outcome->report.hint,
             "Output that grows during the stop may be bpftrace printing its maps, which it does "
-            "on SIGINT; the stop gives it 6 s, SIGTERM included: keep the script's maps smaller, "
-            "or clear() in its END block the ones it need not print.");
+            "on SIGINT; the stop gives it at most 6 s, SIGTERM included: keep the script's maps "
+            "smaller, or clear() in its END block the ones it need not print.");
   EXPECT_NE(fileText(reportPath("Bpf.LongDrain")).find("@drain: 1"), std::string::npos);
   for (const pid_t PID : tracerPids(dir_)) {
     EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
@@ -2401,7 +2401,7 @@ TEST_F(BpfCheckTest, BpftraceKilledWhileItsOutputHeldStillSaysSo) {
   EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(RUN.outcome->report.message,
             "unusable: script 'probe_script': the tracer had not ended after SIGINT and SIGTERM "
-            "and was killed; its output is incomplete, and did not grow during the stop");
+            "and was killed; its output may be incomplete, and did not grow during the stop");
   EXPECT_EQ(RUN.outcome->report.hint,
             "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
             "does.");
@@ -2427,8 +2427,8 @@ TEST_F(BpfCheckTest, BpftraceKilledWithItsOutputUnreadableSaysSo) {
   EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(RUN.outcome->report.message,
             "unusable: script 'probe_script': the tracer had not ended after SIGINT and SIGTERM "
-            "and was killed; its output is incomplete, and whether it grew during the stop is not "
-            "known");
+            "and was killed; its output may be incomplete, and whether it grew during the stop is "
+            "not known");
   EXPECT_EQ(RUN.outcome->report.hint,
             "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
             "does.");
@@ -3086,11 +3086,9 @@ TEST_F(BpfCheckTest, OffCpuStacksClaimedOnlyOnAnObservedCleanExit) {
     EXPECT_EQ(checked.report.hint,
               "Leave SIGCHLD at its default action, without SA_NOCLDWAIT, and wait only for this "
               "program's own children while the profiler runs, so the tracer's end can be read.");
-    EXPECT_NE(
-        err.find("[offcpu] the off-CPU script: the tracer's end could not be observed: " + WHY +
-                 "; nothing shows that it printed its maps, so its output may be "
-                 "incomplete\n"),
-        std::string::npos)
+    EXPECT_NE(err.find("[offcpu] the off-CPU script: the tracer's end could not be observed: " +
+                       WHY + "; its output may be incomplete\n"),
+              std::string::npos)
         << err;
     EXPECT_EQ(err.find("stacks written"), std::string::npos) << err;
   }
@@ -3122,7 +3120,7 @@ TEST_F(BpfCheckTest, OffCpuCaptureWithoutStacksFailsTheRun) {
                               "discards its children's exit statuses";
   const auto UNOBSERVED = [](const std::string& why) {
     return "completion: unusable: the off-CPU script: the tracer's end could not be observed: " +
-           why + "; nothing shows that it printed its maps, so its output may be incomplete";
+           why + "; its output may be incomplete";
   };
   struct Case {
     std::string test;
@@ -4493,8 +4491,7 @@ TEST_F(OffCpuCaptureTest, StopWhoseEndCouldNotBeObservedIsIncomplete) {
   ASSERT_TRUE(C.outcome.has_value()) << C.err;
   const std::string ENDED =
       "the off-CPU script: the tracer's end could not be observed: this process ignores SIGCHLD, "
-      "so the system discards its children's exit statuses; nothing shows that it printed its "
-      "maps, so its output may be incomplete";
+      "so the system discards its children's exit statuses; its output may be incomplete";
   EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(C.outcome->report.message, "completion: unusable: " + ENDED);
   EXPECT_EQ(C.outcome->report.hint,
@@ -4666,7 +4663,7 @@ TEST_F(OffCpuCaptureTest, StopFailuresAreRecorded) {
   const pid_t KILLED_TRACER = lastRunTracer();
   EXPECT_EQ(K.outcome->report.message,
             "completion: denied: the tracer had not ended after SIGINT and was killed; its output "
-            "is incomplete, and did not grow during the stop; " +
+            "may be incomplete, and did not grow during the stop; " +
                 sudo_ + " -n -- " + kill_ + " -15 " + std::to_string(KILLED_TRACER) +
                 " failed: sudo: a password is required; the capture is kept in " + K.dir);
   EXPECT_EQ(K.outcome->report.hint.rfind("The grant must allow " + bpftrace_, 0), 0U)
@@ -4683,7 +4680,7 @@ TEST_F(OffCpuCaptureTest, StopFailuresAreRecorded) {
   EXPECT_EQ(S.outcome->cause, ReadinessCause::DENIED);
   EXPECT_EQ(S.outcome->report.message.rfind(
                 "completion: denied: the tracer could not be stopped and still runs; its output "
-                "is incomplete; " +
+                "may be incomplete; " +
                     sudo_ + " -n -- " + kill_ + " -2 " + std::to_string(STUCK) + " failed: ",
                 0),
             0U)
@@ -4714,7 +4711,7 @@ TEST_F(OffCpuCaptureTest, RefusedStopOfATracerThatPrintedItsMapsSaysItsOutputGre
   const pid_t TRACER = lastRunTracer();
   EXPECT_EQ(C.outcome->report.message,
             "completion: denied: the tracer had not ended after SIGINT and was killed; its output "
-            "is incomplete, and grew during the stop; " +
+            "may be incomplete, and grew during the stop; " +
                 sudo_ + " -n -- " + kill_ + " -15 " + std::to_string(TRACER) +
                 " failed: sudo: a password is required; the capture is kept in " + C.dir);
   EXPECT_EQ(C.outcome->report.hint.rfind("The grant must allow " + bpftrace_, 0), 0U)
@@ -4728,7 +4725,8 @@ TEST_F(OffCpuCaptureTest, RefusedStopOfATracerThatPrintedItsMapsSaysItsOutputGre
  * @test A stop signal whose outcome this process could not observe (it
  * ignores SIGCHLD, so the status of each sudo kill is discarded) is not one
  * sudo refused: a tracer that ends only after SIGKILL fails the capture by
- * what the stop saw, and the failure names no refusal. A tracer runs here,
+ * what the stop saw, and the failure names no refusal. The tracer's own
+ * status is discarded alike, so it is gone, not killed. A tracer runs here,
  * for the same reason, through the stop's real bounds.
  */
 TEST_F(OffCpuCaptureTest, StopSignalsNotObservedAreNoRefusal) {
@@ -4748,9 +4746,10 @@ TEST_F(OffCpuCaptureTest, StopSignalsNotObservedAreNoRefusal) {
       << C.err;
   EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(C.outcome->report.message,
-            "completion: unusable: the tracer had not ended after SIGINT and SIGTERM and ended "
-            "after SIGKILL; its output is incomplete, and did not grow during the stop; the "
-            "capture is kept in " +
+            "completion: unusable: the tracer had not ended after SIGINT and SIGTERM and was "
+            "gone after SIGKILL was tried, its end not observed: this process ignores SIGCHLD, so "
+            "the system discards its children's exit statuses; its output may be incomplete, and "
+            "did not grow during the stop; the capture is kept in " +
                 C.dir);
   EXPECT_EQ(C.outcome->report.hint,
             "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
@@ -4771,8 +4770,8 @@ TEST_F(OffCpuCaptureTest, TracerStoppedOnSigtermIsJudgedByItsDump) {
                               {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
   ASSERT_TRUE(C.outcome.has_value()) << C.err;
   EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Ok) << C.err;
-  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: the tracer did not stop on SIGINT, and "
-                       "stopped on SIGTERM with status 0"),
+  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: the tracer had not ended after SIGINT, "
+                       "then exited with status 0 after SIGTERM\n"),
             std::string::npos)
       << C.err;
   EXPECT_NE(C.err.find("[offcpu] stacks written to "), std::string::npos) << C.err;
@@ -4795,13 +4794,13 @@ TEST_F(OffCpuCaptureTest, TracerKilledWhileItsOutputGrewSaysSo) {
   ASSERT_TRUE(C.outcome.has_value()) << C.err;
   EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
   const std::string KILLED = "the tracer had not ended after SIGINT and SIGTERM and was killed; "
-                             "its output is incomplete, and grew during the stop";
+                             "its output may be incomplete, and grew during the stop";
   EXPECT_EQ(C.outcome->report.message,
             "completion: unusable: " + KILLED + "; the capture is kept in " + C.dir);
   EXPECT_EQ(C.outcome->report.hint,
             "Output that grows during the stop may be bpftrace printing the off-CPU stacks, which "
-            "it does on SIGINT; the stop gives it 6 s, SIGTERM included: a capture with fewer "
-            "distinct sleeping stacks prints in less time.");
+            "it does on SIGINT; the stop gives it at most 6 s, SIGTERM included: a capture with "
+            "fewer distinct sleeping stacks prints in less time.");
   EXPECT_NE(C.err.find("[offcpu] the off-CPU script: " + KILLED + "\n"), std::string::npos)
       << C.err;
   EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
@@ -4826,7 +4825,7 @@ TEST_F(OffCpuCaptureTest, TracerKilledWhileItsOutputHeldStillSaysSo) {
   ASSERT_TRUE(C.outcome.has_value()) << C.err;
   EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
   const std::string KILLED = "the tracer had not ended after SIGINT and SIGTERM and was killed; "
-                             "its output is incomplete, and did not grow during the stop";
+                             "its output may be incomplete, and did not grow during the stop";
   EXPECT_EQ(C.outcome->report.message,
             "completion: unusable: " + KILLED + "; the capture is kept in " + C.dir);
   EXPECT_EQ(C.outcome->report.hint,
@@ -4856,8 +4855,8 @@ TEST_F(OffCpuCaptureTest, TracerKilledWithItsOutputUnreadableSaysSo) {
   ASSERT_TRUE(C.outcome.has_value()) << C.err;
   EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
   const std::string KILLED = "the tracer had not ended after SIGINT and SIGTERM and was killed; "
-                             "its output is incomplete, and whether it grew during the stop is "
-                             "not known";
+                             "its output may be incomplete, and whether it grew during the stop "
+                             "is not known";
   EXPECT_EQ(C.outcome->report.message,
             "completion: unusable: " + KILLED + "; the capture is kept in " + C.dir);
   EXPECT_EQ(C.outcome->report.hint,

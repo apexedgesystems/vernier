@@ -206,6 +206,18 @@ std::string errorOutputSays(const std::string& text) {
   return saysSomething(text) ? "; its error output says: " + failureLine(text) : std::string{};
 }
 
+/**
+ * @brief What the error output kept at @p path adds to how a tracer ended: ": <its failure
+ * line>", or ", with nothing on its stderr" where the file was read and is blank; else nothing.
+ */
+std::string stderrSays(const std::string& path) {
+  const std::string TEXT = fileText(path);
+  if (saysSomething(TEXT)) {
+    return ": " + failureLine(TEXT);
+  }
+  return std::ifstream(path) ? ", with nothing on its stderr" : "";
+}
+
 /** @brief Milliseconds from @p from to @p to. */
 long long msBetween(std::chrono::steady_clock::time_point from,
                     std::chrono::steady_clock::time_point to) {
@@ -439,7 +451,7 @@ std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const Att
   if (STOP.stillAlive) {
     return readinessResult(ReadinessCause::UNUSABLE,
                            "the probe tracer " + std::to_string(helper.pid()) +
-                               " did not stop on SIGINT, SIGTERM or SIGKILL" + lingering,
+                               " had not ended after SIGINT, SIGTERM and SIGKILL" + lingering,
                            "Stop it by hand, then check the bpftrace build.");
   }
   // How the tracer ended decides, not the signal it ended after: one stopped
@@ -452,7 +464,7 @@ std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const Att
     return UNOBSERVED(STOP.statusLoss, ERR);
   }
   const bool CLEAN = exitedCleanly(STOP.waitStatus);
-  if (!STOP.wasRunning || STOP.stoppedBy == 0) {
+  if (STOP.deliveries.empty()) {
     if (CLEAN) {
       return endedByItself(route, probe, msBetween(STARTED_AT, STOPPING_AT));
     }
@@ -473,8 +485,8 @@ std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const Att
   if (!CLEAN && STOP.stoppedBy == SIGINT) {
     return readinessResult(ReadinessCause::UNUSABLE,
                            what + ": the probe tracer " + endedWith(STOP.waitStatus) +
-                               " after SIGINT, with nothing on its stderr; a tracer stopped by "
-                               "SIGINT exits with status 0",
+                               " after SIGINT" + stderrSays(ERR_PATH) +
+                               "; a tracer stopped by SIGINT exits with status 0",
                            "Run the script by hand with " + route.bpftrace + " to see why.");
   }
   if (STOP.stoppedBy != SIGINT) {
@@ -503,7 +515,10 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
                    delivery.command.c_str(), delivery.detail.c_str());
     }
   }
-  const std::string OUTLIVED = outlivedSignals(stop);
+  std::string late = outlivedSignals(stop);
+  if (!late.empty()) {
+    late = "had not ended after " + late + ", then ";
+  }
   std::string detail;
   std::string remedy;
   if (stop.stillAlive) {
@@ -518,50 +533,42 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
     detail = killedTracer(stop, GROWTH);
     remedy = GROWTH == OutputGrowth::GREW
                  ? "Output that grows during the stop may be bpftrace printing its maps, which it "
-                   "does on SIGINT; the stop gives it " +
+                   "does on SIGINT; the stop gives it at most " +
                        std::to_string((STOP_INTERRUPT_WAIT_MS + STOP_TERMINATE_WAIT_MS) / 1000) +
                        " s, SIGTERM included: keep the script's maps smaller, or clear() in its "
                        "END block the ones it need not print."
                  : std::string{STOP_CHECK_HINT};
   } else if (!stop.statusObtained) {
-    // Gone without its status: nothing shows how it ended, so nothing shows
-    // that it printed its maps. No status is ever read as a clean exit.
-    const std::string ERR = errorPath.empty() ? std::string{} : fileText(errorPath);
+    // Gone without its status: how it ended is not known. No status is ever
+    // read as a clean exit.
     detail = "the tracer's end could not be observed: " + lostStatus(stop.statusLoss) +
-             "; nothing shows that it printed its maps, so its output may be incomplete" +
-             errorOutputSays(ERR);
-    std::string kept = "its files are kept in its capture folder.";
+             "; its output may be incomplete" + errorOutputSays(fileText(errorPath));
+    std::string kept;
     if (!outputPath.empty() && !errorPath.empty()) {
-      kept = "its output and error output are kept in " + outputPath + " and " + errorPath + ".";
+      kept = "; its output and error output are kept in " + outputPath + " and " + errorPath;
     } else if (!errorPath.empty()) {
-      kept = "its error output is kept in " + errorPath + ".";
+      kept = "; its error output is kept in " + errorPath;
     }
-    remedy = std::string{READ_CHILD_STATUS} + "; " + kept;
+    remedy = READ_CHILD_STATUS + kept + ".";
   } else if (!exitedCleanly(stop.waitStatus)) {
     // How the tracer ended decides, as for the readiness probe, not the
     // signal it ended after: bpftrace exits with status 0 once it has printed
     // its maps. Its error output only says why it did not.
-    const std::string ERR = errorPath.empty() ? std::string{} : fileText(errorPath);
     std::string after = " during the stop";
     if (!stop.wasRunning) {
       after = " before the stop";
     } else if (stop.stoppedBy != 0) {
       after = std::string{" after "} + signalName(stop.stoppedBy);
     }
-    detail = "the tracer " +
-             (OUTLIVED.empty() ? std::string{} : "had not ended after " + OUTLIVED + ", then ") +
-             endedWith(stop.waitStatus) + after +
-             (saysSomething(ERR) ? ": " + failureLine(ERR)
-                                 : std::string{", with nothing on its stderr"}) +
+    detail = "the tracer " + late + endedWith(stop.waitStatus) + after + stderrSays(errorPath) +
              "; its output may be incomplete";
     remedy = "bpftrace exits with status 0 once it has printed its maps; " +
              (errorPath.empty() ? std::string{"run the script by hand to see why this one did not."}
                                 : "its error output is in " + errorPath + ".");
   } else {
     if (stop.stoppedBy == SIGTERM) {
-      const std::string FIRST = OUTLIVED.empty() ? "" : "did not stop on " + OUTLIVED + ", and ";
-      std::fprintf(stderr, "[%s] %s: the tracer %sstopped on SIGTERM with status 0\n", tag,
-                   what.c_str(), FIRST.c_str());
+      std::fprintf(stderr, "[%s] %s: the tracer %s%s after SIGTERM\n", tag, what.c_str(),
+                   late.c_str(), endedWith(stop.waitStatus).c_str());
     }
     return std::nullopt;
   }
@@ -588,8 +595,16 @@ std::string killedTracer(const HelperStopResult& stop, OutputGrowth growth) {
   if (!OUTLIVED.empty()) {
     text += "had not ended after " + OUTLIVED + " and ";
   }
-  text += stop.statusObtained ? "was killed" : "ended after SIGKILL";
-  text += "; its output is incomplete, and ";
+  // The stop tried SIGKILL; only the wait status shows whether that ended it.
+  if (!stop.statusObtained) {
+    text +=
+        "was gone after SIGKILL was tried, its end not observed: " + lostStatus(stop.statusLoss);
+  } else if (WIFSIGNALED(stop.waitStatus) && WTERMSIG(stop.waitStatus) == SIGKILL) {
+    text += "was killed";
+  } else {
+    text += endedWith(stop.waitStatus) + " after SIGKILL was tried";
+  }
+  text += "; its output may be incomplete, and ";
   switch (growth) {
   case OutputGrowth::GREW:
     return text + "grew during the stop";

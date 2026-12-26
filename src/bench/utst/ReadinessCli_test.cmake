@@ -583,7 +583,7 @@ elseif (CASE STREQUAL "BpfRunReportsRefusedStop")
   )
   expect_has(
     "${run_ERR}"
-    "[FAIL] Profiler 'bpftrace' (ReadinessFixture.First): unusable: script 'probe_script': the tracer had not ended after SIGINT and was killed; its output is incomplete, and did not grow during the stop\n"
+    "[FAIL] Profiler 'bpftrace' (ReadinessFixture.First): unusable: script 'probe_script': the tracer had not ended after SIGINT and was killed; its output may be incomplete, and did not grow during the stop\n"
     "recorded failure"
   )
   expect_owned_and_gone("run")
@@ -658,7 +658,7 @@ elseif (CASE STREQUAL "OffcpuNoStacksClaimWhenKilled")
   expect_eq("${run_RC}" "4" "run exit status")
   expect_has(
     "${run_ERR}"
-    "[FAIL] Profiler 'offcpu' (ReadinessFixture.First): completion: denied: the tracer had not ended after SIGINT and was killed; its output is incomplete, and did not grow during the stop; "
+    "[FAIL] Profiler 'offcpu' (ReadinessFixture.First): completion: denied: the tracer had not ended after SIGINT and was killed; its output may be incomplete, and did not grow during the stop; "
     "recorded failure"
   )
   expect_has(

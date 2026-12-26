@@ -2551,7 +2551,8 @@ TEST(ReadinessOwnedHelper, RefusedDeliveryIsReported) {
  * it as not known, and still waits for the helper as after a delivery, so a
  * SIGINT that did arrive gets its flush. With SIGCHLD at its default action
  * the delivery is proven. A refused SIGINT under the same loss is not known
- * either: the stop waits its bounded time, then goes on to SIGTERM.
+ * either: the stop waits its bounded time, then goes on to SIGTERM. Nor is
+ * one whose kill delivered it, then ended on a signal.
  */
 TEST(ReadinessOwnedHelper, SudoDeliveryNotSeenIsWaitedOn) {
   FakeToolDir dir;
@@ -2628,6 +2629,22 @@ TEST(ReadinessOwnedHelper, SudoDeliveryNotSeenIsWaitedOn) {
       EXPECT_EQ(stop.allDelivered(), POLICY == Policy::DEFAULT) << NAME;
     }
   }
+
+  HelperStopPolicy policy = quickPolicy(PrivilegeRoute::SCOPED_SUDO);
+  policy.sudoPath = SUDO;
+  policy.killPath = KILL;
+  policy.context = std::make_shared<const ReadinessContext>(dir.context({{"FAKE_KILL_DIES", "1"}}));
+  OwnedHelper helper(policy);
+  ASSERT_TRUE(helper
+                  .start({SUDO, "-n", "--", "/bin/sh", "-c", FLUSH, dir.path() + "/flushed-dies"},
+                         "", "", 300, policy.context.get())
+                  .running());
+  const HelperStopResult STOP = helper.stop();
+  ASSERT_EQ(STOP.deliveries.size(), 1U);
+  EXPECT_FALSE(STOP.deliveries[0].delivered);
+  EXPECT_FALSE(STOP.deliveries[0].refused());
+  EXPECT_EQ(STOP.deliveries[0].detail, "ended by signal 9");
+  EXPECT_EQ(STOP.stoppedBy, SIGINT) << "the flush on SIGINT ended the helper";
 }
 
 /** @test When every stop signal is refused the helper is reported alive, not flushed. */
