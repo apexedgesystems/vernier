@@ -309,7 +309,7 @@ ReadinessResult notSeen(const OffCpuPlan& plan, const std::string& detail,
 /** @brief What a stop could not deliver, if anything: the first refused delivery. */
 const StopDelivery* refusedDelivery(const HelperStopResult& stop) {
   for (const StopDelivery& delivery : stop.deliveries) {
-    if (!delivery.delivered) {
+    if (delivery.refused()) {
       return &delivery;
     }
   }
@@ -838,45 +838,34 @@ void OffCpuProfiler::stopBpftrace() {
     (void)CAPTURE->watch.poll();
   }
   const std::optional<bpftrace_tool::WindowAck>& DISARMED = CAPTURE->watch.disarmed();
-  const bool SUDO = plan_->route.privilege.route == PrivilegeRoute::SCOPED_SUDO;
-  const StopDelivery* const REFUSED = refusedDelivery(STOPPED);
-  const std::string KEPT = "; the capture in " + artifactDir_ + " is incomplete";
   if (STOPPED.stillAlive || STOPPED.stoppedBy == SIGKILL) {
+    // What the stop saw of the tracer; a signal refused on the way is named
+    // beside it, as the cause.
+    const bpftrace_tool::OutputGrowth GROWTH =
+        bpftrace_tool::outputGrowth(outputPath_, SIZE_AT_STOP);
+    const StopDelivery* const REFUSED = refusedDelivery(STOPPED);
+    std::string detail = STOPPED.stillAlive
+                             ? "the tracer could not be stopped and still runs; its output is "
+                               "incomplete"
+                             : bpftrace_tool::killedTracer(STOPPED, GROWTH);
+    std::string remedy = bpftrace_tool::STOP_CHECK_HINT;
     if (REFUSED != nullptr) {
-      finish(readinessResult(ReadinessCause::DENIED,
-                             std::string{"the tracer "} +
-                                 (STOPPED.stillAlive ? "could not be stopped and still runs"
-                                                     : "was killed before it printed its maps") +
-                                 ": " + REFUSED->command + " failed: " + REFUSED->detail + KEPT,
-                             SUDO ? bpftrace_tool::grantRemedy(plan_->route, *plan_->context)
-                                  : std::string{},
-                             CAPTURE_STAGE));
-    } else if (STOPPED.stillAlive) {
-      finish(readinessResult(ReadinessCause::UNUSABLE,
-                             "the tracer did not stop on SIGINT, SIGTERM or SIGKILL and still "
-                             "runs" +
-                                 KEPT,
-                             "bpftrace prints its maps on SIGINT; check that this build handles "
-                             "it.",
-                             CAPTURE_STAGE));
-    } else {
-      // Killed: what the stop saw, its output's growth among it.
-      const bpftrace_tool::OutputGrowth GROWTH =
-          bpftrace_tool::outputGrowth(outputPath_, SIZE_AT_STOP);
-      finish(readinessResult(
-          ReadinessCause::UNUSABLE,
-          bpftrace_tool::killedTracer(STOPPED, GROWTH) + "; the capture is kept in " + artifactDir_,
-          GROWTH == bpftrace_tool::OutputGrowth::GREW
-              ? "Output that grows during the stop may be bpftrace printing the off-CPU stacks, "
-                "which it does on SIGINT; the stop gives it " +
-                    std::to_string((bpftrace_tool::STOP_INTERRUPT_WAIT_MS +
-                                    bpftrace_tool::STOP_TERMINATE_WAIT_MS) /
-                                   1000) +
-                    " s, SIGTERM included: a capture with fewer distinct sleeping stacks prints "
-                    "in less time."
-              : std::string{bpftrace_tool::STOP_CHECK_HINT},
-          CAPTURE_STAGE));
+      detail += "; " + REFUSED->command + " failed: " + REFUSED->detail;
+      remedy = plan_->route.privilege.route == PrivilegeRoute::SCOPED_SUDO
+                   ? bpftrace_tool::grantRemedy(plan_->route, *plan_->context)
+                   : std::string{};
+    } else if (GROWTH == bpftrace_tool::OutputGrowth::GREW) {
+      remedy = "Output that grows during the stop may be bpftrace printing the off-CPU stacks, "
+               "which it does on SIGINT; the stop gives it " +
+               std::to_string(
+                   (bpftrace_tool::STOP_INTERRUPT_WAIT_MS + bpftrace_tool::STOP_TERMINATE_WAIT_MS) /
+                   1000) +
+               " s, SIGTERM included: a capture with fewer distinct sleeping stacks prints in "
+               "less time.";
     }
+    finish(readinessResult(REFUSED != nullptr ? ReadinessCause::DENIED : ReadinessCause::UNUSABLE,
+                           detail + "; the capture is kept in " + artifactDir_, remedy,
+                           CAPTURE_STAGE));
     return;
   }
   if (INCOMPLETE) {
@@ -902,7 +891,8 @@ void OffCpuProfiler::stopBpftrace() {
       detail += ": " + TAIL;
     }
     finish(readinessResult(ReadinessCause::UNUSABLE,
-                           detail + "; it misses the end of the measured region" + KEPT,
+                           detail + "; it misses the end of the measured region; the capture in " +
+                               artifactDir_ + " is incomplete",
                            "The script ends by itself when this process's main thread exits; "
                            "anything else is bpftrace failing: see offcpu.err.txt there.",
                            CAPTURE_STAGE));

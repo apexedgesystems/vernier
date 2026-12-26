@@ -266,8 +266,10 @@ OutputGrowth outputGrowth(const std::string& outputPath,
 /**
  * @brief What the stop saw of a tracer it killed: the signals it had not
  * ended after (each delivered, or not known to be refused, before SIGKILL),
- * that its output is incomplete, and @p growth. Output can grow while a
- * tracer prints its maps; the words say what the sizes showed, not why.
+ * that it was killed (that it ended after SIGKILL, where its status could not
+ * be read), that its output is incomplete, and @p growth. Output can grow
+ * while a tracer prints its maps; the words say what the sizes showed, not
+ * why.
  */
 std::string killedTracer(const HelperStopResult& stop, OutputGrowth growth);
 

@@ -650,15 +650,15 @@ elseif (CASE STREQUAL "OffcpuRefusedStopLeavesNoTracer")
 
 elseif (CASE STREQUAL "OffcpuNoStacksClaimWhenKilled")
   # A tracer killed at the stop claims no stacks: its incomplete capture is
-  # the case's recorded failure, and the run exits 4. The SIGTERM refused on
-  # the way is the failure's cause.
+  # the case's recorded failure, and the run exits 4. The failure says what
+  # the stop saw of the tracer, and names the SIGTERM refused on the way.
   bpf_fakes()
   list(APPEND _env BENCH_SUDO=1 FAKE_BPFTRACE_MODE=ignore-int-run "FAKE_SUDO_DENY=kill -15")
   run(run --profile offcpu ${_quick})
   expect_eq("${run_RC}" "4" "run exit status")
   expect_has(
     "${run_ERR}"
-    "[FAIL] Profiler 'offcpu' (ReadinessFixture.First): completion: denied: the tracer was killed before it printed its maps: "
+    "[FAIL] Profiler 'offcpu' (ReadinessFixture.First): completion: denied: the tracer had not ended after SIGINT and was killed; its output is incomplete, and did not grow during the stop; "
     "recorded failure"
   )
   expect_has(

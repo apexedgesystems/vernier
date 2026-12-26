@@ -1949,8 +1949,7 @@ HelperStopResult OwnedHelper::stop() {
       }
     }
     result.deliveries.push_back(delivery);
-    if ((delivery.delivered || !delivery.statusObtained) &&
-        waitGone(child_, reaped_, waitStatus_, loss_, step.waitMs)) {
+    if (!delivery.refused() && waitGone(child_, reaped_, waitStatus_, loss_, step.waitMs)) {
       result.stoppedBy = step.sig;
       break;
     }

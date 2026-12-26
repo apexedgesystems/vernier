@@ -131,6 +131,20 @@ const char* signalName(int sig) {
   }
 }
 
+/**
+ * @brief The signals the stop gave the tracer time for before the one it
+ * ended after, "SIGINT and SIGTERM"; one sudo refused is not among them.
+ */
+std::string outlivedSignals(const HelperStopResult& stop) {
+  std::string outlived;
+  for (const StopDelivery& delivery : stop.deliveries) {
+    if (delivery.signal != stop.stoppedBy && !delivery.refused()) {
+      outlived += std::string{outlived.empty() ? "" : " and "} + signalName(delivery.signal);
+    }
+  }
+  return outlived;
+}
+
 /** @brief How a process with wait status @p waitStatus ended: "exited with status 3". */
 std::string endedWith(int waitStatus) {
   if (WIFEXITED(waitStatus)) {
@@ -406,9 +420,7 @@ std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const Att
                      : std::string{});
   }
   for (const StopDelivery& delivery : STOP.deliveries) {
-    // Only a refusal shown is one: a delivery whose outcome is not known is
-    // neither, and the stop waited for the tracer after it.
-    if (delivery.delivered || !delivery.statusObtained) {
+    if (!delivery.refused()) {
       continue;
     }
     // The run's stop would be refused the same way, losing the flush on SIGINT.
@@ -491,6 +503,7 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
                    delivery.command.c_str(), delivery.detail.c_str());
     }
   }
+  const std::string OUTLIVED = outlivedSignals(stop);
   std::string detail;
   std::string remedy;
   if (stop.stillAlive) {
@@ -535,8 +548,8 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
     } else if (stop.stoppedBy != 0) {
       after = std::string{" after "} + signalName(stop.stoppedBy);
     }
-    detail = std::string{"the tracer "} +
-             (stop.stoppedBy == SIGTERM ? "had not ended after SIGINT, then " : "") +
+    detail = "the tracer " +
+             (OUTLIVED.empty() ? std::string{} : "had not ended after " + OUTLIVED + ", then ") +
              endedWith(stop.waitStatus) + after +
              (saysSomething(ERR) ? ": " + failureLine(ERR)
                                  : std::string{", with nothing on its stderr"}) +
@@ -546,10 +559,9 @@ std::optional<ReadinessResult> reportStop(const char* tag, const std::string& wh
                                 : "its error output is in " + errorPath + ".");
   } else {
     if (stop.stoppedBy == SIGTERM) {
-      std::fprintf(stderr,
-                   "[%s] %s: the tracer did not stop on SIGINT, and stopped on SIGTERM "
-                   "with status 0\n",
-                   tag, what.c_str());
+      const std::string FIRST = OUTLIVED.empty() ? "" : "did not stop on " + OUTLIVED + ", and ";
+      std::fprintf(stderr, "[%s] %s: the tracer %sstopped on SIGTERM with status 0\n", tag,
+                   what.c_str(), FIRST.c_str());
     }
     return std::nullopt;
   }
@@ -571,19 +583,13 @@ OutputGrowth outputGrowth(const std::string& outputPath,
 }
 
 std::string killedTracer(const HelperStopResult& stop, OutputGrowth growth) {
-  // The signals the stop gave time to: each delivered, or not known to be
-  // refused (the stop waited after it as after a delivery).
-  std::string outlived;
-  for (const StopDelivery& delivery : stop.deliveries) {
-    if (delivery.signal != SIGKILL && (delivery.delivered || !delivery.statusObtained)) {
-      outlived += std::string{outlived.empty() ? "" : " and "} + signalName(delivery.signal);
-    }
-  }
+  const std::string OUTLIVED = outlivedSignals(stop);
   std::string text = "the tracer ";
-  if (!outlived.empty()) {
-    text += "had not ended after " + outlived + " and ";
+  if (!OUTLIVED.empty()) {
+    text += "had not ended after " + OUTLIVED + " and ";
   }
-  text += "was killed; its output is incomplete, and ";
+  text += stop.statusObtained ? "was killed" : "ended after SIGKILL";
+  text += "; its output is incomplete, and ";
   switch (growth) {
   case OutputGrowth::GREW:
     return text + "grew during the stop";

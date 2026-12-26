@@ -569,6 +569,9 @@ struct StopDelivery {
   StatusLoss statusLoss = StatusLoss::NONE; ///< Why the sudo kill's status was not read.
   std::string command;                      ///< "kill(2)" or the exact sudo command line.
   std::string detail; ///< errno text, the refusing command's output, or why it is not known.
+
+  /** @brief Seen to be refused; a delivery whose outcome is not known is not. */
+  [[nodiscard]] bool refused() const noexcept { return statusObtained && !delivered; }
 };
 
 /** @brief How an owned helper's stop went. */

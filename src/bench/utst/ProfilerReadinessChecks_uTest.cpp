@@ -246,28 +246,31 @@ TEST(BpfWindowTest, PidNamespaceIsReadFromProc) {
 
 namespace {
 
-/** @brief A stop that ended its tracer with SIGKILL after @p before, each delivered or not. */
-vernier::bench::HelperStopResult killedAfter(const std::vector<std::pair<int, bool>>& before) {
+/** @brief What a stop saw of one signal it sent through sudo. */
+enum class Sent : std::uint8_t { DELIVERED, REFUSED, NOT_OBSERVED };
+
+/**
+ * @brief A stop whose tracer ended after the last of @p signals, with
+ * @p waitStatus (HELPER_STATUS_UNAVAILABLE: a status not read).
+ */
+vernier::bench::HelperStopResult stoppedAfter(const std::vector<std::pair<int, Sent>>& signals,
+                                              int waitStatus) {
   vernier::bench::HelperStopResult stop;
   stop.wasRunning = true;
-  for (const auto& [SIGNAL, DELIVERED] : before) {
+  for (const auto& [SIGNAL, SENT] : signals) {
     vernier::bench::StopDelivery delivery;
     delivery.signal = SIGNAL;
     delivery.target = 4242;
-    delivery.delivered = DELIVERED;
+    delivery.delivered = SENT == Sent::DELIVERED;
+    delivery.statusObtained = SENT != Sent::NOT_OBSERVED;
     delivery.command = "sudo -n -- kill -" + std::to_string(SIGNAL) + " 4242";
-    delivery.detail = DELIVERED ? "" : "sudo: a password is required";
+    delivery.detail = SENT == Sent::REFUSED ? "sudo: a password is required" : "";
     stop.deliveries.push_back(delivery);
+    stop.stoppedBy = SIGNAL;
   }
-  vernier::bench::StopDelivery kill;
-  kill.signal = SIGKILL;
-  kill.target = 4242;
-  kill.delivered = true;
-  stop.deliveries.push_back(kill);
   stop.reaped = true;
-  stop.stoppedBy = SIGKILL;
-  stop.waitStatus = SIGKILL;
-  stop.statusObtained = true;
+  stop.waitStatus = waitStatus;
+  stop.statusObtained = waitStatus != vernier::bench::HELPER_STATUS_UNAVAILABLE;
   return stop;
 }
 
@@ -309,7 +312,8 @@ TEST(BpfStopTest, KilledTracerIsReportedByWhatTheStopSaw) {
       {GONE, 12, KILLED + "whether it grew during the stop is not known", CHECK},
       {"", 12, KILLED + "whether it grew during the stop is not known", CHECK},
   };
-  const auto STOP = killedAfter({{SIGINT, true}, {SIGTERM, true}});
+  const auto STOP = stoppedAfter(
+      {{SIGINT, Sent::DELIVERED}, {SIGTERM, Sent::DELIVERED}, {SIGKILL, Sent::DELIVERED}}, SIGKILL);
   for (const Case& c : CASES) {
     StderrCapture err;
     const auto R =
@@ -325,8 +329,12 @@ TEST(BpfStopTest, KilledTracerIsReportedByWhatTheStopSaw) {
   // A SIGTERM sudo refused gave the tracer no time: it is reported apart,
   // and the tracer had not ended after SIGINT alone.
   StderrCapture err;
-  const auto R = reportStop("bpftrace", "probe", killedAfter({{SIGINT, true}, {SIGTERM, false}}),
-                            BpftraceRoute{}, "", OUTPUT, 12);
+  const auto R = reportStop(
+      "bpftrace", "probe",
+      stoppedAfter(
+          {{SIGINT, Sent::DELIVERED}, {SIGTERM, Sent::REFUSED}, {SIGKILL, Sent::DELIVERED}},
+          SIGKILL),
+      BpftraceRoute{}, "", OUTPUT, 12);
   const std::string PRINTED = err.text();
   ASSERT_TRUE(R.has_value());
   EXPECT_EQ(R->report.message, "unusable: probe: the tracer had not ended after SIGINT and was "
@@ -336,6 +344,48 @@ TEST(BpfStopTest, KilledTracerIsReportedByWhatTheStopSaw) {
                      "-15 4242: sudo: a password is required\n[bpftrace] probe: the tracer had not "
                      "ended after SIGINT and was killed; its output is incomplete, and did not "
                      "grow during the stop\n");
+}
+
+/**
+ * @test A stop's report claims only what it saw: a tracer had not ended after
+ * a signal it was given time for, not after a SIGINT sudo refused, and one
+ * gone after SIGKILL was killed only where its status was read.
+ */
+TEST(BpfStopTest, SignalNotGivenAndEndNotReadAreNotClaimed) {
+  using vernier::bench::BpftraceRoute;
+  using vernier::bench::bpftrace_tool::reportStop;
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  const std::string OUTPUT = dir.writeFile("probe.txt", "armed\n@c: 1\n");
+  const std::string LAST = "[bpftrace] probe: ";
+  const std::vector<std::pair<int, Sent>> INT_REFUSED{{SIGINT, Sent::REFUSED},
+                                                      {SIGTERM, Sent::DELIVERED}};
+  struct Case {
+    vernier::bench::HelperStopResult stop;
+    std::string says;
+  };
+  const std::vector<Case> CASES = {
+      {stoppedAfter(INT_REFUSED, 0), "the tracer stopped on SIGTERM with status 0"},
+      {stoppedAfter(INT_REFUSED, 3 << 8),
+       "the tracer exited with status 3 after SIGTERM, with nothing on its stderr; its output may "
+       "be incomplete"},
+      {stoppedAfter({{SIGINT, Sent::NOT_OBSERVED},
+                     {SIGTERM, Sent::NOT_OBSERVED},
+                     {SIGKILL, Sent::NOT_OBSERVED}},
+                    vernier::bench::HELPER_STATUS_UNAVAILABLE),
+       "the tracer had not ended after SIGINT and SIGTERM and ended after SIGKILL; its output is "
+       "incomplete, and did not grow during the stop"},
+  };
+  for (const Case& c : CASES) {
+    StderrCapture err;
+    const auto R = reportStop("bpftrace", "probe", c.stop, BpftraceRoute{}, "", OUTPUT, 12);
+    const std::string PRINTED = err.text();
+    EXPECT_EQ(R.has_value(), c.stop.waitStatus != 0) << c.says;
+    EXPECT_TRUE(PRINTED.ends_with(LAST + c.says + "\n")) << PRINTED;
+    if (R) {
+      EXPECT_EQ(R->report.message, "unusable: probe: " + c.says);
+    }
+  }
 }
 
 /* ----------------------------- perf ----------------------------- */

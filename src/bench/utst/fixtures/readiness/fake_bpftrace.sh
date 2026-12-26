@@ -91,6 +91,9 @@
 #                  taken), as bpftrace printing a large map grows its report
 #   held-drain     on SIGINT, print nothing for FAKE_DRAIN_S seconds, then its
 #                  maps: a tracer that takes the signal and holds its output
+#   maps-then-stall
+#                  on SIGINT, print its maps at once, then stay FAKE_DRAIN_S
+#                  seconds: a tracer that does not end once it has printed them
 #   gone-drain     on SIGINT, delete the output file, then print its maps after
 #                  FAKE_DRAIN_S seconds: a report whose size cannot be read
 #   remove-output  on SIGINT, delete the output file, then exit 0
@@ -277,6 +280,10 @@ on_interrupt() {
   held-drain)
     sleep "${FAKE_DRAIN_S:-1}"
     print_maps
+    ;;
+  maps-then-stall)
+    print_maps
+    sleep "${FAKE_DRAIN_S:-1}"
     ;;
   gone-drain)
     [ -n "$output" ] && rm -f "$output"

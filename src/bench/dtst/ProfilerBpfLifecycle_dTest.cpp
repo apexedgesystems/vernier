@@ -4650,9 +4650,10 @@ TEST_F(OffCpuCaptureTest, TracerKilledBeforeTheStopIsIncomplete) {
 }
 
 /**
- * @test Stops that fail are recorded, never "stacks written": a tracer
- * killed after sudo refused SIGTERM (it ignored SIGINT), and one that every
- * stop signal failed to reach, which is still running.
+ * @test Stops that fail are recorded, never "stacks written": a tracer that
+ * ignored SIGINT and was killed after sudo refused SIGTERM, whose output did
+ * not grow meanwhile, and one that every stop signal failed to reach, which
+ * is still running. Each names the refusal, and how the stop saw the tracer.
  */
 TEST_F(OffCpuCaptureTest, StopFailuresAreRecorded) {
   installSudoAndKill();
@@ -4664,10 +4665,10 @@ TEST_F(OffCpuCaptureTest, StopFailuresAreRecorded) {
   EXPECT_EQ(K.outcome->cause, ReadinessCause::DENIED);
   const pid_t KILLED_TRACER = lastRunTracer();
   EXPECT_EQ(K.outcome->report.message,
-            "completion: denied: the tracer was killed before it printed its maps: " + sudo_ +
-                " -n -- " + kill_ + " -15 " + std::to_string(KILLED_TRACER) +
-                " failed: sudo: a password is required; the capture in " + K.dir +
-                " is incomplete");
+            "completion: denied: the tracer had not ended after SIGINT and was killed; its output "
+            "is incomplete, and did not grow during the stop; " +
+                sudo_ + " -n -- " + kill_ + " -15 " + std::to_string(KILLED_TRACER) +
+                " failed: sudo: a password is required; the capture is kept in " + K.dir);
   EXPECT_EQ(K.outcome->report.hint.rfind("The grant must allow " + bpftrace_, 0), 0U)
       << K.outcome->report.hint;
   EXPECT_EQ(K.err.find("stacks written"), std::string::npos) << K.err;
@@ -4681,8 +4682,8 @@ TEST_F(OffCpuCaptureTest, StopFailuresAreRecorded) {
   ASSERT_TRUE(S.outcome.has_value()) << S.err;
   EXPECT_EQ(S.outcome->cause, ReadinessCause::DENIED);
   EXPECT_EQ(S.outcome->report.message.rfind(
-                "completion: denied: the tracer could not be stopped and still "
-                "runs: " +
+                "completion: denied: the tracer could not be stopped and still runs; its output "
+                "is incomplete; " +
                     sudo_ + " -n -- " + kill_ + " -2 " + std::to_string(STUCK) + " failed: ",
                 0),
             0U)
@@ -4690,6 +4691,72 @@ TEST_F(OffCpuCaptureTest, StopFailuresAreRecorded) {
   EXPECT_EQ(S.err.find("stacks written"), std::string::npos) << S.err;
   EXPECT_NE(S.output.find("offcpu disarmed "), std::string::npos) << "the output is kept";
   endIfLeft(STUCK);
+}
+
+/**
+ * @test A tracer that printed its maps on SIGINT and did not end, killed
+ * after sudo refused SIGTERM, is not said to have printed none: the refusal's
+ * failure says that its output grew during the stop, and the output holds the
+ * maps. The backend says this only of a tracer it started and stopped, so one
+ * runs here, for the time the stop gives SIGINT.
+ */
+TEST_F(OffCpuCaptureTest, RefusedStopOfATracerThatPrintedItsMapsSaysItsOutputGrew) {
+  installSudoAndKill();
+  std::map<std::string, std::string> env{{"BENCH_SUDO", "1"}, {"FAKE_SUDO_DENY", "kill -15"}};
+  const ReadinessResult READY = decided(env);
+  env.insert({{"FAKE_WINDOW", "maps-then-stall"}, {"FAKE_DRAIN_S", "8"}});
+  const Captured C = capture(READY, "OffCpu.PrintedThenStalled", env);
+  const std::size_t STOP_LINE = C.output.find("offcpu disarmed ");
+  ASSERT_NE(STOP_LINE, std::string::npos) << C.output;
+  EXPECT_NE(C.output.find("@armed: 2", STOP_LINE), std::string::npos) << C.output;
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::DENIED);
+  const pid_t TRACER = lastRunTracer();
+  EXPECT_EQ(C.outcome->report.message,
+            "completion: denied: the tracer had not ended after SIGINT and was killed; its output "
+            "is incomplete, and grew during the stop; " +
+                sudo_ + " -n -- " + kill_ + " -15 " + std::to_string(TRACER) +
+                " failed: sudo: a password is required; the capture is kept in " + C.dir);
+  EXPECT_EQ(C.outcome->report.hint.rfind("The grant must allow " + bpftrace_, 0), 0U)
+      << C.outcome->report.hint;
+  EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
+  EXPECT_TRUE(exited(TRACER)) << "tracer " << TRACER << " outlived the run";
+  endIfLeft(TRACER);
+}
+
+/**
+ * @test A stop signal whose outcome this process could not observe (it
+ * ignores SIGCHLD, so the status of each sudo kill is discarded) is not one
+ * sudo refused: a tracer that ends only after SIGKILL fails the capture by
+ * what the stop saw, and the failure names no refusal. A tracer runs here,
+ * for the same reason, through the stop's real bounds.
+ */
+TEST_F(OffCpuCaptureTest, StopSignalsNotObservedAreNoRefusal) {
+  installSudoAndKill();
+  const ReadinessResult READY = decided({{"BENCH_SUDO", "1"}});
+  // SIGCHLD is ignored from the stop on: the tracer's shell starts as always.
+  std::optional<ChildReaping> reaping;
+  const Captured C = capture(
+      READY, "OffCpu.StopNotObserved",
+      {{"BENCH_SUDO", "1"}, {"FAKE_BPFTRACE_MODE", "ignore-int-run"}, {"FAKE_TERM", "ignore"}},
+      [&reaping] { reaping.emplace(ChildReaping::Policy::IGNORED); },
+      [&reaping] { reaping.reset(); });
+  ASSERT_TRUE(C.outcome.has_value()) << C.err;
+  EXPECT_NE(C.err.find("[offcpu] the off-CPU script: whether SIGINT reached tracer " +
+                       std::to_string(lastRunTracer()) + " is not known: " + sudo_ + " -n -- "),
+            std::string::npos)
+      << C.err;
+  EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(C.outcome->report.message,
+            "completion: unusable: the tracer had not ended after SIGINT and SIGTERM and ended "
+            "after SIGKILL; its output is incomplete, and did not grow during the stop; the "
+            "capture is kept in " +
+                C.dir);
+  EXPECT_EQ(C.outcome->report.hint,
+            "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
+            "does.");
+  EXPECT_NE(C.output.find("offcpu disarmed "), std::string::npos) << "the output is kept";
+  endIfLeft(lastRunTracer());
 }
 
 /**
