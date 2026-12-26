@@ -4740,7 +4740,8 @@ TEST_F(PerfGpuHarnessTest, AWorkersExceptionStaysTheCallersWhenItsDeviceIsNotMad
  *       case's device current, whichever device the caller made current, and
  *       the caller's is current again afterwards. With the case on device 0
  *       and the recorder's emulated device 1 the caller's, the launch sees
- *       device 0 both times and fills its buffer, and nothing is refused
+ *       device 0 both times and fills its buffer, the measurement's before
+ *       and after hooks see device 0 too, and nothing is refused
  */
 TEST_F(PerfGpuHarnessTest, TheCasesDeviceIsCurrentWhileItLaunches) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -4750,6 +4751,12 @@ TEST_F(PerfGpuHarnessTest, TheCasesDeviceIsCurrentWhileItLaunches) {
   const int OWN = perf.gpuConfig().deviceId;
   ASSERT_EQ(OWN, 0) << "the emulated device is device 1";
   FillOnDevice fill(OWN);
+  std::string hooks;
+  perf.setBeforeMeasureHook(
+      [&hooks](const ub::PerfGpuCase&) { hooks += 'b' + std::to_string(currentDevice()); });
+  perf.setAfterMeasureHook([&hooks](const ub::PerfGpuCase&, const ub::GpuStats&) {
+    hooks += 'a' + std::to_string(currentDevice());
+  });
   ScopedRecording recording(bt::CudaSetupFailure::None, bt::CudaDevices::EmulatedPeer);
   const CallerDevice CALLER(1);
   ASSERT_EQ(currentDevice(), 1);
@@ -4761,6 +4768,7 @@ TEST_F(PerfGpuHarnessTest, TheCasesDeviceIsCurrentWhileItLaunches) {
   static_cast<void>(perf.cudaKernel(fill.launch(), "fill").measure());
   static_cast<void>(lastRow());
   EXPECT_EQ(fill.seenDevice(), OWN) << "the measurement ran with the caller's device current";
+  EXPECT_EQ(hooks, "b0a0") << "a hook ran with the caller's device current";
   EXPECT_EQ(currentDevice(), 1) << "the caller's device is not current again";
   EXPECT_EQ(fill.firstWrong(), -1);
   EXPECT_EQ(recording.stop().refusedCalls, 0);
@@ -4802,7 +4810,8 @@ TEST_F(PerfGpuHarnessTest, ACallersDeviceNeverMadeCurrentAgainFailsTheMeasuremen
  *       peer setup or its peer copy, a kernel measurement and cudaWarmup().
  *       Each throws naming the test, the device and CUDA's error, which is not
  *       left waiting, the abort hook ends the profiler's window, and no row
- *       is published
+ *       is published. A kernel measurement whose switch back is refused only
+ *       after its after hook throws the same with its row published
  */
 TEST_F(PerfGpuHarnessTest, ACallersDeviceThatCannotBeKeptFailsTheMeasurement) {
   if (!bt::cudaHandleRecorderAvailable()) {
@@ -4858,6 +4867,19 @@ TEST_F(PerfGpuHarnessTest, ACallersDeviceThatCannotBeKeptFailsTheMeasurement) {
     EXPECT_FALSE(ub::PerfRegistry::instance().take().has_value()) << "a row was published";
     EXPECT_EQ(recording.stop().peerAccessEnables, PATH.enables);
   }
+
+  // The after hook starts a recording that refuses the next switch to device 1.
+  const std::string NAME = uniqueSuite("GpuCallerNotKeptLast") + ".Kernel";
+  ub::PerfGpuCase perf{NAME, cfg_};
+  perf.setAfterMeasureHook([](const ub::PerfGpuCase&, const ub::GpuStats&) {
+    bt::startCudaHandleRecording(Failure::PeerSwitch, bt::CudaDevices::EmulatedPeer);
+  });
+  const ScopedRecording RECORDING(Failure::None, bt::CudaDevices::EmulatedPeer);
+  EXPECT_EQ(cudaSetDevice(1), cudaSuccess);
+  EXPECT_EQ(runtimeErrorOf([&] { KERNEL(perf); }), deviceRefused(NAME, NOT_1));
+  EXPECT_EQ(cudaGetLastError(), cudaSuccess) << "the refusal was left waiting";
+  EXPECT_EQ(currentDevice(), 1);
+  static_cast<void>(lastRow());
 }
 
 /**

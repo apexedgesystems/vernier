@@ -449,12 +449,15 @@ public:
   }
 
   /** @brief Keeps the caller's device and makes @p deviceId current. */
-  ScopedDevice(const std::string& test, int deviceId) : ScopedDevice(test) {
+  ScopedDevice(const std::string& test, int deviceId) : ScopedDevice(test) { enter(deviceId); }
+
+  ~ScopedDevice() { makeCurrentAgain(caller_); }
+
+  /** @brief Makes @p deviceId current; throws std::runtime_error when it cannot be. */
+  void enter(int deviceId) {
     requireSuccess(cudaSetDevice(deviceId), test_,
                    "device " + std::to_string(deviceId) + " could not be made current");
   }
-
-  ~ScopedDevice() { makeCurrentAgain(caller_); }
 
   /** @brief Makes the caller's device current; throws std::runtime_error when it cannot be. */
   void restore() {
@@ -915,8 +918,11 @@ public:
       }
     }
 
-    // Nothing the harness does below runs on the measured device.
+    // A caller's device that cannot be made current again ends the measurement
+    // here, with no row. The measured one is current for the after hook, as it
+    // was for the before hook.
     current.restore();
+    current.enter(dev.deviceId);
 
     auto kernelVals = kernelTimes;
     auto h2dVals = h2dTimes;
@@ -994,6 +1000,7 @@ public:
     if (afterHook_) {
       afterHook_(*owner_, result.stats);
     }
+    current.restore();
 
     return result;
   }

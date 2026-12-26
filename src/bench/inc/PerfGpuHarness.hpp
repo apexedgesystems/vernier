@@ -79,7 +79,7 @@ public:
    * @brief Measure on CUDA device @p deviceId instead of the case's device
    *        (--gpu-device); -1, the default, keeps the case's device.
    *
-   * The named device is current while measure() measures and the caller's device
+   * The named device is current while measure() runs and the caller's device
    * is current again when it returns or throws. The kernel callable gets that
    * device's stream, and the transfers, timing, telemetry and the row's device
    * columns are that device's; the launch's buffers must be on, or reachable
@@ -90,8 +90,7 @@ public:
   inline CudaKernelBuilder& withDeviceId(int deviceId);
 
   /**
-   * @brief Run the measurement, with its device current, then publish its row,
-   *        with the caller's device current again.
+   * @brief Run the measurement, with its device current, and publish its row.
    *
    * Throws std::runtime_error naming the test when the CUDA runtime refused a
    * launch of the measured repeats (a block larger than the device allows,
@@ -100,7 +99,8 @@ public:
    * again: the error is read from cudaGetLastError(), which then reports
    * nothing. Also throws, before the before hook, when an earlier CUDA call
    * left an error waiting in cudaGetLastError(); that error stays there. In
-   * each case no row is published and the after hook does not run.
+   * each case no row is published and the after hook does not run, but for a
+   * switch back to the caller's device refused only after that hook.
    */
   PerfGpuResult measure();
 
