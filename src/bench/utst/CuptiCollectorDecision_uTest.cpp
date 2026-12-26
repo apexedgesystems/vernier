@@ -36,6 +36,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 using vernier::bench::CuptiCollector;
@@ -45,6 +46,10 @@ using vernier::bench::readinessResult;
 using vernier::bench::profiler_env::CuptiDecision;
 using vernier::bench::profiler_env::cuptiDecision;
 using vernier::bench::test::ScopedEnv;
+
+// start() has one overload, so a caller can take its address with auto; with a
+// second one this does not compile either.
+static_assert(std::is_same_v<decltype(&CuptiCollector::start), void (CuptiCollector::*)()>);
 
 namespace {
 
@@ -679,7 +684,7 @@ TEST_F(CuptiCollectorDecision, AWindowOverTwoDevicesWaitsForEachBeforeItsFlush) 
   deliverLaunches();
   fake_cupti::currentDevice() = 1;
   CuptiCollector collector;
-  collector.start(2);
+  collector.startOverDevices(2);
   collector.stop();
   EXPECT_EQ(
       fake_cupti::calls().log,
@@ -748,7 +753,7 @@ TEST_F(CuptiCollectorDecision, AWaitThatFailsOnADeviceEndsCollectionWithoutTheDe
     fake_cupti::behaviour().setDeviceResult = c.setDeviceResult;
     fake_cupti::behaviour().synchronizeResult = c.synchronizeResult;
     CuptiCollector collector;
-    collector.start(2);
+    collector.startOverDevices(2);
     collector.stop();
     std::vector<std::string> expected = {"register", "enable 10"};
     expected.insert(expected.end(), c.waits.begin(), c.waits.end());
@@ -1271,7 +1276,7 @@ void windowFromDeviceTwo(CuptiCollector& collector, bool countersAlone, bool ref
   fake_cupti::currentDevice() = 2;
   collector.collectKernelRecords(!countersAlone);
   collector.collectUnifiedMemory(countersAlone);
-  collector.start(2);
+  collector.startOverDevices(2);
   collector.stop();
 }
 
@@ -1359,7 +1364,7 @@ TEST_F(CuptiCollectorDecision, AFailedWaitStaysTheReasonWhenTheSwitchBackFailsTo
   fake_cupti::behaviour().setDeviceResult = cudaErrorDevicesUnavailable;
   fake_cupti::currentDevice() = 2;
   CuptiCollector collector;
-  collector.start(2);
+  collector.startOverDevices(2);
   collector.stop();
   EXPECT_EQ(
       fake_cupti::calls().log,

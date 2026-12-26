@@ -970,7 +970,7 @@ public:
     if (UM_WINDOW) {
       cupti_.collectKernelRecords(false);
       cupti_.collectUnifiedMemory(true);
-      cupti_.start(deviceCount);
+      cupti_.startOverDevices(deviceCount);
     }
     // Stating the request, sizing the results, starting a worker or a
     // worker's error, rethrown below, can end the measurement before the

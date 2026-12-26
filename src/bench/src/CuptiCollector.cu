@@ -461,7 +461,7 @@ struct CuptiCollector::Impl {
   bool unifiedMemoryRunning{false}; ///< This window switched the counters' kind on
   std::string unifiedMemoryRefusal; ///< Why the last window that was to record them did not
   std::optional<UnifiedMemoryProfile> unifiedMemory; ///< The last window's counters
-  int windowDevices{0}; ///< start(int)'s devices, each waited for at stop(); 0, the current one
+  int windowDevices{0}; ///< startOverDevices()'s, each waited for at stop(); 0, the current one
 
 #if VERNIER_HAS_CUPTI
   /**
@@ -571,9 +571,9 @@ const std::string& CuptiCollector::unifiedMemoryRefusal() const noexcept {
 
 const std::string& CuptiCollector::windowProblem() const noexcept { return impl_->windowProblem; }
 
-void CuptiCollector::start() { start(0); }
+void CuptiCollector::start() { startOverDevices(0); }
 
-void CuptiCollector::start(int deviceCount) {
+void CuptiCollector::startOverDevices(int deviceCount) {
   if (running_)
     return;
   // A new window: nothing of the last one carries over, also when this one

@@ -180,12 +180,12 @@ public:
    * start() does; its stop() waits for each of those devices' work, not the
    * current device's alone. Below 1, start().
    */
-  void start(int deviceCount);
+  void startOverDevices(int deviceCount);
 
   /**
    * Stop collection: wait for the window's work (cudaDeviceSynchronize()):
    * the current device's, or, for a window started over several devices
-   * (start(int)), each one's, made current in turn, a device that fails
+   * (startOverDevices()), each one's, made current in turn, a device that fails
    * keeping none of the others from theirs, and the device current before
    * made current again. Then flush the activity buffers, switch off the
    * kinds the window switched on (switched off before the flush, the
