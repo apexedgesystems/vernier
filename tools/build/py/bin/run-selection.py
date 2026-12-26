@@ -8,14 +8,16 @@
 
 Run from inside a build tree. A program is named as under bin/tests, or as
 dtests/<name> for one under bin/dtests, and runs with the tree's lib folder
-first in LD_LIBRARY_PATH. A selection that leaves a program no test to run
-fails, named, before it starts: GoogleTest passes a run of none.
+first in LD_LIBRARY_PATH and without the caller's GoogleTest settings for
+sharding, repeats and disabled tests. GoogleTest passes a run of no test, so a
+selection that leaves a program none to run fails, named, before it starts, and
+so does a run whose report, <name>.json, is missing or holds fewer tests run
+than the selection leaves.
 
 patterns: each PROGRAM=PATTERN[:PATTERN]... word, in order, runs its program
-on its patterns, writing <name>.json; a pattern led by - leaves out the tests
-it selects, wherever it stands. Each pattern must select a test on its own,
-and one at least must not be led by -. With --no-skips, a missing report or a
-skipped test fails.
+on its patterns; a pattern led by - leaves out the tests it selects, wherever
+it stands. Each pattern must select a test on its own, and one at least must
+not be led by -. With --no-skips, a skipped test fails.
 
 class: each PROGRAM, in order, runs on its cases that the tree's CTest
 inventory labels -L INCLUDE and not -LE EXCLUDE, kept in <name>.<NAME>.flags;
@@ -40,11 +42,25 @@ import signal
 import subprocess
 import sys
 
+# In a report, a test that ran, one that skipped included, and one that skipped.
+RAN = b'"status": "RUN"'
 SKIPPED = b'"result": "SKIPPED"'
 UNCLASSED = "has no class label in the CTest inventory, so no selection runs it"
 FIRST_FIELD = re.compile(rb"[ \t]*([^ \t]*)")
 # GoogleTest lists such a case and leaves it out of a run.
 DISABLED = re.compile(rb"(^|[./])DISABLED_")
+
+# GoogleTest's variables that change which of the listed tests a run executes: a
+# shard runs its part, GTEST_REPEAT=0 runs none and a negative count never ends,
+# and the last one runs the disabled tests too. The others stay the caller's: a
+# run's own flags override the filter and the report's name, and the rest change
+# what a run prints, its order, or what follows a failure.
+NOT_PASSED_ON = (
+    "GTEST_TOTAL_SHARDS",
+    "GTEST_SHARD_INDEX",
+    "GTEST_REPEAT",
+    "GTEST_ALSO_RUN_DISABLED_TESTS",
+)
 
 # A report must fail the run whatever options the caller gives the runtimes. A
 # runtime takes an option's last value, so the policy is appended to the
@@ -103,7 +119,7 @@ def logical_cwd():
 
 
 def tree_environment():
-    environment = dict(os.environ)
+    environment = {k: v for k, v in os.environ.items() if k not in NOT_PASSED_ON}
     caller = os.environ.get("LD_LIBRARY_PATH", "")
     environment["LD_LIBRARY_PATH"] = "%s/lib:%s" % (logical_cwd(), caller)
     return environment
@@ -193,18 +209,6 @@ def gtest_filter(patterns):
     return ":".join(chosen) + ("-" + ":".join(left_out) if left_out else "")
 
 
-def refuse_skips(name, report):
-    try:
-        with open(report, "rb") as handle:
-            data = handle.read()
-    except OSError:
-        data = b""
-    if not data:
-        raise Stop(1, "%s: gtest wrote no JSON report" % name)
-    if SKIPPED in data:
-        raise Stop(1, "%s: a selected test skipped, and this selection refuses skips" % name)
-
-
 def remove(path):
     try:
         os.remove(path)
@@ -215,15 +219,25 @@ def remove(path):
 
 
 def launch(path, name, selection, environment):
-    """Run the program on a selection that leaves it a test to run; return its report's name."""
-    if all(DISABLED.search(case) for case in listed(path, selection, environment)):
+    """Run the program on each test a selection leaves it, one at least; return its report."""
+    left = sum(not DISABLED.search(case) for case in listed(path, selection, environment))
+    if not left:
         raise Stop(1, "%s: the selection leaves no test to run" % name)
     report = name + ".json"
     remove(report)
     done = run([path, selection, "--gtest_output=json:" + report], env=environment)
     if done.returncode != 0:
         raise Stop(status_of(done.returncode))
-    return report
+    leaves = "the %d tests the selection leaves to run" % left
+    try:
+        with open(report, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        raise Stop(1, "%s: gtest wrote no JSON report of %s" % (name, leaves))
+    ran = data.count(RAN)
+    if ran < left:
+        raise Stop(1, "%s: ran %d of %s" % (name, ran, leaves))
+    return data
 
 
 def run_patterns(arguments, no_skips):
@@ -232,8 +246,8 @@ def run_patterns(arguments, no_skips):
         path, name = program_path(program), os.path.basename(program)
         require_each_pattern(path, name, patterns, environment)
         report = launch(path, name, "--gtest_filter=" + gtest_filter(patterns), environment)
-        if no_skips:
-            refuse_skips(name, report)
+        if no_skips and SKIPPED in report:
+            raise Stop(1, "%s: a selected test skipped, and this selection refuses skips" % name)
 
 
 def inventory(labels):

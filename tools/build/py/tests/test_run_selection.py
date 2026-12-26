@@ -177,6 +177,43 @@ def test_one_case_left_by_the_exclusions_runs(run_tool, program, tree, environme
 # =============================================================================
 
 
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {},
+        {"GTEST_TOTAL_SHARDS": "2", "GTEST_SHARD_INDEX": "1"},
+        {"GTEST_REPEAT": "0"},
+        {"GTEST_ALSO_RUN_DISABLED_TESTS": "1"},
+    ],
+)
+def test_the_callers_gtest_settings_do_not_change_which_tests_run(
+    run_tool, program, tree, environment, settings
+):
+    program("TestBench", CASES[:1] + [{"case": "GperfCheckTest.DISABLED_Flaky", "outcome": "fail"}])
+    done = run_tool(
+        "run-selection",
+        "patterns",
+        "TestBench=GperfCheckTest.*",
+        cwd=tree,
+        env=dict(environment, **settings),
+    )
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert report_cases(tree / "TestBench.json") == [
+        "GperfCheckTest.DISABLED_Flaky SUPPRESSED",
+        "GperfCheckTest.FindsTheAnalyzer COMPLETED",
+    ]
+
+
+def test_a_run_of_fewer_tests_than_the_selection_leaves_fails(run_tool, program, tree, environment):
+    disabled = {"case": "GperfCheckTest.DISABLED_Flaky", "outcome": "fail"}
+    program("TestBench", CASES[:2] + [dict(CASES[2], outcome="left out"), disabled])
+    done = run_tool("run-selection", "patterns", "TestBench=*", cwd=tree, env=environment)
+    assert (done.returncode, done.stderr) == (
+        1,
+        b"TestBench: ran 2 of the 3 tests the selection leaves to run\n",
+    )
+
+
 def test_a_failing_program_gives_its_status_and_stops_the_run(run_tool, program, tree, environment):
     program("TestBench", [{"case": "Heap.IsKilled", "outcome": "killed"}])
     program("TestMonitor", CASES)
@@ -201,20 +238,16 @@ def test_a_skipped_test_passes_unless_skips_are_refused(run_tool, program, tree,
     )
 
 
-def test_a_missing_report_fails_when_skips_are_refused_and_an_earlier_one_is_removed_first(
+def test_a_missing_report_fails_and_an_earlier_one_is_removed_first(
     run_tool, program, tree, environment
 ):
     program("TestBenchNsight", CASES)
-    environment["STAND_IN_NO_REPORT"] = "1"
-    plain = run_tool("run-selection", "patterns", "TestBenchNsight=*", cwd=tree, env=environment)
-    assert plain.returncode == 0
     (tree / "TestBenchNsight.json").write_text('{"from": "an earlier run"}')
-    refused = run_tool(
-        "run-selection", "patterns", "--no-skips", "TestBenchNsight=*", cwd=tree, env=environment
-    )
-    assert (refused.returncode, refused.stderr) == (
+    environment["STAND_IN_NO_REPORT"] = "1"
+    done = run_tool("run-selection", "patterns", "TestBenchNsight=*", cwd=tree, env=environment)
+    assert (done.returncode, done.stderr) == (
         1,
-        b"TestBenchNsight: gtest wrote no JSON report\n",
+        b"TestBenchNsight: gtest wrote no JSON report of the 3 tests the selection leaves to run\n",
     )
     assert not (tree / "TestBenchNsight.json").exists()
 
@@ -450,7 +483,7 @@ def test_a_failing_program_stops_the_class_run_with_its_status(
     assert not (tree / "TestMonitor.unit.flags").exists()
 
 
-def test_the_report_of_an_earlier_class_run_is_removed_first(
+def test_a_class_run_without_its_report_fails_and_an_earlier_one_is_removed_first(
     run_tool, program, tree, environment, fixtures
 ):
     program("TestBench", CLASSED_CASES)
@@ -458,7 +491,10 @@ def test_the_report_of_an_earlier_class_run_is_removed_first(
     env = with_inventory(environment, fixtures)
     env["STAND_IN_NO_REPORT"] = "1"
     done = run_tool("run-selection", "class", *UNIT, *CLASSED, "TestBench", cwd=tree, env=env)
-    assert done.returncode == 0
+    assert (done.returncode, done.stderr) == (
+        1,
+        b"TestBench: gtest wrote no JSON report of the 3 tests the selection leaves to run\n",
+    )
     assert not (tree / "TestBench.json").exists()
 
 

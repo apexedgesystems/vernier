@@ -83,6 +83,12 @@ define with_lib_path
 env LD_LIBRARY_PATH="$$PWD/lib:$$LD_LIBRARY_PATH" $(1)
 endef
 
+# GoogleTest passes a run of no test, and CTest the entry that started it. A
+# lane runs the whole of what it selects, so no recipe gets the caller's
+# settings for sharding, repeats and disabled tests; run-selection.py leaves
+# out the same ones.
+unexport GTEST_TOTAL_SHARDS GTEST_SHARD_INDEX GTEST_REPEAT GTEST_ALSO_RUN_DISABLED_TESTS
+
 # ------------------------------------------------------------------------------
 # Path Utilities
 # ------------------------------------------------------------------------------
