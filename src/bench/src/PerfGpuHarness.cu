@@ -120,7 +120,10 @@ void requireNoErrorWaiting(const std::string& test, const std::string& what) {
 // runtime's own calculator counts it. The bound that gives the fewest blocks
 // is the limiting factor, the first of the warps, the block limit and the
 // shared memory on a tie. Registers and static shared memory are not counted.
-// Nsight Compute measures the occupancy a kernel achieves.
+// Nsight Compute measures the occupancy a kernel achieves. The shape is the
+// test's word, not the launch's: one no launch can have, with a dimension of 0
+// or a block of more threads than an int holds, gives no estimate, and the
+// metrics stay as they are without a launch configuration.
 // ============================================================================
 
 namespace {
@@ -129,18 +132,30 @@ namespace {
 /// field holds it.
 constexpr size_t SHARED_MEMORY_UNIT = 128;
 
+/**
+ * @brief The product of @p shape's dimensions: 0 when one is 0, INT_MAX + 1
+ *        when an int does not hold it. Two dimensions' product fits in 64
+ *        bits, and so does the third times at most INT_MAX + 1.
+ */
+unsigned long long volumeOf(dim3 shape) {
+  constexpr unsigned long long TOO_MANY = std::numeric_limits<int>::max() + 1ULL;
+  const unsigned long long AREA = static_cast<unsigned long long>(shape.x) * shape.y;
+  return std::min(std::min(AREA, TOO_MANY) * shape.z, TOO_MANY);
+}
+
 void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sharedMemBytes,
                         const cudaDeviceProp& prop) {
-  occ.blockSize = block.x * block.y * block.z;
-  // The grid's blocks, held at INT_MAX: two dimensions' product fits in 64
-  // bits, and so does the third times at most INT_MAX.
-  constexpr unsigned long long MOST_BLOCKS = std::numeric_limits<int>::max();
-  const unsigned long long BLOCKS =
-      std::min(static_cast<unsigned long long>(grid.x) * grid.y, MOST_BLOCKS) * grid.z;
-  occ.gridSize = static_cast<int>(std::min(BLOCKS, MOST_BLOCKS));
+  constexpr unsigned long long INT_HOLDS = std::numeric_limits<int>::max();
+  const unsigned long long THREADS = volumeOf(block);
+  const unsigned long long BLOCKS = volumeOf(grid);
+  if (THREADS == 0 || THREADS > INT_HOLDS || BLOCKS == 0) {
+    return;
+  }
+  occ.blockSize = static_cast<int>(THREADS);
+  occ.gridSize = static_cast<int>(std::min(BLOCKS, INT_HOLDS));
   occ.maxWarpsPerSM = prop.maxThreadsPerMultiProcessor / 32;
 
-  const int WARPS_PER_BLOCK = (occ.blockSize + 31) / 32;
+  const int WARPS_PER_BLOCK = static_cast<int>((THREADS + 31) / 32);
   int blocksPerSM = occ.maxWarpsPerSM / WARPS_PER_BLOCK;
   occ.limitingFactor = OccupancyMetrics::LimitingFactor::Warps;
 
@@ -151,8 +166,11 @@ void calculateOccupancy(OccupancyMetrics& occ, dim3 grid, dim3 block, size_t sha
   }
 
   if (sharedMemBytes > 0) {
+    // One byte above the SM's memory already leaves room for no block, and
+    // rounding it up cannot wrap.
+    const size_t DECLARED = std::min(sharedMemBytes, prop.sharedMemPerMultiprocessor + 1);
     const size_t PER_BLOCK =
-        (sharedMemBytes + SHARED_MEMORY_UNIT - 1) / SHARED_MEMORY_UNIT * SHARED_MEMORY_UNIT +
+        (DECLARED + SHARED_MEMORY_UNIT - 1) / SHARED_MEMORY_UNIT * SHARED_MEMORY_UNIT +
         prop.reservedSharedMemPerBlock;
     const int SHARED_MEMORY_BLOCKS_PER_SM =
         static_cast<int>(prop.sharedMemPerMultiprocessor / PER_BLOCK);
@@ -966,14 +984,7 @@ public:
       std::fprintf(stderr, "%s\n", THROTTLING.c_str());
     }
 
-    // The estimate needs the launch shape, which a kernel passed as a callable
-    // does not reveal.
-    if (!hasLaunchConfig) {
-      std::fprintf(stderr,
-                   "[gpu] %s declares no launch configuration (.withLaunchConfig(grid, block)), "
-                   "so its occupancy stays empty.\n",
-                   testName_.c_str());
-    }
+    stateMissingOccupancy(hasLaunchConfig, grid, block, result.stats.occupancy);
 
     publishResult(result, nvml_telemetry::cellsOf(nvmlReadings));
     abortOnException.dismiss();
@@ -1165,12 +1176,7 @@ public:
 
     result.aggregatedStats.multiGpu = mgpu;
 
-    if (!hasLaunchConfig) {
-      std::fprintf(stderr,
-                   "[gpu] %s declares no launch configuration (.withLaunchConfig(grid, block)), "
-                   "so its occupancy stays empty.\n",
-                   testName_.c_str());
-    }
+    stateMissingOccupancy(hasLaunchConfig, grid, block, result.perDevice.front().stats.occupancy);
 
     std::printf("\n=== Multi-GPU Results ===\n");
     std::printf("Devices: %d\n", deviceCount);
@@ -1404,6 +1410,26 @@ private:
     return profile;
   }
 
+  /**
+   * @brief Says on stderr why @p occ holds no estimate: no launch shape was
+   *        declared, which a kernel passed as a callable does not reveal, or
+   *        no launch can have the declared one.
+   */
+  void stateMissingOccupancy(bool hasLaunchConfig, dim3 grid, dim3 block,
+                             const OccupancyMetrics& occ) const {
+    if (!hasLaunchConfig) {
+      std::fprintf(stderr,
+                   "[gpu] %s declares no launch configuration (.withLaunchConfig(grid, block)), "
+                   "so its occupancy stays empty.\n",
+                   testName_.c_str());
+    } else if (occ.blockSize == 0) {
+      std::fprintf(stderr,
+                   "[gpu] %s declares a launch configuration no launch can have (grid %u x %u x "
+                   "%u, block %u x %u x %u), so its occupancy stays empty.\n",
+                   testName_.c_str(), grid.x, grid.y, grid.z, block.x, block.y, block.z);
+    }
+  }
+
   void publishResult(const PerfGpuResult& result, const nvml_telemetry::Cells& nvml) {
     // The row builder the CPU path uses: the config, metadata and stability
     // columns of a GPU row are then the same columns, filled the same way,
@@ -1429,8 +1455,8 @@ private:
     if (XFER.h2dBytes + XFER.d2hBytes > 0 && XFER.h2dTimeUs + XFER.d2hTimeUs > 0.0) {
       row.memBandwidthGBs = XFER.bandwidthGBs();
     }
-    // calculateOccupancy() sets the block size; without a launch configuration
-    // there is no estimate and the cell stays empty.
+    // Without an estimate (calculateOccupancy()) the block size is 0 and the
+    // cell stays empty.
     if (result.stats.occupancy.blockSize > 0) {
       row.occupancy = result.stats.occupancy.achievedOccupancy;
     }

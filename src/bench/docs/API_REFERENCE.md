@@ -889,7 +889,7 @@ a run. Under Nsight Compute (ncu) a GPU row also leaves `kernelTimeUs`,
 | `d2hBytes`          | int64  | Bytes the test declares copying back each repeat                                                                                |
 | `speedupVsCpu`      | double | The case's or its suite's CPU baseline (`cpuBaseline()`) over the median round trip; empty without one                          |
 | `memBandwidthGBs`   | double | The declared copies' bytes over `transferTimeUs`, in GB/s; empty without copies                                                 |
-| `occupancy`         | double | An estimate of the occupancy the launch shape allows [0-1], not a measurement; empty without `.withLaunchConfig()`              |
+| `occupancy`         | double | An estimate of the occupancy the launch shape allows [0-1], not a measurement; empty without a valid `.withLaunchConfig()`      |
 | `smClockMHz`        | int    | The SM clock NVML read at the window's end (MHz)                                                                                |
 | `throttling`        | 0/1    | 1 when the SM clock fell more than 10% from the window's start to its end; empty unless NVML read both and the maximum SM clock |
 

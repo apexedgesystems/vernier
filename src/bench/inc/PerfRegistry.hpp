@@ -93,7 +93,7 @@ struct PerfRow {
   /// first device's median); empty without a baseline to use.
   std::optional<double> speedupVsCpu;
   // The declared transfers' bytes over their time (empty when a test declares
-  // none) and the harness's occupancy estimate (empty without a launch
+  // none) and the harness's occupancy estimate (empty without a valid launch
   // configuration; not a measured occupancy).
   std::optional<double> memBandwidthGBs;
   std::optional<double> occupancy;

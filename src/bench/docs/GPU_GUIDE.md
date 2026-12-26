@@ -191,7 +191,7 @@ medians can add up to more than the round trip
 **Resource Utilization:**
 
 - **achievedOccupancy** (the CSV's `occupancy`) - An estimate of the occupancy
-  the launch shape allows, not a measurement; empty without
+  the launch shape allows, not a measurement; empty without a valid
   `.withLaunchConfig()` (see [Occupancy](#occupancy))
 - **smClockMHz** - The SM clock NVML reports at the end of the measured window
 - **throttling** - Whether the SM clock fell by more than 10% between NVML's
@@ -318,6 +318,10 @@ up to a multiple of 128 bytes, plus the shared memory the runtime reserves for
 each block: the CUDA runtime's own calculation counts warps, blocks and
 dynamic shared memory the same way.
 
+A launch shape with a dimension of 0, or a block of more threads than an `int`
+holds, gives no estimate: the cell and the metrics stay as they are without
+`.withLaunchConfig()`, and stderr names the shape.
+
 What it leaves out can make it overstate what the launch shape allows: the
 kernel's registers and static shared memory.
 
@@ -326,9 +330,9 @@ kernel's registers and static shared memory.
 limit) or `SharedMemory` (the SM's shared memory over a block's share). On a
 tie it names the first of the three, so `SharedMemory` only when the shared
 memory alone holds the blocks below the other two bounds. It is `Unknown`
-without `.withLaunchConfig()`, and never `Registers`: the estimate does not
-count registers or static shared memory, so a kernel they hold below the
-estimate still reads the bound the estimate found.
+without an estimate, and never `Registers`: the estimate does not count
+registers or static shared memory, so a kernel they hold below the estimate
+still reads the bound the estimate found.
 
 Nor does it count the grid: one block and thousands of blocks of the same
 shape get the same figure, although one block runs on a single SM and

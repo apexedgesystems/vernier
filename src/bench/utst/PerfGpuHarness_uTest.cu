@@ -2936,6 +2936,87 @@ TEST_F(PerfGpuHarnessTest, OccupancyMatchesTheRuntimeCalculator) {
   }
 }
 
+namespace {
+
+/** @brief @p occ is what a measurement without a launch configuration has. */
+void expectNoEstimate(const ub::OccupancyMetrics& occ) {
+  EXPECT_EQ(occ.blockSize, 0);
+  EXPECT_EQ(occ.gridSize, 0);
+  EXPECT_EQ(occ.activeWarpsPerSM, 0);
+  EXPECT_EQ(occ.maxWarpsPerSM, 0);
+  EXPECT_EQ(occ.achievedOccupancy, 0.0);
+  EXPECT_STREQ(factorName(occ.limitingFactor), "Unknown");
+}
+
+} // namespace
+
+/**
+ * @test A launch shape no launch can have gives no estimate, from either
+ *       builder: with a dimension of 0 in the grid or the block, or a block of
+ *       more threads than an int holds, those whose product in 32 bits is 0
+ *       or 32 included, the metrics are those without a launch configuration,
+ *       the occupancy cell is empty and stderr names the test and the shape.
+ *       A block of 33 threads, whose second warp is partial, and one of 32
+ *       have the runtime's figure and no such line; shared memory of SIZE_MAX
+ *       bytes a block, which no SM has, leaves room for no block
+ */
+TEST_F(PerfGpuHarnessTest, ALaunchShapeNoLaunchCanHaveGivesNoOccupancyEstimate) {
+  const std::string NAME = uniqueSuite("GpuOccupancyShape") + ".Kernel";
+  ub::PerfGpuCase perf{NAME, cfg_};
+  cudaDeviceProp prop{};
+  ASSERT_EQ(cudaGetDeviceProperties(&prop, perf.gpuConfig().deviceId), cudaSuccess);
+  const auto MEASURE = [&](const dim3& grid, const dim3& block, size_t sharedMemBytes) {
+    const ub::OccupancyMetrics KERNEL = perf.cudaKernel([](cudaStream_t) {})
+                                            .withLaunchConfig(grid, block, sharedMemBytes)
+                                            .measure()
+                                            .stats.occupancy;
+    const std::optional<double> KERNEL_CELL = lastRow().occupancy;
+    const ub::MultiGpuResult MULTI = perf.cudaKernelMultiGpu(1, [](int, cudaStream_t) {})
+                                         .withLaunchConfig(grid, block, sharedMemBytes)
+                                         .measure();
+    return std::vector<std::pair<ub::OccupancyMetrics, std::optional<double>>>{
+        {KERNEL, KERNEL_CELL}, {MULTI.perDevice.at(0).stats.occupancy, lastRow().occupancy}};
+  };
+
+  const struct {
+    dim3 grid;
+    dim3 block;
+    int threads;       ///< The block's threads; 0 for a shape without an estimate
+    const char* shape; ///< The shape as stderr names it
+  } SHAPES[] = {
+      {dim3(4, 0, 2), dim3(32), 0, "grid 4 x 0 x 2, block 32 x 1 x 1"},
+      {dim3(1), dim3(65536, 32768), 0, "grid 1 x 1 x 1, block 65536 x 32768 x 1"},
+      {dim3(1), dim3(0, 1, 1), 0, "grid 1 x 1 x 1, block 0 x 1 x 1"},
+      {dim3(1), dim3(65536, 65536), 0, "grid 1 x 1 x 1, block 65536 x 65536 x 1"},
+      {dim3(1), dim3(2147483664U, 2), 0, "grid 1 x 1 x 1, block 2147483664 x 2 x 1"},
+      {dim3(1), dim3(33), 33, "grid 1 x 1 x 1, block 33 x 1 x 1"},
+      {dim3(1), dim3(32), 32, "grid 1 x 1 x 1, block 32 x 1 x 1"},
+  };
+  for (const auto& SHAPE : SHAPES) {
+    SCOPED_TRACE(SHAPE.shape);
+    vernier::bench::test::StderrCapture capture;
+    for (const auto& [OCC, CELL] : MEASURE(SHAPE.grid, SHAPE.block, 0)) {
+      if (SHAPE.threads == 0) {
+        expectNoEstimate(OCC);
+        EXPECT_FALSE(CELL.has_value()) << "the cell holds " << CELL.value_or(-1.0);
+      } else {
+        EXPECT_EQ(OCC.blockSize, SHAPE.threads);
+        EXPECT_DOUBLE_EQ(CELL.value_or(-1.0), runtimeOccupancy(prop, {"", SHAPE.threads, 0}));
+      }
+    }
+    const std::string LINE = "[gpu] " + NAME +
+                             " declares a launch configuration no launch can have (" + SHAPE.shape +
+                             "), so its occupancy stays empty.\n";
+    const std::string SAID = capture.text();
+    EXPECT_EQ(SAID.find(LINE + LINE) != std::string::npos, SHAPE.threads == 0) << SAID;
+  }
+  for (const auto& [OCC, CELL] : MEASURE(dim3(1), dim3(32), std::numeric_limits<size_t>::max())) {
+    EXPECT_EQ(OCC.activeWarpsPerSM, 0);
+    EXPECT_STREQ(factorName(OCC.limitingFactor), "SharedMemory");
+    EXPECT_EQ(CELL.value_or(-1.0), 0.0);
+  }
+}
+
 /* ----------------------------- Device Selection ----------------------------- */
 
 namespace {

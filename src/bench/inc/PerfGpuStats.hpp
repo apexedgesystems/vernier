@@ -80,11 +80,13 @@ struct MemoryTransferProfile {
  * @brief The harness's occupancy estimate for a launch configuration.
  *
  * Filled only for a kernel measured with withLaunchConfig(); all zero
- * otherwise. The estimate counts a block's threads in whole warps against the
- * SM's warp and block limits, and the dynamic shared memory the launch
- * configuration declares, in 128-byte units and with the runtime's reserve
- * for each block; not registers or static shared memory. It is not a
- * measurement: Nsight Compute measures the occupancy a kernel achieves.
+ * otherwise, and for a shape no launch can have, with a dimension of 0 or a
+ * block of more threads than an int holds. The estimate counts a block's
+ * threads in whole warps against the SM's warp and block limits, and the
+ * dynamic shared memory the launch configuration declares, in 128-byte units
+ * and with the runtime's reserve for each block; not registers or static
+ * shared memory. It is not a measurement: Nsight Compute measures the
+ * occupancy a kernel achieves.
  */
 struct OccupancyMetrics {
   int blockSize{};        ///< Threads per block used
@@ -102,7 +104,7 @@ struct OccupancyMetrics {
   /// dynamic shared memory each block declares, with its reserve. When two
   /// give the same count, the first of Warps, BlockSize, SharedMemory is
   /// named, so SharedMemory only when the shared memory alone holds the
-  /// blocks below the other two. Unknown without a launch configuration.
+  /// blocks below the other two. Unknown without an estimate.
   /// Never Registers: the estimate does not count registers or static shared
   /// memory, which can hold a kernel below it, so a kernel they limit still
   /// reads the limit the estimate found.

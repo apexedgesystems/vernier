@@ -70,7 +70,8 @@ public:
    *        estimate (GpuStats::occupancy, the CSV's occupancy cell): the
    *        estimate reads the block and the dynamic shared memory each block
    *        declares, and OccupancyMetrics::gridSize holds the grid's blocks.
-   *        Without it the occupancy stays empty.
+   *        Without it, or with a dimension of 0 or a block of more threads
+   *        than an int holds, the occupancy stays empty and stderr says so.
    */
   inline CudaKernelBuilder& withLaunchConfig(dim3 grid, dim3 block, size_t sharedMemBytes = 0);
 
