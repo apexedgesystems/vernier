@@ -1578,6 +1578,28 @@ bool HelperStopResult::allDelivered() const noexcept {
                      [](const StopDelivery& d) { return d.delivered; });
 }
 
+bool HelperStopResult::killTried() const noexcept {
+  return std::any_of(deliveries.begin(), deliveries.end(),
+                     [](const StopDelivery& d) { return d.signal == SIGKILL; });
+}
+
+bool HelperStopResult::endedUnsignalled() const noexcept { return reaped && deliveries.empty(); }
+
+bool HelperStopResult::endedInWaitOf(int signal) const noexcept { return stoppedBy == signal; }
+
+bool HelperStopResult::outlived(int signal) const noexcept {
+  return !endedInWaitOf(signal) &&
+         std::any_of(deliveries.begin(), deliveries.end(), [signal](const StopDelivery& d) {
+           return d.signal == signal && !d.refused();
+         });
+}
+
+const StopDelivery* HelperStopResult::refusal() const noexcept {
+  const auto REFUSED = std::find_if(deliveries.begin(), deliveries.end(),
+                                    [](const StopDelivery& d) { return d.refused(); });
+  return REFUSED == deliveries.end() ? nullptr : &*REFUSED;
+}
+
 OwnedHelper::OwnedHelper(HelperStopPolicy policy) : policy_(std::move(policy)) {}
 
 OwnedHelper::~OwnedHelper() {

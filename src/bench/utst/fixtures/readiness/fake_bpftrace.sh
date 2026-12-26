@@ -79,6 +79,9 @@
 #   die-after-arm  kill itself (SIGKILL) right after acknowledging the arm
 #   early-disarm   print the stop line right after the arm line, before the
 #                  stop's thread takes its name, and never again
+#   end-at-stop    print its maps and exit 0 at the stop, not acknowledging it
+#   end-after-disarm
+#                  print its maps and exit 0 right after acknowledging the stop
 #   no-disarm      never acknowledge the stop
 #   late-disarm    acknowledge the stop only at SIGINT, before the maps, as
 #                  bpftrace prints lines still queued at the stop
@@ -443,7 +446,10 @@ while :; do
     fi
   elif [ "$armed" = yes ] && [ "$disarmed" = no ] && [ "$window" != no-disarm ]; then
     tid=$(window_thread stop)
-    if [ -n "$tid" ]; then
+    if [ -n "$tid" ] && [ "$window" = end-at-stop ]; then
+      print_maps
+      exit 0
+    elif [ -n "$tid" ]; then
       pid_shown=$watched
       tid_shown=$tid
       case "$window" in
@@ -456,6 +462,10 @@ while :; do
         printf '%s disarmed %s %s%s\n' "$label" "$pid_shown" "$tid_shown" "$stop_count"
       fi
       disarmed=yes
+      if [ "$window" = end-after-disarm ]; then
+        print_maps
+        exit 0
+      fi
     fi
   fi
   if [ "$follows_target" = yes ] && [ ! -d "/proc/$target" ]; then

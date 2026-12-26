@@ -11,9 +11,11 @@
  * explicit context; no test changes the process environment.
  */
 
+#include "src/bench/inc/ProfilerBpftrace.hpp"
 #include "src/bench/inc/ProfilerReadiness.hpp"
 
 #include "src/bench/utst/ReadinessFixtures.hpp"
+#include "src/bench/utst/StderrCapture.hpp"
 #include "src/bench/utst/ZombieChildren.hpp"
 
 #include <gtest/gtest.h>
@@ -2520,7 +2522,13 @@ TEST(ReadinessOwnedHelper, SudoRouteDeliversThroughSudoKill) {
   EXPECT_EQ(dir.logLines("kill"), (std::vector<std::string>{"kill -2 " + std::to_string(CHILD)}));
 }
 
-/** @test A refused stop signal is reported with the exact command and sudo's words. */
+/**
+ * @test A refused stop signal is reported with the exact command and sudo's
+ * words. A helper that ends by itself with status 0 while sudo refuses SIGKILL
+ * is reaped by the stop's last look, in no signal's wait: SIGKILL was tried,
+ * so a capture of it is incomplete, where one that ends so on the second
+ * signal is complete.
+ */
 TEST(ReadinessOwnedHelper, RefusedDeliveryIsReported) {
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
@@ -2543,6 +2551,43 @@ TEST(ReadinessOwnedHelper, RefusedDeliveryIsReported) {
   EXPECT_TRUE(STOP.deliveries[1].delivered) << "SIGTERM is still tried";
   EXPECT_EQ(STOP.stoppedBy, SIGTERM);
   EXPECT_TRUE(STOP.reaped);
+
+  // This sudo sends nothing: it answers every kill but SIGKILL as delivered,
+  // and on the one named the helper ends before it answers.
+  const std::string FINISH = dir.path() + "/finish";
+  policy.interruptWaitMs = 20;
+  policy.terminateWaitMs = 20;
+  policy.context = std::make_shared<const ReadinessContext>(dir.context());
+  for (const std::string ENDS_ON : {"-9", "-15"}) {
+    policy.sudoPath =
+        dir.writeFile("sudo" + ENDS_ON, "#!/bin/sh\nPATH=/usr/bin:/bin\n[ \"$4\" = " + ENDS_ON +
+                                            " ] && touch " + FINISH + " && sleep 0.2\n[ \"$4\" = " +
+                                            "-9 ] || exit 0\necho refused >&2\nexit 1\n");
+    ASSERT_EQ(::chmod(policy.sudoPath.c_str(), 0755), 0);
+    std::filesystem::remove(FINISH);
+    OwnedHelper ends(policy);
+    ASSERT_TRUE(ends.start({"/bin/sh", "-c",
+                            "for i in $(seq 250); do test -f " + FINISH +
+                                " && exit 0; sleep 0.02; done; exit 3"},
+                           "", "", 20)
+                    .running());
+    const HelperStopResult LATE = ends.stop();
+    const bool KILL_TRIED = ENDS_ON == "-9";
+    EXPECT_TRUE(LATE.reaped) << ENDS_ON;
+    EXPECT_EQ(LATE.waitStatus, 0) << ENDS_ON;
+    EXPECT_EQ(LATE.stoppedBy, KILL_TRIED ? 0 : SIGTERM) << ENDS_ON;
+    EXPECT_EQ(LATE.killTried(), KILL_TRIED) << ENDS_ON;
+    vernier::bench::test::StderrCapture err;
+    const auto REPORT = vernier::bench::bpftrace_tool::reportStop("probe", "test", LATE, {});
+    const std::string PRINTED = err.text();
+    EXPECT_EQ(REPORT ? REPORT->report.message : "complete",
+              KILL_TRIED ? "unusable: test: the tracer had not ended after SIGINT and SIGTERM and "
+                           "exited with status 0 after SIGKILL was tried; its output may be "
+                           "incomplete, and whether it grew during the stop is not known"
+                         : "complete");
+    EXPECT_EQ(PRINTED.find("[probe] test: could not deliver SIGKILL to tracer ") == 0, KILL_TRIED)
+        << PRINTED;
+  }
 }
 
 /**

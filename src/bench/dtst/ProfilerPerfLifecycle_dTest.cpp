@@ -567,8 +567,8 @@ TEST_F(PerfLifecycleTest, AbortStopsPerf) {
         << M.test << ": the window measured after the aborted one published no row";
     const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
     EXPECT_TRUE(FAILED.empty()) << M.test << ": " << FAILED.front().result.report.message;
-    EXPECT_NE(err.text().find("[perf] the measured window ended by an exception: perf was "
-                              "stopped; its output was set aside as " +
+    EXPECT_NE(err.text().find("[perf] the measured window ended by an exception: perf has "
+                              "ended; its output was set aside as " +
                               folder + "/" + M.aside + "\n"),
               std::string::npos)
         << M.test << ":\n"
@@ -796,7 +796,7 @@ TEST_F(PerfLifecycleTest, AbortSetsADirectoryAsideWhole) {
     }
   }
   const std::string LINE =
-      "[perf] the measured window ended by an exception: perf was stopped; its output was set "
+      "[perf] the measured window ended by an exception: perf has ended; its output was set "
       "aside as " +
       FOLDER + "/perf.aborted.data\n";
   const std::string TEXT = err.text();
@@ -986,7 +986,7 @@ TEST_F(PerfLifecycleTest, NoAckFailsTheRequest) {
   EXPECT_EQ(W.failures[0].result.stage, ReadinessStage::COLLECTION);
   EXPECT_EQ(W.failures[0].result.report.message,
             "unusable: perf did not answer on its --control fifo within 5 s, so it was not known "
-            "to be counting; it was stopped, and this case is not profiled");
+            "to be counting, and this case is not profiled");
   EXPECT_GE(W.startTook, std::chrono::milliseconds(PerfStatProfiler::PERF_ACK_WAIT_MS));
   EXPECT_TRUE(fakesGone()) << dir_.log();
 }

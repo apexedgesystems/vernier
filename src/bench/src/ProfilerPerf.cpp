@@ -723,6 +723,13 @@ std::string endText(int status, bool statusObtained, StatusLoss loss) {
                                    : describeStatusLoss(loss));
 }
 
+/** @brief "; <command> failed: <why>" for the first signal @p stop could not send, or nothing. */
+std::string unsentSignal(const HelperStopResult& stop) {
+  const StopDelivery* const REFUSED = stop.refusal();
+  return REFUSED == nullptr ? std::string{}
+                            : "; " + REFUSED->command + " failed: " + REFUSED->detail;
+}
+
 /** @brief The remedy for a report on perf's end: how to let it be read, when it was not. */
 std::string endRemedy(bool statusObtained) {
   return statusObtained ? std::string{} : std::string{CHILD_STATUS_REMEDY};
@@ -950,6 +957,46 @@ bool holdsNoSample(const std::string& path) {
 
 } // namespace
 
+#ifdef __linux__
+std::string perfStopProblem(const HelperStopResult& stop, const std::string& said) {
+  const std::string ENDED =
+      "ended (" + endText(stop.waitStatus, stop.statusObtained, stop.statusLoss) + ")";
+  if (!stop.wasRunning) {
+    return "perf " + ENDED +
+           " during the measured phase, so its output covers part of it at most: " + said;
+  }
+  if (stop.stillAlive) {
+    return "perf still runs after the stop, so its output is not final" + unsentSignal(stop);
+  }
+  if (!stop.endedInWaitOf(SIGINT)) {
+    std::string problem = "perf " + ENDED;
+    if (stop.endedUnsignalled()) {
+      problem += " before the stop sent it a signal";
+    } else if (stop.outlived(SIGINT)) {
+      problem = "perf had not ended " +
+                std::to_string(PerfStatProfiler::PERF_WRITE_WAIT_MS / 1000) +
+                " s after SIGINT, and then " + ENDED;
+    }
+    return problem + ", so its output may be incomplete" + unsentSignal(stop);
+  }
+  if (!stop.statusObtained) {
+    // Gone without a status this process could read: nothing shows that it
+    // ended as a perf that has written its report ends.
+    return "perf " + ENDED +
+           " after SIGINT, so nothing shows that it wrote its report, and its output does not "
+           "count: " +
+           said;
+  }
+  if (!endedAsAfterSigint(stop.waitStatus)) {
+    return "perf " + ENDED +
+           " after SIGINT, not as a perf that has written its report ends (by SIGINT, or exit "
+           "status 130 or 0), so its output does not count: " +
+           said;
+  }
+  return {};
+}
+#endif
+
 void PerfStatProfiler::fail(ReadinessCause cause, const std::string& detail, ReadinessStage stage,
                             const std::string& remedy) const {
   ProfilerRegistry::instance().reportFailure("perf", testName_,
@@ -1049,12 +1096,12 @@ void PerfStatProfiler::beforeMeasure() {
       return;
     }
     if (WAIT == AckWait::TIMED_OUT) {
-      (void)helper_.stop();
+      const HelperStopResult STOP = helper_.stop();
       fail(ReadinessCause::UNUSABLE,
            "perf did not answer on its --control fifo within " +
                std::to_string(PERF_ACK_WAIT_MS / 1000) +
-               " s, so it was not known to be counting; it was stopped, and this case is not "
-               "profiled",
+               " s, so it was not known to be counting, and this case is not profiled" +
+               (STOP.stillAlive ? "; perf still runs" + unsentSignal(STOP) : ""),
            ReadinessStage::COLLECTION);
       return;
     }
@@ -1069,49 +1116,12 @@ void PerfStatProfiler::afterMeasure(const Stats& /*s*/) {
     return;
   }
   started_ = false;
-  const std::string OUTPUT = statPath_.empty() ? errPath_ : statPath_;
   const HelperStopResult STOP = helper_.stop();
-  if (!STOP.wasRunning) {
-    fail(ReadinessCause::UNUSABLE,
-         "perf ended (" + endText(STOP.waitStatus, STOP.statusObtained, STOP.statusLoss) +
-             ") during the measured phase, so its output covers part of it at most: " +
-             perfSaid(OUTPUT),
-         ReadinessStage::COMPLETION, endRemedy(STOP.statusObtained));
-    return;
-  }
-  if (STOP.stillAlive) {
-    fail(ReadinessCause::UNUSABLE,
-         "perf did not end after SIGINT, SIGTERM and SIGKILL; its output is not final",
-         ReadinessStage::COMPLETION);
-    return;
-  }
-  if (STOP.stoppedBy != SIGINT) {
-    fail(ReadinessCause::UNUSABLE,
-         "perf had not ended " + std::to_string(PERF_WRITE_WAIT_MS / 1000) +
-             " s after SIGINT, and then ended (" +
-             endText(STOP.waitStatus, STOP.statusObtained, STOP.statusLoss) +
-             "), so its output may be incomplete",
-         ReadinessStage::COMPLETION);
-    return;
-  }
-  if (!STOP.statusObtained) {
-    // Gone without a status this process could read: nothing shows that it
-    // ended as a perf that has written its report ends.
-    fail(ReadinessCause::UNUSABLE,
-         "perf ended (" + endText(STOP.waitStatus, false, STOP.statusLoss) +
-             ") after SIGINT, so nothing shows that it wrote its report, and its output does not "
-             "count: " +
-             perfSaid(OUTPUT),
-         ReadinessStage::COMPLETION, CHILD_STATUS_REMEDY);
-    return;
-  }
-  if (!endedAsAfterSigint(STOP.waitStatus)) {
-    fail(ReadinessCause::UNUSABLE,
-         "perf ended (" + waitStatusText(STOP.waitStatus) +
-             ") after SIGINT, not as a perf that has written its report ends (by SIGINT, or exit "
-             "status 130 or 0), so its output does not count: " +
-             perfSaid(OUTPUT),
-         ReadinessStage::COMPLETION);
+  const std::string PROBLEM =
+      perfStopProblem(STOP, perfSaid(statPath_.empty() ? errPath_ : statPath_));
+  if (!PROBLEM.empty()) {
+    fail(ReadinessCause::UNUSABLE, PROBLEM, ReadinessStage::COMPLETION,
+         endRemedy(STOP.statusObtained || STOP.stillAlive));
     return;
   }
   checkOutput();
@@ -1142,7 +1152,7 @@ void PerfStatProfiler::abortMeasure() noexcept {
     ec.clear();
     std::filesystem::rename(OUTPUT, ASIDE, ec);
     const std::string ENDED =
-        STOP.stillAlive ? "perf did not end on SIGINT, SIGTERM or SIGKILL" : "perf was stopped";
+        (STOP.stillAlive ? "perf still runs" : "perf has ended") + unsentSignal(STOP);
     const std::string LEFT =
         ec == std::errc::no_such_file_or_directory
             ? "it left no output"

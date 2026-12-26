@@ -575,14 +575,18 @@ struct StopDelivery {
   [[nodiscard]] bool refused() const noexcept { return statusObtained && !delivered; }
 };
 
-/** @brief How an owned helper's stop went. */
+/**
+ * @brief How an owned helper's stop went. A caller judges the end by the
+ * questions below; the fields say what the stop recorded.
+ */
 struct HelperStopResult {
   bool wasRunning = false; ///< The helper was alive when the stop began.
   std::vector<StopDelivery> deliveries;
   bool reaped = false; ///< The helper's process was reaped, here or elsewhere.
   /// The signal in whose wait the helper was seen to have ended, delivered or
-  /// not known to be refused; 0 if none. It says when it ended, not what ended
-  /// it: waitStatus does.
+  /// not known to be refused; 0 if none: it ended before any signal, between
+  /// two waits or by the last look after them, or it still runs. It says when
+  /// it ended, not what ended it: waitStatus does.
   int stoppedBy = 0;
   bool stillAlive = false; ///< Every step was tried and it still runs.
   /// Its wait status when reaped here; HELPER_STATUS_UNAVAILABLE when it
@@ -596,6 +600,24 @@ struct HelperStopResult {
    * one whose outcome is not known (statusObtained false).
    */
   [[nodiscard]] bool allDelivered() const noexcept;
+
+  /**
+   * @brief SIGKILL was tried, whether it was delivered or refused: what the
+   * helper wrote may be cut short, however and whenever it then ended.
+   */
+  [[nodiscard]] bool killTried() const noexcept;
+
+  /** @brief It ended before any signal was tried, before the stop or as it began. */
+  [[nodiscard]] bool endedUnsignalled() const noexcept;
+
+  /** @brief Its end was seen in the wait after @p signal. */
+  [[nodiscard]] bool endedInWaitOf(int signal) const noexcept;
+
+  /** @brief It had not ended in the wait after @p signal; a refused signal has no wait. */
+  [[nodiscard]] bool outlived(int signal) const noexcept;
+
+  /** @brief The first delivery seen to be refused; null when there is none. */
+  [[nodiscard]] const StopDelivery* refusal() const noexcept;
 };
 
 /**

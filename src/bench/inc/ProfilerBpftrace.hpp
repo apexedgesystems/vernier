@@ -32,7 +32,8 @@
  *    to the plan's disarmWaitMs for every armed tracer to acknowledge the
  *    stop, then stops each with SIGINT, then SIGTERM, then SIGKILL through
  *    the same route, and reports each refused delivery, a tracer that ended
- *    by itself before the stop, and one that did not end with status 0.
+ *    by itself without acknowledging the stop, and one that did not end with
+ *    status 0 before SIGKILL was tried.
  *  - In abortMeasure(), when the measured window ended by an exception, stops
  *    every tracer through the same route without judging its capture, says
  *    so in one line and records nothing: the capture's outcome stays as it
@@ -40,10 +41,10 @@
  *    a window left running, so a capture never holds another window's tracer.
  *  - captureOutcome() says whether the capture is complete, and whether the
  *    scripts emitted anything: READY for tracers that acknowledged both ends
- *    of the capture with the ids they were bound to, were seen to end their
- *    stop with status 0, as bpftrace does once it has printed its maps, and
- *    printed more than the capture window's lines; CAVEAT when one printed
- *    nothing else. An end this process could not observe (it ignores
+ *    of the capture with the ids they were bound to, were seen to end with
+ *    status 0 before any SIGKILL, as bpftrace does once it has printed its
+ *    maps, and printed more than the capture window's lines; CAVEAT when one
+ *    printed nothing else. An end this process could not observe (it ignores
  *    SIGCHLD or sets SA_NOCLDWAIT) never counts as status 0. Every failure
  *    of a tracer is also the run's: it is reported through
  *    ProfilerRegistry::reportFailure(), which fails the run with status 4
@@ -194,6 +195,19 @@ std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const Att
                                            const std::string& scratchDir);
 
 /**
+ * @brief probeAttach()'s decision on the probe it stopped, from what the stop
+ * saw and the probe's error output at @p errorPath.
+ * @param attached  The probe had printed PROBE_ATTACH_LINE when the stop began.
+ * @param ranMs     How long the probe had run by then.
+ * @param lingering What the report adds of a probe that still runs, or empty.
+ */
+std::optional<ReadinessResult> judgeProbeStop(const BpftraceRoute& route, const AttachProbe& probe,
+                                              const ReadinessContext& ctx,
+                                              const HelperStopResult& stop,
+                                              const std::string& errorPath, bool attached,
+                                              long long ranMs, const std::string& lingering);
+
+/**
  * @brief The result for a tracer that exited at start, from its stderr.
  *
  * @p commandLine is the command that was refused, as attempted. On the sudo
@@ -227,9 +241,9 @@ std::string grantRemedy(const BpftraceRoute& route, const ReadinessContext& ctx)
  * How the tracer ended decides, as for the readiness probe, not the signal it
  * ended after: bpftrace exits with status 0 once it has printed its maps, on
  * SIGINT or SIGTERM. A tracer seen to end so, at the stop or before it, is
- * complete, whatever its stderr holds (warnings included), unless it ended
- * only after SIGKILL (HelperStopResult::stoppedBy). Any other end is not, and
- * is printed: one still running, one after SIGKILL (as killedTracer() says,
+ * complete, whatever its stderr holds (warnings included), unless SIGKILL was
+ * tried, sent or refused (HelperStopResult::killTried()). Any other is not, and
+ * is printed: one still running, one after that try (as killedTracer() says,
  * with outputGrowth() of @p outputPath against @p outputSizeAtStop, the size
  * it had when the stop began), gone without a status this process could
  * read (HelperStopResult::statusObtained false: it ignores SIGCHLD, sets
@@ -241,8 +255,8 @@ std::string grantRemedy(const BpftraceRoute& route, const ReadinessContext& ctx)
  * when given, is named with it among the files kept. Each delivery refused or
  * not known is printed too, and a tracer that exited with status 0 only after
  * SIGTERM.
- * @return nullopt when the capture is complete; otherwise the Error (UNUSABLE)
- *         whose message, after its cause word, is the line printed.
+ * @return nullopt when the stop leaves the capture whole; otherwise the Error
+ *         (UNUSABLE) whose message, after its cause word, is the line printed.
  */
 std::optional<ReadinessResult>
 reportStop(const char* tag, const std::string& what, const HelperStopResult& stop,

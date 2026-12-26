@@ -202,6 +202,12 @@ bool exited(pid_t pid) {
   return COMM_END != std::string::npos && COMM_END + 2 < text.size() && text[COMM_END + 2] == 'Z';
 }
 
+/** @brief Wait until process @p pid has exited, 5 s at most. */
+void awaitExit(pid_t pid) {
+  ASSERT_GT(pid, 0);
+  EXPECT_TRUE(vernier::bench::bpftrace_tool::waitUntil([pid] { return exited(pid); }, 5000));
+}
+
 /** @brief What a measured window throws in the abort tests, with a mark to recognise it by. */
 struct WindowFailed {
   int mark = 0;
@@ -451,14 +457,15 @@ protected:
   /**
    * @brief runPlannedBpftrace() on @p decision's plan with its two waits
    * bounded by @p armWaitMs and @p disarmWaitMs, keeping what the report held
-   * when the measured repeats would have started.
+   * when the measured repeats would have started; @p repeats runs for them.
    */
   WindowRun runWindowed(
       const ReadinessResult& decision, const std::string& testName,
       const std::map<std::string, std::string>& env,
       int armWaitMs = vernier::bench::bpftrace_tool::ARM_WAIT_MS,
       int disarmWaitMs = vernier::bench::bpftrace_tool::DISARM_WAIT_MS,
-      std::optional<vernier::bench::bpftrace_tool::PidNamespaceId> pidNamespace = {}) const {
+      std::optional<vernier::bench::bpftrace_tool::PidNamespaceId> pidNamespace = {},
+      const std::function<void()>& repeats = [] {}) const {
     auto plan = std::make_shared<BpftracePlan>(
         *std::dynamic_pointer_cast<const BpftracePlan>(decision.plan));
     plan->armWaitMs = armWaitMs;
@@ -485,6 +492,7 @@ protected:
     std::stringstream text;
     text << report.rdbuf();
     run.outputAtStart = text.str();
+    repeats();
     profiler.afterMeasure(vernier::bench::Stats{});
     run.err = err.text();
     run.outcome = profiler.captureOutcome();
@@ -810,8 +818,8 @@ TEST_F(BpfCheckTest, BpftraceIgnoredInterruptIsCaveat) {
       check("bpftrace", ctx({{"BENCH_SUDO", "1"}, {"FAKE_BPFTRACE_MODE", "ignore-int"}}));
   EXPECT_EQ(R.report.status, EnvReport::Status::Warning);
   EXPECT_EQ(R.cause, ReadinessCause::CAVEAT);
-  EXPECT_EQ(R.report.message, "the probe tracer had not ended after SIGINT and ended after "
-                              "SIGTERM; the run's output may be incomplete");
+  EXPECT_EQ(R.report.message, "the probe tracer had not ended after SIGINT, then ended on signal "
+                              "15 after SIGTERM; the run's output may be incomplete");
   EXPECT_EQ(R.report.hint,
             "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build "
             "does.");
@@ -1397,7 +1405,9 @@ TEST_F(BpfCheckTest, BpftraceTracerRefusedAtStartIsAFailedCapture) {
 /**
  * @test A tracer killed at the stop fails its capture, said as
  * the stop saw it: it had not ended after SIGINT (the SIGTERM sudo refused
- * is not among the signals it outlived), and its output did not grow.
+ * is not among the signals it outlived), and its output did not grow. So
+ * does one that prints its maps and exits with status 0 while sudo refuses
+ * it SIGKILL, the refusal printed.
  */
 TEST_F(BpfCheckTest, BpftraceKilledTracerIsAFailedCapture) {
   installSudoAndKill();
@@ -1412,6 +1422,24 @@ TEST_F(BpfCheckTest, BpftraceKilledTracerIsAFailedCapture) {
   EXPECT_EQ(RUN.outcome->report.message,
             "unusable: script 'probe_script': the tracer had not ended after SIGINT and was "
             "killed; its output may be incomplete, and did not grow during the stop");
+
+  ReadinessResult refused = check("bpftrace", ctx({{"BENCH_SUDO", "1"}}));
+  ASSERT_TRUE(refused.collectionReady()) << refused.report.message;
+  auto plan =
+      std::make_shared<BpftracePlan>(*std::dynamic_pointer_cast<const BpftracePlan>(refused.plan));
+  plan->context = std::make_shared<const ReadinessContext>(
+      ctx({{"BENCH_SUDO", "1"}, {"FAKE_SUDO_DENY", "kill -"}, {"FAKE_SUDO_DENY_LATE", "1"}}));
+  refused.plan = plan;
+  const BpftraceRun ENDED =
+      runPlannedBpftrace(refused, "Bpf.EndedMeanwhile", {{"BENCH_SUDO", "1"}});
+  ASSERT_TRUE(ENDED.outcome.has_value()) << ENDED.err;
+  EXPECT_EQ(ENDED.outcome->report.message,
+            "unusable: script 'probe_script': the tracer exited with status 0 after SIGKILL was "
+            "tried; its output may be incomplete, and grew during the stop");
+  EXPECT_NE(
+      ENDED.err.find("[bpftrace] script 'probe_script': could not deliver SIGKILL to tracer "),
+      std::string::npos)
+      << ENDED.err;
   for (const pid_t PID : tracerPids(dir_)) {
     EXPECT_TRUE(exited(PID)) << "tracer " << PID << " outlived the run";
     endIfLeft(PID);
@@ -1720,8 +1748,8 @@ TEST_F(BpfCheckTest, BpftraceAbortEndsItsTracers) {
   const std::vector<ProfileFailure> FAILED = registry.failures();
   EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
   registry.resetFailures();
-  EXPECT_NE(err.text().find("[bpftrace] the measured window ended by an exception: its tracers "
-                            "were stopped, and their output in " +
+  EXPECT_NE(err.text().find("[bpftrace] the measured window ended by an exception: what its "
+                            "tracers wrote in " +
                             captures() + "/Bpf.Aborted.bpf is no capture\n"),
             std::string::npos)
       << err.text();
@@ -1829,7 +1857,7 @@ TEST_F(BpfCheckTest, BpftraceStartOverStopsTheLeftTracerFirst) {
   EXPECT_TRUE(FAILED.empty()) << FAILED.front().result.report.message;
   registry.resetFailures();
   EXPECT_NE(err.text().find("[bpftrace] the previous measured window did not end through the "
-                            "profiler's hooks: its tracers were stopped, and their output in " +
+                            "profiler's hooks: what its tracers wrote in " +
                             captures() + "/Bpf.Left.bpf is no capture\n"),
             std::string::npos)
       << err.text();
@@ -2136,16 +2164,34 @@ TEST_F(BpfCheckTest, BpftraceTracerEndingUnobservedBeforeItsArmIsAFailedStart) {
   }
 }
 
-/** @test A tracer that ends after its arm, before the stop, leaves an incomplete capture */
+/**
+ * @test A tracer that ends after its arm, during the measured repeats or at
+ * their end, without acknowledging the stop leaves an incomplete capture; one
+ * that prints its maps and ends by itself once it has acknowledged the stop
+ * leaves a complete one, and nothing is said of it.
+ */
 TEST_F(BpfCheckTest, BpftraceTracerEndingBeforeTheStopIsIncomplete) {
   const ReadinessResult R = check("bpftrace", ctx());
   ASSERT_TRUE(R.collectionReady()) << R.report.message;
-  const WindowRun RUN = runWindowed(R, "Bpf.EndAfterArm", {{"FAKE_WINDOW", "end-after-arm"}});
+  const WindowRun RUN = runWindowed(R, "Bpf.EndAfterArm", {{"FAKE_WINDOW", "end-after-arm"}},
+                                    vernier::bench::bpftrace_tool::ARM_WAIT_MS,
+                                    vernier::bench::bpftrace_tool::DISARM_WAIT_MS, {},
+                                    [&] { awaitExit(tracerPids(dir_).back()); });
   ASSERT_TRUE(RUN.outcome.has_value()) << RUN.err;
   EXPECT_EQ(RUN.outcome->cause, ReadinessCause::UNUSABLE);
   EXPECT_EQ(RUN.outcome->report.message,
             "unusable: script 'probe_script' ended by itself before the measured repeats "
             "finished; its output covers only the part before it ended");
+  const WindowRun AT = runWindowed(R, "Bpf.EndAtStop", {{"FAKE_WINDOW", "end-at-stop"}});
+  ASSERT_TRUE(AT.outcome.has_value()) << AT.err;
+  EXPECT_EQ(AT.outcome->cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(AT.outcome->report.message,
+            "unusable: script 'probe_script' ended by itself before it acknowledged the stop, so "
+            "nothing shows that its output covers the measured repeats to their end");
+  const WindowRun AFTER = runWindowed(R, "Bpf.EndAfterStop", {{"FAKE_WINDOW", "end-after-disarm"}});
+  ASSERT_TRUE(AFTER.outcome.has_value()) << AFTER.err;
+  EXPECT_EQ(AFTER.outcome->cause, ReadinessCause::READY) << AFTER.outcome->report.message;
+  EXPECT_EQ(AFTER.err.find("[bpftrace]"), std::string::npos) << AFTER.err;
 }
 
 /** @test A stop the tracer never acknowledges leaves a capture whose validity is not shown */
@@ -3708,8 +3754,8 @@ TEST_F(OffCpuCaptureTest, AbortEndsTheCaptureUnpublished) {
   registry.resetFailures();
   const std::string TEXT = err.text();
   EXPECT_EQ(TEXT.find("stacks written"), std::string::npos) << TEXT;
-  EXPECT_NE(TEXT.find("[offcpu] the measured window ended by an exception: the tracer was "
-                      "stopped, and its capture in " +
+  EXPECT_NE(TEXT.find("[offcpu] the measured window ended by an exception: what its tracer "
+                      "wrote in " +
                       captures() + "/OffCpu.Aborted.offcpu is not published\n"),
             std::string::npos)
       << TEXT;
@@ -3793,12 +3839,14 @@ TEST_F(OffCpuCaptureTest, UnreadableOutputIsInvalid) {
 
 /**
  * @test A tracer that ends by itself after it armed, before the stop (a trace
- * that ended at a worker's exit), misses the end of the measured region.
+ * that ended at a worker's exit), misses the end of the measured region; one
+ * that ends at the stop without acknowledging it shows nothing of that end.
  */
 TEST_F(OffCpuCaptureTest, TracerEndingBeforeTheStopIsIncomplete) {
   const Captured C = capture(decided(), "OffCpu.Early",
                              {{"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")},
-                              {"FAKE_WINDOW", "end-after-arm"}});
+                              {"FAKE_WINDOW", "end-after-arm"}},
+                             [&] { awaitExit(lastRunTracer()); });
   ASSERT_TRUE(C.outcome.has_value()) << C.err;
   EXPECT_EQ(C.outcome->report.status, EnvReport::Status::Error);
   EXPECT_EQ(C.outcome->cause, ReadinessCause::UNUSABLE);
@@ -3808,6 +3856,17 @@ TEST_F(OffCpuCaptureTest, TracerEndingBeforeTheStopIsIncomplete) {
                                            C.dir + " is incomplete");
   EXPECT_EQ(C.err.find("stacks written"), std::string::npos) << C.err;
   EXPECT_NE(C.output.find("offcpu armed "), std::string::npos) << "the output is kept";
+  const Captured AT = capture(
+      decided(), "OffCpu.AtStop",
+      {{"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}, {"FAKE_WINDOW", "end-at-stop"}});
+  ASSERT_TRUE(AT.outcome.has_value()) << AT.err;
+  EXPECT_EQ(AT.outcome->cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(AT.outcome->report.message,
+            "completion: unusable: the tracer ended by itself before the stop (exit status 0); it "
+            "had not acknowledged the stop, so nothing shows that it covers the end of the "
+            "measured region; the capture in " +
+                AT.dir + " is incomplete");
+  EXPECT_EQ(AT.err.find("stacks written"), std::string::npos) << AT.err;
 }
 
 /**
@@ -4649,8 +4708,10 @@ TEST_F(OffCpuCaptureTest, TracerKilledBeforeTheStopIsIncomplete) {
 /**
  * @test Stops that fail are recorded, never "stacks written": a tracer that
  * ignored SIGINT and was killed after sudo refused SIGTERM, whose output did
- * not grow meanwhile, and one that every stop signal failed to reach, which
- * is still running. Each names the refusal, and how the stop saw the tracer.
+ * not grow meanwhile, one that every stop signal failed to reach, which
+ * is still running, and one that printed a whole dump and exited with status 0
+ * while sudo refused it SIGKILL. Each names the refusal, and how the stop saw
+ * the tracer.
  */
 TEST_F(OffCpuCaptureTest, StopFailuresAreRecorded) {
   installSudoAndKill();
@@ -4688,6 +4749,25 @@ TEST_F(OffCpuCaptureTest, StopFailuresAreRecorded) {
   EXPECT_EQ(S.err.find("stacks written"), std::string::npos) << S.err;
   EXPECT_NE(S.output.find("offcpu disarmed "), std::string::npos) << "the output is kept";
   endIfLeft(STUCK);
+
+  const Captured E = capture(
+      withStopContext(
+          READY,
+          ctx({{"BENCH_SUDO", "1"}, {"FAKE_SUDO_DENY", "kill -"}, {"FAKE_SUDO_DENY_LATE", "1"}})),
+      "OffCpu.EndedMeanwhile",
+      {{"BENCH_SUDO", "1"}, {"FAKE_BPFTRACE_OUTPUT", offCpuFixture("offcpu_dump.txt")}});
+  const pid_t ENDED = lastRunTracer();
+  ASSERT_TRUE(E.outcome.has_value()) << E.err;
+  EXPECT_EQ(E.outcome->cause, ReadinessCause::DENIED);
+  EXPECT_EQ(E.outcome->report.message,
+            "completion: denied: the tracer exited with status 0 after SIGKILL was tried; its "
+            "output may be incomplete, and grew during the stop; " +
+                sudo_ + " -n -- " + kill_ + " -2 " + std::to_string(ENDED) +
+                " failed: sudo: a password is required; the capture is kept in " + E.dir);
+  EXPECT_EQ(E.outcome->report.hint.rfind("The grant must allow " + bpftrace_, 0), 0U)
+      << E.outcome->report.hint;
+  EXPECT_EQ(E.err.find("stacks written"), std::string::npos) << E.err;
+  endIfLeft(ENDED);
 }
 
 /**

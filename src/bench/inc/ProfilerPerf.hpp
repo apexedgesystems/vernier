@@ -20,7 +20,7 @@
  *    and a perf the check found not answering, start after a fixed
  *    PERF_START_GRACE_MS instead.
  *  - perf runs as this process's own child (OwnedHelper): a perf that ends
- *    before or during the measured phase, needs SIGTERM or SIGKILL to stop,
+ *    before or during the measured phase, does not end in SIGINT's wait,
  *    ends without a status this process could read (it ignores SIGCHLD or
  *    sets SA_NOCLDWAIT: never taken for a clean end), or leaves no counts
  *    (stat) or no data (record, mem, c2c) is reported through
@@ -92,6 +92,13 @@ struct PerfPlan final : ReadinessPlan {
  * probe and are reported unverified beyond it.
  */
 ReadinessResult checkPerfRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
+
+/**
+ * @brief Why what perf wrote does not count, from how its stop went; empty
+ * when perf ended in the time after SIGINT as one that has written its report
+ * ends. @p said is the end of perf's own output, quoted where it can say why.
+ */
+std::string perfStopProblem(const HelperStopResult& stop, const std::string& said);
 
 /* ----------------------------- PerfStatProfiler ----------------------------- */
 

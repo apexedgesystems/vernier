@@ -306,16 +306,6 @@ ReadinessResult notSeen(const OffCpuPlan& plan, const std::string& detail,
   return readinessResult(ReadinessCause::UNUSABLE, detail, remedy);
 }
 
-/** @brief What a stop could not deliver, if anything: the first refused delivery. */
-const StopDelivery* refusedDelivery(const HelperStopResult& stop) {
-  for (const StopDelivery& delivery : stop.deliveries) {
-    if (delivery.refused()) {
-      return &delivery;
-    }
-  }
-  return nullptr;
-}
-
 /**
  * @brief The count the script's first stop line carries after its two ids
  * ("offcpu disarmed <pid> <tid> <n>"); nullopt when @p text holds no stop
@@ -662,8 +652,8 @@ void OffCpuProfiler::abortMeasure() noexcept {
     const HelperStopResult STOPPED = CAPTURE->tracer.stop();
     (void)bpftrace_tool::reportStop("offcpu", WHAT, STOPPED, plan_->route, errorPath_, outputPath_);
     std::fprintf(stderr,
-                 "[offcpu] the measured window ended by an exception: the tracer was stopped, "
-                 "and its capture in %s is not published\n",
+                 "[offcpu] the measured window ended by an exception: what its tracer wrote in "
+                 "%s is not published\n",
                  artifactDir_.c_str());
   } catch (...) {
     // Called while an exception is on its way to the caller: nothing here
@@ -773,9 +763,11 @@ void OffCpuProfiler::stopBpftrace() {
   const long PID = static_cast<long>(::getpid());
   const long STOPPING = bpftrace_tool::currentThreadId();
   const std::string VALIDITY = "capture validity could not be established: ";
-  // What the tracer wrote during the measured repeats: a stop line there came
-  // before the stop was asked for. The stop is bound to the thread that
-  // started the capture, and only that thread can take its name.
+  // Whether the tracer ran through the measured repeats, then what it wrote
+  // during them: a stop line there came before the stop was asked for. The
+  // stop is bound to the thread that started the capture, and only that
+  // thread can take its name.
+  const bool RAN_THROUGH = CAPTURE->tracer.running();
   (void)CAPTURE->watch.poll();
   std::optional<ReadinessResult> early;
   if (const std::optional<bpftrace_tool::WindowAck>& EARLY = CAPTURE->watch.disarmed()) {
@@ -838,14 +830,14 @@ void OffCpuProfiler::stopBpftrace() {
     (void)CAPTURE->watch.poll();
   }
   const std::optional<bpftrace_tool::WindowAck>& DISARMED = CAPTURE->watch.disarmed();
-  if (STOPPED.stillAlive || STOPPED.stoppedBy == SIGKILL) {
+  if (STOPPED.killTried()) {
     // What the stop saw of the tracer; a signal refused on the way is named
     // beside it. Of one still running, whose output is not final, nothing is
     // said of the growth.
     const bpftrace_tool::OutputGrowth GROWTH =
         STOPPED.stillAlive ? bpftrace_tool::OutputGrowth::UNKNOWN
                            : bpftrace_tool::outputGrowth(outputPath_, SIZE_AT_STOP);
-    const StopDelivery* const REFUSED = refusedDelivery(STOPPED);
+    const StopDelivery* const REFUSED = STOPPED.refusal();
     std::string detail = STOPPED.stillAlive
                              ? "the tracer could not be stopped and still runs; its output may be "
                                "incomplete"
@@ -892,9 +884,11 @@ void OffCpuProfiler::stopBpftrace() {
     if (!TAIL.empty()) {
       detail += ": " + TAIL;
     }
+    detail += RAN_THROUGH ? "; it had not acknowledged the stop, so nothing shows that it covers "
+                            "the end of the measured region"
+                          : "; it misses the end of the measured region";
     finish(readinessResult(ReadinessCause::UNUSABLE,
-                           detail + "; it misses the end of the measured region; the capture in " +
-                               artifactDir_ + " is incomplete",
+                           detail + "; the capture in " + artifactDir_ + " is incomplete",
                            "The script ends by itself when this process's main thread exits; "
                            "anything else is bpftrace failing: see offcpu.err.txt there.",
                            CAPTURE_STAGE));

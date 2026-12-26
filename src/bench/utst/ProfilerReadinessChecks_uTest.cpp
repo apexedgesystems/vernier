@@ -249,14 +249,17 @@ namespace {
 /** @brief What a stop saw of one signal it sent through sudo. */
 enum class Sent : std::uint8_t { DELIVERED, REFUSED, NOT_OBSERVED };
 
+/** @brief Where a stop saw the end: in the wait after its last signal, at a look in no wait. */
+enum class Seen : std::uint8_t { IN_THE_LAST_WAIT, AT_A_LOOK, BEFORE_THE_STOP, NEVER };
+
 /**
- * @brief A stop whose tracer ended after the last of @p signals, with
+ * @brief A stop that tried @p signals, whose tracer was @p seen to end with
  * @p waitStatus (HELPER_STATUS_UNAVAILABLE: a status not read).
  */
 vernier::bench::HelperStopResult stoppedAfter(const std::vector<std::pair<int, Sent>>& signals,
-                                              int waitStatus) {
+                                              int waitStatus, Seen seen = Seen::IN_THE_LAST_WAIT) {
   vernier::bench::HelperStopResult stop;
-  stop.wasRunning = true;
+  stop.wasRunning = seen != Seen::BEFORE_THE_STOP;
   for (const auto& [SIGNAL, SENT] : signals) {
     vernier::bench::StopDelivery delivery;
     delivery.signal = SIGNAL;
@@ -266,9 +269,10 @@ vernier::bench::HelperStopResult stoppedAfter(const std::vector<std::pair<int, S
     delivery.command = "sudo -n -- kill -" + std::to_string(SIGNAL) + " 4242";
     delivery.detail = SENT == Sent::REFUSED ? "sudo: a password is required" : "";
     stop.deliveries.push_back(delivery);
-    stop.stoppedBy = SIGNAL;
+    stop.stoppedBy = seen == Seen::IN_THE_LAST_WAIT ? SIGNAL : 0;
   }
-  stop.reaped = true;
+  stop.stillAlive = seen == Seen::NEVER;
+  stop.reaped = !stop.stillAlive;
   stop.waitStatus = waitStatus;
   stop.statusObtained = waitStatus != vernier::bench::HELPER_STATUS_UNAVAILABLE;
   return stop;
@@ -347,69 +351,226 @@ TEST(BpfStopTest, KilledTracerIsReportedByWhatTheStopSaw) {
 }
 
 /**
- * @test A stop's report claims only what it saw: a tracer had not ended after
- * a signal it was given time for, not after a SIGINT sudo refused, and its
- * stderr held nothing only where it was read. Once SIGKILL was tried, a tracer
- * was killed only where its wait status says so: an exit, another signal and
- * an end not observed are said as such, and fail the capture alike. Of one
- * still running nothing is said of its output's growth, here seen.
+ * @test Each reader of a stop claims only what the stop saw, for every result
+ * it can return: a row is where the end was seen and the signals tried by
+ * then, and each is read with every wait status. Once SIGKILL was tried,
+ * refused or not, a bpftrace or offcpu capture fails whatever the status, and
+ * the tracer was killed only where that says so; before it a clean end counts
+ * wherever it was seen. A tracer had not ended after a signal it was given
+ * time for, not after one sudo refused, which is named; an end seen in no
+ * signal's wait came during the stop. Of one still running nothing is said of
+ * its output's growth, here seen. The attach probe and perf are stopped by the
+ * same helper and hold to the same, perf's 5 s after SIGINT included.
  */
 TEST(BpfStopTest, SignalNotGivenAndEndNotReadAreNotClaimed) {
   using vernier::bench::BpftraceRoute;
+  using vernier::bench::HELPER_STATUS_UNAVAILABLE;
+  using vernier::bench::perfStopProblem;
+  using vernier::bench::bpftrace_tool::AttachProbe;
+  using vernier::bench::bpftrace_tool::judgeProbeStop;
   using vernier::bench::bpftrace_tool::reportStop;
   FakeToolDir dir;
   ASSERT_TRUE(dir.ok());
   const std::string OUTPUT = dir.writeFile("probe.txt", "armed\n@c: 1\n");
   const std::string SILENT = dir.writeFile("probe.err.txt", "");
-  const std::string LAST = "[bpftrace] probe: ";
-  const std::vector<std::pair<int, Sent>> INT_REFUSED{{SIGINT, Sent::REFUSED},
-                                                      {SIGTERM, Sent::DELIVERED}};
-  const std::vector<std::pair<int, Sent>> KILL_TRIED{
-      {SIGINT, Sent::NOT_OBSERVED}, {SIGTERM, Sent::NOT_OBSERVED}, {SIGKILL, Sent::NOT_OBSERVED}};
-  vernier::bench::HelperStopResult running =
-      stoppedAfter(KILL_TRIED, vernier::bench::HELPER_STATUS_UNAVAILABLE);
-  running.reaped = false;
-  running.stillAlive = true;
-  running.stoppedBy = 0;
-  const std::string LATE = "the tracer had not ended after SIGINT and SIGTERM and ";
-  const std::string GREW = "; its output may be incomplete, and grew during the stop";
-  struct Case {
-    vernier::bench::HelperStopResult stop;
-    std::string errorPath;
-    std::string says;
-    bool complete = false;
+  const ReadinessContext CTX = dir.context();
+  AttachProbe probe;
+  probe.what = "probe";
+
+  constexpr Sent D = Sent::DELIVERED;
+  constexpr Sent R = Sent::REFUSED;
+  constexpr Sent N = Sent::NOT_OBSERVED;
+  const std::string INT = "had not ended after SIGINT";
+  const std::string BOTH = "had not ended after SIGINT and SIGTERM";
+  const std::string AT_THE_STOP = " during the stop";
+  const std::string KILL_TRIED = " after SIGKILL was tried";
+  struct Shape {
+    std::vector<std::pair<int, Sent>> tried;
+    Seen seen;
+    std::string late; ///< The signals it is said to have outlived.
+    std::string when; ///< When it is said to have ended.
   };
-  const std::vector<Case> CASES = {
-      {stoppedAfter(INT_REFUSED, 0), "", "the tracer exited with status 0 after SIGTERM", true},
-      {stoppedAfter(INT_REFUSED, 3 << 8), "",
-       "the tracer exited with status 3 after SIGTERM; its output may be incomplete"},
-      {stoppedAfter(INT_REFUSED, 3 << 8), SILENT,
-       "the tracer exited with status 3 after SIGTERM, with nothing on its stderr; its output may "
-       "be incomplete"},
-      {stoppedAfter(KILL_TRIED, SIGKILL), "", LATE + "was killed" + GREW},
-      {stoppedAfter(KILL_TRIED, 0), "",
-       LATE + "exited with status 0 after SIGKILL was tried" + GREW},
-      {stoppedAfter(KILL_TRIED, 3 << 8), "",
-       LATE + "exited with status 3 after SIGKILL was tried" + GREW},
-      {stoppedAfter(KILL_TRIED, SIGTERM), "",
-       LATE + "ended on signal 15 after SIGKILL was tried" + GREW},
-      {stoppedAfter(KILL_TRIED, vernier::bench::HELPER_STATUS_UNAVAILABLE), "",
-       LATE +
-           "was gone after SIGKILL was tried, its end not observed: its exit status was not "
-           "read" +
-           GREW},
-      {running, "",
-       "the tracer is still running and its output may be incomplete; stop it with: kill -9 <pid>"},
+  const std::vector<Shape> SHAPES = {
+      {{}, Seen::BEFORE_THE_STOP, "", " before the stop"},
+      {{}, Seen::AT_A_LOOK, "", AT_THE_STOP},
+      {{{SIGINT, D}}, Seen::IN_THE_LAST_WAIT, "", " after SIGINT"},
+      {{{SIGINT, N}}, Seen::IN_THE_LAST_WAIT, "", " after SIGINT"},
+      {{{SIGINT, D}}, Seen::AT_A_LOOK, INT, AT_THE_STOP},
+      {{{SIGINT, R}}, Seen::AT_A_LOOK, "", AT_THE_STOP},
+      {{{SIGINT, D}, {SIGTERM, N}}, Seen::IN_THE_LAST_WAIT, INT, " after SIGTERM"},
+      {{{SIGINT, R}, {SIGTERM, D}}, Seen::IN_THE_LAST_WAIT, "", " after SIGTERM"},
+      {{{SIGINT, N}, {SIGTERM, D}}, Seen::AT_A_LOOK, BOTH, AT_THE_STOP},
+      {{{SIGINT, D}, {SIGTERM, R}}, Seen::AT_A_LOOK, INT, AT_THE_STOP},
+      {{{SIGINT, R}, {SIGTERM, D}}, Seen::AT_A_LOOK, "had not ended after SIGTERM", AT_THE_STOP},
+      {{{SIGINT, R}, {SIGTERM, R}}, Seen::AT_A_LOOK, "", AT_THE_STOP},
+      {{{SIGINT, D}, {SIGTERM, D}, {SIGKILL, D}}, Seen::IN_THE_LAST_WAIT, BOTH, KILL_TRIED},
+      {{{SIGINT, N}, {SIGTERM, N}, {SIGKILL, N}}, Seen::IN_THE_LAST_WAIT, BOTH, KILL_TRIED},
+      {{{SIGINT, R}, {SIGTERM, R}, {SIGKILL, D}}, Seen::IN_THE_LAST_WAIT, "", KILL_TRIED},
+      {{{SIGINT, D}, {SIGTERM, D}, {SIGKILL, R}}, Seen::AT_A_LOOK, BOTH, KILL_TRIED},
+      {{{SIGINT, R}, {SIGTERM, R}, {SIGKILL, R}}, Seen::AT_A_LOOK, "", KILL_TRIED},
+      {{{SIGINT, D}, {SIGTERM, D}, {SIGKILL, D}}, Seen::AT_A_LOOK, BOTH, KILL_TRIED},
+      {{{SIGINT, D}, {SIGTERM, D}, {SIGKILL, D}}, Seen::NEVER, INT, ""},
+      {{{SIGINT, R}, {SIGTERM, R}, {SIGKILL, R}}, Seen::NEVER, "", ""},
   };
-  for (const Case& c : CASES) {
-    StderrCapture err;
-    const auto R = reportStop("bpftrace", "probe", c.stop, BpftraceRoute{}, c.errorPath, OUTPUT, 6);
-    const std::string PRINTED = err.text();
-    EXPECT_EQ(R.has_value(), !c.complete) << c.says;
-    EXPECT_TRUE(PRINTED.ends_with(LAST + c.says + "\n")) << PRINTED;
-    if (R) {
-      EXPECT_EQ(R->report.message, "unusable: probe: " + c.says);
+  struct End {
+    int waitStatus;
+    std::string tracer; ///< How the tracers' reports say it, and one whose stop tried SIGKILL.
+    std::string killed;
+    std::string perf;
+  };
+  const std::vector<End> ENDS = {
+      {0, "exited with status 0", "exited with status 0" + KILL_TRIED, "exit status 0"},
+      {3 << 8, "exited with status 3", "exited with status 3" + KILL_TRIED, "exit status 3"},
+      {SIGTERM, "ended on signal 15", "ended on signal 15" + KILL_TRIED, "signal 15"},
+      {SIGKILL, "ended on signal 9", "was killed", "signal 9"},
+      {HELPER_STATUS_UNAVAILABLE, "",
+       "was gone" + KILL_TRIED + ", its end not observed: its exit status was not read",
+       "an end this process could not observe: its exit status was not read"},
+  };
+  for (const Shape& shape : SHAPES) {
+    const bool RUNS = shape.seen == Seen::NEVER;
+    const bool KILL = shape.tried.size() == 3;
+    std::string refusal;               // The first signal sudo refused.
+    std::vector<std::string> unproven; // What is said of each signal not seen to be delivered.
+    for (const auto& [SIGNAL, SENT] : shape.tried) {
+      const std::string NAME = SIGNAL == SIGINT    ? "SIGINT"
+                               : SIGNAL == SIGTERM ? "SIGTERM"
+                                                   : "SIGKILL";
+      const std::string COMMAND = "sudo -n -- kill -" + std::to_string(SIGNAL) + " 4242";
+      if (SENT == N) {
+        unproven.push_back("whether " + NAME + " reached tracer 4242 is not known: " + COMMAND +
+                           ": ");
+      } else if (SENT == R) {
+        unproven.push_back("could not deliver " + NAME + " to tracer 4242: " + COMMAND +
+                           ": sudo: a password is required");
+        if (refusal.empty()) {
+          refusal = COMMAND + " failed: sudo: a password is required";
+        }
+      }
     }
+    for (const End& end : ENDS) {
+      const bool READ = end.waitStatus != HELPER_STATUS_UNAVAILABLE;
+      if (RUNS && READ) {
+        continue; // One still running has no status.
+      }
+      const auto STOP = stoppedAfter(shape.tried, end.waitStatus, shape.seen);
+      SCOPED_TRACE(std::to_string(shape.tried.size()) + " signals tried, seen" +
+                   (RUNS ? " never" : shape.when) +
+                   (shape.seen == Seen::AT_A_LOOK ? " at a look: " : ": ") + end.perf +
+                   (refusal.empty() ? "" : "; " + refusal));
+      const std::string THEN = shape.late.empty() ? "" : shape.late + ", then ";
+      EXPECT_EQ(STOP.killTried(), KILL);
+
+      // The tracers' captures: empty when the stop leaves them to their output.
+      std::string says = "the tracer " + THEN + end.tracer + shape.when;
+      bool fails = true;
+      if (RUNS) {
+        says = "the tracer is still running and its output may be incomplete; stop it with: kill "
+               "-9 <pid>";
+      } else if (KILL) {
+        says = "the tracer " + (shape.late.empty() ? "" : shape.late + " and ") + end.killed +
+               "; its output may be incomplete, and grew during the stop";
+      } else if (!READ) {
+        says = "the tracer's end could not be observed: its exit status was not read; its output "
+               "may be incomplete";
+      } else if (end.waitStatus != 0) {
+        says += "; its output may be incomplete";
+      } else {
+        fails = false;
+      }
+      for (const std::string TAG : {"bpftrace", "offcpu"}) {
+        StderrCapture err;
+        const auto REPORT = reportStop(TAG.c_str(), "probe", STOP, BpftraceRoute{}, "", OUTPUT, 6);
+        const std::string PRINTED = err.text();
+        EXPECT_EQ(REPORT ? REPORT->report.message : "complete",
+                  fails ? "unusable: probe: " + says : "complete");
+        std::string lines;
+        for (const std::string& LINE : unproven) {
+          lines += "[" + TAG + "] probe: " + LINE + "\n";
+        }
+        if (fails || shape.when == " after SIGTERM") {
+          lines += "[" + TAG + "] probe: " + says + "\n";
+        }
+        EXPECT_EQ(PRINTED, lines);
+      }
+
+      // perf, whose output counts after an end SIGINT brings.
+      const std::string ENDED = "ended (" + end.perf + ")";
+      const std::string REFUSED = refusal.empty() ? "" : "; " + refusal;
+      std::string perf = "perf " + ENDED + ", so its output may be incomplete" + REFUSED;
+      if (RUNS) {
+        perf = "perf still runs after the stop, so its output is not final" + REFUSED;
+      } else if (shape.when == " before the stop") {
+        perf = "perf " + ENDED +
+               " during the measured phase, so its output covers part of it at most: its words";
+      } else if (shape.tried.empty()) {
+        perf = "perf " + ENDED +
+               " before the stop sent it a signal, so its output may be "
+               "incomplete";
+      } else if (shape.when == " after SIGINT") {
+        perf = end.waitStatus == 0 ? ""
+               : READ              ? "perf " + ENDED +
+                            " after SIGINT, not as a perf that has written its report ends (by "
+                            "SIGINT, or exit status 130 or 0), so its output does not count: its "
+                            "words"
+                      : "perf " + ENDED +
+                            " after SIGINT, so nothing shows that it wrote its report, and its "
+                            "output does not count: its words";
+      } else if (shape.late.find("SIGINT") != std::string::npos) {
+        perf = "perf had not ended 5 s after SIGINT, and then " + ENDED +
+               ", so its output may be incomplete" + REFUSED;
+      }
+      EXPECT_EQ(perfStopProblem(STOP, "its words"), perf);
+
+      // The attach probe, which had attached and printed nothing on its stderr.
+      const auto PROBED = judgeProbeStop(BpftraceRoute{}, probe, CTX, STOP, SILENT, true, 900,
+                                         RUNS ? "; it still runs" : "");
+      std::string probed = "the probe tracer " + THEN + end.tracer + shape.when +
+                           "; the run's output may be incomplete";
+      if (!refusal.empty()) {
+        probed = "denied: cleanup: " + refusal + (RUNS ? "; it still runs" : "");
+      } else if (RUNS) {
+        probed = "unusable: the probe tracer had not ended after SIGINT, SIGTERM and SIGKILL; it "
+                 "still runs";
+      } else if (!READ) {
+        probed = "unverified: probe: the probe tracer's end could not be observed: its exit "
+                 "status was not read; a run here cannot observe its tracer's end either, so its "
+                 "captures will not count as complete";
+      } else if (shape.tried.empty()) {
+        probed = end.waitStatus == 0
+                     ? "unusable: probe: the probe tracer ended by itself with status 0 after 900 "
+                       "ms, before the check stopped it"
+                     : "unusable: probe did not stay attached: no message";
+      } else if (shape.when == " after SIGINT") {
+        probed = end.waitStatus == 0 ? "ready"
+                                     : "unusable: probe: the probe tracer " + end.tracer +
+                                           " after SIGINT, with nothing on its stderr; a tracer "
+                                           "stopped by SIGINT exits with status 0";
+      }
+      EXPECT_EQ(PROBED ? PROBED->report.message.substr(0, probed.size()) : "ready", probed);
+    }
+  }
+
+  // Where the error output was read and is blank, the report says so.
+  StderrCapture err;
+  const auto REPORT =
+      reportStop("bpftrace", "probe", stoppedAfter({{SIGINT, R}, {SIGTERM, D}}, 3 << 8),
+                 BpftraceRoute{}, SILENT, OUTPUT, 6);
+  (void)err.text();
+  ASSERT_TRUE(REPORT.has_value());
+  EXPECT_EQ(REPORT->report.message, "unusable: probe: the tracer exited with status 3 after "
+                                    "SIGTERM, with nothing on its stderr; its output may be "
+                                    "incomplete");
+  // A probe that outlived its stop is to be stopped by hand only if it still runs.
+  const auto OUTLIVED = stoppedAfter({{SIGINT, D}, {SIGTERM, D}, {SIGKILL, D}},
+                                     HELPER_STATUS_UNAVAILABLE, Seen::NEVER);
+  for (const std::string LINGERS : {"", "; it still runs"}) {
+    const auto PROBED =
+        judgeProbeStop(BpftraceRoute{}, probe, CTX, OUTLIVED, SILENT, true, 900, LINGERS);
+    ASSERT_TRUE(PROBED.has_value());
+    EXPECT_EQ(PROBED->report.hint, LINGERS.empty()
+                                       ? "Check the bpftrace build."
+                                       : "Stop it by hand, then check the bpftrace build.");
   }
 }
 

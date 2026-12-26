@@ -143,20 +143,22 @@ error or without, or dies of a stop signal it does not handle. The `[bpftrace]`
 line says how it ended and quotes the line of its error output that says why;
 a warning there does not fail a tracer that exits with status 0. The stop gives
 each tracer 4 s after SIGINT to print its maps, then 2 s after SIGTERM, which
-bpftrace answers the same way, and sends SIGKILL to one still running. The
-capture of a tracer that ends only then fails whatever its status: the
-`[bpftrace]` line names the signals it had not ended after, says how it ended
-(killed, where its status shows that) and that its output may be incomplete,
-and says whether that output grew during the stop, did not, or cannot be told
-because its size could not be read; output that grew may be maps the tracer
-was still printing. A status the benchmark could not read is none: where the
-system discarded it, the capture fails too, its files kept, and the `[bpftrace]`
-line says that the tracer's end could not be observed and why. A report that
-holds nothing but the two lines is a complete capture whose script printed no
-data of its own: the run says so with a `[bpftrace]` line, and the capture
-counts as a caveat, not as a zero. A failed capture fails the run too: it is
-reported once more as the case's failure, and the run exits with status 4 once
-its tests pass; a caveat does not fail it.
+bpftrace answers the same way, and sends SIGKILL to one still running. A signal
+that could not be sent, such as one sudo refused, gives the tracer no time and
+has a `[bpftrace]` line of its own. Once SIGKILL was tried, sent or refused,
+the capture fails whatever the tracer's status: the `[bpftrace]` line names the
+signals it had not ended after, says how it ended (killed, where its status
+shows that) and that its output may be incomplete, and says whether that output
+grew during the stop, did not, or cannot be told because its size could not be
+read; output that grew may be maps the tracer was still printing. A status the
+benchmark could not read is none: where the system discarded it, the capture
+fails too, its files kept, and the `[bpftrace]` line says that the tracer's end
+could not be observed and why. A report that holds nothing but the two lines is
+a complete capture whose script printed no data of its own: the run says so
+with a `[bpftrace]` line, and the capture counts as a caveat, not as a zero. A
+failed capture fails the run too: it is reported once more as the case's
+failure, and the run exits with status 4 once its tests pass; a caveat does not
+fail it.
 
 What a script must leave alone: maps whose names start with `@vernier_`, and
 the lines `bpftrace armed` and `bpftrace disarmed`, which it must not print;
