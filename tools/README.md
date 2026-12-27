@@ -313,7 +313,7 @@ one, is requested. Without the flag `bench run` sets nothing, and a
 `CPUPROFILE_FREQUENCY` it inherited reaches the binary as it is.
 
 Arguments after `--` reach the binary as they are, except the request's own
-fields: `--profile`, `--profile-args`, `--profile-frequency` and
+fields: `--csv`, `--profile`, `--profile-args`, `--profile-frequency` and
 `--profile-output-dir` (or the binary's `--artifact-root`) given there are the
 request `bench run` routes, as if given to it, and reach the binary once. A
 field given twice with different values, to `bench run` and after `--`, is

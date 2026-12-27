@@ -330,10 +330,11 @@ pub fn refuse_analysis_of_capture(cfg: &RunConfig) -> Result<(), Error> {
     }
 }
 
-/// The fields of a profile request that `bench run` routes on, as the
+/// The fields of a request that `bench run` reads itself, as the
 /// benchmark spells them after `--`: each takes the word after it, and
 /// `--artifact-root` is the benchmark's other name for the output folder.
-const ROUTED_FIELDS: [&str; 5] = [
+const ROUTED_FIELDS: [&str; 6] = [
+    "--csv",
     "--profile",
     "--profile-args",
     "--profile-frequency",
@@ -341,8 +342,8 @@ const ROUTED_FIELDS: [&str; 5] = [
     "--artifact-root",
 ];
 
-/// The one profile request @p cfg makes, for `bench run` and `bench doctor`
-/// (@p command, for messages) alike: its `--profile`, `--profile-args`,
+/// The one request @p cfg makes, for `bench run` and `bench doctor` (@p
+/// command, for messages) alike: its `--csv`, `--profile`, `--profile-args`,
 /// `--profile-frequency` and `--profile-output-dir`, each also taken from
 /// the arguments after `--`, where the benchmark would read it, and those
 /// arguments without them. The wrap, the folder, the start-up setting, the
@@ -414,6 +415,8 @@ pub fn effective_request(cfg: &RunConfig, command: &str) -> Result<RunConfig, Er
     };
     let exact = |a: &str, b: &str| a == b;
     let mut out = cfg.clone();
+    let csv = cfg.csv.as_ref().map(|path| path.display().to_string());
+    out.csv = one("--csv", csv, &exact)?.map(PathBuf::from);
     out.profile = one("--profile", cfg.profile.clone(), &|a, b| {
         canonical_backend(a) == canonical_backend(b)
     })?;
@@ -2817,6 +2820,8 @@ mod tests {
                 None,
                 &[
                     "--gtest_filter=A.*",
+                    "--csv",
+                    "out.csv",
                     "--profile-args",
                     "drd",
                     "--profile-analyze",
@@ -2825,6 +2830,7 @@ mod tests {
             "bench run",
         )
         .expect("one request");
+        assert_eq!(r.csv, Some(PathBuf::from("out.csv")));
         assert_eq!(r.profile.as_deref(), Some("helgrind"));
         assert_eq!(r.profile_args.as_deref(), Some("drd"));
         assert_eq!(r.extra_args, ["--gtest_filter=A.*", "--profile-analyze"]);
@@ -2880,6 +2886,14 @@ mod tests {
                 ),
                 "--profile-output-dir is given more than once with different values ('a' \
                  after --, 'b' after --); give it once",
+            ),
+            (
+                RunConfig {
+                    csv: Some(PathBuf::from("a.csv")),
+                    ..request(None, None, &["--csv", "b.csv"])
+                },
+                "--csv is given more than once with different values ('a.csv' to bench \
+                 run, 'b.csv' after --); give it once",
             ),
             (
                 request(Some("massif"), None, &["--profile-args"]),

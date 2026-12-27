@@ -433,6 +433,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **Breaking:** `bench run` reads a `--csv` given after `--` as its own:
+  `--analyze` summarises that file, and two different paths are refused. Give
+  the path once.
 - **Breaking:** `bench gpu-topo` exits 1 where it finds no GPU. Have a script
   that runs it on such a host accept that status; the report is still printed,
   as text and with `--json`.
