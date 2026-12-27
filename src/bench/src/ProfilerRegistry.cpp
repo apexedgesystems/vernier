@@ -194,12 +194,14 @@ void ProfilerRegistry::registerBackend(std::string name, Factory factory, EnvChe
 
 void ProfilerRegistry::registerReadinessBackend(std::string name, ReadinessCheck check,
                                                 PlannedFactory factory, std::string unavailableHint,
-                                                std::vector<std::string> contextKeys) {
+                                                std::vector<std::string> contextKeys,
+                                                ScopeReading scopeReading) {
   Entry entry;
   entry.readiness = std::move(check);
   entry.planned = std::move(factory);
   entry.unavailableHint = std::move(unavailableHint);
   entry.contextKeys = std::move(contextKeys);
+  entry.scopeReading = scopeReading;
   backends_[std::move(name)] = std::move(entry);
   ++generation_;
 }
@@ -207,12 +209,13 @@ void ProfilerRegistry::registerReadinessBackend(std::string name, ReadinessCheck
 bool ProfilerRegistry::registerReadinessBackendIfAbsent(std::string name, ReadinessCheck check,
                                                         PlannedFactory factory,
                                                         std::string unavailableHint,
-                                                        std::vector<std::string> contextKeys) {
+                                                        std::vector<std::string> contextKeys,
+                                                        ScopeReading scopeReading) {
   if (backends_.count(name) != 0) {
     return false;
   }
   registerReadinessBackend(std::move(name), std::move(check), std::move(factory),
-                           std::move(unavailableHint), std::move(contextKeys));
+                           std::move(unavailableHint), std::move(contextKeys), scopeReading);
   return true;
 }
 
@@ -511,34 +514,56 @@ EnvReport ProfilerRegistry::runCheck(const std::string& rawName) const {
 }
 
 std::vector<std::pair<std::string, EnvReport>> ProfilerRegistry::runAllChecks() const {
+  return doctorReports(PerfConfig{}).rows;
+}
+
+ProfilerRegistry::DoctorReports ProfilerRegistry::doctorReports(const PerfConfig& cfg) const {
   const ReadinessContext CTX = ReadinessContext::capture();
-  std::vector<std::pair<std::string, EnvReport>> out;
-  out.reserve(backends_.size());
-  for (const auto& [n, e] : backends_) {
-    out.emplace_back(n, decide(n, e, inventoryRequest(n), CTX).report);
+  DoctorReports reports;
+  reports.rows.reserve(backends_.size());
+  for (const auto& [NAME, ENTRY] : backends_) {
+    reports.rows.emplace_back(NAME, decide(NAME, ENTRY, inventoryRequest(NAME), CTX).report);
   }
-  return out;
+  if (cfg.profileTool.empty()) {
+    return reports;
+  }
+  const std::string NAME = canonicalName(cfg.profileTool);
+  const ReadinessRequest REQUEST = requestFor(NAME, cfg, ReadinessScope::PREFLIGHT, CTX);
+  ReadinessRequest asRow = REQUEST;
+  asRow.scope = ReadinessScope::DEFAULT_INVENTORY;
+  const auto ENTRY = backends_.find(NAME);
+  const bool DECIDED_ALIKE =
+      ENTRY != backends_.end() &&
+      (!ENTRY->second.readiness || ENTRY->second.scopeReading == ScopeReading::RUNTIME_ONLY);
+  if (DECIDED_ALIKE && asRow.identity() == inventoryRequest(NAME).identity()) {
+    for (const auto& [ROW, REPORT] : reports.rows) {
+      if (ROW == NAME) {
+        reports.selected.emplace(REQUEST, REPORT);
+        return reports;
+      }
+    }
+  }
+  reports.selected.emplace(REQUEST, checkRequest(REQUEST, CTX).report);
+  return reports;
 }
 
 int ProfilerRegistry::printDoctor() const { return printDoctor(PerfConfig{}); }
 
 int ProfilerRegistry::printDoctor(const PerfConfig& cfg) const {
-  const ReadinessContext CTX = ReadinessContext::capture();
+  const DoctorReports REPORTS = doctorReports(cfg);
   std::fprintf(stdout, "\n=== Profiler Backend Doctor (default mode of each backend) ===\n\n");
   int fails = 0;
-  for (const auto& [NAME, ENTRY] : backends_) {
-    const EnvReport REPORT = decide(NAME, ENTRY, inventoryRequest(NAME), CTX).report;
+  for (const auto& [NAME, REPORT] : REPORTS.rows) {
     if (REPORT.status == EnvReport::Status::Error) {
       ++fails;
     }
     printRow(NAME, REPORT);
   }
-  std::fprintf(stdout, "\n  %zu backend(s), %d fail.\n", backends_.size(), fails);
-  if (!cfg.profileTool.empty()) {
-    const std::string NAME = canonicalName(cfg.profileTool);
-    const ReadinessRequest REQUEST = requestFor(NAME, cfg, ReadinessScope::PREFLIGHT, CTX);
+  std::fprintf(stdout, "\n  %zu backend(s), %d fail.\n", REPORTS.rows.size(), fails);
+  if (REPORTS.selected) {
+    const auto& [REQUEST, REPORT] = *REPORTS.selected;
     std::fprintf(stdout, "\n  Selected request: %s\n", describeRequest(REQUEST).c_str());
-    printRow(NAME, checkRequest(REQUEST, CTX).report);
+    printRow(REQUEST.backend, REPORT);
   }
   std::fprintf(stdout,
                "\n  Each row checks one backend's default mode for this user and environment.\n"

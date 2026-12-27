@@ -8,10 +8,11 @@
  *
  * CudaHandleRecorder.cpp defines, in the test program itself, the CUDA runtime
  * calls that choose, pair and describe devices, make and release streams,
- * events and device memory, and record, copy and time on them. libbench_cuda
- * imports those calls from libcudart, and the dynamic linker binds an import
- * to the program's own definition before any library's, so the harness's
- * calls arrive here; each one is recorded and passed on to libcudart's own.
+ * events and device memory, record, copy and time on them, and wait for a
+ * device's work. libbench_cuda imports those calls from libcudart, and the
+ * dynamic linker binds an import to the program's own definition before any
+ * library's, so the harness's calls arrive here; each one is recorded and
+ * passed on to libcudart's own.
  * The harness has no hook for this. A call is defined, and passed on, under
  * the symbol the runtime's headers give it (CUDA 12's map
  * cudaGetDeviceProperties to cudaGetDeviceProperties_v2), the one the
@@ -19,23 +20,28 @@
  * the running process.
  *
  * An emulated-peer recording (CudaDevices::EmulatedPeer) lets one GPU stand
- * in for two: the process sees a device 1 that runs on device 0. A thread
- * that makes device 1 current runs on device 0 and is told 1; devices 0 and 1
- * are each other's peers, and access between them is enabled once per
- * direction; a peer copy between them is a real copy on device 0. Each
- * stream, event and allocation made while recording belongs to the device
- * current in its thread, and, as CUDA's rules for two devices say, an event
- * is not recorded on a stream of the other device and two events of
+ * in for two: the process sees a device 1 that runs on device 0, whose
+ * properties and attributes are device 0's, and cudaGetDeviceCount() counts
+ * it. A thread that makes device 1 current runs on device 0 and is told 1;
+ * devices 0 and 1 are each other's peers, and access between them is enabled
+ * once per direction; a peer copy between them is a real copy on device 0.
+ * Each stream, event and allocation made while recording belongs to the
+ * device current in its thread, and, as CUDA's rules for two devices say, an
+ * event is not recorded on a stream of the other device and two events of
  * different devices are not timed against each other: the call returns
  * cudaErrorInvalidResourceHandle, as the runtime answers for two contexts of
- * one device, without reaching it. Such an answer, "access already enabled", a
- * failed enable (CudaSetupFailure::PeerAccess, after which the pair stays
- * without access) and a failed switch to device 1
- * (CudaSetupFailure::PeerSwitch, after which the thread's device is unchanged)
- * are the thread's last error, as the runtime's own errors are, until
- * cudaGetLastError() reads it. The rules are the CUDA programming guide's;
- * that a driver applies them between two GPUs, and anything about a copy
- * between two GPUs, is outside what this shows.
+ * one device, without reaching it. Such an answer, "access already enabled",
+ * a failed enable (CudaSetupFailure::PeerAccess, or EveryPeerAccess for each
+ * enable, after which the pair stays without access), a failed switch to
+ * device 1 (CudaSetupFailure::PeerSwitch or SecondPeerSwitch on the thread
+ * that started the recording, CudaSetupFailure::WorkerSwitch on any other) or
+ * back from it to device 0 (CudaSetupFailure::EveryReturnSwitch), after which
+ * the thread's device is unchanged, a failed lookup of that device
+ * (CudaSetupFailure::Lookup) and a failed wait with device 1 current
+ * (CudaSetupFailure::PeerSynchronize) are the thread's last error, as the
+ * runtime's own errors are, until cudaGetLastError() reads it. The rules are
+ * the CUDA programming guide's; that a driver applies them between two GPUs,
+ * and anything about a copy between two GPUs, is outside what this shows.
  *
  * Test support for PerfGpuHarness_uTest.cu; not part of the benchmark library.
  * It needs ELF symbol binding: elsewhere available() is false.
@@ -52,19 +58,28 @@ namespace test {
 
 /* ----------------------------- Types ----------------------------- */
 
-/** @brief The setup or timed step a recording makes fail, once. */
+/** @brief The setup or timed step a recording makes fail: once, or each time for an Every one. */
 enum class CudaSetupFailure {
-  None,             ///< Nothing fails
-  FirstEvent,       ///< The first cudaEventCreate of the recording
-  SecondEvent,      ///< The second cudaEventCreate of the recording
-  Properties,       ///< The first cudaGetDeviceProperties of the recording
-  FirstAllocation,  ///< The first cudaMalloc of the recording
-  SecondAllocation, ///< The second cudaMalloc of the recording
-  FirstStream,      ///< The first stream the recording sees made
-  PeerCopy,         ///< The first cudaMemcpyPeerAsync of the recording
-  ElapsedTime,      ///< The first cudaEventElapsedTime of the recording
-  PeerAccess,       ///< The first enable between the emulated peers (cudaErrorTooManyPeers)
-  PeerSwitch,       ///< The traced thread's first switch to device 1 (cudaErrorDevicesUnavailable)
+  None,              ///< Nothing fails
+  FirstEvent,        ///< The first cudaEventCreate of the recording
+  SecondEvent,       ///< The second cudaEventCreate of the recording
+  Properties,        ///< The first cudaGetDeviceProperties of the recording
+  FirstAllocation,   ///< The first cudaMalloc of the recording
+  SecondAllocation,  ///< The second cudaMalloc of the recording
+  FirstStream,       ///< The first stream the recording sees made
+  PeerCopy,          ///< The first cudaMemcpyPeerAsync of the recording
+  ElapsedTime,       ///< The first cudaEventElapsedTime of the recording
+  PeerAccess,        ///< The first enable between the emulated peers (cudaErrorTooManyPeers)
+  EveryPeerAccess,   ///< Every enable between the emulated peers (cudaErrorTooManyPeers)
+  Lookup,            ///< The traced thread's first cudaGetDevice (cudaErrorDevicesUnavailable)
+  PeerSwitch,        ///< The traced thread's first switch to device 1 (cudaErrorDevicesUnavailable)
+  SecondPeerSwitch,  ///< The traced thread's second switch to device 1
+                     ///< (cudaErrorDevicesUnavailable)
+  EveryReturnSwitch, ///< Every switch of the traced thread from device 1 to device 0
+                     ///< (cudaErrorDevicesUnavailable)
+  WorkerSwitch,      ///< Another thread's first switch to device 1 (cudaErrorDevicesUnavailable)
+  PeerSynchronize,   ///< The first cudaDeviceSynchronize with device 1 current
+                     ///< (cudaErrorIllegalAddress)
 };
 
 /** @brief The devices a recording shows the process. */
@@ -117,7 +132,7 @@ std::string cudaHandleRecorderUnavailableReason();
 
 /**
  * @brief Starts a recording: forgets the last one's counts and trace, shows
- *        the process @p devices, and makes @p failure fail once, with
+ *        the process @p devices, and makes @p failure fail, with
  *        injectedCudaError() or the error its enumerator names. The calling
  *        thread's handle calls are traced.
  */
@@ -137,11 +152,19 @@ CudaHandleCounts stopCudaHandleRecording();
  *        ran, in order: each call's name, then its arguments in order. A
  *        handle made while recording is written as its name and the device it
  *        was made on (S1@0: the first stream, made on device 0; E for events,
- *        A for allocations), one made before as "unknown"; a release adds the
- *        device current then ("with 0 current"), and a call that failed ends
- *        with "-> " and its error's name.
+ *        A for allocations), one made before as "unknown"; a release and a
+ *        cudaDeviceSynchronize add the device current then ("with 0
+ *        current"), and a call that failed ends with "-> " and its error's
+ *        name. A call traceCall() noted is in its place, as given.
  */
 std::vector<std::string> cudaHandleTrace();
+
+/**
+ * @brief Adds @p call to the trace when the calling thread started the
+ *        recording: a call the test program defines outside the recorder,
+ *        such as a CUPTI call, in its place among the runtime calls.
+ */
+void traceCall(const std::string& call);
 
 /** @brief What each traced cudaEventElapsedTime that succeeded returned (ms), in order. */
 std::vector<float> cudaElapsedTimes();

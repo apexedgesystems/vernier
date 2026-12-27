@@ -17,32 +17,14 @@
 
 /* ----------------------------- Test Declaration Macros ----------------------------- */
 
+// PERF_GPU_THROUGHPUT, PERF_GPU_LATENCY, PERF_GPU_COMPARISON, PERF_GPU_BANDWIDTH
+// and PERF_GPU_SCALING are other names for PERF_GPU_TEST: each declares a plain
+// TEST and changes nothing else.
 #define PERF_GPU_TEST(Suite, Name) TEST(Suite, Name)
 #define PERF_GPU_THROUGHPUT(Suite, Name) TEST(Suite, Name)
 #define PERF_GPU_LATENCY(Suite, Name) TEST(Suite, Name)
 #define PERF_GPU_COMPARISON(Suite, Name) TEST(Suite, Name)
 #define PERF_GPU_BANDWIDTH(Suite, Name) TEST(Suite, Name)
-
-/**
- * @brief Multi-GPU scaling test macro.
- *
- * Use for tests that scale across multiple GPUs or vary launch configurations.
- *
- * Example:
- * @code{.cpp}
- * PERF_GPU_SCALING(MatMul, MultiGpu) {
- *   PERF_GPU_GUARD(perf);
- *
- *   auto results = perf.cudaKernelMultiGpu(4,
- *     [&](int dev, cudaStream_t s) {
- *       kernel<<<grid, block, 0, s>>>(d_data[dev]);
- *     }
- *   ).measure();
- *
- *   EXPECT_LT(results.aggregatedStats.multiGpu->loadImbalance, 1.2);
- * }
- * @endcode
- */
 #define PERF_GPU_SCALING(Suite, Name) TEST(Suite, Name)
 
 /* ----------------------------- Scoped Guard ----------------------------- */

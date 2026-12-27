@@ -18,7 +18,8 @@
  * process above kernel.perf_event_paranoid 2, a container's default seccomp
  * profile refuses the system call, a virtual machine may expose no PMU, and a
  * PMU may lack the event (the Cortex-A72 has no branch-instructions event).
- * failure() says which, so a test can skip with the reason.
+ * failure() gives the error and the cause the counter can tell
+ * (openFailure()), so a test can skip with the reason.
  *
  * An open counter can still miss the work: the kernel schedules it on the
  * PMU only while the thread runs on a core whose PMU it belongs to (a hybrid
@@ -49,6 +50,7 @@
 #include <cstring>
 
 #include <fstream>
+#include <sstream>
 #endif
 
 namespace vernier {
@@ -143,6 +145,43 @@ inline std::string scalingNote(const Reading& reading) {
   return " (counted " + std::to_string(static_cast<int>(reading.runFraction * 100.0)) +
          "% of the time)";
 }
+
+#ifdef __linux__
+/**
+ * @brief Why opening a counter for @p event failed with errno @p err, with
+ *        the cause the error and @p paranoid (the text of
+ *        /proc/sys/kernel/perf_event_paranoid, empty when it could not be
+ *        read) can tell.
+ *
+ * A refusal (EACCES, EPERM) names the setting only at a level above 2, where
+ * the kernel refuses an unprivileged process; at 2 or lower the setting lets
+ * a user count its own process, so the refusal came from something else; with
+ * no level read, no cause is named. An event the PMU lacks (ENOENT,
+ * EOPNOTSUPP, ENODEV) is said so; any other error is given alone.
+ */
+inline std::string openFailure(HardwareEvent event, int err, const std::string& paranoid) {
+  std::string text =
+      std::string("perf_event_open for ") + toString(event) + ": " + std::strerror(err);
+  if (err == EACCES || err == EPERM) {
+    std::istringstream setting(paranoid);
+    int level = 0;
+    if (!(setting >> level)) {
+      return text;
+    }
+    if (level > 2) {
+      return text + " (kernel.perf_event_paranoid=" + std::to_string(level) +
+             "; 2 or lower lets a user count its own process)";
+    }
+    return text + " (kernel.perf_event_paranoid=" + std::to_string(level) +
+           " lets a user count its own process: something else refused it, such as a "
+           "container's seccomp profile or a security module)";
+  }
+  if (err == ENOENT || err == EOPNOTSUPP || err == ENODEV) {
+    return text + " (this processor's PMU has no such event)";
+  }
+  return text;
+}
+#endif
 
 /* ----------------------------- HardwareCounter ----------------------------- */
 
@@ -268,17 +307,10 @@ inline HardwareCounter::HardwareCounter(HardwareEvent event) {
   }
 
   const int ERR = errno;
-  failure_ = std::string("perf_event_open for ") + toString(event) + ": " + std::strerror(ERR);
-  if (ERR == EACCES || ERR == EPERM) {
-    std::ifstream paranoid("/proc/sys/kernel/perf_event_paranoid");
-    int level = 0;
-    if (paranoid >> level) {
-      failure_ += " (kernel.perf_event_paranoid=" + std::to_string(level) +
-                  "; 2 or lower lets a user count its own process)";
-    }
-  } else if (ERR == ENOENT || ERR == EOPNOTSUPP || ERR == ENODEV) {
-    failure_ += " (this processor's PMU has no such event)";
-  }
+  std::ifstream setting("/proc/sys/kernel/perf_event_paranoid");
+  std::string paranoid;
+  std::getline(setting, paranoid);
+  failure_ = openFailure(event, ERR, paranoid);
 }
 
 inline HardwareCounter::~HardwareCounter() {

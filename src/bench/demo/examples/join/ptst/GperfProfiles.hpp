@@ -15,13 +15,16 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <system_error>
 
@@ -46,6 +49,7 @@ struct FunctionShare {
   long stackSamples = 0;     ///< Samples in the stacks read; equals samples
   double selfPercent = 0.0;  ///< Samples taken in the function's own code
   double totalPercent = 0.0; ///< Samples taken in it or in anything it called
+  std::string failure;       ///< How google-pprof failed, with its stderr; empty when it ran
 };
 
 /* ----------------------------- ScratchDir ----------------------------- */
@@ -192,14 +196,19 @@ inline std::string profileWithGperf(const std::string& root, const std::string& 
  * `count (address) file:line:function` for the innermost frame, the count in
  * the first column, and an indented `(address) file:line:function` for each
  * caller after it. --text's table follows the stacks and is not read.
+ *
+ * pprof's stderr goes to a file beside the profile; when pprof does not exit
+ * with status 0, the share's failure says how it ended and quotes that file.
  */
 inline FunctionShare readShare(const std::string& profile, const std::string& function) {
   FunctionShare share;
+  const std::string ERRORS = profile + ".pprof-stderr.txt";
   const std::string CMD = "google-pprof --text --stacks " +
                           internal::shellQuoted(internal::selfExePath()) + " " +
-                          internal::shellQuoted(profile) + " 2>/dev/null";
+                          internal::shellQuoted(profile) + " 2>" + internal::shellQuoted(ERRORS);
   std::FILE* pipe = ::popen(CMD.c_str(), "r");
   if (pipe == nullptr) {
+    share.failure = "google-pprof could not be started: " + CMD;
     return share;
   }
 
@@ -258,7 +267,19 @@ inline FunctionShare readShare(const std::string& profile, const std::string& fu
   }
   END_STACK();
   std::free(raw);
-  ::pclose(pipe);
+  const int STATUS = ::pclose(pipe);
+  if (STATUS == -1 || !WIFEXITED(STATUS) || WEXITSTATUS(STATUS) != 0) {
+    const std::string ENDED =
+        STATUS == -1          ? std::string{"ended unseen"}
+        : WIFEXITED(STATUS)   ? "exited with status " + std::to_string(WEXITSTATUS(STATUS))
+        : WIFSIGNALED(STATUS) ? "was killed by signal " + std::to_string(WTERMSIG(STATUS))
+                              : std::string{"ended unseen"};
+    std::ifstream errors(ERRORS);
+    std::stringstream said;
+    said << errors.rdbuf();
+    share.failure = CMD + " " + ENDED + "; it printed: " + said.str();
+    return share;
+  }
 
   if (share.samples > 0) {
     share.selfPercent = 100.0 * static_cast<double>(own) / static_cast<double>(share.samples);

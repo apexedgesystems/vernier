@@ -72,7 +72,7 @@ static: prep
 	$(call log,static,Running scan-build)
 	@cd "$(BUILD_DIR)" && scan-build --status-bugs ninja -j$(NUM_JOBS)
 	$(call log,static,Running tests to verify)
-	@cd "$(BUILD_DIR)" && $(call with_lib_path,ctest --output-on-failure)
+	@cd "$(BUILD_DIR)" && $(call with_lib_path,ctest --no-tests=error --output-on-failure)
 
 # ------------------------------------------------------------------------------
 # Phony Declarations
