@@ -33,7 +33,8 @@ fn name_column_width<'a>(names: impl Iterator<Item = &'a str>) -> usize {
 /// What the labels mean, in the lines a terminal shows them on.
 fn labelling_rule(threshold_pct: f64) -> [String; 3] {
     [
-        format!("Labels compare the median change against the {threshold_pct:.1}% threshold."),
+        // {:?}: every digit the number has, and at least one decimal.
+        format!("Labels compare the median change against the {threshold_pct:?}% threshold."),
         "They describe the difference between two runs, not a significance test;".to_string(),
         "the CV of each run is its own spread, not the spread between the runs.".to_string(),
     ]
@@ -546,6 +547,19 @@ mod tests {
             md.contains("\nNew in the candidate (2): New\\r\\nOne, p\\|q\n"),
             "{md:?}"
         );
+    }
+
+    /// @test The labelling rule names the threshold with every digit it has.
+    #[test]
+    fn labelling_rule_keeps_the_thresholds_digits() {
+        for (threshold, printed) in [
+            (5.0, "the 5.0% "),
+            (0.04, "the 0.04% "),
+            (2.25, "the 2.25% "),
+        ] {
+            let rule = &labelling_rule(threshold)[0];
+            assert!(rule.contains(printed), "{rule}");
+        }
     }
 
     /// @test JSON carries the results, the threshold and an explicit null p-value.
