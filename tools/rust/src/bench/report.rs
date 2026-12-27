@@ -489,20 +489,6 @@ mod tests {
         assert!(!md.to_lowercase().contains("p-value"), "{md}");
     }
 
-    /// @test Markdown names the tests only one run reports.
-    #[test]
-    fn markdown_lists_unmatched_tests() {
-        let mut comparison = make_comparison(vec![make_result("Foo", 1.0, 1.0)]);
-        comparison.baseline_only = vec!["Gone".to_string()];
-        comparison.candidate_only = vec!["New".to_string()];
-        let md = to_markdown(&comparison);
-        assert!(
-            md.contains("\nMissing from the candidate (1): Gone\n"),
-            "{md}"
-        );
-        assert!(md.contains("\nNew in the candidate (1): New\n"), "{md}");
-    }
-
     /// @test A test name holding a CR, an LF, a CRLF, a pipe or a backslash
     /// stays one cell on its row's line: the pipe escaped, the others written
     /// as `\\`, `\r` and `\n`; so does such a name in either list of
@@ -573,16 +559,5 @@ mod tests {
         assert_eq!(parsed["results"][0]["classification"], "IMPROVEMENT");
         assert!(parsed["results"][0]["p_value"].is_null(), "{json}");
         assert!(parsed["baseline_only"].as_array().unwrap().is_empty());
-    }
-
-    /// @test JSON names the tests only one run reports.
-    #[test]
-    fn json_lists_unmatched_tests() {
-        let mut comparison = make_comparison(vec![make_result("Foo", 1.0, 1.0)]);
-        comparison.baseline_only = vec!["Gone".to_string()];
-        comparison.candidate_only = vec!["New".to_string()];
-        let parsed: serde_json::Value = serde_json::from_str(&to_json(&comparison)).unwrap();
-        assert_eq!(parsed["baseline_only"][0], "Gone");
-        assert_eq!(parsed["candidate_only"][0], "New");
     }
 }

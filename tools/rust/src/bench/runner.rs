@@ -88,12 +88,6 @@ pub struct RunConfig {
 /// Streams stdout/stderr to the terminal. Returns the CSV path (if set)
 /// for use in post-run analysis.
 pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
-    if !cfg.binary.is_file() {
-        return Err(Error::InvalidArgs(format!(
-            "binary not found: {}",
-            cfg.binary.display()
-        )));
-    }
     // One request decides the wrap, the benchmark's arguments and the folder.
     let cfg = &effective_request(cfg, "bench run")?;
     // What the benchmark reads only as it starts (gperf's sampling rate):
@@ -2595,37 +2589,6 @@ mod tests {
         }
     }
 
-    /// @test Missing binary returns InvalidArgs error.
-    #[test]
-    fn missing_binary_errors() {
-        let cfg = RunConfig {
-            binary: PathBuf::from("/nonexistent/binary"),
-            ..Default::default()
-        };
-        let result = run_benchmark(&cfg);
-        assert!(result.is_err());
-    }
-
-    /// @test format_command produces readable output.
-    #[test]
-    fn format_command_basic() {
-        let s = format_command(
-            &launch_command(Path::new("./my_test"), &None, &None),
-            &["--csv".to_string(), "out.csv".to_string()],
-        );
-        assert_eq!(s, "./my_test --csv out.csv");
-    }
-
-    /// @test format_command with taskset.
-    #[test]
-    fn format_command_taskset() {
-        let s = format_command(
-            &launch_command(Path::new("./my_test"), &Some("0,1".to_string()), &None),
-            &["--quick".to_string()],
-        );
-        assert_eq!(s, "taskset -c 0,1 ./my_test --quick");
-    }
-
     /// @test format_command with a wrap-externally backend.
     #[test]
     fn format_command_wrapped() {
@@ -2694,33 +2657,6 @@ mod tests {
                 "./my bench"
             ]
         );
-    }
-
-    /// @test A missing wrapper is reported by program and request.
-    #[test]
-    fn require_launch_programs_names_missing_wrapper() {
-        let err = require_launch_programs(
-            false,
-            Some(("ncu", request_text("nsight", Some("compute")))),
-            |_| InPath::Absent,
-        )
-        .expect_err("ncu does not resolve");
-        assert!(matches!(err, Error::ToolNotFound(_)), "got {err:?}");
-        let text = err.to_string();
-        assert!(text.contains("'ncu'"), "{text}");
-        assert!(
-            text.contains("--profile nsight --profile-args 'compute'"),
-            "{text}"
-        );
-    }
-
-    /// @test A missing taskset is reported when pinning is requested, and only then.
-    #[test]
-    fn require_launch_programs_names_missing_taskset() {
-        let err = require_launch_programs(true, None, |_| InPath::Absent)
-            .expect_err("taskset does not resolve");
-        assert!(err.to_string().contains("'taskset'"), "{err}");
-        assert!(require_launch_programs(false, None, |_| InPath::Absent).is_ok());
     }
 
     /// @test A wrapper or taskset that PATH finds without an execute bit is

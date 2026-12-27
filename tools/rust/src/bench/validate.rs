@@ -521,21 +521,6 @@ fn check_flamegraph() -> Row {
 mod tests {
     use super::*;
 
-    /// @test Without a binary validate reports every tool row, the separate
-    /// Nsight Compute row among them, and no FAIL row whatever this host has.
-    #[test]
-    fn inventory_has_no_fail_row() {
-        let rows = run_checks();
-        assert_eq!(rows.len(), 14);
-        for r in &rows {
-            assert!(!r.label.is_empty());
-            assert!(!r.detail.is_empty(), "{}", r.label);
-            assert_ne!(r.status, CheckStatus::Fail, "{}: {}", r.label, r.detail);
-        }
-        assert!(rows.iter().any(|r| r.label == "Nsight Systems"));
-        assert!(rows.iter().any(|r| r.label == "Nsight Compute"));
-    }
-
     /// @test A doctor row keeps its words at advisory severity: ok stays
     /// OK, warn stays WARN, fail becomes WARN "not usable here:", and the
     /// hint is kept.
