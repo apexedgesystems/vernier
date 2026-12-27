@@ -702,6 +702,9 @@ fn run(args: Args) -> Result<u8, Error> {
             } else {
                 bench::gpu_topo::print_results(&report);
             }
+            if report.gpus.is_empty() {
+                return Ok(1);
+            }
         }
 
         Command::Doctor {

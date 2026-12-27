@@ -403,6 +403,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **Breaking:** `bench gpu-topo` exits 1 where it finds no GPU. Have a script
+  that runs it on such a host accept that status; the report is still printed,
+  as text and with `--json`.
 - **Breaking:** The benchmark's numeric flags exit 2 on a value that is not a
   number in their range, naming the flag and the value, and `bench run` and
   `bench profile-all` refuse such a value before anything starts. Pass each

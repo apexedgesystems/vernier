@@ -712,7 +712,8 @@ the device named as sysfs names it (`0000:3b:00.0` for nvidia-smi's
 (-1, as on a host of one node), the recommended CPUs are the CPU Affinity
 `nvidia-smi topo -m` gives it, when that cell is a CPU list. `--json` names
 which in `recommended_cpu_source`: `numa_node` or `cpu_affinity`, and null
-where there is no recommendation.
+where there is no recommendation. Where it finds no GPU the command prints the
+report with the reason and exits 1.
 
 ### Registered Profiler Backends
 
@@ -954,6 +955,7 @@ change: neither says that the GPU was held back from work.
 
 A reading one snapshot holds and the other could not read is reported at info
 level, shown as `unreadable`; one that neither could read is not reported.
+`diff` is advisory: it exits 0 whatever changed, warnings included.
 
 ---
 
