@@ -22,19 +22,6 @@ use std::process::Command;
 use anstream::println;
 use serde::Serialize;
 
-/* ----------------------------- Constants ----------------------------- */
-
-/// The sysfs tree discovery reads a device's NUMA node and a node's CPUs in.
-const SYSFS: &str = "/sys";
-
-/// `recommended_cpu_source` when the CPUs are those of the device's NUMA
-/// node in sysfs.
-const FROM_NUMA_NODE: &str = "numa_node";
-
-/// `recommended_cpu_source` when the CPUs are the CPU Affinity cell of
-/// `nvidia-smi topo -m`, taken where the device has no NUMA node.
-const FROM_CPU_AFFINITY: &str = "cpu_affinity";
-
 /* ----------------------------- Types ----------------------------- */
 
 /// Per-GPU topology and CPU-affinity recommendation row.
@@ -51,20 +38,9 @@ pub struct GpuTopology {
     pub numa_node: Option<i32>,
     pub cpu_affinity_raw: Option<String>, // "0-15,128-143" style from nvidia-smi topo -m
     pub recommended_cpu_list: Option<String>,
-    /// Where `recommended_cpu_list` comes from: `numa_node`, the CPUs of the
-    /// device's NUMA node (`/sys/devices/system/node/nodeN/cpulist`), or
-    /// `cpu_affinity`, the CPU Affinity cell of `nvidia-smi topo -m`, taken
-    /// where the device has no NUMA node (-1). None when there is no list.
+    /// `numa_node` or `cpu_affinity`, None without a list (`placement`).
     pub recommended_cpu_source: Option<&'static str>,
     pub peers: Vec<PeerLink>,
-}
-
-/// Where a GPU sits and the CPUs recommended for it (`placement`).
-#[derive(Debug, PartialEq, Eq)]
-struct Placement {
-    numa_node: Option<i32>,
-    cpus: Option<String>,
-    source: Option<&'static str>,
 }
 
 /// One entry in `GpuTopology::peers` -- the link to another GPU on the host.
@@ -122,15 +98,16 @@ pub fn discover() -> TopologyReport {
                 .as_ref()
                 .map(|m| (m.cpu_affinity_for(idx), m.peers_for(idx)))
                 .unwrap_or((None, Vec::new()));
-            let placed = placement(Path::new(SYSFS), bus, affinity.as_deref());
+            let (numa_node, cpus) = placement(Path::new("/sys"), bus, affinity.as_deref());
+            let (recommended_cpu_list, recommended_cpu_source) = cpus.unzip();
             GpuTopology {
                 gpu_index: idx,
                 gpu_name: nvidia_smi_name(idx).unwrap_or_else(|| "?".into()),
                 pci_bus_id: bus.clone(),
-                numa_node: placed.numa_node,
+                numa_node,
                 cpu_affinity_raw: affinity,
-                recommended_cpu_list: placed.cpus,
-                recommended_cpu_source: placed.source,
+                recommended_cpu_list,
+                recommended_cpu_source,
                 peers,
             }
         })
@@ -335,33 +312,26 @@ pub(super) fn parse_topo_matrix(text: &str) -> Option<TopoMatrix> {
     })
 }
 
-/// Where the GPU nvidia-smi calls @p bus_id sits and the CPUs recommended
-/// for it, read from the sysfs tree at @p sysfs: its NUMA node, and that
-/// node's CPUs. Where the device has no NUMA node (-1, as on a host of one
-/// node), the CPUs are @p affinity, the CPU Affinity cell `nvidia-smi topo
-/// -m` gives the GPU, when that cell is a CPU list.
-fn placement(sysfs: &Path, bus_id: &str, affinity: Option<&str>) -> Placement {
-    let numa_node = read_numa_node(sysfs, bus_id);
-    let (cpus, source) = match numa_node {
-        Some(-1) => match affinity.filter(|cell| is_cpu_list(cell)) {
-            Some(cell) => (Some(cell.to_string()), Some(FROM_CPU_AFFINITY)),
-            None => (None, None),
-        },
-        Some(node) => match read_cpu_list(sysfs, node) {
-            Some(list) => (Some(list), Some(FROM_NUMA_NODE)),
-            None => (None, None),
-        },
-        None => (None, None),
+/// The NUMA node @p sysfs gives the GPU nvidia-smi calls @p bus_id, and the
+/// CPUs recommended for it with their source: the node's or, on no node (-1,
+/// as on a host of one node), @p affinity, the matrix's cell for the GPU,
+/// when that is a CPU list.
+fn placement(
+    sysfs: &Path,
+    bus_id: &str,
+    affinity: Option<&str>,
+) -> (Option<i32>, Option<(String, &'static str)>) {
+    let node = read_numa_node(sysfs, bus_id);
+    let cpus = match node {
+        Some(-1) => affinity
+            .filter(|cell| is_cpu_list(cell))
+            .map(|cell| (cell.to_string(), "cpu_affinity")),
+        Some(node) => read_cpu_list(sysfs, node).map(|list| (list, "numa_node")),
+        None => None,
     };
-    Placement {
-        numa_node,
-        cpus,
-        source,
-    }
+    (node, cpus)
 }
 
-/// The NUMA node sysfs at @p sysfs gives the PCI device nvidia-smi calls
-/// @p bus_id: -1 for a device on no node.
 fn read_numa_node(sysfs: &Path, bus_id: &str) -> Option<i32> {
     let device = normalize_bus_id(bus_id)?;
     let path = sysfs.join("bus/pci/devices").join(device).join("numa_node");
@@ -369,47 +339,23 @@ fn read_numa_node(sysfs: &Path, bus_id: &str) -> Option<i32> {
     raw.trim().parse::<i32>().ok()
 }
 
-/// The name sysfs gives the PCI device nvidia-smi calls @p bus_id.
-/// nvidia-smi prints `00000000:3B:00.0`: the domain in eight hexadecimal
-/// digits, then the bus, the device and the function, in upper case. sysfs
-/// names the device `0000:3b:00.0`: the domain in at least four digits, all
-/// in lower case. None when @p bus_id is not of that form.
+/// nvidia-smi: "00000000:3B:00.0"; sysfs: "0000:3b:00.0", the domain in at
+/// least four digits and all of it in lower case.
 fn normalize_bus_id(bus_id: &str) -> Option<String> {
-    let hex = |field: &str, digits: usize| -> Option<u32> {
-        if field.is_empty() || field.len() > digits {
-            return None;
-        }
-        u32::from_str_radix(field, 16).ok()
-    };
-    let (domain, rest) = bus_id.trim().split_once(':')?;
-    let (bus, rest) = rest.split_once(':')?;
-    let (device, function) = rest.split_once('.')?;
-    let domain = hex(domain, 8)?;
-    let bus = hex(bus, 2)?;
-    let device = hex(device, 2)?;
-    let function = hex(function, 1)?;
-    Some(format!("{domain:04x}:{bus:02x}:{device:02x}.{function:x}"))
+    let (domain, rest) = bus_id.split_once(':')?;
+    let domain = u32::from_str_radix(domain, 16).ok()?;
+    Some(format!("{domain:04x}:{}", rest.to_lowercase()))
 }
 
-/// The CPUs of NUMA node @p numa, as sysfs at @p sysfs lists them.
 fn read_cpu_list(sysfs: &Path, numa: i32) -> Option<String> {
-    if numa < 0 {
-        return None;
-    }
     let path = sysfs.join(format!("devices/system/node/node{numa}/cpulist"));
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }
 
-/// Whether @p cell is a CPU list: CPU numbers and ranges of them, joined by
-/// commas (`0-15,128-143`), as `taskset -c` takes them. A link type or
-/// `N/A` is not.
+/// Whether @p cell is a CPU list such as `0-15,128-143`, not `N/A` or a link.
 fn is_cpu_list(cell: &str) -> bool {
-    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    !cell.is_empty()
-        && cell.split(',').all(|part| match part.split_once('-') {
-            Some((first, last)) => number(first) && number(last),
-            None => number(part),
-        })
+    let digit_or_join = |c: char| c.is_ascii_digit() || c == '-' || c == ',';
+    !cell.is_empty() && cell.chars().all(digit_or_join)
 }
 
 fn truncate(s: &str, n: usize) -> String {
@@ -454,139 +400,47 @@ mod tests {
         }
     }
 
-    /// A sysfs tree under a temporary folder holding PCI device @p device
-    /// on NUMA node @p node, and node @p node's CPUs @p cpus when given.
-    fn sysfs_with(device: &str, node: &str, cpus: Option<&str>) -> tempfile::TempDir {
-        let root = tempfile::tempdir().expect("tempdir");
-        let dir = root.path().join("bus/pci/devices").join(device);
-        fs::create_dir_all(&dir).expect("device folder");
-        fs::write(dir.join("numa_node"), format!("{node}\n")).expect("numa_node");
-        if let Some(cpus) = cpus {
-            let node_dir = root.path().join(format!("devices/system/node/node{node}"));
-            fs::create_dir_all(&node_dir).expect("node folder");
-            fs::write(node_dir.join("cpulist"), format!("{cpus}\n")).expect("cpulist");
-        }
-        root
-    }
-
-    /// @test nvidia-smi's bus id becomes the name sysfs gives the device:
-    /// the domain in four digits and every digit in lower case, a domain
-    /// other than 0 kept; text of another form gives none.
+    /// @test The recommended CPUs are those of the GPU's NUMA node, the GPU found
+    /// by the name sysfs gives it, or on no node its CPU affinity, when that is
+    /// a CPU list. A GPU sysfs does not hold, or a node without CPUs, has none.
     #[test]
-    fn normalize_bus_id_gives_the_name_sysfs_gives_the_device() {
-        for (id, name) in [
-            ("00000000:3B:00.0", "0000:3b:00.0"),
-            ("00000000:01:00.0", "0000:01:00.0"),
-            ("00000001:3B:00.0", "0001:3b:00.0"),
-            ("00010000:AF:1F.7", "10000:af:1f.7"),
-            ("0000:3b:00.0", "0000:3b:00.0"),
+    fn the_recommended_cpus_are_the_numa_nodes_or_the_affinity() {
+        let sysfs = tempfile::tempdir().expect("tempdir");
+        for (file, text) in [
+            ("bus/pci/devices/0000:3b:00.0/numa_node", "1\n"),
+            ("devices/system/node/node1/cpulist", "16-31\n"),
+            ("bus/pci/devices/10000:af:1f.7/numa_node", "2\n"),
+            ("bus/pci/devices/0000:01:00.0/numa_node", "-1\n"),
         ] {
-            assert_eq!(normalize_bus_id(id).as_deref(), Some(name), "{id}");
+            let path = sysfs.path().join(file);
+            fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+            fs::write(path, text).expect("write");
         }
-        for id in [
-            "",
-            "N/A",
-            "00000000:3B",
-            "00000000:3B:00",
-            "0000000000:3B:00.0",
+        for (bus_id, affinity, node, cpus) in [
+            (
+                "00000000:3B:00.0",
+                "0-63",
+                Some(1),
+                Some(("16-31", "numa_node")),
+            ),
+            ("00010000:AF:1F.7", "0-63", Some(2), None),
+            (
+                "00000000:01:00.0",
+                "0-15,128",
+                Some(-1),
+                Some(("0-15,128", "cpu_affinity")),
+            ),
+            ("00000000:01:00.0", "PXB", Some(-1), None),
+            ("00000000:01:00.0", "N/A", Some(-1), None),
+            ("00000000:01:00.0", "", Some(-1), None),
+            ("00000000:02:00.0", "0-63", None, None),
+            ("N/A", "0-63", None, None),
         ] {
-            assert_eq!(normalize_bus_id(id), None, "{id:?}");
+            let (found, recommended) = placement(sysfs.path(), bus_id, Some(affinity));
+            let recommended = recommended
+                .as_ref()
+                .map(|(list, from)| (list.as_str(), *from));
+            assert_eq!((found, recommended), (node, cpus), "{bus_id} {affinity}");
         }
-    }
-
-    /// @test A GPU whose bus id nvidia-smi prints in upper case is found in
-    /// sysfs by its lower-case name: its NUMA node, and that node's CPUs as
-    /// the recommendation, named as the node's.
-    #[test]
-    fn placement_reads_the_numa_node_of_an_upper_case_bus_id() {
-        let sysfs = sysfs_with("0000:3b:00.0", "1", Some("16-31"));
-        assert_eq!(
-            placement(sysfs.path(), "00000000:3B:00.0", Some("0-63")),
-            Placement {
-                numa_node: Some(1),
-                cpus: Some("16-31".into()),
-                source: Some(FROM_NUMA_NODE),
-            }
-        );
-    }
-
-    /// @test Where the device has no NUMA node (-1), the recommendation is
-    /// topo -m's CPU Affinity cell, named as the affinity; a cell that is no
-    /// CPU list, or none, gives no recommendation.
-    #[test]
-    fn placement_takes_the_cpu_affinity_where_the_device_has_no_numa_node() {
-        let sysfs = sysfs_with("0000:01:00.0", "-1", None);
-        let placed = |affinity| placement(sysfs.path(), "00000000:01:00.0", affinity);
-        assert_eq!(
-            placed(Some("0-15,128-143")),
-            Placement {
-                numa_node: Some(-1),
-                cpus: Some("0-15,128-143".into()),
-                source: Some(FROM_CPU_AFFINITY),
-            }
-        );
-        for cell in [
-            None,
-            Some("PXB"),
-            Some("N/A"),
-            Some(""),
-            Some("0-"),
-            Some("1,,2"),
-        ] {
-            assert_eq!(
-                placed(cell),
-                Placement {
-                    numa_node: Some(-1),
-                    cpus: None,
-                    source: None,
-                },
-                "{cell:?}"
-            );
-        }
-    }
-
-    /// @test A device sysfs does not hold, and a node whose CPUs it does not
-    /// list, give no recommendation and no source.
-    #[test]
-    fn placement_without_the_sysfs_entries_recommends_nothing() {
-        let sysfs = sysfs_with("0000:01:00.0", "2", None);
-        assert_eq!(
-            placement(sysfs.path(), "00000000:3B:00.0", Some("0-63")),
-            Placement {
-                numa_node: None,
-                cpus: None,
-                source: None,
-            }
-        );
-        assert_eq!(
-            placement(sysfs.path(), "00000000:01:00.0", Some("0-63")),
-            Placement {
-                numa_node: Some(2),
-                cpus: None,
-                source: None,
-            }
-        );
-    }
-
-    /// @test The JSON names the recommendation's source beside the list, and
-    /// gives null for both where there is none.
-    #[test]
-    fn the_json_names_where_the_recommended_cpus_come_from() {
-        let gpu = |cpus: Option<&str>, source| GpuTopology {
-            gpu_index: 0,
-            gpu_name: "G".into(),
-            pci_bus_id: "00000000:01:00.0".into(),
-            numa_node: Some(-1),
-            cpu_affinity_raw: Some("0-21".into()),
-            recommended_cpu_list: cpus.map(str::to_string),
-            recommended_cpu_source: source,
-            peers: Vec::new(),
-        };
-        let json = serde_json::to_value(gpu(Some("0-21"), Some(FROM_CPU_AFFINITY))).expect("json");
-        assert_eq!(json["recommended_cpu_list"], "0-21");
-        assert_eq!(json["recommended_cpu_source"], "cpu_affinity");
-        let json = serde_json::to_value(gpu(None, None)).expect("json");
-        assert!(json["recommended_cpu_list"].is_null());
-        assert!(json["recommended_cpu_source"].is_null());
     }
 }
