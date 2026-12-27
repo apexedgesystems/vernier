@@ -2484,6 +2484,41 @@ fn run_and_doctor_started_with_sigchld_ignored_read_the_status() {
     assert!(stdout.contains("text doctor"), "{stdout}{stderr}");
 }
 
+/// @test A benchmark does not outlive its bench run: when that is killed, a
+/// stand-in that waits for a line has ended before the line comes.
+#[test]
+#[cfg(target_os = "linux")]
+fn run_that_is_killed_ends_its_benchmark() {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = dir.path().join("fake_bench");
+    write_executable(&fake, "#!/bin/sh\necho started; read line; echo survived\n");
+    let mut bench = {
+        let _gate = START_GATE.read().unwrap_or_else(|e| e.into_inner());
+        // The stand-in takes SIGTERM's default action, whatever this test has.
+        Command::new("env")
+            .args(["--default-signal=TERM".as_ref(), bin().as_os_str()])
+            .args(["run".as_ref(), fake.as_os_str()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn bench")
+    };
+    let mut line_in = bench.stdin.take().expect("a pipe");
+    let mut out = BufReader::new(bench.stdout.take().expect("a pipe"));
+    let mut seen = String::new();
+    while !seen.ends_with("started\n") {
+        assert_ne!(out.read_line(&mut seen).expect("read"), 0, "{seen}");
+    }
+    bench.kill().expect("kill bench");
+    bench.wait().expect("wait for bench");
+    let _ = line_in.write_all(b"a line\n");
+    let mut rest = String::new();
+    out.read_to_string(&mut rest).expect("read");
+    assert_eq!(rest, "", "the benchmark ran on");
+}
+
 /* ----------------------------- Run: Routes ----------------------------- */
 
 /// A private PATH holding recording stand-ins for wrapper programs, and a

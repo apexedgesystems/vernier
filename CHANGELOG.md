@@ -445,6 +445,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A signal that ends `bench run` or `bench profile-all` ends the benchmark too,
+  unless a tool started it (heaptrack, nsys, ncu, compute-sanitizer).
 - `bench`'s text reports hold colour codes on a terminal only, and none where
   `NO_COLOR` is set. Set `CLICOLOR_FORCE=1` to keep them in a pipe.
 - `bench summary`, `bench compare` and `bench gpu-monitor diff` name the file

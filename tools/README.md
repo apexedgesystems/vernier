@@ -457,6 +457,10 @@ benchmark's own `[profile]` report, printed just above, lists each failure. A
 benchmark run directly exits with that status itself (see the exit status 4
 entry in [Troubleshooting](../src/bench/docs/TROUBLESHOOTING.md)).
 
+A signal that ends `bench run` ends the benchmark too. Under a tool that starts
+the benchmark itself (heaptrack, nsys, ncu, compute-sanitizer), it is the tool
+that is ended, and the benchmark may run on.
+
 ### doctor - Backend Environment Check
 
 Runs `--profile-check` against a ptest binary, printing both the binary

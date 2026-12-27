@@ -236,6 +236,21 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
         .collect::<String>();
     println!("Running: {}{}", env_prefix, format_command(&launch, &args));
 
+    // A signal can end bench run while the benchmark runs: the kernel then
+    // ends the process started here too.
+    #[cfg(target_os = "linux")]
+    // SAFETY: the closure runs in the child between fork and exec and calls
+    // only prctl(2), which is async-signal-safe.
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        cmd.pre_exec(
+            || match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            },
+        );
+    }
+
     // The process started here is the benchmark (taskset execs it): jemalloc
     // names its exit dump after this process id.
     let mut child = cmd.spawn()?;
