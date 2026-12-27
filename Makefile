@@ -160,7 +160,8 @@ help:
 	@printf '\n'
 	@printf '%s\n' "Quality:"
 	@printf '  %-28s %s\n' "make format" "Auto-fix formatting issues"
-	@printf '  %-28s %s\n' "make format-check" "Check formatting (no fixes)"
+	@printf '  %-28s %s\n' "make format-check" \
+	  "Run the fixers; fail if one changes a tracked file"
 	@printf '  %-28s %s\n' "make lint-rust" \
 	  "Lint the Rust tools with clippy (warnings are errors)"
 	@printf '  %-28s %s\n' "make verify" \

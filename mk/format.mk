@@ -51,9 +51,10 @@ format:
 	$(call log,format,Running formatters with auto-fix)
 	$(call _run_precommit,)
 
-# Check-only mode (no fixes), show diffs on failure
+# The same hooks; fails with the diff when a fixer changes a file git tracks
+# (the change stays) or a linter finds a fault
 format-check:
-	$(call log,format,Checking formatting (no fixes))
+	$(call log,format,Running formatters; a change to a tracked file fails)
 	$(call _run_precommit,--show-diff-on-failure)
 
 # ------------------------------------------------------------------------------

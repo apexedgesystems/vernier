@@ -54,7 +54,7 @@ compose-format:
 	$(call _compose_run,format (auto-fix),dev-cuda,format)
 
 compose-format-check:
-	$(call _compose_run,format (check only),dev-cuda,format-check)
+	$(call _compose_run,format-check,dev-cuda,format-check)
 
 compose-static:
 	$(call _compose_run,static analysis,dev-cuda,static)
