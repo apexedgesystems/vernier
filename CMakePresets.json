@@ -9,6 +9,8 @@
       "generator": "Ninja",
       "cacheVariables": {
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "ENABLE_COVERAGE": "OFF",
+        "VERNIER_BUILD_GPU": "ON",
         "VERNIER_BUILD_TOOLS": "ON"
       }
     },

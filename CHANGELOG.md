@@ -423,6 +423,11 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `make debug` after `make verify` or `make coverage` builds a GPU host's GPU
+  tests again, without coverage instrumentation. Every preset build sets
+  `VERNIER_BUILD_GPU=ON` and `ENABLE_COVERAGE=OFF`: to build without the GPU,
+  pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
+  (pull request pending)
 - `FetchContent` of vernier leaves the fetching project's libraries, compiler
   launchers and `docs` target alone. A project whose own libraries were shared
   only through vernier sets `BUILD_SHARED_LIBS=ON` itself.
