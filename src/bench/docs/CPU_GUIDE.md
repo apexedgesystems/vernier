@@ -939,72 +939,18 @@ the counter fails with exit status 4 and says why (`denied`, `missing`,
 
 ### Cache Hierarchy Analysis
 
-Test performance at different cache levels:
+A sum over an array hardly shows the cache levels: its own arithmetic and the
+prefetcher set its pace. Walk a random cycle of cache lines instead, each
+holding the address of the next, so that every load waits for the one before.
+`CacheSweep.LoadCostRisesWithEachLevel`
+([`CacheSweep_pTest.cpp`](../ptst/cpu/CacheSweep_pTest.cpp)) does this for each
+cache level the host reports and for memory, and gives nanoseconds per line. The
+file's opening comment says how it sizes the buffers and what the machine must
+hold still.
 
-```cpp
-PERF_TEST(Cache, HierarchyTraversal) {
-  PERF_GUARD(perf);
-
-  struct CacheTest {
-    const char* name;
-    size_t size;
-    const char* cacheLevel;
-  };
-
-  std::vector<CacheTest> tests = {
-    {"4KB",    4*1024,       "L1 (32KB)"},
-    {"16KB",   16*1024,      "L1 (32KB)"},
-    {"64KB",   64*1024,      "L2 (256KB)"},
-    {"256KB",  256*1024,     "L2 (256KB)"},
-    {"1MB",    1024*1024,    "L3 (8MB)"},
-    {"16MB",   16*1024*1024, "RAM"}
-  };
-
-  std::printf("\n%-8s %-12s %-15s %-20s\n",
-              "Size", "Cache", "Latency(us)", "Bandwidth(MB/s)");
-  std::printf("%s\n", std::string(60, '-').c_str());
-
-  for (const auto& test : tests) {
-    std::vector<uint8_t> data(test.size);
-
-    perf.warmup([&] {
-      for (int i = 0; i < perf.cycles(); ++i) {
-        volatile uint8_t sum = 0;
-        for (size_t j = 0; j < data.size(); j += 64) {  // 64B stride
-          sum += data[j];
-        }
-        (void)sum;
-      }
-    });
-
-    ub::MemoryProfile memProfile{
-      .bytesRead = test.size,
-      .bytesWritten = 0,
-      .bytesAllocated = 0
-    };
-
-    volatile uint8_t sink = 0;
-    auto result = perf.throughputLoop([&] {
-      uint8_t sum = 0;
-      for (size_t j = 0; j < data.size(); j += 64) {
-        sum += data[j];
-      }
-      sink = sum;
-    }, test.name, memProfile);
-
-    double bw = memProfile.bandwidthMBs(result.stats.median);
-
-    std::printf("%-8s %-12s %-15.3f %-20.1f\n",
-                test.name, test.cacheLevel,
-                result.stats.median, bw);
-  }
-
-  // Expected pattern:
-  // - L1: ~300-400 GB/s bandwidth, <1ns latency
-  // - L2: ~100-200 GB/s bandwidth, ~3ns latency
-  // - L3: ~50-100 GB/s bandwidth, ~10-15ns latency
-  // - RAM: ~10-30 GB/s bandwidth, ~50-100ns latency
-}
+```bash
+taskset -c 3 ./build/native-linux-release/bin/ptests/BenchmarkCPU_PTEST \
+    --gtest_filter='CacheSweep.*' --repeats 10 --csv cache_sweep.csv
 ```
 
 ### Branch Prediction Analysis

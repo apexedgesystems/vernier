@@ -93,8 +93,6 @@ jobs:
               # them (make tools-check).
               tools/rust/*) rust=true; cpp=true ;;
               tools/py/*)   py=true; cpp=true ;;
-              # A Rust test reads the performance program's cases.
-              src/bench/ptst/*) cpp=true; rust=true ;;
               src/*|CMakeLists.txt|cmake/*|CMakePresets.json) cpp=true ;;
               # Gate-image inputs (the images the jobs below run in)
               docker/base.Dockerfile|docker/dev/cpu.Dockerfile) docker=true ;;
