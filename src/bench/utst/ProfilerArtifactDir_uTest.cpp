@@ -263,6 +263,33 @@ TEST_F(ProfilerArtifactDirTest, UnwrappedBackendOwnsPerTestFolder) {
   }
 }
 
+/**
+ * @test A bpftrace profiler made from a decided plan owns its case's folder:
+ * <artifact root>/<Suite.Case>.bpf, created as the profiler is made; without
+ * a root, the shared rule's, ./<Suite.Case>.bpf in the working directory,
+ * created as well
+ */
+TEST_F(ProfilerArtifactDirTest, BpftraceFolderIsTheCasesOwn) {
+  const vernier::bench::test::StderrCapture QUIET;
+  const auto PLAN = std::make_shared<vernier::bench::BpftracePlan>();
+  const vernier::bench::BpftraceProfiler WITH_ROOT(configFor("bpftrace"), "Suite.Case", PLAN);
+  EXPECT_EQ(WITH_ROOT.artifactDir(), (root_ / "Suite.Case.bpf").string());
+  EXPECT_TRUE(fs::is_directory(root_ / "Suite.Case.bpf"));
+
+  PerfConfig rootless = configFor("bpftrace");
+  rootless.artifactRoot.clear();
+  const fs::path BEFORE = fs::current_path();
+  fs::current_path(root_);
+  std::string folder;
+  {
+    const vernier::bench::BpftraceProfiler WITHOUT_ROOT(rootless, "Suite.Here", PLAN);
+    folder = WITHOUT_ROOT.artifactDir();
+  }
+  fs::current_path(BEFORE);
+  EXPECT_EQ(folder, "./Suite.Here.bpf");
+  EXPECT_TRUE(fs::is_directory(root_ / "Suite.Here.bpf"));
+}
+
 /** @test Under the runner's wrap no per-test folder appears and the wrap folder is reported */
 TEST_F(ProfilerArtifactDirTest, WrappedBackendCreatesNoFolderAndReportsWrapFolder) {
   const vernier::bench::test::StderrCapture QUIET;

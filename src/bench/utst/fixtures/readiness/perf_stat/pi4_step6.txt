@@ -1,0 +1,9 @@
+ Performance counter stats for process id '115188':
+
+       440,905,132      cpu-cycles:u
+       750,849,358      instructions:u                   #    1.70  insn per cycle
+   <not supported>      branches:u
+            13,163      branch-misses:u
+           636,025      cache-misses:u
+
+       0.405215426 seconds time elapsed

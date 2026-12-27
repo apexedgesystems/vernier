@@ -65,9 +65,9 @@
 # FAKE_BPFTRACE_OUTPUT, else 0. A launch whose program exits on
 # sched_process_exit ends when its target pid does, printing its maps, unless
 # the mode is ignore-target. FAKE_TERM=maps answers SIGTERM as SIGINT, as
-# bpftrace does; otherwise SIGTERM ends the fake. FAKE_WINDOW changes the
-# answer, for every tracer, or, with FAKE_WINDOW_FOR set, only for one whose
-# script path contains that text:
+# bpftrace does, and FAKE_TERM=ignore ignores it; otherwise SIGTERM ends the
+# fake. FAKE_WINDOW changes the answer, for every tracer, or, with
+# FAKE_WINDOW_FOR set, only for one whose script path contains that text:
 #   end-before-arm exit 0 at once, acknowledging nothing
 #   no-arm         never acknowledge the arm
 #   wrong-arm      acknowledge it with the main thread's id for the thread's
@@ -79,6 +79,9 @@
 #   die-after-arm  kill itself (SIGKILL) right after acknowledging the arm
 #   early-disarm   print the stop line right after the arm line, before the
 #                  stop's thread takes its name, and never again
+#   end-at-stop    print its maps and exit 0 at the stop, not acknowledging it
+#   end-after-disarm
+#                  print its maps and exit 0 right after acknowledging the stop
 #   no-disarm      never acknowledge the stop
 #   late-disarm    acknowledge the stop only at SIGINT, before the maps, as
 #                  bpftrace prints lines still queued at the stop
@@ -86,7 +89,16 @@
 #   wrong-disarm-pid
 #                  acknowledge the stop with a pid one above the target's
 #   marker-only    on SIGINT, print the three empty lines only: no data
-#   slow-drain     on SIGINT, wait FAKE_DRAIN_S seconds (default 1) first
+#   slow-drain     on SIGINT, print the first line of its maps at once and the
+#                  rest after FAKE_DRAIN_S seconds (default 1; a fraction is
+#                  taken), as bpftrace printing a large map grows its report
+#   held-drain     on SIGINT, print nothing for FAKE_DRAIN_S seconds, then its
+#                  maps: a tracer that takes the signal and holds its output
+#   maps-then-stall
+#                  on SIGINT, print its maps at once, then stay FAKE_DRAIN_S
+#                  seconds: a tracer that does not end once it has printed them
+#   gone-drain     on SIGINT, delete the output file, then print its maps after
+#                  FAKE_DRAIN_S seconds: a report whose size cannot be read
 #   remove-output  on SIGINT, delete the output file, then exit 0
 #   empty-output   on SIGINT, empty the output file, then exit 0
 #   replace-output on SIGINT, write the output file anew with FAKE_BPFTRACE_EXIT
@@ -245,7 +257,14 @@ print_maps() {
 
 # A stop line held until the stop (late-disarm).
 held=""
+# bpftrace prints its maps once: a stop signal that arrives while they print
+# (SIGTERM, with FAKE_TERM=maps) lets the printing go on.
+stopping=no
 on_interrupt() {
+  if [ "$stopping" = yes ]; then
+    return
+  fi
+  stopping=yes
   case "$mode" in
   silent-status) exit 3 ;;
   int-error)
@@ -261,6 +280,19 @@ on_interrupt() {
   empty-output) [ -n "$output" ] && : >"$output" ;;
   replace-output) [ -n "$output" ] && printf '%s\n' "${FAKE_BPFTRACE_EXIT:-$default_maps}" >"$output" ;;
   marker-only) printf '\n\n\n' ;;
+  held-drain)
+    sleep "${FAKE_DRAIN_S:-1}"
+    print_maps
+    ;;
+  maps-then-stall)
+    print_maps
+    sleep "${FAKE_DRAIN_S:-1}"
+    ;;
+  gone-drain)
+    [ -n "$output" ] && rm -f "$output"
+    sleep "${FAKE_DRAIN_S:-1}"
+    print_maps
+    ;;
   flush-error)
     print_maps
     echo "ERROR: failed to flush report" >&2
@@ -268,6 +300,7 @@ on_interrupt() {
     ;;
   *)
     if [ "$window" = slow-drain ]; then
+      printf '@drain: 1\n'
       sleep "${FAKE_DRAIN_S:-1}"
     elif [ "$window" = stop-warning ]; then
       echo "WARNING: a warning at the stop, which still ends with status 0" >&2
@@ -370,6 +403,8 @@ if [ "$int_ignored" = no ]; then
 fi
 if [ "${FAKE_TERM:-}" = maps ]; then
   trap on_interrupt TERM
+elif [ "${FAKE_TERM:-}" = ignore ]; then
+  trap '' TERM
 fi
 
 if [ "$window" = end-before-arm ]; then
@@ -411,7 +446,10 @@ while :; do
     fi
   elif [ "$armed" = yes ] && [ "$disarmed" = no ] && [ "$window" != no-disarm ]; then
     tid=$(window_thread stop)
-    if [ -n "$tid" ]; then
+    if [ -n "$tid" ] && [ "$window" = end-at-stop ]; then
+      print_maps
+      exit 0
+    elif [ -n "$tid" ]; then
       pid_shown=$watched
       tid_shown=$tid
       case "$window" in
@@ -424,6 +462,10 @@ while :; do
         printf '%s disarmed %s %s%s\n' "$label" "$pid_shown" "$tid_shown" "$stop_count"
       fi
       disarmed=yes
+      if [ "$window" = end-after-disarm ]; then
+        print_maps
+        exit 0
+      fi
     fi
   fi
   if [ "$follows_target" = yes ] && [ ! -d "/proc/$target" ]; then

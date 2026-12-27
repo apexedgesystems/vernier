@@ -149,10 +149,10 @@ public:
    * @brief Environment for a probe child: the snapshot without the variables
    * that inject a tool into a process, and with LC_ALL=C.
    *
-   * Removed: LD_PRELOAD, MALLOC_CONF, HEAPTRACK_*, CUDA_INJECTION64_PATH,
-   * ROCP_TOOL_LIB, ROCPROFILER_LIBRARY and VERNIER_EXTERNAL_WRAP*. A probe so
-   * never runs under the benchmark's own wrap, and tool messages are in the
-   * C locale, stable to classify.
+   * Removed: LD_PRELOAD, MALLOC_CONF, DUMP_HEAPTRACK_OUTPUT,
+   * CUDA_INJECTION64_PATH, ROCP_TOOL_LIB, ROCPROFILER_LIBRARY and
+   * VERNIER_EXTERNAL_WRAP*. A probe so never runs under the benchmark's own
+   * wrap, and tool messages are in the C locale, stable to classify.
    */
   [[nodiscard]] std::vector<std::string> probeEnvironment() const;
 
@@ -562,21 +562,32 @@ struct StopDelivery {
   int signal = 0;
   pid_t target = -1;
   bool delivered = false; ///< Proven: kill(2) returned 0, or the sudo kill exited 0.
-  /// The sudo kill's end was read; false when it was reaped elsewhere
-  /// (statusLoss says why): then the signal is neither proven delivered nor
-  /// proven refused, and the stop waits for the helper as after a delivery.
+  /// False when the sudo kill was not seen to exit: reaped elsewhere
+  /// (statusLoss says why), still running at its bound, or ended by a signal.
+  /// Then the signal is neither proven delivered nor proven refused, and the
+  /// stop waits for the helper as after a delivery.
   bool statusObtained = true;
   StatusLoss statusLoss = StatusLoss::NONE; ///< Why the sudo kill's status was not read.
   std::string command;                      ///< "kill(2)" or the exact sudo command line.
   std::string detail; ///< errno text, the refusing command's output, or why it is not known.
+
+  /** @brief Seen to be refused; a delivery whose outcome is not known is not. */
+  [[nodiscard]] bool refused() const noexcept { return statusObtained && !delivered; }
 };
 
-/** @brief How an owned helper's stop went. */
+/**
+ * @brief How an owned helper's stop went. A caller judges the end by the
+ * questions below; the fields say what the stop recorded.
+ */
 struct HelperStopResult {
   bool wasRunning = false; ///< The helper was alive when the stop began.
   std::vector<StopDelivery> deliveries;
-  bool reaped = false;     ///< The helper's process was reaped, here or elsewhere.
-  int stoppedBy = 0;       ///< The last delivered signal before it ended; 0 if none.
+  bool reaped = false; ///< The helper's process was reaped, here or elsewhere.
+  /// The signal in whose wait the helper was seen to have ended, delivered or
+  /// not known to be refused; 0 if none: it ended before any signal, between
+  /// two waits or by the last look after them, or it still runs. It says when
+  /// it ended, not what ended it: waitStatus does.
+  int stoppedBy = 0;
   bool stillAlive = false; ///< Every step was tried and it still runs.
   /// Its wait status when reaped here; HELPER_STATUS_UNAVAILABLE when it
   /// still runs or was reaped elsewhere, which says nothing of how it ended.
@@ -589,6 +600,24 @@ struct HelperStopResult {
    * one whose outcome is not known (statusObtained false).
    */
   [[nodiscard]] bool allDelivered() const noexcept;
+
+  /**
+   * @brief SIGKILL was tried, whether it was delivered or refused: what the
+   * helper wrote may be cut short, however and whenever it then ended.
+   */
+  [[nodiscard]] bool killTried() const noexcept;
+
+  /** @brief It ended before any signal was tried, before the stop or as it began. */
+  [[nodiscard]] bool endedUnsignalled() const noexcept;
+
+  /** @brief Its end was seen in the wait after @p signal. */
+  [[nodiscard]] bool endedInWaitOf(int signal) const noexcept;
+
+  /** @brief It had not ended in the wait after @p signal; a refused signal has no wait. */
+  [[nodiscard]] bool outlived(int signal) const noexcept;
+
+  /** @brief The first delivery seen to be refused; null when there is none. */
+  [[nodiscard]] const StopDelivery* refusal() const noexcept;
 };
 
 /**

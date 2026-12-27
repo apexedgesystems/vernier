@@ -292,4 +292,5 @@ std::unique_ptr<Profiler> makePlannedCallgrindProfiler(const PerfConfig& cfg,
 
 VERNIER_REGISTER_READINESS_BACKEND("callgrind", ::vernier::bench::checkCallgrindRequest,
                                    ::vernier::bench::makePlannedCallgrindProfiler,
-                                   "Install valgrind: apt install valgrind.")
+                                   "Install valgrind: apt install valgrind.",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

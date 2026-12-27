@@ -364,22 +364,23 @@ TEST_F(PerfLifecycleTest, EndDuringTheWindowFails) {
             "output covers part of it at most: perf: Error: the target process exited");
 }
 
-/** @test A perf that ignores SIGINT is stopped by SIGTERM, and its output does not count. */
+/** @test A perf that ignores SIGINT and ends on SIGTERM is reported by its status, and fails. */
 TEST_F(PerfLifecycleTest, SigtermStopFails) {
   const Window W = window("ignore-int");
   ASSERT_EQ(W.failures.size(), 1U);
   EXPECT_EQ(W.failures[0].result.stage, ReadinessStage::COMPLETION);
   EXPECT_EQ(W.failures[0].result.report.message,
-            "completion: unusable: perf did not finish writing within 5 s of SIGINT and was "
-            "stopped by SIGTERM, so its output may be incomplete");
+            "completion: unusable: perf had not ended 5 s after SIGINT, and then ended (exit "
+            "status 143), so its output may be incomplete");
 }
 
-/** @test A perf that ignores SIGINT and SIGTERM is killed, and its output does not count. */
+/** @test A perf that ignores SIGINT and SIGTERM is killed, as its status says, and fails. */
 TEST_F(PerfLifecycleTest, HangIsKilledAndFails) {
   const Window W = window("hang");
   ASSERT_EQ(W.failures.size(), 1U);
-  EXPECT_NE(W.failures[0].result.report.message.find("was stopped by SIGKILL"), std::string::npos)
-      << W.failures[0].result.report.message;
+  EXPECT_EQ(W.failures[0].result.report.message,
+            "completion: unusable: perf had not ended 5 s after SIGINT, and then ended (signal 9), "
+            "so its output may be incomplete");
 }
 
 /** @test stat.txt holding an error message instead of counts fails (a zero count would not). */
@@ -566,8 +567,8 @@ TEST_F(PerfLifecycleTest, AbortStopsPerf) {
         << M.test << ": the window measured after the aborted one published no row";
     const std::vector<ProfileFailure> FAILED = ProfilerRegistry::instance().failures();
     EXPECT_TRUE(FAILED.empty()) << M.test << ": " << FAILED.front().result.report.message;
-    EXPECT_NE(err.text().find("[perf] the measured window ended by an exception: perf was "
-                              "stopped; its output was set aside as " +
+    EXPECT_NE(err.text().find("[perf] the measured window ended by an exception: perf has "
+                              "ended; its output was set aside as " +
                               folder + "/" + M.aside + "\n"),
               std::string::npos)
         << M.test << ":\n"
@@ -795,7 +796,7 @@ TEST_F(PerfLifecycleTest, AbortSetsADirectoryAsideWhole) {
     }
   }
   const std::string LINE =
-      "[perf] the measured window ended by an exception: perf was stopped; its output was set "
+      "[perf] the measured window ended by an exception: perf has ended; its output was set "
       "aside as " +
       FOLDER + "/perf.aborted.data\n";
   const std::string TEXT = err.text();
@@ -985,7 +986,7 @@ TEST_F(PerfLifecycleTest, NoAckFailsTheRequest) {
   EXPECT_EQ(W.failures[0].result.stage, ReadinessStage::COLLECTION);
   EXPECT_EQ(W.failures[0].result.report.message,
             "unusable: perf did not answer on its --control fifo within 5 s, so it was not known "
-            "to be counting; it was stopped, and this case is not profiled");
+            "to be counting, and this case is not profiled");
   EXPECT_GE(W.startTook, std::chrono::milliseconds(PerfStatProfiler::PERF_ACK_WAIT_MS));
   EXPECT_TRUE(fakesGone()) << dir_.log();
 }

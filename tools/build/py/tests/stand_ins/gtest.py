@@ -2,12 +2,15 @@
 
 Copied into a test's folder as an executable program; its cases are the JSON
 table at <program>.cases.json: [{"case": "Suite.Name", "outcome": "pass" |
-"fail" | "skip" | "killed", "print": "a line"}, ...]. It reads the flags a
-GoogleTest program reads: --gtest_list_tests, --gtest_filter=,
+"fail" | "skip" | "killed" | "left out", "print": "a line"}, ...]. It reads the
+flags a GoogleTest program reads: --gtest_list_tests, --gtest_filter=,
 --gtest_flagfile= (one flag a line, read where it stands) and
 --gtest_output=json:<file>; a filter selects as GoogleTest's does. A run
-prints each case's line, writes the report, and exits 1 when a case failed. A
-case that is killed ends the program by SIGTERM before any report is written.
+leaves out the DISABLED_ cases a listing shows, prints each other case's line,
+writes the report, and exits 1 when a case failed. A case that is killed ends
+the program by SIGTERM before any report is written; one left out is listed,
+and the run passes without it. A run, and not a listing, reads SETTINGS as
+GoogleTest does; at GTEST_REPEAT=0 it runs no case and writes no report.
 With STAND_IN_ENV set, it first prints LD_LIBRARY_PATH and each *SAN_OPTIONS
 variable it was given, as NAME=value lines (<unset> for one it was not); with
 STAND_IN_NO_REPORT set, it writes no report; a listing exits with the status
@@ -21,6 +24,14 @@ import signal
 import sys
 
 ENVIRONMENT = ("LD_LIBRARY_PATH", "ASAN_OPTIONS", "LSAN_OPTIONS", "TSAN_OPTIONS", "UBSAN_OPTIONS")
+SETTINGS = (
+    ("GTEST_TOTAL_SHARDS", 1),
+    ("GTEST_SHARD_INDEX", 0),
+    ("GTEST_REPEAT", 1),
+    ("GTEST_ALSO_RUN_DISABLED_TESTS", 0),
+)
+# A case's status and result in the report, where its outcome changes them.
+REPORTED = {"skip": ("RUN", "SKIPPED"), "disabled": ("NOTRUN", "SUPPRESSED")}
 
 
 def pattern_regex(pattern):
@@ -58,8 +69,9 @@ def report(results):
     suites = {}
     for case, outcome in results:
         suite, _, name = case.partition(".")
-        result = "SKIPPED" if outcome == "skip" else "COMPLETED"
-        test = {"name": name, "result": result, "time": "0.001s", "classname": suite}
+        status, result = REPORTED.get(outcome, ("RUN", "COMPLETED"))
+        test = {"name": name, "status": status, "result": result}
+        test.update(time="0.001s", classname=suite)
         suites.setdefault(suite, []).append(test)
     return {"testsuites": [{"name": s, "testsuite": t} for s, t in suites.items()]}
 
@@ -81,8 +93,14 @@ def main(arguments):
                 suite = name
             print("  " + test)
         return int(os.environ.get("STAND_IN_LIST_STATUS", "0"))
-    results = []
-    for c in chosen:
+    shards, shard, repeat, all_run = (int(os.environ.get(name, unset)) for name, unset in SETTINGS)
+    if repeat == 0:
+        return 0
+    disabled = [c for c in chosen if not all_run and re.search(r"(^|[./])DISABLED_", c["case"])]
+    results = [(c["case"], "disabled") for c in disabled]
+    for c in [c for c in chosen if c not in disabled][shard::shards]:
+        if c["outcome"] == "left out":
+            continue
         print("[ RUN      ] " + c["case"], flush=True)
         if c.get("print"):
             print(c["print"], flush=True)

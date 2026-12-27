@@ -480,9 +480,11 @@ VERNIER_REGISTER_READINESS_FALLBACK("nsight", ::vernier::bench::checkNsightReque
                                     ::vernier::bench::makePassiveNsightProfiler,
                                     "Install NVIDIA Nsight Systems (nsys) or Nsight Compute "
                                     "(ncu), the tool the mode needs.",
-                                    "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE")
+                                    "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                                    ::vernier::bench::ScopeReading::RUNTIME_ONLY)
 
 VERNIER_REGISTER_READINESS_FALLBACK("ncu", ::vernier::bench::checkNsightRequest,
                                     ::vernier::bench::makePassiveNsightProfiler,
                                     "Install NVIDIA Nsight Compute (ncu).",
-                                    "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE")
+                                    "NSYS_PROFILING_SESSION_ID", "NV_NSIGHT_INJECTION_PORT_BASE",
+                                    ::vernier::bench::ScopeReading::RUNTIME_ONLY)

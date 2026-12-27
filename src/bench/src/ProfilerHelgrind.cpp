@@ -122,4 +122,5 @@ std::unique_ptr<Profiler> makePlannedHelgrindProfiler(const PerfConfig& cfg,
 
 VERNIER_REGISTER_READINESS_BACKEND("helgrind", ::vernier::bench::checkHelgrindRequest,
                                    ::vernier::bench::makePlannedHelgrindProfiler,
-                                   "apt install valgrind (helgrind + drd ship with it).")
+                                   "apt install valgrind (helgrind + drd ship with it).",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)

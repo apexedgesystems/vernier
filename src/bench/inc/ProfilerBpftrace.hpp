@@ -32,7 +32,8 @@
  *    to the plan's disarmWaitMs for every armed tracer to acknowledge the
  *    stop, then stops each with SIGINT, then SIGTERM, then SIGKILL through
  *    the same route, and reports each refused delivery, a tracer that ended
- *    by itself before the stop, and one that did not end with status 0.
+ *    by itself without acknowledging the stop, and one that did not end with
+ *    status 0 before SIGKILL was tried.
  *  - In abortMeasure(), when the measured window ended by an exception, stops
  *    every tracer through the same route without judging its capture, says
  *    so in one line and records nothing: the capture's outcome stays as it
@@ -40,10 +41,10 @@
  *    a window left running, so a capture never holds another window's tracer.
  *  - captureOutcome() says whether the capture is complete, and whether the
  *    scripts emitted anything: READY for tracers that acknowledged both ends
- *    of the capture with the ids they were bound to, were seen to end their
- *    stop with status 0, as bpftrace does once it has printed its maps, and
- *    printed more than the capture window's lines; CAVEAT when one printed
- *    nothing else. An end this process could not observe (it ignores
+ *    of the capture with the ids they were bound to, were seen to end with
+ *    status 0 before any SIGKILL, as bpftrace does once it has printed its
+ *    maps, and printed more than the capture window's lines; CAVEAT when one
+ *    printed nothing else. An end this process could not observe (it ignores
  *    SIGCHLD or sets SA_NOCLDWAIT) never counts as status 0. Every failure
  *    of a tracer is also the run's: it is reported through
  *    ProfilerRegistry::reportFailure(), which fails the run with status 4
@@ -184,14 +185,27 @@ inline constexpr int PROBE_SELF_EXIT_SLACK_MS = 10000;
  * that bound is left, and reported.
  * @return nullopt when it attached and stopped on SIGINT with status 0;
  *         otherwise the Error (refused, unsupported, denied, unusable), or
- *         the Warning (it ignored SIGINT; it had not attached by the bound,
- *         or @p scratchDir is empty, so only the run can show whether it
- *         attaches; or sudo refused a probe command that differs from the
- *         run's).
+ *         the Warning (it had not ended after SIGINT; it had not attached by
+ *         the bound, or @p scratchDir is empty, so only the run can show
+ *         whether it attaches; or sudo refused a probe command that differs
+ *         from the run's).
  */
 std::optional<ReadinessResult> probeAttach(const BpftraceRoute& route, const AttachProbe& probe,
                                            const ReadinessContext& ctx,
                                            const std::string& scratchDir);
+
+/**
+ * @brief probeAttach()'s decision on the probe it stopped, from what the stop
+ * saw and the probe's error output at @p errorPath.
+ * @param attached  The probe had printed PROBE_ATTACH_LINE when the stop began.
+ * @param ranMs     How long the probe had run by then.
+ * @param lingering What the report adds of a probe that still runs, or empty.
+ */
+std::optional<ReadinessResult> judgeProbeStop(const BpftraceRoute& route, const AttachProbe& probe,
+                                              const ReadinessContext& ctx,
+                                              const HelperStopResult& stop,
+                                              const std::string& errorPath, bool attached,
+                                              long long ranMs, const std::string& lingering);
 
 /**
  * @brief The result for a tracer that exited at start, from its stderr.
@@ -227,24 +241,58 @@ std::string grantRemedy(const BpftraceRoute& route, const ReadinessContext& ctx)
  * How the tracer ended decides, as for the readiness probe, not the signal it
  * ended after: bpftrace exits with status 0 once it has printed its maps, on
  * SIGINT or SIGTERM. A tracer seen to end so, at the stop or before it, is
- * complete, whatever its stderr holds (warnings included). Any other end is
- * not, and is printed: one still running, killed, gone without a status this
- * process could read (HelperStopResult::statusObtained false: it ignores
- * SIGCHLD, sets SA_NOCLDWAIT, or another wait took it; said with
- * describeStatusLoss(), and the files kept named), ended by a signal it did
- * not handle, or exited with another status, each with the line of its error
- * output at @p errorPath ("" when none is kept) that says why, or with
- * "nothing on its stderr". @p outputPath, when given, is named with it among
- * the files kept. Each refused delivery is printed too, and a tracer that
- * ended only on SIGTERM.
- * @return nullopt when the tracer was seen to end with status 0; otherwise
- *         the Error (UNUSABLE) whose message, after its cause word, is the
- *         line printed.
+ * complete, whatever its stderr holds (warnings included), unless SIGKILL was
+ * tried, sent or refused (HelperStopResult::killTried()). Any other is not, and
+ * is printed: one still running, one after that try (as killedTracer() says,
+ * with outputGrowth() of @p outputPath against @p outputSizeAtStop, the size
+ * it had when the stop began), gone without a status this process could
+ * read (HelperStopResult::statusObtained false: it ignores SIGCHLD, sets
+ * SA_NOCLDWAIT, or another wait took it; said with describeStatusLoss(), and
+ * the files kept named), ended by a signal it did not handle, or exited with
+ * another status. The last three quote the line of the error output at
+ * @p errorPath ("" when none is kept) that says why, and the last two say
+ * "nothing on its stderr" where that file was read and is blank. @p outputPath,
+ * when given, is named with it among the files kept. Each delivery refused or
+ * not known is printed too, and a tracer that exited with status 0 only after
+ * SIGTERM.
+ * @return nullopt when the stop leaves the capture whole; otherwise the Error
+ *         (UNUSABLE) whose message, after its cause word, is the line printed.
  */
-std::optional<ReadinessResult> reportStop(const char* tag, const std::string& what,
-                                          const HelperStopResult& stop, const BpftraceRoute& route,
-                                          const std::string& errorPath = {},
-                                          const std::string& outputPath = {});
+std::optional<ReadinessResult>
+reportStop(const char* tag, const std::string& what, const HelperStopResult& stop,
+           const BpftraceRoute& route, const std::string& errorPath = {},
+           const std::string& outputPath = {},
+           std::optional<std::uintmax_t> outputSizeAtStop = std::nullopt);
+
+/** @brief What two reads of a tracer's output size say of its stop. */
+enum class OutputGrowth : std::uint8_t {
+  GREW,         ///< Larger after the stop than when it began.
+  DID_NOT_GROW, ///< No larger after the stop than when it began.
+  UNKNOWN,      ///< No output named, or a size that could not be read.
+};
+
+/**
+ * @brief Whether the output at @p outputPath grew during a stop: its size
+ * now against @p outputSizeAtStop, the size it had when the stop began.
+ * UNKNOWN when @p outputPath is empty or either size is not known.
+ */
+OutputGrowth outputGrowth(const std::string& outputPath,
+                          std::optional<std::uintmax_t> outputSizeAtStop);
+
+/**
+ * @brief What the stop saw of a tracer that ended once SIGKILL was tried: the
+ * signals it had not ended after (each delivered, or not known to be refused,
+ * before SIGKILL); that it was killed, where its wait status shows a death by
+ * SIGKILL, else the exit or the signal that status shows, or that its end was
+ * not observed and why; that its output may be incomplete; and @p growth.
+ * Output can grow while a tracer prints its maps; the words say what the
+ * sizes showed, not why.
+ */
+std::string killedTracer(const HelperStopResult& stop, OutputGrowth growth);
+
+/** @brief The hint for a stop the sizes do not explain: how bpftrace ends on SIGINT. */
+inline constexpr const char* STOP_CHECK_HINT =
+    "bpftrace prints its maps on SIGINT, then exits with status 0; check that this build does.";
 
 /* ----------------------------- The capture window ----------------------------- */
 
@@ -289,6 +337,13 @@ inline constexpr const char* WINDOW_MAP_PREFIX = "@vernier_";
 /// Default bounds of the waits for the arm and the stop acknowledgements.
 inline constexpr int ARM_WAIT_MS = 5000;
 inline constexpr int DISARM_WAIT_MS = 3000;
+
+/// The bounds of a capture's stop, both backends': how long the tracer is
+/// given to end after SIGINT, on which bpftrace prints its maps, then after
+/// SIGTERM, which it answers the same way, then after SIGKILL.
+inline constexpr int STOP_INTERRUPT_WAIT_MS = 4000;
+inline constexpr int STOP_TERMINATE_WAIT_MS = 2000;
+inline constexpr int STOP_KILL_WAIT_MS = 2000;
 
 /// The nap of every wait, and of the arm thread.
 inline constexpr int WINDOW_NAP_MS = 5;
@@ -462,8 +517,7 @@ struct BpftracePlan final : ReadinessPlan {
   BpftraceRoute route;
   std::vector<std::string> scripts;     ///< Script names as requested.
   std::vector<std::string> scriptPaths; ///< Their resolved files, same order.
-  std::string format = "text";          ///< Output format (PERF_BPF_FMT).
-  std::string outputDir;                ///< PERF_BPF_OUT, or empty.
+  std::string format = "text";          ///< Output format, text or json (PERF_BPF_FMT).
   bool envEnabled = false;              ///< PERF_BPF asked for bpftrace.
   std::shared_ptr<const ReadinessContext> context;
   int armWaitMs = bpftrace_tool::ARM_WAIT_MS;       ///< Bound of the wait for every arm.
@@ -477,7 +531,11 @@ struct BpftracePlan final : ReadinessPlan {
  * @brief The bpftrace backend's readiness decision for @p request in @p ctx.
  *
  * Reads BENCH_SUDO, PERF_BPF_SUDO, PERF_BPF_SCRIPTS, PERF_BPF_FMT, PERF_BPF and
- * PERF_BPF_OUT from the snapshot. A script name without a '/' is looked up as
+ * PERF_BPF_OUT from the snapshot. PERF_BPF_FMT is text or json in any case,
+ * text when unset or empty; any other value is a CONFIGURATION error before
+ * anything runs, as is a PERF_BPF_OUT that is set and not empty: each case's
+ * capture has a folder of its own, under --profile-output-dir when it is
+ * given. A script name without a '/' is looked up as
  * <name>.bt in PERF_BPF_SCRIPTS, or, when that is unset or empty, in the bpf/
  * directory of the source tree this library was built from, by absolute path;
  * a name with a '/' is a path to the script file, absolute or from the working

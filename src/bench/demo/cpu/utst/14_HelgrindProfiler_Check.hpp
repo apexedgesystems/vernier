@@ -101,11 +101,13 @@ struct RaceAccess {
 };
 
 /// One race helgrind reported: "Possible data race during <kind> of size
-/// <n> at <address> by thread #<t>", and the access it conflicts with when
-/// helgrind showed one.
+/// <n> at <address> by thread #<t>", the access it conflicts with when
+/// helgrind showed one, and what helgrind said of the address.
 struct RaceReport {
   RaceAccess race;
   RaceAccess conflict; ///< Empty kind when the report shows no earlier access
+  std::string address; ///< After "Address 0x<hex> ", e.g. "is on thread #1's stack"; empty
+                       ///< when the report says nothing of it
 };
 
 /// Reads "<kind> of size <n>" from @p text, which starts with the kind.
@@ -125,6 +127,7 @@ inline std::vector<RaceReport> raceReports(const std::string& log) {
   constexpr const char* RACE = "Possible data race during ";
   constexpr const char* CONFLICT = "This conflicts with a previous ";
   constexpr const char* LOCKS = "Locks held: ";
+  constexpr const char* ADDRESS = "Address 0x";
   std::vector<RaceReport> reports;
   RaceAccess* current = nullptr;
   std::istringstream in(log);
@@ -142,6 +145,9 @@ inline std::vector<RaceReport> raceReports(const std::string& log) {
       continue;
     } else if (TEXT.rfind(LOCKS, 0) == 0) {
       current->locksHeld = TEXT.substr(std::string(LOCKS).size());
+    } else if (TEXT.rfind(ADDRESS, 0) == 0) {
+      const std::size_t AFTER = TEXT.find(' ', std::string(ADDRESS).size());
+      reports.back().address = AFTER == std::string::npos ? "" : TEXT.substr(AFTER + 1);
     } else if (TEXT.rfind("at 0x", 0) == 0 && current->frame.empty()) {
       current->frame = TEXT;
     } else if (TEXT.rfind("----", 0) == 0 || TEXT.rfind("ERROR SUMMARY", 0) == 0) {
@@ -166,6 +172,62 @@ inline RaceFrames readRaceFrames(const RaceReport& report, const std::string& fu
   frames.race = readFrame(report.race.frame, function, location, binary, symbolsUnreadable);
   frames.earlier = readFrame(report.conflict.frame, function, location, binary, symbolsUnreadable);
   return frames;
+}
+
+/// What helgrind says of an address on the main thread's stack, where the
+/// racy case's total, a local of its test body, lives.
+inline constexpr const char* ON_THE_MAIN_THREADS_STACK = "is on thread #1's stack";
+
+/**
+ * @brief What is wrong with @p report as the race on the racy case's total,
+ *        its frames read as @p frames: one line each; none when it is that
+ *        race.
+ *
+ * The racing access is a read or a write of @p size bytes, the earlier access
+ * is shown, neither holds a lock, and each frame is at the racy statement
+ * (@p location in @p function), or unnamed in the binary where valgrind said
+ * it could not read its symbols. Where a frame is unnamed, the address must be
+ * on thread #1's stack, where the total lives: such a frame does not say what
+ * raced, and a race on anything else of the same size with no lock held (a
+ * coverage counter, in a segment of a mapped file) would pass the rest.
+ */
+inline std::vector<std::string> raceProblems(const RaceReport& report, const RaceFrames& frames,
+                                             long size, const std::string& function,
+                                             const std::string& location) {
+  const std::string SHOWN =
+      report.race.kind + " of size " + std::to_string(report.race.size) + ", " + report.race.frame;
+  std::vector<std::string> problems;
+  if (report.race.kind != "read" && report.race.kind != "write") {
+    problems.push_back("neither a read nor a write: " + SHOWN);
+  }
+  if (report.race.size != size) {
+    problems.push_back("a race on something other than the total: " + SHOWN);
+  }
+  if (report.race.locksHeld != "none") {
+    problems.push_back("a lock held by the racing access (" + report.race.locksHeld +
+                       "): " + SHOWN);
+  }
+  if (report.conflict.kind.empty()) {
+    problems.push_back("no earlier access is shown for " + SHOWN);
+  } else if (report.conflict.locksHeld != "none") {
+    problems.push_back("a lock held by the earlier access (" + report.conflict.locksHeld +
+                       "): " + SHOWN);
+  }
+  if (frames.race == FrameReading::WRONG) {
+    problems.push_back("the race is not reported at " + location + " in " + function + ": " +
+                       SHOWN);
+  }
+  if (frames.earlier == FrameReading::WRONG) {
+    problems.push_back("the earlier access is not at " + location + ": " + report.conflict.frame);
+  }
+  const bool UNNAMED = frames.race == FrameReading::UNNAMED_IN_BINARY ||
+                       frames.earlier == FrameReading::UNNAMED_IN_BINARY;
+  if (UNNAMED && report.address != ON_THE_MAIN_THREADS_STACK) {
+    problems.push_back("a frame of the race is unnamed, and the address is not the total's, on "
+                       "thread #1's stack (helgrind: \"" +
+                       report.address + "\"): " + SHOWN);
+  }
+  return problems;
 }
 
 } // namespace helgrind_check

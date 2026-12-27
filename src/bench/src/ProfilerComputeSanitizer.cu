@@ -141,4 +141,5 @@ VERNIER_REGISTER_READINESS_BACKEND("compute-sanitizer",
                                    ::vernier::bench::checkComputeSanitizerRequest,
                                    ::vernier::bench::makePlannedComputeSanitizerProfiler,
                                    "Install the CUDA toolkit; compute-sanitizer ships with it.",
-                                   "NV_SANITIZER_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH")
+                                   "NV_SANITIZER_INJECTION_PORT_BASE", "CUDA_INJECTION64_PATH",
+                                   ::vernier::bench::ScopeReading::RUNTIME_ONLY)
