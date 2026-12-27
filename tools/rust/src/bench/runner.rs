@@ -226,7 +226,7 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
         .iter()
         .chain(env_wrap.iter().flatten())
         .chain(startup.iter())
-        .map(|(k, v)| format!("{k}={v} "))
+        .map(|(k, v)| format!("{k}={} ", shell_word(v)))
         .collect::<String>();
     println!("Running: {}{}", env_prefix, format_command(&launch, &args));
 
@@ -2446,14 +2446,21 @@ fn launch_command(
     launch
 }
 
+/// @p word, quoted for a shell when it holds a space or a quote.
+fn shell_word(word: &str) -> String {
+    if word.contains([' ', '\'', '"']) {
+        return format!("'{}'", word.replace('\'', r"'\''"));
+    }
+    word.to_string()
+}
+
 /// The `Running:` line's command: @p launch (`launch_command`), then @p args.
 fn format_command(launch: &[OsString], args: &[String]) -> String {
-    let mut parts: Vec<String> = launch
+    let launch = launch
         .iter()
-        .map(|part| part.to_string_lossy().into_owned())
-        .collect();
-    parts.extend(args.iter().cloned());
-    parts.join(" ")
+        .map(|part| shell_word(&part.to_string_lossy()));
+    let args = args.iter().map(|arg| shell_word(arg));
+    launch.chain(args).collect::<Vec<_>>().join(" ")
 }
 
 /* ----------------------------- Tests ----------------------------- */
@@ -2616,6 +2623,17 @@ mod tests {
             s,
             "taskset -c 0,1 valgrind --tool=massif --massif-out-file=out/foo.massif/massif.out \
              ./my_test --profile massif"
+        );
+    }
+
+    /// @test A word that holds a space or a quote is quoted as a shell reads
+    /// it, any other printed as it is.
+    #[test]
+    fn format_command_quotes_a_word_that_holds_a_space_or_a_quote() {
+        let args = ["--profile-args", "record -g", "it's", "--gtest_filter=A.*"];
+        assert_eq!(
+            format_command(&["./my bench".into()], &args.map(String::from)),
+            r"'./my bench' --profile-args 'record -g' 'it'\''s' --gtest_filter=A.*"
         );
     }
 
