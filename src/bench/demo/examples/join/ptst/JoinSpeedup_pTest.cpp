@@ -43,11 +43,10 @@ static constexpr char SEPARATOR = ',';
 static constexpr int GUARD_CALLS = 10;
 static constexpr int GUARD_SAMPLES = 5;
 
-/// V0 must stay at least this many times slower than V1. The smallest ratio
-/// measured while choosing this number came from an unoptimized build, and
-/// was still close to twice it; an optimized build on either reference rig
-/// measures several times more. Low enough not to flake on a loaded machine,
-/// high enough that the two versions cannot converge without failing.
+/// V0 must stay at least this many times slower than V1; on the Pi 4 the
+/// check reads 31.3x to 48.8x (walkthrough 01). Low enough not to flake on a
+/// loaded machine, high enough that the two versions cannot converge without
+/// failing.
 static constexpr double MIN_SPEEDUP = 3.0;
 
 /* ----------------------------- File Helpers ----------------------------- */

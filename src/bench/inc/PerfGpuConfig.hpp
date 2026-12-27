@@ -62,8 +62,11 @@ struct PerfGpuConfig {
   /// (PerfGpuCase::cudaKernel() says what is not).
   bool useHighPriorityStream = true;
 
-  // ---- Validation thresholds ----
+  // ---- Carried, compared by nothing ----
+  /// Set by --min-speedup and carried in the configuration; nothing in
+  /// Vernier compares a result with it.
   double minSpeedupVsCpu = 1.0;
+  /// No option sets it, and nothing in Vernier reads it.
   double maxTransferOverhead = 50.0;
 
   /**
@@ -116,11 +119,13 @@ inline void parseGpuFlags(PerfGpuConfig& cfg, int* argc, char** argv) {
   for (int i = 1; i < *argc; ++i) {
     std::string_view a = argv[i];
 
+    // A numeric value is refused unless it is a number of its kind in range,
+    // as parsePerfFlags() refuses one.
     if (a == "--gpu-warmup") {
-      cfg.gpuWarmup = std::max(1, std::atoi(NEED_ARG("--gpu-warmup", i)));
+      cfg.gpuWarmup = detail::countFlagValue(a, NEED_ARG("--gpu-warmup", i), 1);
       ++i;
     } else if (a == "--gpu-device") {
-      cfg.deviceId = std::max(0, std::atoi(NEED_ARG("--gpu-device", i)));
+      cfg.deviceId = detail::countFlagValue(a, NEED_ARG("--gpu-device", i), 0);
       ++i;
     } else if (a == "--gpu-memory") {
       // A memory strategy only: no request for unified-memory counters. Any
@@ -143,7 +148,12 @@ inline void parseGpuFlags(PerfGpuConfig& cfg, int* argc, char** argv) {
       }
       ++i;
     } else if (a == "--min-speedup") {
-      cfg.minSpeedupVsCpu = std::atof(NEED_ARG("--min-speedup", i));
+      const char* RAW = NEED_ARG("--min-speedup", i);
+      const std::optional<double> SPEEDUP = parseDecimal(RAW);
+      if (!SPEEDUP) {
+        detail::refuseFlagValue(a, RAW, "a number of 0 or more (digits with an optional fraction)");
+      }
+      cfg.minSpeedupVsCpu = *SPEEDUP;
       ++i;
     } else if (a == "--capture-um") {
       // Asks for unified-memory counters (see captureUnifiedMemory)

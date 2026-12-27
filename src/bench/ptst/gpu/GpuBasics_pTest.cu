@@ -220,12 +220,9 @@ PERF_GPU_TEST(GpuBasics, OccupancyTracking) {
  * @test TransferOverhead
  *
  * Validates:
- *  - Transfer times are measured
- *  - Overhead percentage calculated correctly
- *  - Overhead is within reasonable bounds
- *
- * Expected performance:
- *  - Transfer overhead <50% for compute-bound kernels
+ *  - Both copy legs are timed (each time positive)
+ *  - The transfers' share of the round trip, 100 x transfer / (transfer +
+ *    kernel), lies in [0, 100): below 100 whenever the kernel takes any time
  */
 PERF_GPU_TEST(GpuBasics, TransferOverhead) {
   UB_PERF_GPU_GUARD(perf);
@@ -274,7 +271,7 @@ PERF_GPU_TEST(GpuBasics, TransferOverhead) {
   const double overhead = transfers.transferOverheadPct(result.kernelTimeUs);
   EXPECT_GE(overhead, 0.0) << "Overhead should be non-negative";
 
-  // For simple compute kernels, overhead should be reasonable
+  // A share of the round trip: below 100 whenever the kernel takes any time
   EXPECT_LT(overhead, 100.0) << "Transfer overhead too high: " << overhead << "%";
 
   // Cleanup

@@ -649,8 +649,10 @@ make docker-dev        # or: make docker-dev-cuda
 #    perf_event_paranoid=4, perf stat in the privileged dev service works
 #    when run as root (uid 0) and is refused for the image's non-root user
 #    (uid 1001).
-#    For user profiling, lower the level on the host:
-sudo sysctl -w kernel.perf_event_paranoid=-1
+#    For user profiling, lower the level on the host to 2, which lets a user
+#    count the user-space events the perf backend asks for; the process's
+#    capabilities and the container's policy decide too (see Perf Profiling):
+sudo sysctl -w kernel.perf_event_paranoid=2
 
 # 3. Mount /dev/cpu for RAPL
 docker run --rm --privileged \

@@ -812,17 +812,6 @@ def test_a_test_name_is_drawn_up_to_the_longest_label():
     )
 
 
-def test_a_column_named_twice_is_read_from_its_last_place(tmp_path):
-    """A column the header names twice is read from its last place, once, as
-    bench summary reads it: the later wallMedian, and the later test name."""
-    cases = {case.name: case for case in CORPUS}
-    df = load_csv(write(cases["duplicate_wallMedian"], str(tmp_path)))
-    assert df["wallMedian"].tolist() == [20.0, 20.0]
-    assert list(df.columns).count("wallMedian") == 1 and "wallMedian.1" not in df.columns
-    df = load_csv(write(cases["duplicate_test"], str(tmp_path)))
-    assert df["test"].tolist() == ["Corpus.Other", "Corpus.Other"]
-
-
 def test_a_nul_is_kept_as_written_and_in_a_number_is_no_number(tmp_path):
     """A NUL in a test name and in the host name the report copies is kept,
     where pandas would end the field at it, and a timing cell holding one

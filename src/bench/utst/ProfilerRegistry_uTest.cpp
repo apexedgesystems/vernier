@@ -23,7 +23,7 @@
 #include "src/bench/inc/Profiler.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
-#include "src/bench/utst/SamplingRateTable.hpp"
+#include "src/bench/utst/SharedTables.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
 #include <gtest/gtest.h>

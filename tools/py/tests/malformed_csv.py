@@ -128,6 +128,7 @@ def nothing(path):
 
 
 GOOD = text(HEADER, rows())
+NO_TEST = [c for c in HEADER if c != "test"]
 FIRST, SECOND = (",".join(r) for r in rows())
 HEAD = ",".join(HEADER)
 ROW_REST = FIRST.split(",", 1)[1]
@@ -192,15 +193,23 @@ CORPUS = [
         "columns named as those bench-plot adds to its own tables",
         writes(text(HEADER + INTERNAL_NAMES, [r + ["a", "b", "c", "d"] for r in rows()])),
     ),
-    Case(
+    refused(
         "duplicate_wallMedian",
         "a second wallMedian column after the last",
         writes(text(HEADER + ["wallMedian"], [r + ["20.0"] for r in rows()])),
+        "column 'wallMedian' appears more than once in the header",
     ),
-    Case(
+    refused(
         "duplicate_test",
         "a second test column after the last",
         writes(text(HEADER + ["test"], [r + ["Corpus.Other"] for r in rows()])),
+        "column 'test' appears more than once in the header",
+    ),
+    refused(
+        "duplicate_and_no_test",
+        "a second wallMedian column in a file with no test column",
+        writes(text(NO_TEST + ["wallMedian"], [r + ["20.0"] for r in rows(NO_TEST)])),
+        "column 'wallMedian' appears more than once in the header",
     ),
     Case(
         "short_row",

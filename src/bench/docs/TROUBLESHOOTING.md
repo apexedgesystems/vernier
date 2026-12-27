@@ -6,6 +6,10 @@
 
 Solutions to common issues when using the benchmarking framework. This guide covers measurement problems, build issues, profiling, containers, and more.
 
+The C++ blocks here are fragments: statements of a test's body, or of the code
+it calls. The CPU guide's
+[Your First Benchmark](CPU_GUIDE.md#your-first-benchmark) is a whole test file.
+
 ---
 
 ## Table of Contents
@@ -61,8 +65,10 @@ bench run ./MyComponent_PTEST --taskset 2-9
 # Check CPU usage
 top
 
-# Stop heavy services temporarily
-sudo systemctl stop docker mysqld
+# Stop a service that top shows using the CPU for the run, then start it again
+sudo systemctl stop <service>
+./MyComponent_PTEST --csv results.csv
+sudo systemctl start <service>
 ```
 
 **4. Check for thermal throttling**:
@@ -198,8 +204,17 @@ bench compare before.csv after.csv
 **5. Check warmup is sufficient**:
 
 ```bash
-# Look at warmup column in CSV
-grep "warmup" results.csv
+# Each row's warmup column, by name (the CSV schema says what it counts)
+python3 -c '
+import csv, sys
+path, *cols = sys.argv[1:]
+out = csv.writer(sys.stdout)
+out.writerow(cols)
+for row in csv.DictReader(open(path, newline="")):
+    if None in row or None in row.values():
+        sys.exit(f"{path}: a row whose cells do not match the header")
+    out.writerow([row[c] for c in cols])
+' results.csv test warmup
 ```
 
 ---
@@ -568,7 +583,7 @@ before any profiler or `--repeats` run.
 
 **Built-in watchdog:**
 
-Under `--profile X`, vernier arms a SIGALRM watchdog around each measured loop
+Under `--profile X`, vernier arms a watchdog around each measured loop
 (the repeats of `measured()` and `throughputLoop()`). A loop that runs longer
 than 300 s stops the run with exit status 2 and a diagnostic naming the test and
 the profile tool. `--profile-test-timeout <seconds>` changes the limit, and
@@ -577,7 +592,54 @@ whole number of seconds from 0 (a negative number, `30s`, text) stops the run
 before any test with exit status 2 and the accepted range. It is not armed
 without `--profile`, and it does not cover warmup, `--target-time`
 calibration, the profiler's own start and stop, `contentionRun()` or GPU
-measurements; an external `timeout` bounds those.
+measurements; an external `timeout` bounds those. The watchdog uses no
+`alarm()`, no SIGALRM and no interval timer, so a benchmark's own `alarm()`
+and SIGALRM handler, and gperftools sampling on the real-time timer
+(`CPUPROFILE_REALTIME`), work under `--profile`.
+
+A benchmark that has started no thread of its own is measured
+single-threaded: on Linux with glibc 2.34 or later the watchdog is a POSIX
+timer that signals the measuring thread with a real-time signal it takes
+while that signal's disposition is the default (the first free one from
+`SIGRTMIN` + 4); the signal stays the watchdog's for the life of the
+process, so after the first arming, sending it to the process, which its
+default action would end, does nothing. It starts no thread, so the C
+library and libstdc++ keep their single-threaded paths, as with
+`--profile-test-timeout 0`. One gap the watchdog's thread does not have: a
+single-threaded benchmark that blocks the watchdog's signal, or takes its
+disposition, inside its measured loop is not ended.
+
+A benchmark that has started threads of its own gains one more, the
+watchdog's: started by the first measured loop under `--profile`, parked
+between loops, kept until the process ends. Its allocator and atomic
+operations are on their multi-threaded paths with or without it: under
+`heaptrack`, `bpftrace` and `offcpu`, which start a thread, in a CUDA
+benchmark, whose runtime starts its own (`nsight`, `ncu`,
+`compute-sanitizer`), and in `contentionRun()`, whose workers are threads.
+`memcheck`'s leak check reports one block possibly lost, allocated as the
+watchdog's thread started. Under valgrind, the wrap `bench run` writes asks
+for valgrind's fair scheduler (`--fair-sched=try`), and so does the wrap a
+benchmark prints when nothing wraps it; a wrap written by hand should too.
+valgrind runs one thread at a time, and its default scheduler lets a thread
+that computes keep the others from running, the watchdog's among them, so a
+hung loop can be ended late or not at all; the fair scheduler takes the
+threads in turn. On a Jetson AGX Thor, a hung loop beside a thread of its own,
+so on the watchdog's thread, was ended 1.05 to 1.29 s after it started, with a
+1 s timeout, in all 36 runs under callgrind and memcheck with the fair
+scheduler, and late or not at all in all 36 with the default one. Two
+four-thread contention cases there counted 0.9 to 2.5 billion instructions a
+run under callgrind with the default scheduler, varying from run to run, and
+4.9 to 5.1 million with the fair one; a single-threaded benchmark's counts and
+time were the same with either. These are those runs, not limits. `try` keeps
+the default where valgrind has no fair scheduler for the platform, where `yes`
+would refuse to start. valgrind reads `VALGRIND_OPTS` and its `.valgrindrc`
+files before the command line, so a `--fair-sched` given there does not change
+the wrap's. A benchmark that starts no thread of its own gets the thread too
+where its measuring thread blocks the timer's signal when the loop starts, and
+on another C library or an older glibc; it then leaves the C library's
+single-threaded paths (glibc's `malloc` and `free` take their locks).
+`--profile-test-timeout 0` arms nothing: no timer, no signal handler, no
+thread.
 
 **Debug:**
 
@@ -649,35 +711,45 @@ const int N = 64;
 const int N = 1024 * 1024;
 ```
 
-**2. Transfer overhead dominates**:
+**2. The copies take most of each round trip**:
 
 ```bash
-# Check CSV: compare transferTimeUs against kernelTimeUs
-bench summary results.csv --json | grep -E "transferTimeUs|kernelTimeUs"
-# If transfer time rivals kernel time, transfers dominate
-
-# Keep data on GPU longer or use Unified Memory
+# One launch, the two copy medians and the round trip, by column name. A CSV
+# reader keeps a quoted test name (a measurement's label may hold a comma)
+# in one column, where splitting lines at commas would shift the columns
+python3 -c '
+import csv, sys
+path, *cols = sys.argv[1:]
+out = csv.writer(sys.stdout)
+out.writerow(cols)
+for row in csv.DictReader(open(path, newline="")):
+    if None in row or None in row.values():
+        sys.exit(f"{path}: a row whose cells do not match the header")
+    out.writerow([row[c] for c in cols])
+' results.csv test kernelTimeUs transferTimeUs wallMedian
 ```
 
-**3. Poor occupancy**:
+`kernelTimeUs` is one launch, `transferTimeUs` the two copy medians and
+`wallMedian` the round trip, each a median of its own, so the first two need
+not add up to the third and their ratio is not a share of one round trip. An
+Nsight Systems timeline shows which takes most of each round trip (the GPU
+guide's [Transfer Overhead](GPU_GUIDE.md#transfer-overhead)). If it is the
+copies, keep the data on the GPU longer or use Unified Memory.
 
-```bash
-grep "occupancy" results.csv
-# If <0.5, GPU underutilized
+**3. The launch shape**:
 
-# Try different block sizes
-./test --csv results_128.csv  # Try 128 threads/block
-./test --csv results_256.csv  # Try 256 threads/block
-```
+The `occupancy` column is the launch shape's estimate, not how busy the GPU
+was ([Occupancy](GPU_GUIDE.md#occupancy)). Compare block sizes by their times
+in one test (the GPU guide's [Block Size Sweep](GPU_GUIDE.md#block-size-sweep)),
+and measure the occupancy a kernel achieves with Nsight Compute.
 
-**4. Thermal throttling**:
+**4. The SM clock fell**:
 
-```bash
-# Monitor during test
-watch -n 1 nvidia-smi
-
-# Look for GPU clocks dropping
-```
+A row's `throttling` cell is 1 when NVML's SM clock fell more than 10% from
+the measured window's start to its end, and empty unless NVML reported both
+and the maximum SM clock. It says the clock changed, not why: the GPU guide's
+[High CV%](GPU_GUIDE.md#high-cv-unstable-results) item 2 shows how to find
+out.
 
 **Debug steps:**
 
@@ -685,25 +757,44 @@ watch -n 1 nvidia-smi
 # Profile to identify bottleneck (bench run starts it under nsys)
 bench run ./MyKernel_GPU_PTEST --profile nsight -- --gtest_filter="*CpuVsGpu*"
 
-# Check all GPU metrics in CSV
-cat results.csv | grep -E "(transfer|occupancy|speedup)"
+# The GPU columns this section reads, by name (the reader of item 2)
+python3 -c '
+import csv, sys
+path, *cols = sys.argv[1:]
+out = csv.writer(sys.stdout)
+out.writerow(cols)
+for row in csv.DictReader(open(path, newline="")):
+    if None in row or None in row.values():
+        sys.exit(f"{path}: a row whose cells do not match the header")
+    out.writerow([row[c] for c in cols])
+' results.csv test transferTimeUs occupancy speedupVsCpu
 ```
 
 ---
 
 ### NVML Warnings
 
-**Symptoms:**
+**Symptoms:** a `[gpu]` line naming the NVML cells that stay empty, once per
+run, for example
 
 ```
-Warning: NVML initialization failed
+[gpu] NVML did not initialize (<NVML's reason>): smClockMHz, throttling, powerDrawW, powerLimitW, temperatureC and temperatureDeltaC stay empty.
+[gpu] NVML reported no power limit (Not Supported): powerLimitW stays empty.
 ```
+
+A line saying that Vernier publishes NVML's endpoint power reading only for a
+measured window of 1.5 s or more is not one of these: NVML reported the
+reading, the window was shorter, and `powerDrawW` stays empty by Vernier's
+own rule ([Power and Thermal Columns](API_REFERENCE.md#power-and-thermal-columns));
+a window of 1.5 s or more fills it.
 
 **Impact:**
 
 - Non-fatal - tests still run
-- GPU clock monitoring disabled
-- No throttling detection
+- The cells the line names stay empty; in `result.stats.clocks` and
+  `powerThermal` those readings are 0, so read `isThrottling()` only when its
+  three clocks are above 0 (the GPU guide's
+  [High CV%](GPU_GUIDE.md#high-cv-unstable-results) item 2)
 
 **Solutions:**
 
@@ -798,7 +889,7 @@ When its first case creates the profiler, it prints:
 
 ```
 [FAIL] Profiler 'massif': missing: massif collects only when valgrind's massif runs the process, and valgrind does not run this one
-   Wrap it: valgrind --tool=massif --massif-out-file=./massif.out <this-binary> --profile massif [...]; or run it with bench run --profile massif, which wraps it.
+   Wrap it: valgrind --tool=massif --fair-sched=try --massif-out-file=./massif.out <this-binary> --profile massif [...]; or run it with bench run --profile massif, which wraps it.
    Nothing is collected for this request; the run will fail (exit status 4 if the tests pass).
 ```
 
@@ -808,10 +899,10 @@ runs under another tool than the requested one fails the same way, naming
 both (`--profile ncu needs ncu, and this process runs under nsys`).
 
 **Fix:** run it as the line says: `bench run <binary> --profile <name>`
-starts the binary under the tool (every name above but `rocprof`, and every
-mode but an Nsight kernel replay), or start it yourself with the printed
-command. Under the tool, the valgrind tools and heaptrack are confirmed from
-the process's own memory map. nsys, ncu, compute-sanitizer and rocprof cannot
+starts the binary under the tool (every name above but `rocprof`, a kernel
+replay included), or start it yourself with the printed command. Under the
+tool, the valgrind tools and heaptrack are confirmed from the process's own
+memory map. nsys, ncu, compute-sanitizer and rocprof cannot
 be confirmed from inside the process: the run proceeds with a `[WARN] ...
 unverified:` line that says so, and the tool's report is the evidence.
 
@@ -998,10 +1089,13 @@ sudo env PATH="$PATH" bench run ./test --profile ncu --cycles 3 --repeats 1 -- \
 sudo chown -R "$(id -u):$(id -g)" bench-out
 ```
 
-If you only need per-kernel metrics, the in-process CUPTI columns (kernel time,
-registers, shared memory, launch count) populate automatically with no nsys
-required; for occupancy / warp stalls / cache / roofline, use `ncu` (see
-`GPU_GUIDE.md`).
+If you need only a kernel's registers, shared memory and launch count, the
+in-process CUPTI columns hold them without nsys or ncu, where CUPTI is
+available
+([CUPTI In-Process Kernel Metrics](API_REFERENCE.md#cupti-in-process-kernel-metrics));
+the kernel's time is the harness's `kernelTimeUs`, from CUDA events. For
+occupancy, warp stalls, cache and roofline, use `ncu`
+([Using Nsight Compute](GPU_GUIDE.md#using-nsight-compute)).
 
 ---
 
@@ -1028,9 +1122,9 @@ sudo ./MyComponent_PTEST --profile rapl
 ```
 
 A file capability on the benchmark (`setcap cap_sys_rawio=ep`) is not
-enough alone: the device's mode still refuses an ordinary user. Walkthrough
-08's session showed both on a build-tree copy of its demo: given that
-capability, the copy loaded its libraries and was refused `denied`
+enough alone: the device's mode still refuses an ordinary user. Given that
+capability, a copy of walkthrough 08's demo loads its libraries and is refused
+`denied`
 ([Validate the Energy Steps](../demo/docs/08_RAPL_PROFILER.md#validate-the-energy-steps)).
 
 **`missing`: no device.** The msr driver is not loaded, or a container was
@@ -1124,10 +1218,11 @@ host's `kernel.perf_event_paranoid`, `CAP_PERFMON` and the container's policy
 decide. On the tested host, at `perf_event_paranoid=4`, `perf stat` in the
 privileged `dev` service works when run as root (uid 0) and is refused for the
 image's non-root user (uid 1001). For user profiling, lower the level on the
-host:
+host to 2, which lets a user count the user-space events the perf backend asks
+for ([perf Not Working](#perf-not-working)):
 
 ```bash
-sudo sysctl -w kernel.perf_event_paranoid=-1
+sudo sysctl -w kernel.perf_event_paranoid=2
 ```
 
 ---
@@ -1293,7 +1388,7 @@ pip install pandas matplotlib seaborn scipy
 **Symptoms:**
 
 ```
-Error: invalid arguments: input file not found: MyComponent.Test.perf/perf.data
+Error: invalid arguments: input not found: MyComponent.Test.perf/perf.data (a perf.data file, or the directory perf record --threads writes)
 ```
 
 or, when `perf.data` holds no samples,
@@ -1313,9 +1408,9 @@ Error: tool not found: FlameGraph scripts not found; set $FLAMEGRAPH_DIR or clon
 **1. Record call stacks, for long enough**: `--profile perf` on its own runs
 `perf stat` and writes only `stat.txt`. A flamegraph needs the `perf.data` that
 record mode writes, with samples in it. The measured phase starts once perf is
-sampling, but a phase of a few milliseconds holds few samples (with none,
-`perf report` says the file has no samples); `--target-time` lengthens the
-phase:
+sampling, but a phase of a few milliseconds holds few samples (with none, a
+`[perf] caveat:` line on stderr names the file, and `perf report` says it has
+no samples); `--target-time` lengthens the phase:
 
 ```bash
 ./MyComponent_PTEST --profile perf --profile-args "record -g" --target-time 250ms \
@@ -1493,8 +1588,10 @@ Include:
 
 **GPU not faster?**
 
-- [ ] Check transfer overhead %
-- [ ] Verify occupancy > 50%
+- [ ] Compare `kernelTimeUs` with `transferTimeUs`, then take an Nsight
+      Systems timeline for the copies' share
+- [ ] Compare block sizes by their times (the occupancy column is an
+      estimate)
 - [ ] Ensure workload is large enough
 
 **CSV not generated?**

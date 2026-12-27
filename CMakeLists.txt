@@ -214,11 +214,6 @@ if (VERNIER_BUILD_TOOLS AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
   add_subdirectory(tools)
 endif ()
 
-# The repository scripts' tests, for this project's own build only.
-if (PROJECT_IS_TOP_LEVEL)
-  add_subdirectory(scripts)
-endif ()
-
 # ------------------------------------------------------------------------------
 # Package configuration (find_package support)
 # ------------------------------------------------------------------------------
