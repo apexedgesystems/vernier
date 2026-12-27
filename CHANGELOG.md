@@ -9,6 +9,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `bench gpu-monitor` records `null` for a reading nvidia-smi
+  cannot give, and `diff` shows it as `unreadable`. Read a device's fields in
+  the JSON, `index` and `name` apart, as a value or `null`; earlier snapshots
+  still load.
+- **Breaking:** The Rust tools have no `cuda` feature, and build no CUDA
+  bindings where `nvcc` is on PATH. Drop `--features cuda` from a cargo command
+  that passes it.
 - **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
   headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
@@ -400,22 +407,6 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   and one that relied on exit 0 after a failed read now sees 1.
   ([#61](https://github.com/apexedgesystems/vernier/pull/61),
   [#79](https://github.com/apexedgesystems/vernier/pull/79))
-- **`bench gpu-monitor` records a reading nvidia-smi cannot give as null** --
-  `[N/A]` and `[Not Supported]` were recorded as 0.0, and `diff` then warned of
-  a change that did not happen. `diff` reports a reading only one snapshot holds
-  as `unreadable`, at info level, and a change in the GPU-idle or display-clock
-  throttle bit alone as none; `power_limit_w` is the limit in force,
-  `throttle_reasons` is read on drivers that know only
-  `clocks_throttle_reasons`, and a row whose index is not a number is left out.
-  **Action needed:** a reader of snapshot JSON takes null for any number, for
-  `throttle_reasons` and for `pstate`; field names are unchanged, and earlier
-  snapshot files load.
-- **The Rust tools have no `cuda` feature** -- nothing read it; it built the
-  `cuda-sys` bindings whenever `nvcc` was on PATH, which `make tools-rust` and
-  the tools-on CMake build no longer do. The unused test dependencies
-  `assert_cmd` and `predicates` are removed with it, and the lockfile holds 17
-  packages fewer. **Action needed:** drop `--features cuda` from a cargo
-  command that passes it.
 - `make cuda-check` builds every CUDA target and runs the GPU unit tests that
   need no device, and `make verify` runs it beside every other pull-request
   lane, the AddressSanitizer selection included.
@@ -433,41 +424,44 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
-- **Breaking:** `bench gpu-env` exits 1 where a check fails, as without a GPU.
-  Have a script that runs it on such a host accept that status; the report is
-  still printed, as text and with `--json`.
+- **Breaking:** `bench gpu-env` exits 1 where a check fails, and
+  `bench gpu-topo` where it finds no GPU. Have a script that runs either on
+  such a host accept that status; the report is still printed.
 - **Breaking:** `bench run` reads a `--csv` given after `--` as its own:
   `--analyze` summarises that file, and two different paths are refused. Give
   the path once.
-- **Breaking:** `bench gpu-topo` exits 1 where it finds no GPU. Have a script
-  that runs it on such a host accept that status; the report is still printed,
-  as text and with `--json`.
 - **Breaking:** The benchmark's numeric flags exit 2 on a value that is not a
   number in their range, naming the flag and the value, and `bench run` and
   `bench profile-all` refuse such a value before anything starts. Pass each
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
-- `bench run`'s `Running:` line quotes a word that holds a space or a quote.
-- `bench run` leaves `.bench.yaml`'s cycles, repeats and target_time out for a
-  `--quick` given after `--` too.
 - `bench run` names the profile that a wrapped tool wrote when the benchmark
   under it fails.
-- A signal that ends `bench run` or `bench profile-all` ends the benchmark too,
-  unless a tool started it (heaptrack, nsys, ncu, compute-sanitizer).
+- `bench run`'s `Running:` line quotes a word that holds a space or a quote.
+- `bench run` and `bench profile-all` end the benchmark too when a signal ends
+  them, unless a tool started it (heaptrack, nsys, ncu, compute-sanitizer).
 - `bench`'s text reports hold colour codes on a terminal only, and none where
   `NO_COLOR` is set. Set `CLICOLOR_FORCE=1` to keep them in a pipe.
 - `bench summary`, `bench compare`, `bench gpu-monitor` and `bench init` name
-  the file they cannot read or write.
-- `bench gpu-monitor snapshot` names nvidia-smi where it is not there, and
-  gives its message where it fails.
-- `bench compare` states its `--threshold` with every digit given.
-- `bench gpu-env` warns of an nsys or ncu that is on PATH and does not run.
+  the file they cannot read or write, and `bench gpu-monitor snapshot` names
+  nvidia-smi and gives its message where that fails.
+- `bench gpu-monitor` records the power limit in force, reads the throttle
+  reasons of older drivers too, and in `diff` takes a change of the GPU-idle or
+  display-clock bit alone as none.
+- `bench gpu-env` warns of an nsys or ncu that is on PATH and does not run, and
+  reports NVLink only where it joins two of the GPUs.
 - `bench gpu-topo` shows each GPU's NUMA node, CPU affinity and peer links as
   sysfs and `nvidia-smi topo -m` give them, and recommends the CPU affinity for
   a GPU on no NUMA node (`recommended_cpu_source` in `--json` says which it
   took).
-- `bench gpu-env` reports NVLink only where it joins two of the GPUs.
+- `bench-plot dashboard` without plotly writes its report into a folder beside
+  the page, named after it (`dashboard/` for `dashboard.html`), and with plotly
+  titles only the panels it draws. Have a script that reads the report's files
+  take them from that folder.
+- `bench-plot`'s latency plot draws each test's box from `wallP10` to
+  `wallP90` and its whiskers to `wallMin` and `wallMax`, so a far maximum
+  shows.
 - `MultiGpuMetrics::p2pEnabled` is true only when, after `withP2PAccess()`, a
   pair of the measured devices has peer access, and the console's
   `P2P enabled:` line then reads `yes`, otherwise `no`.
@@ -1265,15 +1259,6 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   ([#75](https://github.com/apexedgesystems/vernier/pull/75))
 - `bench run --profile compute-sanitizer` identifies truncated racecheck reports
   as incomplete. ([#75](https://github.com/apexedgesystems/vernier/pull/75))
-- `bench-plot dashboard` without plotly writes its static report into a folder
-  named after the page, beside it (`dashboard/` for the default
-  `dashboard.html`), where it wrote the report's files into the page's own
-  folder, the working directory by default; with plotly it titles only the
-  three panels it draws.
-- `bench-plot`'s latency plot draws each test's box from `wallP10` to
-  `wallP90` and its whiskers to `wallMin` and `wallMax`, where it drew the
-  five values' own quartiles and whiskers at most 1.5 IQR long, which hid a
-  far `wallMax`.
 - Time each measured repeat at the clock's own resolution, so a call shorter
   than a microsecond no longer records 0 us/call and a false `[UNSTABLE]`.
   ([#77](https://github.com/apexedgesystems/vernier/pull/77))
