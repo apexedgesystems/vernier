@@ -355,7 +355,8 @@ fn parse_row<'a>(
 /// a message, is counted as an editor counts it: each CRLF, lone CR or LF
 /// ends one, and blank lines count.
 pub fn load_csv_strict(path: &Path, needs: &[(&str, Need)]) -> Result<Vec<BenchRow>, Error> {
-    let bytes = std::fs::read(path).map_err(csv::Error::from)?;
+    let bytes = std::fs::read(path)
+        .map_err(|e| Error::InvalidArgs(format!("cannot read {}: {e}", path.display())))?;
     // Before any field is read: a byte that is not UTF-8 is named by its line.
     if let Err(e) = std::str::from_utf8(&bytes) {
         return Err(Error::Parse(format!(
@@ -501,6 +502,13 @@ mod tests {
 
         let result = load_csv_strict(tmp.path(), &[]);
         assert!(result.is_err());
+    }
+
+    /// @test A file that is not there is an error naming it.
+    #[test]
+    fn missing_file_is_named() {
+        let err = load_csv_strict(Path::new("/nonexistent/typo.csv"), &[]).unwrap_err();
+        assert!(err.to_string().contains("/nonexistent/typo.csv"), "{err}");
     }
 
     /// @test Missing required column returns an error.

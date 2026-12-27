@@ -411,6 +411,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `bench`'s text reports hold colour codes on a terminal only, and none where
   `NO_COLOR` is set. Set `CLICOLOR_FORCE=1` to keep them in a pipe.
+- `bench summary`, `bench compare` and `bench gpu-monitor diff` name the file
+  they cannot read.
 - `bench gpu-topo` shows each GPU's NUMA node, CPU affinity and peer links as
   sysfs and `nvidia-smi topo -m` give them, and recommends the CPU affinity for
   a GPU on no NUMA node (`recommended_cpu_source` in `--json` says which it

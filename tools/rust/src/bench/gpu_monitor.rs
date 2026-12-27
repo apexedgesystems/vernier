@@ -251,8 +251,10 @@ fn number(cell: &str) -> Option<f64> {
 
 /// Load a snapshot from a JSON file.
 pub fn load_snapshot(path: &Path) -> Result<GpuSnapshot, Error> {
-    let contents = std::fs::read_to_string(path)?;
-    serde_json::from_str(&contents).map_err(|e| Error::Parse(format!("invalid snapshot JSON: {e}")))
+    let contents = std::fs::read_to_string(path)
+        .map_err(|e| Error::InvalidArgs(format!("cannot read {}: {e}", path.display())))?;
+    serde_json::from_str(&contents)
+        .map_err(|e| Error::Parse(format!("invalid snapshot JSON in {}: {e}", path.display())))
 }
 
 /// Save a snapshot to a JSON file.
@@ -1080,6 +1082,20 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    /// @test A file that is not there, or is no snapshot, is an error naming it.
+    #[test]
+    fn a_file_that_does_not_load_is_named() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("after.json");
+        let named = || {
+            let err = load_snapshot(&path).expect_err("no snapshot").to_string();
+            assert!(err.contains(path.to_str().expect("UTF-8")), "{err}");
+        };
+        named();
+        std::fs::write(&path, "test,wallMedian\n").expect("write");
+        named();
     }
 
     /// @test A row whose index is not a number, or that has not one cell for
