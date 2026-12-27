@@ -795,25 +795,10 @@ fn compare_threshold_boundary_is_neutral() {
     assert!(out.contains("REGRESSION"), "{out}");
 }
 
-/// `text` without its ANSI colour sequences.
-fn strip_ansi(text: &str) -> String {
-    let mut plain = String::new();
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            chars.by_ref().find(|&c| c == 'm');
-        } else {
-            plain.push(c);
-        }
-    }
-    plain
-}
-
 /// The one row of a summary or comparison table whose first cell is @p name,
-/// as a reader sees it: ANSI colour sequences stripped, every run of spaces
-/// one space, none at either end.
+/// every run of spaces one space, none at either end.
 fn table_row(out: &str, name: &str) -> String {
-    let rows: Vec<String> = strip_ansi(out)
+    let rows: Vec<String> = out
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|row| row.split(' ').next() == Some(name))
@@ -840,8 +825,7 @@ fn labels(base: &str, cand: &str, threshold: &str) -> Vec<(String, String)> {
         })
         .collect();
 
-    let (_, out, _) = run(&["compare", base, cand, "--threshold", threshold]);
-    let table = strip_ansi(&out);
+    let (_, table, _) = run(&["compare", base, cand, "--threshold", threshold]);
     let (_, markdown, _) = run(&[
         "compare",
         base,
@@ -851,15 +835,8 @@ fn labels(base: &str, cand: &str, threshold: &str) -> Vec<(String, String)> {
         "--markdown",
     ]);
     for (test, label) in &json {
-        let row = table
-            .lines()
-            .find(|line| line.split_whitespace().next() == Some(test.as_str()))
-            .expect("table row");
-        assert_eq!(
-            row.split_whitespace().last(),
-            Some(label.as_str()),
-            "{table}"
-        );
+        let row = table_row(&table, test);
+        assert!(row.ends_with(&format!(" {label}")), "{table}");
         let row = markdown
             .lines()
             .find(|line| line.starts_with(&format!("| {test} |")))
@@ -903,14 +880,8 @@ fn compare_decimal_threshold_boundary() {
 
     // 1 -> 1.05 prints as +5.0% and is neutral beside it.
     let (_, out, _) = run(&["compare", &base, &fixture("compare_boundary_at.csv")]);
-    let up: Vec<String> = strip_ansi(&out)
-        .lines()
-        .find(|line| line.starts_with("Edge.Up"))
-        .expect("Edge.Up row")
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    assert_eq!(up[4..], ["+5.0%", "1.0%", "1.0%", "neutral"], "{out}");
+    let up = table_row(&out, "Edge.Up");
+    assert!(up.ends_with(" +5.0% 1.0% 1.0% neutral"), "{out}");
 }
 
 /// @test A finite change near the largest double is labelled against a huge
