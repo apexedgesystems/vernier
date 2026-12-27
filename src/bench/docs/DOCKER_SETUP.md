@@ -53,6 +53,8 @@ docker run --rm --gpus all ubuntu:24.04 nvidia-smi -L
   22.04's (3.22) does not
 - A C++20 compiler (`build-essential`), `cmake`, and `git` with
   `ca-certificates`, for the sources CMake fetches (vernier, GoogleTest)
+- `valgrind`, whose headers vernier is built with
+  (`-DVERNIER_USE_VALGRIND_REQUESTS=OFF` builds without them)
 - GPU: a CUDA 12 or newer development image
 
 ---
@@ -94,12 +96,13 @@ FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Compiler, CMake, and git for the sources CMake fetches
+# Compiler, CMake, git for the sources CMake fetches, valgrind for its headers
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
     cmake \
     git \
+    valgrind \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy source code
@@ -132,6 +135,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     cmake \
     git \
+    valgrind \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
@@ -177,6 +181,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     cmake \
     git \
+    valgrind \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace

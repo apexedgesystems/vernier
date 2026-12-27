@@ -1,15 +1,17 @@
 /**
  * @file HelgrindRequests.cpp
  * @brief libbench's helgrind client requests: the one place it includes
- *        valgrind's helgrind.h, the copy in src/bench/third_party/valgrind.
+ *        valgrind's helgrind.h.
  */
 
 #include "src/bench/inc/HelgrindRequests.hpp"
 
-// The copy libbench carries, so every build has the requests whatever its
-// machine has installed. NVALGRIND, defined by the build or by valgrind.h
-// itself on a platform valgrind does not support, compiles them out.
-#include "src/bench/third_party/valgrind/helgrind.h"
+// NVALGRIND compiles the requests out. The build defines it with
+// VERNIER_USE_VALGRIND_REQUESTS off, where the header may be absent;
+// valgrind.h defines it on a platform it does not support.
+#if !defined(NVALGRIND)
+#include <valgrind/helgrind.h>
+#endif
 
 namespace vernier {
 namespace bench {
@@ -17,34 +19,27 @@ namespace helgrind {
 
 /* ----------------------------- API ----------------------------- */
 
-bool requestsBuiltIn() noexcept {
 #if defined(NVALGRIND)
-  return false;
-#else
-  return true;
-#endif
-}
 
-// Under NVALGRIND the macros would still copy their arguments into locals they
-// then leave unused, so the calls are left out instead.
+bool requestsBuiltIn() noexcept { return false; }
+
+void disableChecking(void* /*addr*/, std::size_t /*len*/) noexcept {}
+
+void enableChecking(void* /*addr*/, std::size_t /*len*/) noexcept {}
+
+#else
+
+bool requestsBuiltIn() noexcept { return true; }
 
 void disableChecking(void* addr, std::size_t len) noexcept {
-#if defined(NVALGRIND)
-  (void)addr;
-  (void)len;
-#else
   VALGRIND_HG_DISABLE_CHECKING(addr, len);
-#endif
 }
 
 void enableChecking(void* addr, std::size_t len) noexcept {
-#if defined(NVALGRIND)
-  (void)addr;
-  (void)len;
-#else
   VALGRIND_HG_ENABLE_CHECKING(addr, len);
-#endif
 }
+
+#endif
 
 } // namespace helgrind
 } // namespace bench

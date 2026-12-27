@@ -81,6 +81,10 @@ option(VERNIER_USE_CUPTI "Collect CUPTI kernel records in GPU builds when the to
 # Off builds the GPU harness without NVML, so it samples no GPU clock, power or
 # temperature. A system without NVML builds the same way.
 option(VERNIER_USE_NVML "Sample GPU clocks, power and temperature through NVML when found" ON)
+# On, configure fails without valgrind's headers. Off builds the library without
+# valgrind's client requests: callgrind_control then switches callgrind's
+# measured window, and helgrind reports contentionRun's start gate.
+option(VERNIER_USE_VALGRIND_REQUESTS "Make valgrind's client requests, from its headers" ON)
 option(PROJECT_BUILD_DOCS "Enable Doxygen doc targets" ON)
 option(ENABLE_CLANG_TIDY "Enable clang-tidy integration" OFF)
 

@@ -6,11 +6,12 @@
  *
  * StartGate synchronises its threads through atomic flags, which helgrind
  * cannot see as synchronisation, so it asks helgrind to leave those flags
- * unchecked while the gate exists. libbench makes the requests, from the copy
- * of valgrind's helgrind.h it carries: whether they are made is decided once,
- * when libbench is built (they are, unless NVALGRIND is defined), and is the
- * same for every benchmark that loads it, whatever that benchmark's own build
- * has. No valgrind macro reaches a benchmark through this header.
+ * unchecked while the gate exists. libbench makes the requests, from valgrind's
+ * helgrind.h: whether they are made is decided once, when libbench is built
+ * (they are, unless NVALGRIND is defined, by VERNIER_USE_VALGRIND_REQUESTS off
+ * or by a valgrind.h that does not support the platform), and is the same for
+ * every benchmark that loads it, whatever that benchmark's own build has. No
+ * valgrind macro reaches a benchmark through this header.
  */
 
 #include <cstddef>

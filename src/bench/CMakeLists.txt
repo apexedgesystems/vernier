@@ -130,6 +130,24 @@ if (VERNIER_LINK_TCMALLOC)
   endif ()
 endif ()
 
+# valgrind's client requests (VERNIER_USE_VALGRIND_REQUESTS) need its headers.
+# Off defines NVALGRIND, valgrind's own macro for compiling them out, for this
+# directory: the tests build as the library does, and no consumer inherits it.
+if (VERNIER_USE_VALGRIND_REQUESTS)
+  find_path(VALGRIND_INCLUDE_DIR valgrind/callgrind.h)
+  if (NOT VALGRIND_INCLUDE_DIR)
+    message(
+      FATAL_ERROR
+        "VERNIER_USE_VALGRIND_REQUESTS=ON but valgrind/callgrind.h was not found: install "
+        "valgrind (apt install valgrind), or configure with -DVERNIER_USE_VALGRIND_REQUESTS=OFF "
+        "to build without valgrind's client requests"
+    )
+  endif ()
+  target_include_directories(${LIB_NAME} PRIVATE "${VALGRIND_INCLUDE_DIR}")
+else ()
+  add_compile_definitions(NVALGRIND)
+endif ()
+
 # What was built in, PUBLIC: the backend's source and every consumer of the
 # bench target, the tests among them, read the library's answer here instead
 # of what their own include path holds (ProfilerGperf.hpp).

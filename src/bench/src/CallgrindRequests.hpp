@@ -14,8 +14,9 @@ namespace vernier {
 namespace bench {
 namespace callgrind {
 
-/// Whether this build compiled the requests in: every build does, from the
-/// copy of callgrind.h that libbench carries, unless NVALGRIND is defined.
+/// Whether this build compiled the requests in: false when NVALGRIND was
+/// defined, by the build (VERNIER_USE_VALGRIND_REQUESTS off) or by a valgrind.h
+/// that does not support the platform.
 [[nodiscard]] bool requestsBuiltIn() noexcept;
 
 /// The first call in a process drops what callgrind has counted so far

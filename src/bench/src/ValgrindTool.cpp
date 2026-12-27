@@ -14,6 +14,9 @@
 #include <sstream>
 #include <utility>
 
+#include "src/bench/inc/HelgrindRequests.hpp"
+#include "src/bench/src/CallgrindRequests.hpp"
+
 namespace vernier {
 namespace bench {
 namespace valgrind_tool {
@@ -45,6 +48,17 @@ std::string wordsText(const std::string& profileArgs) { return join(modeWords(pr
 std::string requestText(const std::string& backend, const std::string& profileArgs) {
   const std::string WORDS = wordsText(profileArgs);
   return "--profile " + backend + (WORDS.empty() ? std::string{} : " --profile-args " + WORDS);
+}
+
+/** @brief What @p tool loses where this libbench lacks its client requests; empty for nothing. */
+std::string lostWithoutRequests(const std::string& tool) {
+  if (tool == "callgrind" && !callgrind::requestsBuiltIn()) {
+    return "under a wrap started by hand only callgrind_control can switch the measured window";
+  }
+  if (tool == "helgrind" && !helgrind::requestsBuiltIn()) {
+    return "helgrind reports contentionRun's start gate as data races";
+  }
+  return {};
 }
 
 } // namespace
@@ -323,6 +337,17 @@ ReadinessResult decideCollection(const std::string& backend, const ValgrindMode&
                          remedy, ctx);
   }
   ReadinessResult result = probeTool(backend, mode, ctx);
+  const std::string LOST = lostWithoutRequests(mode.tool);
+  if (result.cause == ReadinessCause::READY && !LOST.empty()) {
+    result =
+        readinessResult(ReadinessCause::CAVEAT,
+                        result.report.message +
+                            ", but this libbench was built without valgrind's client "
+                            "requests: " +
+                            LOST,
+                        "Reconfigure with -DVERNIER_USE_VALGRIND_REQUESTS=ON, against valgrind "
+                        "headers that support this platform, and rebuild.");
+  }
   result.plan = std::make_shared<ValgrindPlan>();
   return result;
 }

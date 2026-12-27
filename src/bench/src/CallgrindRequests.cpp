@@ -1,18 +1,19 @@
 /**
  * @file CallgrindRequests.cpp
  * @brief libbench's callgrind client requests: the one place it includes
- *        valgrind's callgrind.h, the copy in src/bench/third_party/valgrind.
+ *        valgrind's callgrind.h.
  */
 
 #include "src/bench/src/CallgrindRequests.hpp"
 
 #include <atomic>
 
-// The copy libbench carries, so every build has the requests whatever its
-// machine has installed. NVALGRIND, defined by the build or by valgrind.h
-// itself on a platform valgrind does not support, reduces each request to
-// nothing.
-#include "src/bench/third_party/valgrind/callgrind.h"
+// NVALGRIND compiles the requests out. The build defines it with
+// VERNIER_USE_VALGRIND_REQUESTS off, where the header may be absent;
+// valgrind.h defines it on a platform it does not support.
+#if !defined(NVALGRIND)
+#include <valgrind/callgrind.h>
+#endif
 
 namespace vernier {
 namespace bench {
@@ -20,13 +21,19 @@ namespace callgrind {
 
 /* ----------------------------- API ----------------------------- */
 
-bool requestsBuiltIn() noexcept {
 #if defined(NVALGRIND)
-  return false;
+
+bool requestsBuiltIn() noexcept { return false; }
+
+void zeroStatsOnce() noexcept {}
+
+void startInstrumentation() noexcept {}
+
+void stopInstrumentation() noexcept {}
+
 #else
-  return true;
-#endif
-}
+
+bool requestsBuiltIn() noexcept { return true; }
 
 void zeroStatsOnce() noexcept {
   static std::atomic<bool> zeroed{false};
@@ -39,6 +46,8 @@ void zeroStatsOnce() noexcept {
 void startInstrumentation() noexcept { CALLGRIND_START_INSTRUMENTATION; }
 
 void stopInstrumentation() noexcept { CALLGRIND_STOP_INSTRUMENTATION; }
+
+#endif
 
 } // namespace callgrind
 } // namespace bench

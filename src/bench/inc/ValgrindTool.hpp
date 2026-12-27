@@ -189,6 +189,10 @@ struct ValgrindPlan final : ReadinessPlan {
  * doctor's scopes (whose process is never wrapped), decideRuntime() at the
  * runtime scope on @p identity, or, when it is null, on the map of @p ctx's
  * process.
+ *
+ * At the doctor's scopes callgrind and helgrind are a CAVEAT, saying what is
+ * lost, where the tool starts and this libbench was built without valgrind's
+ * client requests (VERNIER_USE_VALGRIND_REQUESTS off).
  */
 [[nodiscard]] ReadinessResult decideCollection(const std::string& backend, const ValgrindMode& mode,
                                                const ReadinessRequest& request,
