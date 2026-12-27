@@ -155,23 +155,24 @@ fn summary_prints_table() {
     );
 }
 
+/// @test --sort orders the table: the lowest median, the highest CV or the
+/// highest throughput first.
 #[test]
-fn summary_sort_by_median() {
-    let (code, out, _) = run(&["summary", &fixture("sample_bench.csv"), "--sort", "median"]);
-    assert_eq!(code, 0);
-    assert!(out.contains("sorted by median"));
-}
-
-#[test]
-fn summary_sort_by_throughput() {
-    let (code, out, _) = run(&[
-        "summary",
-        &fixture("sample_bench.csv"),
-        "--sort",
-        "throughput",
-    ]);
-    assert_eq!(code, 0);
-    assert!(out.contains("sorted by throughput"));
+fn summary_sort_orders_the_rows() {
+    let [latency, throughput, lock] = ["Queue.Latency", "Queue.Throughput", "Lock.Contended"];
+    for (sort, order) in [
+        ("median", [latency, throughput, lock]),
+        ("cv", [lock, latency, throughput]),
+        ("throughput", [latency, throughput, lock]),
+    ] {
+        let (code, out, _) = run(&["summary", &fixture("sample_bench.csv"), "--sort", sort]);
+        assert_eq!(code, 0);
+        let said = format!("sorted by {sort}");
+        assert!(out.to_lowercase().contains(&said), "{out}");
+        let names = out.lines().filter_map(|line| line.split(' ').next());
+        let names: Vec<&str> = names.filter(|name| name.contains('.')).collect();
+        assert_eq!(names, order, "{sort}");
+    }
 }
 
 /// Summary JSON rows by test name.
@@ -5616,15 +5617,15 @@ fn run_profile_all(
     )
 }
 
-/// @test A --quick given to profile-all takes precedence over the file's
-/// cycles and repeats, as for bench run; a --cycles given beside it reaches
-/// each run too.
+/// @test profile-all gives each run the file's cycles and repeats. A --quick
+/// takes precedence over them, as for bench run; a --cycles given beside it
+/// reaches each run too.
 #[test]
 fn profile_all_quick_takes_precedence_over_the_files_sizes() {
     let rig = profile_all_rig();
     bench_yaml(&rig, "cycles: 10000\nrepeats: 10\n");
     let out = rig.dir.path().join("out");
-    for extra in [&["--quick"][..], &["--quick", "--cycles", "7"][..]] {
+    for extra in [&[][..], &["--quick"], &["--quick", "--cycles", "7"]] {
         let given = output_of(
             Command::new(bin())
                 .arg("profile-all")
@@ -5641,14 +5642,13 @@ fn profile_all_quick_takes_precedence_over_the_files_sizes() {
             String::from_utf8_lossy(&given.stderr)
         );
     }
-    let perf = out.join("perf");
+    let perf = out.join("perf").display().to_string();
     assert_eq!(
         std::fs::read_to_string(&rig.log).unwrap_or_default(),
         format!(
-            "bench --quick --profile perf --profile-output-dir {}\n\
-             bench --quick --cycles 7 --profile perf --profile-output-dir {}\n",
-            perf.display(),
-            perf.display()
+            "bench --cycles 10000 --repeats 10 --profile perf --profile-output-dir {perf}\n\
+             bench --quick --profile perf --profile-output-dir {perf}\n\
+             bench --quick --cycles 7 --profile perf --profile-output-dir {perf}\n"
         )
     );
 }
@@ -6439,14 +6439,18 @@ fn doctor_json_require_keeps_its_status_with_a_stderr_no_one_reads() {
     }
 }
 
-/// @test --json alone prints the document and exits with the binary's status.
+/// @test --json alone prints the document and exits with the binary's status;
+/// a binary that a signal ends gives 1.
 #[test]
 fn doctor_json_prints_the_document() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let bench = doctor_stand_in(dir.path(), DOCTOR_DOC);
+    let bench = dir.path().join("doctor_bench");
+    let script = "#!/bin/sh\n[ $1 = --profile-check ] && kill -9 $$\ncat <<E\n";
+    write_executable(&bench, &format!("{script}{DOCTOR_DOC}E\nexit 3\n"));
     let (rc, out, err) = run_doctor(&[&bench.to_string_lossy(), "--json"]);
-    assert_eq!(rc, 0, "{err}");
+    assert_eq!(rc, 3, "{err}");
     assert_eq!(out, DOCTOR_DOC);
+    assert_eq!(run_doctor(&[&bench.to_string_lossy()]).0, 1);
 }
 
 /// @test A binary whose doctor prints no valid document is an error on
