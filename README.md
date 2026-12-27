@@ -303,9 +303,10 @@ See [tools/README.md](tools/README.md) for full CLI documentation.
   when the toolchain supports it (Clang 21 / GCC 13+)
 - CMake 3.24+
 - GoogleTest (auto-fetched via CMake FetchContent)
-- valgrind's headers (the `valgrind` package), to build the library;
-  `-DVERNIER_USE_VALGRIND_REQUESTS=OFF` builds it without valgrind's client
-  requests, and the doctor then says what `callgrind` and `helgrind` lose
+- valgrind's headers (the `valgrind` package, 3.25 or newer for RISC-V), to
+  build the library; `-DVERNIER_USE_VALGRIND_REQUESTS=OFF` builds it without
+  valgrind's client requests, and the doctor then says what `callgrind` and
+  `helgrind` lose
 - Linux
 
 **Optional:**

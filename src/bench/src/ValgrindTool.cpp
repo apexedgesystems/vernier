@@ -339,14 +339,13 @@ ReadinessResult decideCollection(const std::string& backend, const ValgrindMode&
   ReadinessResult result = probeTool(backend, mode, ctx);
   const std::string LOST = lostWithoutRequests(mode.tool);
   if (result.cause == ReadinessCause::READY && !LOST.empty()) {
-    result =
-        readinessResult(ReadinessCause::CAVEAT,
-                        result.report.message +
-                            ", but this libbench was built without valgrind's client "
-                            "requests: " +
-                            LOST,
-                        "Reconfigure with -DVERNIER_USE_VALGRIND_REQUESTS=ON, against valgrind "
-                        "headers that support this platform, and rebuild.");
+    result = readinessResult(ReadinessCause::CAVEAT,
+                             result.report.message +
+                                 ", but this libbench was built without valgrind's client "
+                                 "requests: " +
+                                 LOST,
+                             "Reconfigure with -DVERNIER_USE_VALGRIND_REQUESTS=ON, which needs "
+                             "valgrind's headers, and rebuild.");
   }
   result.plan = std::make_shared<ValgrindPlan>();
   return result;
