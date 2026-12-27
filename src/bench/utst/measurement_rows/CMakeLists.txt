@@ -60,14 +60,16 @@ target_compile_definitions(
 add_dependencies(TestMeasurementRows MeasurementRowsProbe)
 
 # ------------------------------------------------------------------------------
-# CLI Agreement (1 test, where the CLI tools are built)
+# CLI Agreement, Real Runs (2 tests, where the CLI tools are built)
 # ------------------------------------------------------------------------------
 # A test of the CLI's own suite, run by cargo with the fixture's path: what
 # bench summary and bench compare read from the fixture's CSV. cargo_test.sh
 # passes it only when cargo exits 0 and reports the test passed, so a missing
 # cargo, crate or fixture, a stale lockfile or a renamed test fails it. Cargo
 # removes nothing from the crate cache it shares with the tools build. The
-# nested build's jobs are reserved from ctest's parallel slots.
+# nested build's jobs are reserved from ctest's parallel slots. Real Runs is
+# another: what bench run --profile gperf and bench doctor give for the
+# fixture, where libbench is built with gperftools.
 # ------------------------------------------------------------------------------
 
 if (VERNIER_BUILD_TOOLS)
@@ -80,8 +82,19 @@ if (VERNIER_BUILD_TOOLS)
       measurement_rows_cli_agreement --manifest-path "${PROJECT_SOURCE_DIR}/tools/rust/Cargo.toml"
       --target-dir "${CMAKE_BINARY_DIR}/rust-test-target" --jobs ${_rows_cargo_jobs} --test bench
   )
+  set(_rows_cli_tests MeasurementRows.CliAgreement)
+  if (GPERF_PROFILER_LIB AND GPERF_PROFILER_INCLUDE_DIR)
+    add_test(
+      NAME MeasurementRows.RealRuns
+      COMMAND
+        sh "${CMAKE_CURRENT_SOURCE_DIR}/cargo_test.sh" "${CARGO_EXECUTABLE}"
+        measurement_rows_real_runs --manifest-path "${PROJECT_SOURCE_DIR}/tools/rust/Cargo.toml"
+        --target-dir "${CMAKE_BINARY_DIR}/rust-test-target" --jobs ${_rows_cargo_jobs} --test bench
+    )
+    list(APPEND _rows_cli_tests MeasurementRows.RealRuns)
+  endif ()
   set_tests_properties(
-    MeasurementRows.CliAgreement
+    ${_rows_cli_tests}
     PROPERTIES
       LABELS
       "benchmarking;rows;component"
@@ -89,43 +102,5 @@ if (VERNIER_BUILD_TOOLS)
       "MEASUREMENT_ROWS_PROBE=$<TARGET_FILE:MeasurementRowsProbe>;CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never"
       PROCESSORS
       ${_rows_cargo_jobs}
-  )
-
-  # ----------------------------------------------------------------------------
-  # Real Runs (1 test)
-  # ----------------------------------------------------------------------------
-  # The CLI with this benchmark, as a user runs one: bench run --profile gperf
-  # records the profiler and its profile's folder in the row, bench doctor
-  # answers for that request, and an unknown profiler fails the run. Run by
-  # cargo as CLI Agreement is, in its target directory, so the crate and the
-  # CLI are built once for both. Where libbench was built without gperftools
-  # (no GPERF_PROFILER_LIB) the test prints why and is skipped; the test's
-  # output is shown (RUST_TEST_NOCAPTURE) so that line reaches CTest.
-  # ----------------------------------------------------------------------------
-
-  if (GPERF_PROFILER_LIB)
-    set(_rows_gperf 1)
-  else ()
-    set(_rows_gperf 0)
-  endif ()
-  add_test(
-    NAME MeasurementRows.RealRuns
-    COMMAND
-      sh "${CMAKE_CURRENT_SOURCE_DIR}/cargo_test.sh" "${CARGO_EXECUTABLE}"
-      measurement_rows_real_runs --manifest-path "${PROJECT_SOURCE_DIR}/tools/rust/Cargo.toml"
-      --target-dir "${CMAKE_BINARY_DIR}/rust-test-target" --jobs ${_rows_cargo_jobs} --test
-      real_runs
-  )
-  set_tests_properties(
-    MeasurementRows.RealRuns
-    PROPERTIES
-      LABELS
-      "benchmarking;rows;component"
-      ENVIRONMENT
-      "MEASUREMENT_ROWS_PROBE=$<TARGET_FILE:MeasurementRowsProbe>;MEASUREMENT_ROWS_GPERF=${_rows_gperf};RUST_TEST_NOCAPTURE=1;CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never"
-      PROCESSORS
-      ${_rows_cargo_jobs}
-      SKIP_REGULAR_EXPRESSION
-      "MeasurementRows\\.RealRuns skipped: "
   )
 endif ()

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::RwLock;
@@ -6921,6 +6922,44 @@ fn measurement_rows_cli_agreement() {
     );
     assert_eq!(sorted_strings(&migration["baseline_only"], None), missing);
     assert_eq!(sorted_strings(&migration["candidate_only"], None), new);
+}
+
+/// @test The CLI and a real benchmark agree on a profile request: bench run
+/// gives the fixture's row the profiler and the folder that holds its profile,
+/// and bench doctor --require exits 0 with the request's row ready.
+#[test]
+#[ignore = "runs the measurement-rows fixture, which CTest names in MEASUREMENT_ROWS_PROBE"]
+fn measurement_rows_real_runs() {
+    let probe = std::env::var("MEASUREMENT_ROWS_PROBE").expect("MEASUREMENT_ROWS_PROBE");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut bench = Command::new(bin());
+    bench
+        .args(["run", &probe, "--csv", "rows.csv", "--profile", "gperf"])
+        .args(["--profile-output-dir", "profiles", "--"])
+        .args("--gtest_filter=Rows.OneMeasurement --cycles 50 --repeats 3".split(' '))
+        .current_dir(&dir);
+    let out = output_of(&mut bench);
+    assert!(out.status.success(), "{out:?}");
+
+    let mut reader = csv::Reader::from_path(dir.path().join("rows.csv")).expect("open the CSV");
+    let rows: Vec<HashMap<String, String>> = reader
+        .deserialize()
+        .map(|row| row.expect("a row"))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["profileTool"], "gperf");
+    let folder = Path::new(&rows[0]["profileDir"]);
+    assert!(folder.starts_with("profiles"), "{folder:?}");
+    let profile = std::fs::metadata(dir.path().join(folder).join("cpu.prof"));
+    assert!(profile.expect("the profile").len() > 0);
+
+    let doctor = ["doctor", &probe, "--profile", "gperf"];
+    let (document, _) = bench_json(
+        &[&doctor[..], &["--require", "gperf", "--json"]].concat(),
+        0,
+    );
+    assert_eq!(document["selected"]["name"], "gperf");
+    assert_eq!(document["selected"]["status"], "ok");
 }
 
 /* ----------------------------- Run: jemalloc ----------------------------- */
