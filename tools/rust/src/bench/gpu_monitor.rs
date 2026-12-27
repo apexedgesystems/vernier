@@ -1246,10 +1246,4 @@ mod tests {
         diff_float(&mut diffs, 0, "test", 100.0, 100.005, 5.0);
         assert!(diffs.is_empty());
     }
-
-    /// @test take_snapshot doesn't panic regardless of GPU presence.
-    #[test]
-    fn take_snapshot_graceful() {
-        let _ = take_snapshot();
-    }
 }

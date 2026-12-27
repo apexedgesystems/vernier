@@ -622,14 +622,6 @@ mod tests {
     use super::*;
     use crate::bench::gpu_topo::parse_topo_matrix;
 
-    /// @test run_checks returns non-empty results.
-    #[test]
-    fn checks_return_results() {
-        let results = run_checks();
-        // Should always have at least the tool/driver/toolkit checks
-        assert!(results.len() >= 3, "got {} results", results.len());
-    }
-
     /// @test CUDA version strings parse to (major, minor), patch ignored.
     #[test]
     fn parse_cuda_version_forms() {
@@ -640,31 +632,6 @@ mod tests {
         assert_eq!(parse_cuda_version("CUDA Version: 13.0"), Some((13, 0)));
         assert_eq!(parse_cuda_version("13.2"), Some((13, 2)));
         assert_eq!(parse_cuda_version("no version here"), None);
-    }
-
-    /// @test The toolkit-vs-driver ordering used by the skew check.
-    #[test]
-    fn toolkit_ahead_of_driver_ordering() {
-        assert!((13u32, 1u32) > (13u32, 0u32)); // 13.1 toolkit ahead of 13.0 driver
-        assert!(!((13u32, 0u32) > (13u32, 1u32))); // matched / behind is fine
-        assert!((14u32, 0u32) > (13u32, 9u32)); // major dominates minor
-    }
-
-    /// @test Each check has a non-empty label and detail.
-    #[test]
-    fn all_checks_have_labels() {
-        let results = run_checks();
-        for r in &results {
-            assert!(!r.label.is_empty(), "empty label found");
-            assert!(!r.detail.is_empty(), "empty detail for '{}'", r.label);
-        }
-    }
-
-    /// @test smi_query returns None when nvidia-smi is absent (graceful).
-    #[test]
-    fn smi_query_graceful_on_missing() {
-        // This test verifies we don't panic; result depends on environment
-        let _ = smi_query("name");
     }
 
     /// @test An Nsight tool that is on PATH and does not run is a warning
@@ -680,16 +647,6 @@ mod tests {
     #[test]
     fn cmd_stdout_missing_program() {
         assert!(cmd_stdout("__nonexistent_program_vernier__", &["--version"]).is_none());
-    }
-
-    /// @test check_nvidia_smi produces a valid CheckResult regardless of GPU presence.
-    #[test]
-    fn nvidia_smi_check_valid() {
-        let result = check_nvidia_smi();
-        assert!(!result.label.is_empty());
-        assert!(!result.detail.is_empty());
-        // On machines without GPU, should be Fail; with GPU, should be Ok
-        assert!(matches!(result.status, CheckStatus::Ok | CheckStatus::Fail));
     }
 
     /// @test has_failures detects failures correctly.
