@@ -565,8 +565,6 @@ fn parse_cuda_version(text: &str) -> Option<(u32, u32)> {
 /// not newer than the driver's, so a toolkit ahead of the driver is the common
 /// cause of a silent empty nsys trace. ncu and in-process CUPTI are unaffected.
 fn check_nsys_trace_compat() -> CheckResult {
-    let label = "nsys trace compatibility".to_string();
-
     let toolkit = cmd_stdout("nvcc", &["--version"])
         .and_then(|out| {
             out.lines()
@@ -583,6 +581,13 @@ fn check_nsys_trace_compat() -> CheckResult {
         })
         .and_then(|s| parse_cuda_version(&s));
 
+    nsys_trace_compat(toolkit, driver)
+}
+
+/// The row for a CUDA toolkit and a driver's CUDA, each (major, minor), or
+/// None where it could not be read.
+fn nsys_trace_compat(toolkit: Option<(u32, u32)>, driver: Option<(u32, u32)>) -> CheckResult {
+    let label = "nsys trace compatibility".to_string();
     match (toolkit, driver) {
         (Some(t), Some(d)) if t > d => CheckResult {
             label,
@@ -632,6 +637,22 @@ mod tests {
         assert_eq!(parse_cuda_version("CUDA Version: 13.0"), Some((13, 0)));
         assert_eq!(parse_cuda_version("13.2"), Some((13, 2)));
         assert_eq!(parse_cuda_version("no version here"), None);
+    }
+
+    /// @test A toolkit newer than the driver's CUDA is a warning, as is a driver
+    /// whose CUDA cannot be read; an older or equal one, or none, is OK.
+    #[test]
+    fn a_toolkit_newer_than_the_driver_is_a_warning() {
+        for (toolkit, driver, status) in [
+            (Some((13, 1)), Some((13, 0)), CheckStatus::Warn),
+            (Some((13, 0)), Some((13, 0)), CheckStatus::Ok),
+            (Some((12, 9)), Some((13, 0)), CheckStatus::Ok),
+            (Some((13, 0)), None, CheckStatus::Warn),
+            (None, Some((13, 0)), CheckStatus::Ok),
+        ] {
+            let row = nsys_trace_compat(toolkit, driver);
+            assert_eq!(row.status, status, "{toolkit:?} on {driver:?}");
+        }
     }
 
     /// @test An Nsight tool that is on PATH and does not run is a warning

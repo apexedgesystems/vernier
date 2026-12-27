@@ -1207,4 +1207,20 @@ mod tests {
         assert_eq!(validate(&path).expect_err("not text").to_string(), unread);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// @test The template is written where no file is, and over one only when
+    /// told to: `bench init` refuses without `--force`.
+    #[test]
+    fn a_template_overwrites_a_file_only_when_told_to() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(".bench.yaml");
+        write_template(&path, false).expect("no file is there");
+        assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT_TEMPLATE);
+        fs::write(&path, "cycles: 7\n").unwrap();
+        let refused = write_template(&path, false).expect_err("a file is there");
+        assert!(refused.to_string().contains("--force"), "{refused}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "cycles: 7\n");
+        write_template(&path, true).expect("told to");
+        assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT_TEMPLATE);
+    }
 }

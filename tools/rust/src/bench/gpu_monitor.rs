@@ -289,7 +289,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
             "temperature_c",
             b_dev.temperature_c,
             a_dev.temperature_c,
-            5.0, // > 5C change is a warning
+            5.0, // 5 C or more is a warning
         );
 
         // Power draw change
@@ -299,7 +299,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
             "power_draw_w",
             b_dev.power_draw_w,
             a_dev.power_draw_w,
-            10.0, // > 10W change is a warning
+            10.0, // 10 W or more is a warning
         );
 
         // Clock speed changes
@@ -309,7 +309,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
             "clock_graphics_mhz",
             b_dev.clock_graphics_mhz,
             a_dev.clock_graphics_mhz,
-            50.0, // > 50 MHz is a warning
+            50.0, // 50 MHz or more is a warning
         );
 
         diff_value(
@@ -328,7 +328,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
             "memory_used_mib",
             b_dev.memory_used_mib,
             a_dev.memory_used_mib,
-            100.0, // > 100 MiB is a warning
+            100.0, // 100 MiB or more is a warning
         );
 
         // Utilization change
@@ -692,33 +692,31 @@ mod tests {
         assert!(diffs.is_empty());
     }
 
-    /// @test Temperature drift above threshold triggers warning.
+    /// @test A reading that moved, up or down, by its threshold in the README's
+    /// table is a warning, and one that moved by less is an info entry.
     #[test]
-    fn temp_drift_warning() {
-        let before = make_snapshot(vec![make_device(0, 40.0, 1800.0, "P0")]);
-        let after = make_snapshot(vec![make_device(0, 50.0, 1800.0, "P0")]);
-        let diffs = diff_snapshots(&before, &after);
-        let temp_diff = diffs.iter().find(|d| d.field == "temperature_c").unwrap();
-        assert_eq!(temp_diff.severity, DiffSeverity::Warning);
-    }
-
-    /// @test Small temperature change is info, not warning.
-    #[test]
-    fn temp_small_change_info() {
-        let before = make_snapshot(vec![make_device(0, 40.0, 1800.0, "P0")]);
-        let after = make_snapshot(vec![make_device(0, 43.0, 1800.0, "P0")]);
-        let diffs = diff_snapshots(&before, &after);
-        let temp_diff = diffs.iter().find(|d| d.field == "temperature_c").unwrap();
-        assert_eq!(temp_diff.severity, DiffSeverity::Info);
-    }
-
-    /// @test Clock speed change triggers a diff.
-    #[test]
-    fn clock_change_detected() {
-        let before = make_snapshot(vec![make_device(0, 45.0, 1800.0, "P0")]);
-        let after = make_snapshot(vec![make_device(0, 45.0, 1500.0, "P0")]);
-        let diffs = diff_snapshots(&before, &after);
-        assert!(diffs.iter().any(|d| d.field == "clock_graphics_mhz"));
+    fn each_reading_warns_from_its_threshold() {
+        let before = make_device(0, 45.0, 1800.0, "P0");
+        let severities = |share: f64| {
+            let mut after = before.clone();
+            for (reading, change) in [
+                (&mut after.temperature_c, 5.0),
+                (&mut after.power_draw_w, 10.0),
+                (&mut after.clock_graphics_mhz, -50.0),
+                (&mut after.clock_mem_mhz, -50.0),
+                (&mut after.memory_used_mib, 100.0),
+                (&mut after.gpu_utilization_pct, -20.0),
+            ] {
+                *reading = reading.map(|value| value + share * change);
+            }
+            let diffs = diff_snapshots(
+                &make_snapshot(vec![before.clone()]),
+                &make_snapshot(vec![after]),
+            );
+            diffs.iter().map(|d| d.severity).collect::<Vec<_>>()
+        };
+        assert_eq!(severities(1.0), [DiffSeverity::Warning; 6]);
+        assert_eq!(severities(0.9), [DiffSeverity::Info; 6]);
     }
 
     /// @test P-state change triggers warning.
@@ -733,16 +731,23 @@ mod tests {
         assert_eq!(ps_diff.after, "P2");
     }
 
-    /// @test Missing device in after snapshot triggers warning.
+    /// @test A device only one of the snapshots has is a warning naming it.
     #[test]
-    fn missing_device_warning() {
-        let before = make_snapshot(vec![
-            make_device(0, 45.0, 1800.0, "P0"),
-            make_device(1, 42.0, 1700.0, "P0"),
-        ]);
-        let after = make_snapshot(vec![make_device(0, 45.0, 1800.0, "P0")]);
-        let diffs = diff_snapshots(&before, &after);
-        assert!(diffs.iter().any(|d| d.field == "device" && d.device == 1));
+    fn a_device_only_one_snapshot_has_is_a_warning() {
+        let one = make_snapshot(vec![make_device(0, 45.0, 1800.0, "P0")]);
+        let mut both = one.clone();
+        both.devices.push(make_device(1, 42.0, 1700.0, "P0"));
+        for (before, after, shown) in [
+            (&both, &one, ("GPU 1", "(missing)")),
+            (&one, &both, ("(missing)", "GPU 1")),
+        ] {
+            let diffs = diff_snapshots(before, after);
+            assert_eq!(diffs.len(), 1);
+            let d = &diffs[0];
+            assert_eq!((d.device, d.field.as_str()), (1, "device"));
+            assert_eq!((d.before.as_str(), d.after.as_str()), shown);
+            assert_eq!(d.severity, DiffSeverity::Warning);
+        }
     }
 
     /// @test Snapshot serializes to valid JSON and round-trips.
