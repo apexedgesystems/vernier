@@ -441,7 +441,6 @@ vernier/
     bench/                    Benchmarking library (perf, GPU harness, profilers)
       inc/                    Public headers (Perf.hpp, PerfGpu.hpp, Nvtx.hpp, profilers)
       src/                    Profiler implementations + CUPTI collector
-      third_party/            valgrind's client-request headers, unmodified
       bpf/                    bpftrace scripts (write / fsync / wakeup latency, CPU migrations)
       utst/                   Unit tests
       dtst/                   Component tests (backend and probe lifecycles)
@@ -464,9 +463,7 @@ vernier/
 
 ## 10. License
 
-MIT License. See [LICENSE](LICENSE) for details. The valgrind headers in
-`src/bench/third_party/valgrind/` keep the BSD-style license at the top of
-each file ([third-party source](src/bench/third_party/README.md)).
+MIT License. See [LICENSE](LICENSE) for details.
 
 ---
 
