@@ -51,28 +51,6 @@ define log
 	@printf '[%s] %s\n' '$(1)' '$(2)'
 endef
 
-# Colored variants (optional, degrades gracefully)
-# Usage: $(call log_ok,tag,message) - green
-#        $(call log_warn,tag,message) - yellow
-#        $(call log_err,tag,message) - red
-
-TERM_GREEN  := $(shell printf '\033[32m')
-TERM_YELLOW := $(shell printf '\033[33m')
-TERM_RED    := $(shell printf '\033[31m')
-TERM_RESET  := $(shell printf '\033[0m')
-
-define log_ok
-	@printf '$(TERM_GREEN)[%s]$(TERM_RESET) %s\n' '$(1)' '$(2)'
-endef
-
-define log_warn
-	@printf '$(TERM_YELLOW)[%s]$(TERM_RESET) %s\n' '$(1)' '$(2)'
-endef
-
-define log_err
-	@printf '$(TERM_RED)[%s]$(TERM_RESET) %s\n' '$(1)' '$(2)'
-endef
-
 # ------------------------------------------------------------------------------
 # Environment Wrappers
 # ------------------------------------------------------------------------------
@@ -88,16 +66,6 @@ endef
 # settings for sharding, repeats and disabled tests; run-selection.py leaves
 # out the same ones.
 unexport GTEST_TOTAL_SHARDS GTEST_SHARD_INDEX GTEST_REPEAT GTEST_ALSO_RUN_DISABLED_TESTS
-
-# ------------------------------------------------------------------------------
-# Path Utilities
-# ------------------------------------------------------------------------------
-
-# Check if a command exists
-# Usage: $(call cmd_exists,command)
-define cmd_exists
-$(shell command -v $(1) >/dev/null 2>&1 && echo yes || echo no)
-endef
 
 # ------------------------------------------------------------------------------
 # Text Utilities
