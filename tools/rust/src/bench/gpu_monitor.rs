@@ -24,6 +24,7 @@ use std::process::Command;
 use anstream::println;
 use serde::{Deserialize, Serialize};
 
+use super::gpu_lock::failure;
 use super::Error;
 
 /* ----------------------------- Constants ----------------------------- */
@@ -135,40 +136,41 @@ pub enum DiffSeverity {
 
 /// Capture a GPU state snapshot right now.
 pub fn take_snapshot() -> Result<GpuSnapshot, Error> {
-    snapshot_with(&mut nvidia_smi)
+    snapshot_with(&mut |args| answer_of("nvidia-smi", args))
 }
 
-/// What one nvidia-smi query gave: its output when it exited 0, None when
-/// it exited otherwise (a field it does not know, a GPU it cannot read).
-type Answer = Result<Option<String>, Error>;
+/// What one nvidia-smi query gave: its output, or why there is none (no
+/// driver, a GPU it cannot read, a field it does not know).
+type Answer = Result<String, Error>;
 
-/// nvidia-smi's answer to one query with @p args.
-fn nvidia_smi(args: &[&str]) -> Answer {
-    let output = Command::new("nvidia-smi")
+/// The answer of @p program, nvidia-smi in a run, to one query with @p args.
+fn answer_of(program: &str, args: &[&str]) -> Answer {
+    let output = Command::new(program)
         .args(args)
         .output()
-        .map_err(Error::Io)?;
-    Ok(output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
+        .map_err(|e| Error::ToolNotFound(format!("{program} could not be started: {e}")))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        return Ok(stdout);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let said = failure(&stdout, &stderr, output.status);
+    Err(Error::Io(std::io::Error::other(format!(
+        "{program} failed: {said}"
+    ))))
 }
 
-/// A snapshot from what @p query answers (`nvidia_smi` in a run): the main
+/// A snapshot from what @p query answers (nvidia-smi in a run): the main
 /// query of `FIELDS`, then the throttle reasons by each of `REASON_FIELDS`
 /// in turn until one is answered. With neither answered, each device's
 /// reasons are None.
 fn snapshot_with(query: &mut dyn FnMut(&[&str]) -> Answer) -> Result<GpuSnapshot, Error> {
     let fields = FIELDS.join(",");
-    let Some(text) = query(&["--query-gpu", &fields, "--format=csv,noheader,nounits"])? else {
-        return Err(Error::ToolNotFound(
-            "nvidia-smi failed; is an NVIDIA GPU present?".into(),
-        ));
-    };
+    let text = query(&["--query-gpu", &fields, "--format=csv,noheader,nounits"])?;
     let mut devices = parse_devices(&text);
     for field in REASON_FIELDS {
         let ask = format!("--query-gpu=index,{field}");
-        if let Ok(Some(reasons)) = query(&[&ask, "--format=csv,noheader"]) {
+        if let Ok(reasons) = query(&[&ask, "--format=csv,noheader"]) {
             apply_reasons(&mut devices, &reasons);
             break;
         }
@@ -579,12 +581,13 @@ mod tests {
         let snapshot = snapshot_with(&mut |args: &[&str]| {
             asked.push(args.join(" "));
             if args[0] == "--query-gpu" {
-                return Ok(Some(main.to_string()));
+                return Ok(main.to_string());
             }
-            Ok(reasons
+            reasons
                 .iter()
                 .find(|(field, _)| args[0].ends_with(field))
-                .and_then(|(_, answer)| answer.map(str::to_string)))
+                .and_then(|(_, answer)| answer.map(str::to_string))
+                .ok_or_else(|| Error::Parse("refused".into()))
         })
         .expect("a snapshot");
         (snapshot, asked)
@@ -767,6 +770,19 @@ mod tests {
         assert_eq!(json["devices"][0]["power_limit_w"], 80.0);
         let (snapshot, _) = snapshot_of(&UNREAD_POWER.replace("[N/A], 80.00", "95.50, 80.00"), &[]);
         assert_eq!(snapshot.devices[0].power_limit_w, Some(95.5));
+    }
+
+    /// @test A query nvidia-smi does not answer is an error naming it, with
+    /// what it said where it ran and failed.
+    #[test]
+    fn a_query_without_an_answer_says_why() {
+        let absent = answer_of("/nonexistent/nvidia-smi", &[])
+            .unwrap_err()
+            .to_string();
+        assert!(absent.contains("/nonexistent/nvidia-smi"), "{absent}");
+        let failed = answer_of("sh", &["-c", "echo no driver; exit 9"]);
+        let failed = failed.unwrap_err().to_string();
+        assert!(failed.ends_with("sh failed: no driver"), "{failed}");
     }
 
     /// @test The main query asks for each field in its order and each is

@@ -271,7 +271,7 @@ fn seconds(bound: Duration) -> String {
 }
 
 /// What a failed call says: its stderr, else its stdout, else how it ended.
-fn failure(stdout: &str, stderr: &str, status: ExitStatus) -> String {
+pub(super) fn failure(stdout: &str, stderr: &str, status: ExitStatus) -> String {
     [stderr, stdout]
         .iter()
         .map(|text| text.trim())
