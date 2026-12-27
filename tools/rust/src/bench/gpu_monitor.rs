@@ -262,8 +262,8 @@ pub fn load_snapshot(path: &Path) -> Result<GpuSnapshot, Error> {
 /// Save a snapshot to a JSON file.
 pub fn save_snapshot(snapshot: &GpuSnapshot, path: &Path) -> Result<(), Error> {
     let json = serde_json::to_string_pretty(snapshot).map_err(|e| Error::Parse(e.to_string()))?;
-    std::fs::write(path, json)?;
-    Ok(())
+    std::fs::write(path, json)
+        .map_err(|e| Error::InvalidArgs(format!("cannot write {}: {e}", path.display())))
 }
 
 /// Compare two snapshots and return per-field diffs.
@@ -1105,9 +1105,10 @@ mod tests {
         }
     }
 
-    /// @test A file that is not there, or is no snapshot, is an error naming it.
+    /// @test A file that is not there, is no snapshot or cannot be written is
+    /// an error naming it.
     #[test]
-    fn a_file_that_does_not_load_is_named() {
+    fn a_file_that_does_not_load_or_save_is_named() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("after.json");
         let named = || {
@@ -1117,6 +1118,11 @@ mod tests {
         named();
         std::fs::write(&path, "test,wallMedian\n").expect("write");
         named();
+        let unwritten = save_snapshot(&make_snapshot(vec![]), &path.join("a.json")).unwrap_err();
+        assert!(
+            unwritten.to_string().contains("after.json/a.json"),
+            "{unwritten}"
+        );
     }
 
     /// @test A row whose index is not a number, or that has not one cell for

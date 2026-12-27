@@ -457,8 +457,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   unless a tool started it (heaptrack, nsys, ncu, compute-sanitizer).
 - `bench`'s text reports hold colour codes on a terminal only, and none where
   `NO_COLOR` is set. Set `CLICOLOR_FORCE=1` to keep them in a pipe.
-- `bench summary`, `bench compare` and `bench gpu-monitor diff` name the file
-  they cannot read.
+- `bench summary`, `bench compare`, `bench gpu-monitor` and `bench init` name
+  the file they cannot read or write.
 - `bench gpu-monitor snapshot` names nvidia-smi where it is not there, and
   gives its message where it fails.
 - `bench compare` states its `--threshold` with every digit given.

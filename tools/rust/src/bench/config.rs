@@ -182,8 +182,8 @@ pub fn write_template(path: &Path, overwrite: bool) -> Result<(), Error> {
             path.display()
         )));
     }
-    fs::write(path, DEFAULT_TEMPLATE).map_err(Error::Io)?;
-    Ok(())
+    fs::write(path, DEFAULT_TEMPLATE)
+        .map_err(|e| Error::InvalidArgs(format!("cannot write {}: {e}", path.display())))
 }
 
 /* ----------------------------- Parsing ----------------------------- */
@@ -1209,7 +1209,8 @@ mod tests {
     }
 
     /// @test The template is written where no file is, and over one only when
-    /// told to: `bench init` refuses without `--force`.
+    /// told to: `bench init` refuses without `--force`. A file it cannot write
+    /// is named.
     #[test]
     fn a_template_overwrites_a_file_only_when_told_to() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1222,5 +1223,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "cycles: 7\n");
         write_template(&path, true).expect("told to");
         assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT_TEMPLATE);
+        let unwritten = write_template(&path.join("a.yaml"), false).unwrap_err();
+        assert!(
+            unwritten.to_string().contains(".bench.yaml/a.yaml"),
+            "{unwritten}"
+        );
     }
 }
