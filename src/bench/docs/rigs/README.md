@@ -23,21 +23,22 @@ names its rig and links here instead of repeating the setup.
 
 A benchmark number means nothing without the machine, the build type and
 the conditions it came from. "About 5x faster" cannot be checked. "4.0x on
-a Raspberry Pi 4, Release build, governor pinned, one pinned core, captured
-with Vernier 1.0.4" can.
+a Raspberry Pi 4, Release build, governor pinned, one pinned core, over ten
+runs" can.
 
 Each rig document states the hardware, the operating system and tool
 versions, the one-time setup, the build command, and the conditions a
 measurement runs under. If you own the same board and follow the rig
-document, the walkthrough's commands should give you nearly the same
-output.
+document, the walkthrough's commands should give you the same findings, with
+measured values that move from run to run as
+[section 3](#3-what-reproduces-and-what-does-not) describes.
 
 ## 2. The Rigs
 
-| Rig                                  | Document                           | Used by                                                         |
-| ------------------------------------ | ---------------------------------- | --------------------------------------------------------------- |
-| Raspberry Pi 4 Model B               | [RIG_PI4.md](RIG_PI4.md)           | CPU walkthroughs                                                |
-| NVIDIA Jetson AGX Thor Developer Kit | [RIG_THOR_AGX.md](RIG_THOR_AGX.md) | GPU walkthroughs, and CPU walkthroughs that need a GPU timeline |
+| Rig                                  | Document                           | Used by          |
+| ------------------------------------ | ---------------------------------- | ---------------- |
+| Raspberry Pi 4 Model B               | [RIG_PI4.md](RIG_PI4.md)           | CPU walkthroughs |
+| NVIDIA Jetson AGX Thor Developer Kit | [RIG_THOR_AGX.md](RIG_THOR_AGX.md) | GPU walkthroughs |
 
 Two walkthroughs fall outside the two rigs, and each says so at its top:
 RAPL needs an Intel CPU, and rocprof an AMD GPU. The jemalloc walkthrough
@@ -47,12 +48,27 @@ builds one.
 
 ## 3. What Reproduces and What Does Not
 
-On the same rig, expect:
+On the same rig, under the settings the walkthrough states, expect:
 
-- **Ratios** between the slow and fast variants to match closely.
+- **Ratios** between the slow and fast variants to land near the
+  walkthrough's.
 - **The profiler's finding** to match: the same hot function, the same
   allocation count, the same kernel launch shape.
-- **Absolute times** to land within a few percent.
+- **Absolute times** to move between runs by more than either run's CV shows:
+  a CV is the spread of one run's repeats, not of runs. In
+  [walkthrough 01](../../demo/docs/01_BASIC_WORKFLOW.md#what-should-reproduce)
+  `JoinV1` read 18.7 to 20.7 us over thirteen runs of unchanged code, each
+  with a CV of 2.6% or less, and some tests move between bands: in
+  [walkthrough 13](../../demo/docs/13_NVTX_ANNOTATION.md#what-should-reproduce)
+  `G1`'s four slow-band captures under `nsys` read 36% to 44% more than its
+  fast-band one.
+
+Each walkthrough states its settings in its steps; its What Should Reproduce
+section gives what its runs read, with the range over several runs and the
+bands where it has them, and its If It Does Not Match section what moves a
+reading. Compare a run with those, under the same settings, not with one
+captured number: a time close to the page's does not on its own show that a
+result is right.
 
 On a different machine, expect the ratios and the findings to hold in
 direction and rough size, and the absolute times to differ. Each
@@ -87,5 +103,7 @@ Nothing in Vernier requires a rig. To run a walkthrough elsewhere:
 3. Hold the machine still: pin the test to one core with `taskset`, fix
    the CPU frequency if the platform lets you, and keep other work off the
    machine.
-4. Read the result's CV before its median. A comparison only means
-   something when the difference is far larger than the run-to-run spread.
+4. Read the result's CV before its median; it is the spread of that run's
+   repeats. A comparison only means something when the difference is far
+   larger than the spread between runs of the same code, which one run's CV
+   does not show.

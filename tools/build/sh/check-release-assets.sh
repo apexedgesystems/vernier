@@ -2,30 +2,16 @@
 # ==============================================================================
 # check-release-assets.sh - resolve and verify the files a release publishes.
 #
-# The expected set is scripts/release-assets.txt. `resolve` turns it into the
-# paths for one version; `verify` reads such a path list and fails unless every
-# entry is a regular, non-empty file. The release workflow pipes the resolved
-# list through a step output into both `verify` and the publish step, so the
-# list that is checked is the list that is uploaded. The expected set is never
-# derived from what a build happened to produce: an output that was not built,
-# or was built under another name, is reported instead of silently dropped.
-#
 # Usage:
 #   check-release-assets.sh resolve <version> [directory]
 #   check-release-assets.sh verify < path-list
 #
-# Options:
-#   resolve       Print one path per line: <directory>/<name> for every name
-#                 in the asset list, with {version} replaced
-#   verify        Read one path per line from stdin and check each
-#   <version>     Project version the assets are named after (e.g. 1.2.3)
-#   [directory]   Directory holding the assets (default: output)
-#   --help        Show this help
-#
-# Output:
-#   resolve: the path list on stdout.
-#   verify:  one line per path on stdout (ok, MISSING, EMPTY or NOT-A-FILE);
-#            exit 1 if any path is not ok, exit 2 for a usage error.
+# resolve prints <directory>/<name> (directory: output by default) for each
+# name in release-assets.txt beside this script, {version} replaced; verify
+# reads one path a line and prints ok, MISSING, EMPTY or NOT-A-FILE for each.
+# Exit 0 when all is well; 1 when verify finds a path that is not a regular,
+# non-empty file; 2 when <version> is not MAJOR.MINOR.PATCH, the list is
+# missing or names no file, verify reads no path, or on a usage error.
 # ==============================================================================
 set -euo pipefail
 

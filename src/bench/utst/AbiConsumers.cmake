@@ -86,8 +86,18 @@ target_include_directories(AbiConsumerMismatch BEFORE PRIVATE "${_abi_headers_ro
 # ------------------------------------------------------------------------------
 # Tests (3)
 # ------------------------------------------------------------------------------
+# Both consumers request gperf, which libbench builds in-process without
+# privileges when it links gperftools: the match control has to get that
+# profiler, not the unprofiled one a refused request falls back to, so it is
+# registered only where libbench links gperftools. The mismatch is refused
+# before any profiler is built, so it runs either way.
+# ------------------------------------------------------------------------------
 
 foreach (_case Match Mismatch)
+  if (_case STREQUAL "Match" AND NOT GPERF_PROFILER_LIB)
+    message(STATUS "AbiConsumerMatchTest not registered: libbench links no gperftools")
+    continue()
+  endif ()
   string(TOLOWER "${_case}" _expect)
   add_test(
     NAME AbiConsumer${_case}Test
@@ -99,8 +109,10 @@ foreach (_case Match Mismatch)
   set_tests_properties(AbiConsumer${_case}Test PROPERTIES LABELS "benchmarking;abi;component")
 endforeach ()
 
-# The driver's own check: a sanitizer report in a consumer's output fails the
-# run, also when the consumer exits 0 (recovering UBSan).
+# The driver's own check, with stand-in consumers: a sanitizer report in the
+# output fails the run, also when the consumer exits 0 (recovering UBSan); a
+# match that built another profiler than gperf, or none, fails; a mismatch
+# that writes only where it runs passes and one that leaves an artifact fails.
 add_test(
   NAME AbiConsumerDriverTest
   COMMAND

@@ -2,18 +2,35 @@
 # ==============================================================================
 # check-pinned-deps.sh - fail if any FetchContent GIT_TAG is not immutable.
 #
-# The hermetic build bakes each dependency's source at its pinned tag, and the
-# dev image only rebuilds when ExternalDependencies.cmake changes. A moving ref
-# (a branch, or a mutable/re-pointed tag) would let upstream drift without the
-# file changing, so the baked source would go stale with no rebuild signal.
-# Require an immutable pin: a version tag (1.2.3 / v1.2.3, optional -rc/+meta) or
-# a full 40-char commit SHA.
+# Usage: check-pinned-deps.sh [file]   (default: ExternalDependencies.cmake)
 #
-# Usage: check-pinned-deps.sh [ExternalDependencies.cmake]
+# The dev image bakes each dependency at its tag, so each GIT_TAG must be a
+# version tag (1.2.3 or v1.2.3, -rc or +meta allowed) or a full commit SHA;
+# each tag refused is named. Exit 0 when no tag is refused, 1 when any is, 2
+# when the file is missing, unreadable or a folder.
 # ==============================================================================
 set -euo pipefail
 
+usage() {
+  sed -n '2,/^# ==/{ /^#/s/^# \{0,1\}//p }' "$0"
+}
+
+case "${1:-}" in
+-h | --help)
+  usage
+  exit 0
+  ;;
+esac
+
 file="${1:-ExternalDependencies.cmake}"
+
+# grep's status in the process substitution below is not seen: a file it
+# cannot read would leave the loop with no tag to check, and pass.
+if [ ! -r "$file" ] || [ -d "$file" ]; then
+  echo "$file: cannot read it" >&2
+  exit 2
+fi
+
 status=0
 
 while read -r tag; do

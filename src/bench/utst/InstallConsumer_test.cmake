@@ -314,16 +314,12 @@ foreach (_style short qualified)
     string(APPEND _problems "\n  bench_consumer_${_style}: no InstallConsumer.Sum row in ${_csv}")
   endif ()
 
-  # The monitor: its file sink, compiled into libmonitor, creates the file.
+  # The monitor: the program reads back the record its file sink, compiled
+  # into libmonitor, wrote, and fails without the file or that record.
   set(_samples "${WORK_DIR}/run/monitor_${_style}.vmon")
   run_step(run_monitor_${_style} "${WORK_DIR}/consumer-build/monitor_consumer_${_style}"
            "${_samples}"
   )
-  if (NOT EXISTS "${_samples}")
-    string(APPEND _problems
-           "\n  monitor_consumer_${_style}: the file sink did not create ${_samples}"
-    )
-  endif ()
 endforeach ()
 
 # ------------------------------------------------------------------------------

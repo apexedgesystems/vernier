@@ -391,14 +391,14 @@ mod tests {
     fn make_row(test: &str, median: f64, cv: f64) -> BenchRow {
         BenchRow {
             test: test.to_string(),
-            cycles: 10000,
-            repeats: 10,
+            cycles: Some(10000),
+            repeats: Some(10),
             warmup: 1,
             threads: 1,
             msg_bytes: 64,
             wall_median: median,
-            wall_p10: median * 0.9,
-            wall_p90: median * 1.1,
+            wall_p10: Some(median * 0.9),
+            wall_p90: Some(median * 1.1),
             wall_p99: median * 1.18,
             wall_p999: median * 1.19,
             wall_min: median * 0.8,
@@ -407,8 +407,8 @@ mod tests {
             wall_stddev: median * cv,
             wall_cv: cv,
             calls_per_second: 1.0 / (median * 1e-6),
-            stable: 1,
-            cv_threshold: 0.10,
+            stable: Some(1),
+            cv_threshold: Some(0.10),
         }
     }
 
@@ -599,8 +599,8 @@ mod tests {
         let mut base = make_row("Test.A", 100.0, 0.15);
         let mut cand = make_row("Test.A", 120.0, 0.15);
         for row in [&mut base, &mut cand] {
-            row.wall_p10 = 90.0;
-            row.wall_p90 = 130.0;
+            row.wall_p10 = Some(90.0);
+            row.wall_p90 = Some(130.0);
             row.wall_min = 80.0;
             row.wall_max = 140.0;
         }

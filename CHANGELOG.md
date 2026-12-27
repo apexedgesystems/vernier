@@ -9,6 +9,32 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `bench summary` shows `-`, and `bench summary --json` writes
+  `null`, for an optional column a CSV row leaves empty or out. Read
+  `wall_p10`, `wall_p90`, `stable`, `cycles` and `repeats` in the JSON as a
+  value or `null`. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** The monitor's summary table and `MonitorSummary::entries()`
+  keep a counter, a gauge and a scope of one name in rows of their own. Code
+  that reads a counter's or a gauge's row by key ends the key with a space and
+  `(c)` or `(g)`; a scope whose name ends in one of those, or in a space and
+  `(s)`, has a space and `(s)` after it, and a tag's backslash is written `\\`
+  and a colon after a colon `\:`.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** `MonitorFileSink` starts its file afresh at each `start()` of
+  a monitor, so the file holds one run's records. Give each run its own path
+  (`VERNIER_MONITOR_FILE` or `filePath`) to keep earlier runs' records.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** The monitor summary's `ScopeStats` drops `minVal`, and keeps a
+  row's values exactly up to 4096 (`values`) and as a histogram past them
+  (`buckets`), so the row's memory stops growing. Code that read `minVal`
+  keeps the minimum itself; past 4096 values `values` is empty, and `p99()`
+  and `median()` are within 1/128 of the exact values of normal size, but a
+  median whose two middle values lie either side of zero only within 1/256 of
+  their magnitudes added.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `make format-check` fails on a Make-file line over 100 columns and on the
+  common forms of an inline program.
+  ([#80](https://github.com/apexedgesystems/vernier/pull/80))
 - **Component tests run nightly on main** -- a Nightly workflow runs the checks
   `mk/checks.mk` registers, `make test-component` among them, on a schedule
   and on demand.
@@ -360,13 +386,79 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `assert_cmd` and `predicates` are removed with it, and the lockfile holds 17
   packages fewer. **Action needed:** drop `--features cuda` from a cargo
   command that passes it.
+- `make cuda-check` builds every CUDA target and runs the GPU unit tests that
+  need no device, and `make verify` runs it beside every other pull-request
+  lane, the AddressSanitizer selection included.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- The heap-profiling and AddressSanitizer lanes run their unit cases on every
+  pull request and their component cases nightly, as
+  `make test-heap-component` and `make asan-component`.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- The nightly workflow also runs `make tsan` and `make ubsan`, so a data race
+  or undefined behaviour in a unit test's path fails a run on main.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- `make lint-rust` runs clippy over the Rust tools, every warning an error;
+  the Rust CI job and `make verify` run it after the Rust tests.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
 
 ### Fixed
 
+- **Breaking:** The benchmark's numeric flags exit 2 on a value that is not a
+  number in their range, naming the flag and the value, and `bench run` and
+  `bench profile-all` refuse such a value before anything starts. Pass each
+  flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
+  as 1, are refused.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A CPU row's `warmup` cell in the CSV counts the `warmup()` calls made for
+  that row, 0 when none ran.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `PerfCase` throws `std::invalid_argument`, naming the case, for fewer than
+  one repeat before a measurement calls anything, and for fewer than one cycle
+  once the cycles are set, after a `--target-time` calibration where there is
+  one, before the timed repeats.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `bench summary`, `bench compare` and `bench-plot` exit 1 on a CSV whose
+  header names a column twice, naming the column and the file.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- The `--csv` warning for a path outside a container's workspace mount judges
+  the path where it resolves, relative paths and `..` included.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A `--csv` file keeps its header and every completed test's rows whole when
+  a run ends early, from the watchdog's timeout, Ctrl-C, a kill or a crash.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- A benchmark's high-variance hint offers `--profile nsight` to GPU tests
+  only. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `Monitor::setThreshold()` takes effect for a scope name of 32 characters or
+  more. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `VERNIER_MONITOR_QUEUE` above 1048576 cells is clamped to 1048576, with one
+  line on stderr, instead of asking for an allocation that can end the
+  process. ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `make artifacts` removes its temporary container after a failed copy.
+  ([#80](https://github.com/apexedgesystems/vernier/pull/80))
+- **The CSV schema is described once, with the columns the file has** -- in
+  the API reference, in the writer's order with `wallP99` and `wallP999`, the
+  row names and when a cell is empty.
+  ([#72](https://github.com/apexedgesystems/vernier/pull/72))
+- **The profile-settings, registration and environment headers describe
+  what the code does** -- the backend list, `--profile-args` as each backend
+  reads it, the registration macros and the doctor's rows.
+  ([#72](https://github.com/apexedgesystems/vernier/pull/72))
+- **The contention examples pass `contentionRun()` one operation per call**,
+  as its header comment states: the harness calls it `--cycles` times on each
+  thread. ([#72](https://github.com/apexedgesystems/vernier/pull/72))
+- **The walkthroughs show what their commands print** -- each output block
+  of the walkthroughs and the rig pages is one run of the command above it on
+  the page's rig, and the text follows those runs, with no dates of its
+  making.
+  ([#72](https://github.com/apexedgesystems/vernier/pull/72))
+- **`--min-speedup` is documented as stored and compared by nothing**, and
+  the monitor guide shows the summary table the monitor prints.
+  ([#72](https://github.com/apexedgesystems/vernier/pull/72))
 - **RAPL checks register access and reports failed captures, retaining energy
-  in per-case reports** -- its performance sample attaches the profiler. Drop
-  RAPL mode words and --profile-analyze.
-  ([#67](https://github.com/apexedgesystems/vernier/pull/67))
+  in per-case reports** -- its performance sample attaches the profiler.
+  **Action needed:** drop RAPL mode words, which rapl refuses, and
+  `--profile-analyze`, which it reports as unsupported: the energy report is
+  its result. ([#67](https://github.com/apexedgesystems/vernier/pull/67))
 - **`bench run` runs the tool and mode a request names** -- `--profile nsys`
   is wrapped as `nsight` is, and a wrapped profile's `--profile-args` mode
   reaches its tool, also from a request given after `--`; a word the profile
@@ -446,14 +538,15 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   each problem. **Action needed:** fix what `bench config-validate` reports;
   the file's `gtest_filter` takes precedence over `GTEST_FILTER`, so remove it
   to filter through the environment.
-  ([#73](https://github.com/apexedgesystems/vernier/pull/73))
+  ([#73](https://github.com/apexedgesystems/vernier/pull/73),
+  [#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `bench run --profile ncu` passes Nsight Compute the set, sections and
   metrics asked for; a replay asks for its metric list, and the run names each
   asked metric its report does not hold. A run under ncu publishes no timing:
   `bench summary`, `bench compare` and `bench doctor` say so, and `--analyze`
   is refused under ncu. **Action needed:** measure performance in a run
   without ncu, and rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 7).
+  (`BENCH_ABI_VERSION` is 8).
   ([#73](https://github.com/apexedgesystems/vernier/pull/73))
 - The CSV tools keep test names as written: `bench summary` and
   `bench compare` name the line a refused row starts on, as an editor counts
@@ -519,9 +612,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **`contentionRun`'s start gate stays out of helgrind's reports** -- the
   gate that releases a contention test's threads together spins on two atomic
   flags, which helgrind reported as data races whenever it checked a contention
-  test. A libbench built where valgrind's `helgrind.h` is installed asks
-  helgrind to leave them unchecked, so a race-free test reports nothing; one
-  built without the header, or with `NVALGRIND`, still reports them.
+  test. libbench asks helgrind to leave them unchecked, so a race-free test
+  reports nothing; a libbench built with `NVALGRIND` still reports them.
 - **bpftrace waits for its tracers to attach and traces threaded tests to their
   end** -- a run waits before its measured repeats, the doctor before it passes
   a script, and `wakeup_latency.bt` counts wakeups completed on another CPU.
@@ -564,9 +656,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   (`Collected : 0`). The backend now switches instrumentation on for each
   measured window and off after it, in a container too, so the profile holds
   the measured window and none of the test's work around it.
-  `bench run --profile callgrind` still records the whole process. Without
-  `callgrind_control` on PATH, the hint leaves out `--instr-atstart=no` and
-  says the profile covers the whole process.
+  `bench run --profile callgrind` still records the whole process. A libbench
+  built with `NVALGRIND` switches it with `callgrind_control`; without that on
+  PATH, its hint leaves out `--instr-atstart=no` and says the profile covers
+  the whole process.
 - **`vernier::monitor` keeps the samples that are still queued at `stop()`** --
   the drain thread's loop condition popped a sample once the running flag had
   cleared and then dropped it: the body popped again and processed only what it
@@ -697,10 +790,11 @@ heaptrack` passed. It reports
   carries six assets and no Python wheel: the wheel was built under the Python
   tools' own version, the upload list named it by the project version, and an
   unmatched upload pattern is not an error by default. The published set is
-  one list, `scripts/release-assets.txt`. After the artifact build, in tag and
-  rehearsal (`workflow_dispatch`) runs alike, the release workflow resolves it
-  for the version (`scripts/check-release-assets.sh resolve`) into a step
-  output that is both the publish step's `files` input and the input of
+  one list, `tools/build/sh/release-assets.txt`. After the artifact build, in
+  tag and rehearsal (`workflow_dispatch`) runs alike, the release workflow
+  resolves it for the version
+  (`tools/build/sh/check-release-assets.sh resolve`) into a step output that
+  is both the publish step's `files` input and the input of
   `check-release-assets.sh verify`, which names every path that is missing,
   empty or not a regular file and fails the job before the publish step. The
   publish step also sets `fail_on_unmatched_files`.
@@ -725,7 +819,7 @@ heaptrack` passed. It reports
   check below cannot help there, because a benchmark compiled before it never
   calls it. Both bench libraries now carry SONAME `.so.2`, so that pairing ends
   at `libbench.so.1: cannot open shared object file` before any vernier code
-  runs. `libmonitor` is unchanged at `.so.1`.
+  runs. `libmonitor` moves to `.so.2` for its own reason (below).
   **Action needed:** rebuild benchmarks that link `vernier::bench` or
   `vernier::bench_cuda` against these headers. There is no `.so.1` link to the
   new libraries: an installed 1.0.3 keeps its own `libbench.so.1` and its
@@ -734,6 +828,9 @@ heaptrack` passed. It reports
   consumers from one directory. The number lives in `src/bench/CMakeLists.txt`
   as `BENCH_ABI_SOVERSION` and covers both libraries; `README.md` records the
   policy.
+- `libmonitor` is `libmonitor.so.2`: its file sink's layout changed.
+  **Action needed:** rebuild programs that link `vernier::monitor` against
+  these headers. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - **A benchmark and a bench library from different builds stop with a message**
   -- `libbench` and `libbench_cuda` read `PerfConfig`, `Stats` and
   `PerfGpuConfig` objects laid out by header code compiled into the benchmark,
@@ -998,9 +1095,8 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   `throughputLoop()` row, a GPU case's CPU baseline included, records 1 in
   `threads` whatever `--threads` says, while a `contentionRun()` row keeps the
   number of workers it started.
-- **A test name with a comma, a quote or a line break stays one CSV cell** --
-  the CSV writer quotes such a name and doubles each quote inside it, so
-  `bench summary`, `bench compare` and pandas read the row whole.
+- CSV text containing commas, quotes or line breaks stays in its own column.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - **Each completed measurement is its own CSV row** -- a test that measured
   more than once wrote only its last measurement; now every completed
   measurement writes its own row, a case measured more than once in a test
@@ -1008,7 +1104,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   and a test that measures once keeps its name. **Migration:** re-record a
   baseline taken from a test that measured more than once, since
   `bench compare --fail-on-regression` reports its single old row missing, and
-  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 6).
+  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 8).
 - **The end-of-run table counts rows and tests apart** -- when a test published
   more than one row the footer reads like
   `17 rows from 8 tests | 15 stable | 2 unstable`, the stable and unstable
@@ -1029,7 +1125,9 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   or retired GPU samples; case names are in
   [#65](https://github.com/apexedgesystems/vernier/pull/65).
 - Improve `--target-time` calibration when brief scheduling interruptions
-  stretch a sample. ([#65](https://github.com/apexedgesystems/vernier/pull/65))
+  stretch a sample.
+  ([#65](https://github.com/apexedgesystems/vernier/pull/65),
+  [#81](https://github.com/apexedgesystems/vernier/pull/81))
 - Correct GPU peer-copy timing and cleanup; leave unmeasured bandwidth empty.
   ([#71](https://github.com/apexedgesystems/vernier/pull/71))
 - CUPTI recording preserves concurrent GPU kernel execution.
@@ -1070,6 +1168,63 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   bus id with upper-case hex digits or a domain other than 0, and where the
   GPU has no NUMA node (-1) recommends the CPUs `nvidia-smi topo -m` gives
   it; `--json` names the source in `recommended_cpu_source`.
+- Time each measured repeat at the clock's own resolution, so a call shorter
+  than a microsecond no longer records 0 us/call and a false `[UNSTABLE]`.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- Recording while a monitor starts or restarts no longer races on its
+  threshold table or reads one that `start()` freed. Each record reads the
+  table through one acquire load: an ordinary load on x86-64; on a Jetson AGX
+  Thor's Arm cores a loop that only records measured 10.3 to 29.4 ns more a
+  record ([monitor guide](src/monitor/docs/MONITOR_GUIDE.md#at-a-glance)).
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- A monitor gauge whose readings are all negative reports its real maximum in
+  the summary instead of 0.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- A benchmark's own `alarm()` and SIGALRM handler, and gperftools sampling
+  under `CPUPROFILE_REALTIME`, keep working under `--profile`. The profile
+  watchdog uses a timer when eligible and a parked thread otherwise. Valgrind
+  wraps request fair scheduling where supported; see
+  [troubleshooting](src/bench/docs/TROUBLESHOOTING.md#test-hangs--never-completes)
+  for the signal, fallback and timing limits.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- A callgrind wrap started by hand records only the measured windows, with or
+  without `--instr-atstart=no` or valgrind's gdbserver, also with a libbench
+  built where valgrind is not installed, as the release packages are.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- A measured window that throws ends the bpftrace, off-CPU, perf and callgrind
+  collections at once instead of leaving them running, and publishes nothing:
+  perf sets its output aside as `stat.aborted.txt` or `<name>.aborted.data`.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- A perf record, mem or c2c capture that holds no sample says so on stderr,
+  with how to get samples, instead of passing as a profile.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- `--profile-args "record --threads ..."` no longer fails a capture perf wrote:
+  the directory perf writes in that mode is checked, caveated and set aside as
+  `perf.data` is. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- `bench flamegraph` reads the directory `perf record --threads` writes, as
+  input or baseline. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- A `contentionRun()` worker that throws, or a worker thread that cannot
+  start, ends the run through the profiler's abort hook with the exception at
+  the caller, instead of ending the process or leaving the profiler running.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- A monitor file sink that cannot write, and a file sink with an empty path,
+  say so on stderr; a failed write also gives the most records that can be
+  missing. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- A benchmark compiled without gperftools' headers lays out `GperfProfiler` as
+  libbench does. **Action needed:** rebuild benchmarks against these headers
+  (`BENCH_ABI_VERSION` is 8).
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose
+  benchmark failed or crashed, with the benchmark's exit status, instead of
+  reporting the run as a capture.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+- `make asan`, `make tsan` and `make ubsan` run named CPU-only checks in
+  their own build trees, fail on any sanitizer report, and leave the debug
+  build's configuration as it was.
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
+- A CUDA configure linked against NVML's driver stub reports the stub instead
+  of "NVML found".
+  ([#74](https://github.com/apexedgesystems/vernier/pull/74))
 
 ## v1.0.3 - 2026-06-28
 

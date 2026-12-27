@@ -206,21 +206,27 @@ pub fn print_summary_table(rows: &[BenchRow], sort: SortColumn) {
         width = name_width
     );
 
+    // A column the row holds no value for shows as "-"; a CV is coloured only
+    // against a threshold the row gives.
+    let quantile =
+        |value: Option<f64>| value.map_or_else(|| "-".to_string(), |v| format!("{v:.5}"));
     for r in &sorted {
-        let stable_str = if r.stable != 0 { "yes" } else { "NO" };
-        let cv_color = if r.wall_cv > r.cv_threshold {
-            YELLOW
-        } else {
-            ""
+        let (stable_str, stable_color) = match r.stable {
+            Some(0) => ("NO", RED),
+            Some(_) => ("yes", ""),
+            None => ("-", ""),
         };
-        let stable_color = if r.stable == 0 { RED } else { "" };
+        let cv_color = match r.cv_threshold {
+            Some(threshold) if r.wall_cv > threshold => YELLOW,
+            _ => "",
+        };
 
         println!(
-            "{:<width$}  {:>12.5}  {:>8.5}  {:>8.5}  {cv_color}{:>7.1}%{RESET}  {:>14.0}  {stable_color}{:<6}{RESET}",
+            "{:<width$}  {:>12.5}  {:>8}  {:>8}  {cv_color}{:>7.1}%{RESET}  {:>14.0}  {stable_color}{:<6}{RESET}",
             r.test,
             r.wall_median,
-            r.wall_p10,
-            r.wall_p90,
+            quantile(r.wall_p10),
+            quantile(r.wall_p90),
             r.wall_cv * 100.0,
             r.calls_per_second,
             stable_str,
@@ -356,7 +362,8 @@ pub fn to_json(comparison: &Comparison) -> String {
     serde_json::to_string_pretty(&document).unwrap_or_else(|_| "{}".to_string())
 }
 
-/// Format summary rows as a JSON array.
+/// Format summary rows as a JSON array: a column the row holds no value for
+/// is `null`.
 pub fn summary_to_json(rows: &[BenchRow]) -> String {
     let entries: Vec<serde_json::Value> = rows
         .iter()
@@ -368,7 +375,7 @@ pub fn summary_to_json(rows: &[BenchRow]) -> String {
                 "wall_p90": r.wall_p90,
                 "wall_cv": r.wall_cv,
                 "calls_per_second": r.calls_per_second,
-                "stable": r.stable != 0,
+                "stable": r.stable.map(|stable| stable != 0),
                 "cycles": r.cycles,
                 "repeats": r.repeats,
             })

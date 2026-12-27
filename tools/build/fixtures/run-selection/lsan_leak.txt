@@ -1,0 +1,26 @@
+[  SKIPPED ] GperfLifecycleTest.CombinedCaptureEndsBeforeItsProfileIsRead
+[  SKIPPED ] GperfLifecycleTest.CombinedCaptureWhoseReadFailsLeavesNoCaptureOn
+
+=================================================================
+==158==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 16 byte(s) in 1 object(s) allocated from:
+    #0 0x595a0df320b1 in operator new[](unsigned long) (/workspace/build/asan/bin/tests/TestBench+0x56c0b1) (BuildId: 928090fa4b448a3d259d30fd792adfc832099079)
+    #1 0x595a0df3c7ef in AsanNegativeControl_Leak_Test::TestBody() /workspace/src/bench/utst/PerfStats_uTest.cpp:199:12
+    #2 0x7745133e248d in void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #3 0x774513396a45 in void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #4 0x77451334ca6d in testing::Test::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2728:5
+    #5 0x77451334e1dc in testing::TestInfo::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2874:11
+    #6 0x77451334f655 in testing::TestSuite::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:3052:30
+    #7 0x7745133706a1 in testing::internal::UnitTestImpl::RunAllTests() /opt/vernier-deps/googletest/googletest/src/gtest.cc:6004:44
+    #8 0x7745133e5d0d in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #9 0x77451339ba6a in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #10 0x77451336fa99 in testing::UnitTest::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:5583:10
+    #11 0x7745138ad540 in RUN_ALL_TESTS() /opt/vernier-deps/googletest/googletest/include/gtest/gtest.h:2334:73
+    #12 0x7745138ad4da in main /opt/vernier-deps/googletest/googletest/src/gtest_main.cc:64:10
+    #13 0x774512de31c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #14 0x774512de328a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #15 0x595a0de48694 in _start (/workspace/build/asan/bin/tests/TestBench+0x482694) (BuildId: 928090fa4b448a3d259d30fd792adfc832099079)
+
+SUMMARY: AddressSanitizer: 16 byte(s) leaked in 1 allocation(s).
+make: *** [mk/sanitizers.mk:94: asan] Error 1

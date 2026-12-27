@@ -1,0 +1,23 @@
+[----------] 13 tests from PerfStatsTest (5 ms total)
+
+[----------] 1 test from UbsanNegativeControl
+[ RUN      ] UbsanNegativeControl.SignedOverflow
+/workspace/src/bench/utst/PerfStats_uTest.cpp:201:23: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+    #0 0x5793bd21f51f in UbsanNegativeControl_SignedOverflow_Test::TestBody() /workspace/src/bench/utst/PerfStats_uTest.cpp:201:23
+    #1 0x74442e8582db in void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #2 0x74442e7ea6c6 in void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #3 0x74442e79af49 in testing::Test::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2728:5
+    #4 0x74442e79c66e in testing::TestInfo::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2874:11
+    #5 0x74442e79db77 in testing::TestSuite::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:3052:30
+    #6 0x74442e7c2a24 in testing::internal::UnitTestImpl::RunAllTests() /opt/vernier-deps/googletest/googletest/src/gtest.cc:6004:44
+    #7 0x74442e85b35b in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10
+    #8 0x74442e7f1a96 in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14
+    #9 0x74442e7c1e18 in testing::UnitTest::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:5583:10
+    #10 0x74442f115aac in RUN_ALL_TESTS() /opt/vernier-deps/googletest/googletest/include/gtest/gtest.h:2334:73
+    #11 0x74442f115a54 in main /opt/vernier-deps/googletest/googletest/src/gtest_main.cc:64:10
+    #12 0x74442e1991c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #13 0x74442e19928a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #14 0x5793bd1ec244 in _start (/workspace/build/ubsan/bin/tests/TestBench+0x84b244) (BuildId: 39e7138b18990ff4b0421c91e3cf17d62017682b)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /workspace/src/bench/utst/PerfStats_uTest.cpp:201:23
+make: *** [mk/sanitizers.mk:133: ubsan] Error 1

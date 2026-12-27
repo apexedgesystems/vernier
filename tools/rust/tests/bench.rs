@@ -2,6 +2,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::RwLock;
 
+use vernier_rust_tools::bench::report::SUMMARY_COLUMNS;
+use vernier_rust_tools::bench::{load_csv_strict, BenchRow};
+
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_bench"))
 }
@@ -144,6 +147,12 @@ fn summary_prints_table() {
     assert!(out.contains("Queue.Throughput"), "should contain test name");
     assert!(out.contains("Queue.Latency"), "should contain all tests");
     assert!(out.contains("3 tests"), "should show test count");
+    // Queue.Latency's row of sample_bench.csv: median, P10 and P90 (us), CV,
+    // calls per second and the stable verdict, each in its column.
+    assert_eq!(
+        table_row(&out, "Queue.Latency"),
+        "Queue.Latency 0.01200 0.01100 0.01300 8.3% 83333333 yes"
+    );
 }
 
 #[test]
@@ -278,8 +287,9 @@ fn summary_unreadable_measurement_is_an_error() {
     }
 }
 
-/// @test Zeros are values, and optional columns a layout or a row leaves out
-/// take their defaults, as do the columns a GPU CSV's CPU rows stop before.
+/// @test Zeros are values, and a file whose layout or rows leave optional
+/// columns out is summarized, as are a GPU CSV's CPU rows, which stop before
+/// its GPU columns.
 #[test]
 fn summary_accepts_zeros_and_left_out_columns() {
     let rows = summary_json(&fixture("compare_cv_zero.csv"));
@@ -296,23 +306,65 @@ fn summary_accepts_zeros_and_left_out_columns() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("3 tests"), "{out}");
 
-    // No cycles, repeats or cvThreshold column; an empty wallP10; a row that
-    // stops before stable.
-    let rows = summary_json(&fixture("summary_left_out.csv"));
-    let latency = &rows["Queue.Latency"];
-    assert_eq!(latency["wall_p10"], 0.0);
-    assert_eq!(latency["wall_p90"], 0.013);
-    assert_eq!(latency["stable"], true);
-    assert_eq!(latency["cycles"], 0);
-    assert_eq!(rows["Queue.Throughput"]["wall_p10"], 0.042);
+    assert_eq!(summary_json(&fixture("summary_left_out.csv")).len(), 3);
 
     let rows = summary_json(&fixture("summary_gpu_rows.csv"));
     assert_eq!(rows["Saxpy.Cpu"]["wall_median"], 0.045);
     assert_eq!(rows["Saxpy.Gpu"]["wall_median"], 0.015);
 
+    assert_eq!(
+        summary_json(&fixture("sample_bench_old_format.csv")).len(),
+        2
+    );
+}
+
+/// @test An optional column a file leaves out, by its layout (no such
+/// column, or the column under another name), by an empty field or by a row
+/// that stops before it, shows as "-" in the table and as null in the JSON;
+/// a CV is not coloured where the row gives no cvThreshold. A value a file
+/// gives is shown.
+#[test]
+fn summary_marks_absent_optional_columns() {
+    // wallQ10 and isStable in place of wallP10 and stable.
+    let renamed = fixture("renamed_optional_columns.csv");
+    let rows = summary_json(&renamed);
+    let at = &rows["Edge.At"];
+    assert_eq!(at["wall_p10"], serde_json::Value::Null);
+    assert_eq!(at["stable"], serde_json::Value::Null);
+    assert_eq!(at["wall_p90"], 1.01);
+    assert_eq!(at["cycles"], 10000);
+    let (code, out, err) = run(&["summary", &renamed]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        table_row(&out, "Edge.At"),
+        "Edge.At 1.00000 - 1.01000 1.0% 1000000 -"
+    );
+
+    // No cycles, repeats or cvThreshold column; Queue.Latency leaves wallP10
+    // empty and stops before stable; Queue.Spread's CV is 25%.
+    let left_out = fixture("summary_left_out.csv");
+    let rows = summary_json(&left_out);
+    let latency = &rows["Queue.Latency"];
+    for field in ["wall_p10", "stable", "cycles", "repeats"] {
+        assert_eq!(latency[field], serde_json::Value::Null, "{field}");
+    }
+    assert_eq!(latency["wall_p90"], 0.013);
+    assert_eq!(rows["Queue.Throughput"]["wall_p10"], 0.042);
+    assert_eq!(rows["Queue.Throughput"]["stable"], true);
+    let (code, out, err) = run(&["summary", &left_out]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        table_row(&out, "Queue.Latency"),
+        "Queue.Latency 0.01200 - 0.01300 8.3% 83333333 -"
+    );
+    let spread = out.lines().find(|line| line.starts_with("Queue.Spread "));
+    assert!(
+        spread.is_some_and(|line| !line.contains("\x1b[93m")),
+        "{spread:?}"
+    );
+
     let rows = summary_json(&fixture("sample_bench_old_format.csv"));
-    assert_eq!(rows["Queue.Latency"]["stable"], true);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows["Queue.Latency"]["stable"], serde_json::Value::Null);
 }
 
 /// A test name that is empty or only whitespace, and what the loader says.
@@ -572,25 +624,37 @@ fn summary_keeps_a_padded_test_name() {
     assert!(!rows.contains_key("Queue.Latency"), "{rows:?}");
 }
 
-/// @test A CSV without a test column is refused by summary and compare.
+/// @test A CSV without a test column, or whose header names a column twice,
+/// is refused by summary and compare, as text and as JSON, naming the column
+/// and the file: compared with a run of the same test, a second wallMedian
+/// is not read as a regression.
 #[test]
-fn missing_test_column_is_an_error() {
-    let csv = fixture("compare_no_test_column.csv");
-    let good = fixture("sample_bench.csv");
-    let (csv, good) = (csv.as_str(), good.as_str());
-    for args in [
-        vec!["summary", csv],
-        vec!["summary", csv, "--json"],
-        vec!["compare", good, csv],
-        vec!["compare", csv, good, "--json", "--fail-on-regression"],
+fn a_header_without_test_or_naming_a_column_twice_is_an_error() {
+    for (csv, good, refusal) in [
+        (
+            "compare_no_test_column.csv",
+            "sample_bench.csv",
+            "missing required column 'test' in",
+        ),
+        (
+            "compare_repeated_column.csv",
+            "compare_repeated_column_base.csv",
+            "column 'wallMedian' appears more than once in the header of",
+        ),
     ] {
-        let (code, out, err) = run(&args);
-        assert_eq!(code, 1, "{args:?}: {err}");
-        assert!(out.is_empty(), "{args:?}: {out}");
-        assert!(
-            err.contains(&format!("missing required column 'test' in {csv}")),
-            "{args:?}: {err}"
-        );
+        let (csv, good) = (fixture(csv), fixture(good));
+        let (csv, good) = (csv.as_str(), good.as_str());
+        for args in [
+            vec!["summary", csv],
+            vec!["summary", csv, "--json"],
+            vec!["compare", good, csv],
+            vec!["compare", csv, good, "--json", "--fail-on-regression"],
+        ] {
+            let (code, out, err) = run(&args);
+            assert_eq!(code, 1, "{args:?}: {err}");
+            assert!(out.is_empty(), "{args:?}: {out}");
+            assert!(err.contains(&format!("{refusal} {csv}")), "{args:?}: {err}");
+        }
     }
 }
 
@@ -662,6 +726,13 @@ fn compare_labels_both_directions() {
     assert!(out.contains("1 regression(s)"), "{out}");
     assert!(out.contains("1 improvement(s)"), "{out}");
     assert!(out.contains("1 neutral"), "{out}");
+    // Queue.Latency's row: baseline and candidate medians (us), their
+    // difference and its percentage, both CVs and the label, each in its
+    // column.
+    assert_eq!(
+        table_row(&out, "Queue.Latency"),
+        "Queue.Latency 0.01200 0.02400 +0.01200 +100.0% 8.3% 8.3% REGRESSION"
+    );
 }
 
 /// @test The table shows both CV values and no p-value.
@@ -746,6 +817,19 @@ fn strip_ansi(text: &str) -> String {
         }
     }
     plain
+}
+
+/// The one row of a summary or comparison table whose first cell is @p name,
+/// as a reader sees it: ANSI colour sequences stripped, every run of spaces
+/// one space, none at either end.
+fn table_row(out: &str, name: &str) -> String {
+    let rows: Vec<String> = strip_ansi(out)
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|row| row.split(' ').next() == Some(name))
+        .collect();
+    assert_eq!(rows.len(), 1, "one row for {name}: {out}");
+    rows[0].clone()
 }
 
 /// Each test's label, as JSON, the table and the Markdown table print it.
@@ -1892,6 +1976,127 @@ fn gpu_monitor_diff_json_output() {
     assert!(parsed.as_array().unwrap().is_empty()); // No diffs for self-compare
 }
 
+/* ----------------------------- Flamegraph ----------------------------- */
+
+/// Stand-ins in `dir` for the tools `bench flamegraph` runs: perf, which logs
+/// its arguments to `perf.args` and prints a sample line, and the FlameGraph
+/// scripts (run with perl), which read their input and print a folded line or
+/// an SVG.
+fn flamegraph_stand_ins(dir: &Path) {
+    write_executable(
+        &dir.join("perf"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho 'main 1 1: cpu-clock:u: work'\n",
+            dir.join("perf.args").display()
+        ),
+    );
+    std::fs::write(
+        dir.join("stackcollapse-perf.pl"),
+        "while (<STDIN>) {}\nprint \"main;work 1\\n\";\n",
+    )
+    .expect("write stackcollapse-perf.pl");
+    std::fs::write(dir.join("difffolded.pl"), "print \"main;work 1 1\\n\";\n")
+        .expect("write difffolded.pl");
+    std::fs::write(
+        dir.join("flamegraph.pl"),
+        "while (<STDIN>) {}\nprint \"<svg/>\\n\";\n",
+    )
+    .expect("write flamegraph.pl");
+}
+
+/// A capture as `perf record --threads` writes one: a directory holding the
+/// header file `data` and a stream per CPU.
+fn threads_capture(dir: &Path, name: &str) -> PathBuf {
+    let capture = dir.join(name);
+    std::fs::create_dir(&capture).expect("create the capture");
+    std::fs::write(capture.join("data"), b"PERFILE2").expect("write the header file");
+    std::fs::write(capture.join("data.0"), b"").expect("write a stream");
+    capture
+}
+
+/// `bench flamegraph <input> --output <svg> [--baseline <baseline>]` with the
+/// stand-ins in `tools` first on PATH and as the FlameGraph scripts.
+fn flamegraph(tools: &Path, input: &Path, svg: &Path, baseline: Option<&Path>) -> Output {
+    let path = format!(
+        "{}:{}",
+        tools.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut command = Command::new(bin());
+    command
+        .arg("flamegraph")
+        .arg(input)
+        .arg("--output")
+        .arg(svg)
+        .env("FLAMEGRAPH_DIR", tools)
+        .env("PATH", path);
+    if let Some(baseline) = baseline {
+        command.arg("--baseline").arg(baseline);
+    }
+    output_of(&mut command)
+}
+
+/// @test The directory `perf record --threads` writes is a capture to
+/// `bench flamegraph` as perf.data is, as the input and as the baseline: each
+/// goes to `perf script -i` whole, and the SVG is written.
+#[test]
+fn flamegraph_reads_a_threads_directory() {
+    let tools = tempfile::tempdir().expect("tempdir");
+    flamegraph_stand_ins(tools.path());
+    let captures = tempfile::tempdir().expect("tempdir");
+    let input = threads_capture(captures.path(), "after.data");
+    let baseline = threads_capture(captures.path(), "before.data");
+    for differential in [false, true] {
+        let svg = captures.path().join(format!("flame_{differential}.svg"));
+        let out = flamegraph(
+            tools.path(),
+            &input,
+            &svg,
+            differential.then_some(baseline.as_path()),
+        );
+        assert!(
+            out.status.success(),
+            "differential {differential}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(std::fs::read_to_string(&svg).expect("the SVG"), "<svg/>\n");
+    }
+    assert_eq!(
+        std::fs::read_to_string(tools.path().join("perf.args")).expect("perf's arguments"),
+        format!(
+            "script -i {}\nscript -i {}\nscript -i {}\n",
+            input.display(),
+            baseline.display(),
+            input.display()
+        )
+    );
+}
+
+/// @test A directory without the header file is no capture: `bench
+/// flamegraph` refuses it, naming the two kinds of capture it takes, and runs
+/// no perf.
+#[test]
+fn flamegraph_refuses_a_directory_without_its_header_file() {
+    let tools = tempfile::tempdir().expect("tempdir");
+    flamegraph_stand_ins(tools.path());
+    let captures = tempfile::tempdir().expect("tempdir");
+    let streams = captures.path().join("streams.data");
+    std::fs::create_dir(&streams).expect("create the directory");
+    std::fs::write(streams.join("data.0"), b"").expect("write a stream");
+    let out = flamegraph(tools.path(), &streams, &captures.path().join("x.svg"), None);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(&format!(
+            "input not found: {} (a perf.data file, or the directory perf record --threads \
+             writes)",
+            streams.display()
+        )),
+        "{err}"
+    );
+    assert!(!tools.path().join("perf.args").exists(), "perf ran");
+}
+
 /* ----------------------------- Error Cases ----------------------------- */
 
 #[test]
@@ -2284,7 +2489,18 @@ fn run_and_doctor_started_with_sigchld_ignored_read_the_status() {
 /// A private PATH holding recording stand-ins for wrapper programs, and a
 /// stand-in benchmark. Every stand-in appends one line to `log` -- its name,
 /// the wrap variable it was given, and its arguments -- and exits 0; a
-/// wrapper does not start the benchmark, whose argv is what is under test.
+/// wrapper does not start the benchmark, whose argv is what is under test,
+/// but heaptrack, which runs the program after its `-o` value with the
+/// command heaptrack 1.3's script runs it with (`"$client" "$@"`), logs the
+/// shell it ran under (`heaptrack ran <program> under <bash or sh>`) and ends
+/// with that program's status, as heaptrack 1.5 does (`FAKE_HEAPTRACK=
+/// drops-status` ends with 0 whatever the program returned, as heaptrack 1.3's
+/// script does, or, for a program other than one of the probe's (`/bin/false`,
+/// `/bin/true`, `/bin/sh`), with `FAKE_HEAPTRACK_EXIT`, as that script does
+/// when its trace compressor fails; `drops-status-unkeyed` runs every program
+/// with another command, `drops-status-unkeyed-benchmark` all but the
+/// probe's, and `drops-status-inverted` runs each as `! "$client" "$@"`, so a
+/// shell reads the inverse of its status). The rig's PATH also holds `bash`.
 /// A wrapper writes the output file its arguments name, as the tool would
 /// (`FAKE_WRITE=none` writes nothing, `FAKE_WRITE=empty` an empty file), and
 /// `nsys stats` prints a summary line (`FAKE_NSYS_STATS=fail` fails instead),
@@ -2420,7 +2636,7 @@ if [ "{name}" = ncu ] && [ "$1" = --import ]; then
   done
   exit 0
 fi
-[ "$FAKE_WRITE" = none ] && exit 0
+[ "$FAKE_WRITE" = none ] && [ "{name}" != heaptrack ] && exit 0
 out=""
 prev=""
 metrics=""
@@ -2483,11 +2699,36 @@ if [ "{name}" = heaptrack ] && [ -n "$out" ]; then
   done
   /bin/mkdir -p "${{out%/*}}"
 fi
-if [ -n "$out" ]; then
+if [ -n "$out" ] && [ "$FAKE_WRITE" != none ]; then
   if [ "$FAKE_WRITE" = empty ]; then : > "$out"; else echo "fake {name} output" > "$out"; fi || exit
   if [ -n "$metrics" ] && [ "$FAKE_WRITE" != empty ]; then echo "metrics=$metrics" >> "$out"; fi
 fi
 if [ "{name}" = ncu ] && [ "$FAKE_NCU_IMPORT" = gone ]; then /bin/rm -f "$0"; fi
+if [ "{name}" = heaptrack ] && [ "$1" = -o ]; then
+  shift 2
+  client="$1"
+  shift
+  if [ -n "${{BASH_VERSION:-}}" ]; then shell=bash; else shell=sh; fi
+  echo "heaptrack ran $client under $shell" >> '{log}'
+  case "$client" in /bin/false | /bin/true | /bin/sh) probe=yes ;; *) probe=no ;; esac
+  case "$FAKE_HEAPTRACK:$probe" in
+    drops-status-unkeyed:* | drops-status-unkeyed-benchmark:no)
+      program=$client
+      "$program" "$@"
+      exit 0 ;;
+    drops-status-inverted:*)
+      ! "$client" "$@"
+      exit 0 ;;
+  esac
+  "$client" "$@"
+  status=$?
+  case "$FAKE_HEAPTRACK" in
+    drops-status*)
+      [ "$probe" = yes ] && exit 0
+      exit "${{FAKE_HEAPTRACK_EXIT:-0}}" ;;
+  esac
+  exit "$status"
+fi
 "#,
             log = log.display()
         );
@@ -2501,6 +2742,7 @@ if [ "{name}" = ncu ] && [ "$FAKE_NCU_IMPORT" = gone ]; then /bin/rm -f "$0"; fi
             write(&tools.join(program), program);
         }
     }
+    std::os::unix::fs::symlink("/bin/bash", tools.join("bash")).expect("link bash");
     let bench = dir.path().join("fake_bench");
     write(&bench, "bench");
     RouteRig { dir, log, bench }
@@ -2594,7 +2836,7 @@ fn run_massif_modes_reach_valgrind() {
         assert_eq!(
             log,
             format!(
-                "valgrind wrap=massif --tool=massif {flag} \
+                "valgrind wrap=massif --tool=massif --fair-sched=try {flag} \
                  --massif-out-file=bench-out/fake_bench.massif/massif.out {} --profile massif \
                  --profile-args {mode}\n",
                 rig.bench.display()
@@ -2615,7 +2857,8 @@ fn run_memcheck_track_origins() {
     assert_eq!(
         log,
         format!(
-            "valgrind wrap=memcheck --tool=memcheck --leak-check=full --error-exitcode=0 \
+            "valgrind wrap=memcheck --tool=memcheck --fair-sched=try --leak-check=full \
+             --error-exitcode=0 \
              --track-origins=yes --log-file=bench-out/fake_bench.memcheck/memcheck.log {} \
              --profile memcheck --profile-args track-origins\n",
             rig.bench.display()
@@ -2632,7 +2875,8 @@ fn run_helgrind_drd() {
     assert_eq!(
         log,
         format!(
-            "valgrind wrap=helgrind --tool=drd --log-file=bench-out/fake_bench.helgrind/helgrind.log \
+            "valgrind wrap=helgrind --tool=drd --fair-sched=try \
+             --log-file=bench-out/fake_bench.helgrind/helgrind.log \
              {} --profile helgrind --profile-args drd\n",
             rig.bench.display()
         )
@@ -2652,7 +2896,8 @@ fn run_forwarded_mode_selects_the_wrap() {
     assert_eq!(
         log,
         format!(
-            "valgrind wrap=helgrind --tool=drd --log-file=bench-out/fake_bench.helgrind/helgrind.log \
+            "valgrind wrap=helgrind --tool=drd --fair-sched=try \
+             --log-file=bench-out/fake_bench.helgrind/helgrind.log \
              {} --profile helgrind --profile-args drd\n",
             rig.bench.display()
         )
@@ -2683,7 +2928,7 @@ fn run_forwarded_request_is_routed() {
     assert_eq!(
         log,
         format!(
-            "valgrind wrap=massif --tool=massif --pages-as-heap=yes \
+            "valgrind wrap=massif --tool=massif --fair-sched=try --pages-as-heap=yes \
              --massif-out-file=out/fake_bench.massif/massif.out {} --profile massif \
              --profile-args pages --profile-output-dir out --repeats 2\n",
             rig.bench.display()
@@ -3186,6 +3431,418 @@ fn run_heaptrack_output_is_found_by_suffix() {
     assert!(
         stdout.contains("[bench] heaptrack wrote bench-out/fake_bench.heaptrack/run.gz ("),
         "{stdout}"
+    );
+}
+
+/// The rig's stand-in benchmark replaced by one that logs its arguments and
+/// exits 4, as a benchmark whose tests passed and whose profile failed does.
+fn failing_bench(rig: &RouteRig) {
+    write_executable(
+        &rig.bench,
+        &format!(
+            "#!/bin/sh\necho \"bench $*\" >> '{}'\nexit 4\n",
+            rig.log.display()
+        ),
+    );
+}
+
+/// The rig's stand-in benchmark replaced by one that ends as a benchmark can:
+/// it logs its arguments (`bench <args>`) and exits with `FAKE_BENCH_STATUS`
+/// (0 when unset). `FAKE_BENCH_END` ends it after it has printed the line
+/// GoogleTest ends a run whose tests passed with: `kill` by SIGKILL, as a
+/// crash in its cleanup or a kill from outside ends it, `exit-3` with status
+/// 3, as a destructor or an exit handler can.
+fn ending_bench(rig: &RouteRig) {
+    write_executable(
+        &rig.bench,
+        &format!(
+            r#"#!/bin/sh
+echo "bench $*" >> '{log}'
+case "${{FAKE_BENCH_END:-}}" in
+  kill) echo "[  PASSED  ] 1 test."; kill -KILL $$ ;;
+  exit-3) echo "[  PASSED  ] 1 test."; exit 3 ;;
+esac
+exit "${{FAKE_BENCH_STATUS:-0}}"
+"#,
+            log = rig.log.display(),
+        ),
+    );
+}
+
+/// The names in the heaptrack wrap's folder of the rig, sorted.
+fn heaptrack_folder(rig: &RouteRig) -> Vec<String> {
+    let mut names: Vec<String> =
+        std::fs::read_dir(rig.dir.path().join("bench-out/fake_bench.heaptrack"))
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// `bench run --profile heaptrack` on the rig under a heaptrack that drops
+/// the benchmark's exit status, as heaptrack 1.3's script does, with @p env.
+fn run_heaptrack_dropping(rig: &RouteRig, env: &[(&str, &str)]) -> (i32, String, String, String) {
+    let mut all = vec![("FAKE_HEAPTRACK", "drops-status")];
+    all.extend_from_slice(env);
+    run_rig_env(rig, &["--profile", "heaptrack"], &all)
+}
+
+/// What bench run prints before a run under a heaptrack that drops the
+/// benchmark's exit status, once the shell's report of it is confirmed.
+const DROPPED_STATUS_NOTE: &str = "[bench] heaptrack does not pass the benchmark's exit status \
+     through (heaptrack -o <private folder>/probe /bin/false exited 0): it runs under bash, whose \
+     trap takes the benchmark's status from the shell that waits on it (checked: /bin/false 1, \
+     /bin/true 0, a program ended by SIGKILL 137)";
+
+/// The start of bench run's refusal of a heaptrack that drops the benchmark's
+/// exit status, on its error line.
+const DROPPED_STATUS_REFUSAL: &str = "Error: tool not found: heaptrack exits 0 for a program \
+     that fails (heaptrack -o <private folder>/probe /bin/false exited 0), and ";
+
+/// @test Under a heaptrack that drops the benchmark's exit status, a
+/// benchmark that passes passes the run, its trace reported: the positive
+/// control beside the cases below.
+#[test]
+fn run_heaptrack_that_drops_the_status_passes_a_benchmark_that_passes() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, _) = run_heaptrack_dropping(&rig, &[]);
+    assert_eq!(rc, 0, "{stdout}{err}");
+    assert!(
+        stdout.contains("[bench] heaptrack wrote bench-out/fake_bench.heaptrack/run.gz ("),
+        "{stdout}"
+    );
+}
+
+/// @test Under a heaptrack that ends with 0 whatever its program returned, as
+/// heaptrack 1.3's script does, bench run runs heaptrack's script under bash
+/// with a trap that takes the status of the program it starts from the shell
+/// that waits on it: its probe, `heaptrack -o <private folder>/probe
+/// /bin/false`, shows what heaptrack does, three runs under bash show the trap
+/// reports /bin/false's 1, /bin/true's 0 and a SIGKILL's 137, and bench run
+/// says so and runs the benchmark the same way. The folder holds the trace
+/// alone.
+#[test]
+fn run_heaptrack_that_drops_the_status_takes_it_from_heaptracks_shell() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, log) = run_heaptrack_dropping(&rig, &[]);
+    assert_eq!(rc, 0, "{stdout}{err}");
+    assert!(stdout.contains(DROPPED_STATUS_NOTE), "{stdout}");
+    let ran: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("heaptrack ran "))
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            "heaptrack ran /bin/false under sh",
+            "heaptrack ran /bin/false under bash",
+            "heaptrack ran /bin/true under bash",
+            "heaptrack ran /bin/sh under bash",
+            &*format!("heaptrack ran {} under bash", rig.bench.display()),
+        ],
+        "{log}"
+    );
+    let tools = rig.dir.path().join("tools");
+    let running = stdout
+        .lines()
+        .find(|l| l.starts_with("Running: "))
+        .unwrap_or_default();
+    assert!(
+        running.starts_with("Running: BASH_ENV=")
+            && running.contains(" VERNIER_HEAPTRACK_STATUS=")
+            && running.ends_with(&format!(
+                " bash {}/heaptrack -o bench-out/fake_bench.heaptrack/run {} --profile heaptrack",
+                tools.display(),
+                rig.bench.display()
+            )),
+        "{running}"
+    );
+    assert_eq!(heaptrack_folder(&rig), ["run.gz"]);
+}
+
+/// @test Under a heaptrack that drops the benchmark's exit status, a
+/// benchmark that reports its tests passed and is then killed fails the run
+/// with the status its shell saw, beside the positive control.
+#[test]
+fn run_heaptrack_that_drops_the_status_fails_a_benchmark_killed_after_it_reported_success() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, _) = run_heaptrack_dropping(&rig, &[("FAKE_BENCH_END", "kill")]);
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(stdout.contains("[  PASSED  ] 1 test."), "{stdout}");
+    assert!(
+        err.contains("Error: the benchmark exited with status 137\n"),
+        "{err}"
+    );
+    assert!(!stdout.contains("heaptrack wrote"), "{stdout}");
+    let (rc, _, err, _) = run_heaptrack_dropping(&rig, &[]);
+    assert_eq!(rc, 0, "the positive control: {err}");
+}
+
+/// @test Under a heaptrack that drops the benchmark's exit status, a
+/// benchmark that reports its tests passed and then exits 3 fails the run
+/// with 3, beside the positive control.
+#[test]
+fn run_heaptrack_that_drops_the_status_fails_a_benchmark_that_exits_non_zero_after_it_reported_success(
+) {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, _) = run_heaptrack_dropping(&rig, &[("FAKE_BENCH_END", "exit-3")]);
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(stdout.contains("[  PASSED  ] 1 test."), "{stdout}");
+    assert!(
+        err.contains("Error: the benchmark exited with status 3\n"),
+        "{err}"
+    );
+    assert!(!stdout.contains("heaptrack wrote"), "{stdout}");
+    let (rc, _, err, _) = run_heaptrack_dropping(&rig, &[]);
+    assert_eq!(rc, 0, "the positive control: {err}");
+}
+
+/// @test Under a heaptrack that drops the benchmark's exit status, the
+/// benchmark's own status fails the run: 1 for a failed test, 2 for the
+/// watchdog's stop, 3 for an ABI mismatch, each named.
+#[test]
+fn run_heaptrack_that_drops_the_status_fails_with_the_benchmarks_status() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    for status in ["1", "2", "3"] {
+        let (rc, stdout, err, _) = run_heaptrack_dropping(&rig, &[("FAKE_BENCH_STATUS", status)]);
+        assert_eq!(rc, 1, "{status}: {stdout}{err}");
+        assert!(
+            err.contains(&format!(
+                "Error: the benchmark exited with status {status}\n"
+            )),
+            "{status}: {err}"
+        );
+        assert!(!stdout.contains("heaptrack wrote"), "{status}: {stdout}");
+    }
+}
+
+/// @test Under a heaptrack that drops the benchmark's exit status, a failed
+/// profile (status 4) fails the run as a profile failure.
+#[test]
+fn run_heaptrack_that_drops_the_status_fails_a_failed_profile() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, _) = run_heaptrack_dropping(&rig, &[("FAKE_BENCH_STATUS", "4")]);
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains(
+            "Error: the requested profile failed (the benchmark's report above says why); \
+             the benchmark exited with status 4"
+        ),
+        "{err}"
+    );
+    assert!(!stdout.contains("heaptrack wrote"), "{stdout}");
+}
+
+/// @test A heaptrack that drops its program's status, run by a shell that
+/// does not report that program's status (it starts the program otherwise
+/// than the trap expects), is refused before anything is created or the
+/// benchmark started: the benchmark's status could not be known. The refusal
+/// names what the check saw and the remedy.
+#[test]
+fn run_heaptrack_whose_shell_reports_no_status_is_refused() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, log) = run_rig_env(
+        &rig,
+        &["--profile", "heaptrack"],
+        &[("FAKE_HEAPTRACK", "drops-status-unkeyed")],
+    );
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains(&format!(
+            "{DROPPED_STATUS_REFUSAL}the shell that runs it under bash did not report the \
+             status of the program it started (/bin/false: no status, not 1), so whether a \
+             benchmark passed under it cannot be known. Use a heaptrack that passes the exit \
+             status of the program it runs through, as heaptrack 1.5.0 does, or run the \
+             benchmark under heaptrack by hand and read whether it passed in its own output; \
+             bench doctor <binary> --profile heaptrack checks it\n"
+        )),
+        "{err}"
+    );
+    assert!(!log.contains("bench "), "the benchmark ran: {log}");
+    assert!(
+        !rig.dir.path().join("bench-out").exists(),
+        "nothing may be created"
+    );
+}
+
+/// @test A heaptrack that drops its program's status, run by a shell that
+/// reports a status other than its program's, is refused, naming the status
+/// the shell reported.
+#[test]
+fn run_heaptrack_whose_shell_reports_a_wrong_status_is_refused() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, log) = run_rig_env(
+        &rig,
+        &["--profile", "heaptrack"],
+        &[("FAKE_HEAPTRACK", "drops-status-inverted")],
+    );
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains(&format!(
+            "{DROPPED_STATUS_REFUSAL}the shell that runs it under bash did not report the \
+             status of the program it started (/bin/false: 0, not 1)"
+        )),
+        "{err}"
+    );
+    assert!(!log.contains("bench "), "the benchmark ran: {log}");
+}
+
+/// @test Without bash on PATH, a heaptrack that drops its program's status is
+/// refused before anything is created, naming bash.
+#[test]
+fn run_heaptrack_that_drops_the_status_without_bash_is_refused() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    std::fs::remove_file(rig.dir.path().join("tools/bash")).expect("unlink bash");
+    let (rc, stdout, err, log) = run_heaptrack_dropping(&rig, &[]);
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains(&format!(
+            "{DROPPED_STATUS_REFUSAL}bash, under which bench run takes the benchmark's status \
+             from the shell that waits on it, is not on PATH. Install bash, or use a heaptrack \
+             that passes the exit status of the program it runs through, as heaptrack 1.5.0 \
+             does; bench doctor <binary> --profile heaptrack checks it\n"
+        )),
+        "{err}"
+    );
+    assert!(!log.contains("bench "), "the benchmark ran: {log}");
+    assert!(
+        !rig.dir.path().join("bench-out").exists(),
+        "nothing may be created"
+    );
+}
+
+/// @test Under a heaptrack that drops the benchmark's exit status, a run whose
+/// shell reports no status for the benchmark (the check's programs reported,
+/// the benchmark started otherwise) fails as a run whose status is not known,
+/// naming heaptrack's own end and the trace, which is kept.
+#[test]
+fn run_heaptrack_that_drops_the_status_names_a_benchmark_whose_status_was_not_reported() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, _) = run_rig_env(
+        &rig,
+        &["--profile", "heaptrack"],
+        &[("FAKE_HEAPTRACK", "drops-status-unkeyed-benchmark")],
+    );
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.lines().any(|line| line
+            == "Error: the shell that ran the benchmark under heaptrack reported no status for \
+                it, so whether it passed is not known. heaptrack, which does not pass the \
+                benchmark's exit status through, exited with status 0; heaptrack's trace is \
+                kept: bench-out/fake_bench.heaptrack/run.gz (22 bytes)"),
+        "{err}"
+    );
+    assert!(!stdout.contains("heaptrack wrote"), "{stdout}");
+}
+
+/// @test Under a heaptrack that drops the benchmark's exit status, heaptrack's
+/// own failure after a benchmark that exited 0 fails the run as a failed
+/// collection, naming heaptrack's status and the trace.
+#[test]
+fn run_heaptrack_that_drops_the_status_fails_when_heaptrack_fails() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, _) = run_heaptrack_dropping(&rig, &[("FAKE_HEAPTRACK_EXIT", "2")]);
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains(
+            "Error: --profile heaptrack failed: collection: heaptrack exited with status 2 after \
+             the benchmark exited with status 0; heaptrack's trace is kept: \
+             bench-out/fake_bench.heaptrack/run.gz (22 bytes)"
+        ),
+        "{err}"
+    );
+    assert!(!stdout.contains("heaptrack wrote"), "{stdout}");
+}
+
+/// @test Under a heaptrack that passes its program's status through, as
+/// heaptrack 1.5 does, bench run runs heaptrack as the route names it, under
+/// no bash and with no trap, the folder holds the trace alone, and heaptrack's
+/// status, the benchmark's, decides the run: a benchmark killed after it
+/// reported success fails it as under one that drops the status.
+#[test]
+fn run_heaptrack_that_passes_the_status_runs_as_the_route_names_it() {
+    let rig = route_rig(&["heaptrack"]);
+    ending_bench(&rig);
+    let (rc, stdout, err, log) = run_rig_env(&rig, &["--profile", "heaptrack"], &[]);
+    assert_eq!(rc, 0, "{stdout}{err}");
+    assert!(
+        !stdout.contains("does not pass the benchmark's exit status"),
+        "{stdout}"
+    );
+    let running = stdout
+        .lines()
+        .find(|l| l.starts_with("Running: "))
+        .unwrap_or_default();
+    assert_eq!(
+        running,
+        format!(
+            "Running: heaptrack -o bench-out/fake_bench.heaptrack/run {} --profile heaptrack",
+            rig.bench.display()
+        )
+    );
+    let ran: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("heaptrack ran "))
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            "heaptrack ran /bin/false under sh",
+            &*format!("heaptrack ran {} under sh", rig.bench.display()),
+        ],
+        "{log}"
+    );
+    assert_eq!(heaptrack_folder(&rig), ["run.gz"]);
+    let (rc, stdout, err, _) = run_rig_env(
+        &rig,
+        &["--profile", "heaptrack"],
+        &[("FAKE_BENCH_END", "kill")],
+    );
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains("Error: the benchmark exited with status 137\n"),
+        "{err}"
+    );
+}
+
+/// @test A heaptrack that passes its program's status through, as heaptrack
+/// 1.5 does, passes the probe and runs the benchmark: a benchmark that exits 4
+/// under it fails the run with that status, and its trace is not reported as
+/// a capture.
+#[test]
+fn run_heaptrack_passes_the_benchmarks_status_on() {
+    let rig = route_rig(&["heaptrack"]);
+    failing_bench(&rig);
+    let (rc, stdout, err, log) = run_rig_env(&rig, &["--profile", "heaptrack"], &[]);
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains(
+            "Error: the requested profile failed (the benchmark's report above says why); \
+             the benchmark exited with status 4"
+        ),
+        "{err}"
+    );
+    assert!(!stdout.contains("heaptrack wrote"), "{stdout}");
+    assert!(
+        log.lines()
+            .any(|l| l.starts_with("bench --profile heaptrack")),
+        "the benchmark did not run: {log}"
     );
 }
 
@@ -4526,9 +5183,9 @@ fn run_stops_on_a_bench_yaml_it_cannot_use() {
         "cycles: many\ngtest_filter: \"Join.*\"\nbin_roots: out\n",
     );
     let expected = format!(
-        "Error: {} cannot be used: line 1: cycles: expected a whole number greater than 0, \
-         got 'many'; line 3: bin_roots: expected a list ([\"a\", \"b\"], or one '- item' line \
-         each), got 'out'\n",
+        "Error: {} cannot be used: line 1: cycles: expected a whole number from 1 to \
+         2147483647, got 'many'; line 3: bin_roots: expected a list ([\"a\", \"b\"], or one \
+         '- item' line each), got 'out'\n",
         rig_file(&rig).display()
     );
     let (code, err, log) = run_rig(&rig, &[]);
@@ -4540,7 +5197,7 @@ fn run_stops_on_a_bench_yaml_it_cannot_use() {
     assert_eq!(code, 1, "{out}{err}");
     assert_eq!(err, expected);
     for line in [
-        "  [FAIL] line 1: cycles: expected a whole number greater than 0, got 'many'\n",
+        "  [FAIL] line 1: cycles: expected a whole number from 1 to 2147483647, got 'many'\n",
         "  [FAIL] line 3: bin_roots: expected a list ([\"a\", \"b\"], or one '- item' line each), \
          got 'out'\n",
         "  2 fail(s).\n",
@@ -4582,8 +5239,8 @@ fn profile_all_stops_on_a_bench_yaml_it_cannot_use() {
     assert_eq!(
         err,
         format!(
-            "Error: {} cannot be used: line 1: repeats: expected a whole number greater than \
-             0, got '0'\n",
+            "Error: {} cannot be used: line 1: repeats: expected a whole number from 1 to \
+             2147483647, got '0'\n",
             rig_file(&rig).display()
         )
     );
@@ -4592,6 +5249,90 @@ fn profile_all_stops_on_a_bench_yaml_it_cannot_use() {
         !rig.dir.path().join("out").exists(),
         "the output folder was made"
     );
+}
+
+/// @test The numeric options of bench run, and bench profile-all's
+/// `--cycles` and `--repeats`, read their values with the library's
+/// `count_option` and the others, whose tests give those every value of the
+/// numeric-flag table (`tests/fixtures/numeric_flags.tsv`): a value an option
+/// takes reaches the benchmark as that reading passes it on, a count as its
+/// number and a duration as written; a value it refuses stops bench before
+/// anything starts, with one line naming the option and the value. After
+/// `--`, a value is the user's own word to the benchmark, passed as written.
+#[test]
+fn numeric_options_reach_the_benchmark_as_read() {
+    let (run, all) = (route_rig(&[]), profile_all_rig());
+    let out = all.dir.path().join("out");
+    // Each option, a value it takes and what the benchmark is given for it,
+    // and a value it refuses.
+    let cases = [
+        ("run", "--cycles", "007", "7", "0"),
+        ("run", "--repeats", "2147483647", "2147483647", "2147483648"),
+        ("run", "--target-time", ".5s", ".5s", "0.5us"),
+        ("run", "--profile-test-timeout", "0", "0", "-0"),
+        ("profile-all", "--cycles", "010", "10", "1e3"),
+        ("profile-all", "--repeats", "3", "3", ""),
+    ];
+    for (command, option, taken, passed, refused) in cases {
+        for (input, wanted) in [(taken, Some(passed)), (refused, None)] {
+            let rig = if command == "run" { &run } else { &all };
+            let _ = std::fs::remove_file(&rig.log);
+            let _ = std::fs::remove_dir_all(&out);
+            let (code, err, log) = if command == "run" {
+                run_rig(rig, &[option, input])
+            } else {
+                let given = output_of(
+                    Command::new(bin())
+                        .arg("profile-all")
+                        .arg(&rig.bench)
+                        .args(["--profilers", "perf", "--out"])
+                        .arg(&out)
+                        .args([option, input])
+                        .env("PATH", rig.dir.path().join("tools"))
+                        .current_dir(rig.dir.path()),
+                );
+                (
+                    given.status.code().unwrap_or(255),
+                    String::from_utf8_lossy(&given.stderr).into_owned(),
+                    std::fs::read_to_string(&rig.log).unwrap_or_default(),
+                )
+            };
+            let case = format!("{command} {option} '{input}'");
+            if let Some(passed) = wanted {
+                // The value the benchmark was started with.
+                let started = log
+                    .lines()
+                    .find(|l| l.starts_with("bench "))
+                    .and_then(|line| {
+                        let words: Vec<&str> = line.split(' ').collect();
+                        let at = words.iter().position(|w| *w == option)?;
+                        words.get(at + 1).map(|word| word.to_string())
+                    });
+                assert_eq!(code, 0, "{case}: {err}");
+                assert_eq!(started.as_deref(), Some(passed), "{case}: {log}");
+            } else {
+                let got = if input.is_empty() {
+                    "an empty value".to_string()
+                } else {
+                    format!("'{input}'")
+                };
+                assert_eq!(code, 1, "{case}: {err}");
+                assert!(
+                    err.starts_with(&format!("Error: invalid arguments: {option}: expected "))
+                        && err.ends_with(&format!(", got {got}\n"))
+                        && err.lines().count() == 1,
+                    "{case}: {err}"
+                );
+                assert!(log.is_empty(), "{case}: the benchmark was started: {log}");
+                assert!(!out.exists(), "{case}: the output folder was made");
+            }
+        }
+    }
+
+    let rig = route_rig(&[]);
+    let (code, err, log) = run_rig(&rig, &["--", "--cycles", "+5"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(log.contains(" --cycles +5"), "{log}");
 }
 
 /// @test What config-validate only warns about does not stop a run: a key
@@ -5998,6 +6739,31 @@ fn bench_json(args: &[&str], code: i32) -> (serde_json::Value, String) {
     (json, err)
 }
 
+/// A summary column, its field in `bench summary --json` and its field in the
+/// row the summary loads.
+type SummaryField = (
+    &'static str,
+    Option<&'static str>,
+    fn(&BenchRow) -> Option<f64>,
+);
+
+/// Where a summary gives each column of SUMMARY_COLUMNS: its field in `bench
+/// summary --json` (none for cvThreshold, which only sets the table's CV
+/// colour) and in the row the summary loads.
+const SUMMARY_FIELDS: [SummaryField; 9] = [
+    ("wallMedian", Some("wall_median"), |r| Some(r.wall_median)),
+    ("wallCV", Some("wall_cv"), |r| Some(r.wall_cv)),
+    ("callsPerSecond", Some("calls_per_second"), |r| {
+        Some(r.calls_per_second)
+    }),
+    ("wallP10", Some("wall_p10"), |r| r.wall_p10),
+    ("wallP90", Some("wall_p90"), |r| r.wall_p90),
+    ("stable", Some("stable"), |r| r.stable.map(f64::from)),
+    ("cvThreshold", None, |r| r.cv_threshold),
+    ("cycles", Some("cycles"), |r| r.cycles.map(f64::from)),
+    ("repeats", Some("repeats"), |r| r.repeats.map(f64::from)),
+];
+
 /// The strings of a JSON array, or the `member` of each of its objects, sorted.
 fn sorted_strings(array: &serde_json::Value, member: Option<&str>) -> Vec<String> {
     let items = array
@@ -6018,9 +6784,10 @@ fn sorted_strings(array: &serde_json::Value, member: Option<&str>) -> Vec<String
 }
 
 /// @test bench summary and bench compare read every row the measurement-rows
-/// fixture writes under the name its CSV gives it, and a baseline written one
-/// row per test compares as a migration: the case names missing, the row names
-/// new.
+/// fixture writes under the name its CSV gives it; every column a summary
+/// reads is in the fixture's header and each row's summary gives its cells;
+/// and a baseline written one row per test compares as a migration: the case
+/// names missing, the row names new.
 #[test]
 #[ignore = "runs the measurement-rows fixture, which CTest names in MEASUREMENT_ROWS_PROBE"]
 fn measurement_rows_cli_agreement() {
@@ -6060,6 +6827,52 @@ fn measurement_rows_cli_agreement() {
     // run against itself pairs every row.
     let (summary, _) = bench_json(&["summary", "--json", &rows], 0);
     assert_eq!(sorted_strings(&summary, Some("test")), names);
+
+    // Every column a summary reads, as the library lists them, is in the
+    // header the native writer wrote, and each row's summary holds the row's
+    // own cell for it: in the JSON, and in the rows bench summary loads.
+    let loaded = load_csv_strict(Path::new(&rows), &SUMMARY_COLUMNS).expect("load the CSV");
+    assert_eq!(
+        loaded.len(),
+        records.len(),
+        "rows loaded against rows written"
+    );
+    for (name, _) in SUMMARY_COLUMNS {
+        let at = header
+            .iter()
+            .position(|column| column == name)
+            .unwrap_or_else(|| panic!("the native header has no {name} column: {header:?}"));
+        let (_, json_field, field) = SUMMARY_FIELDS
+            .iter()
+            .find(|(column, _, _)| *column == name)
+            .unwrap_or_else(|| panic!("SUMMARY_FIELDS has no entry for {name}"));
+        for (record, row) in records.iter().zip(&loaded) {
+            let test = &record[0];
+            let cell: f64 = record[at]
+                .parse()
+                .unwrap_or_else(|e| panic!("{test}'s {name} cell {:?}: {e}", &record[at]));
+            assert_eq!(row.test, *test, "rows loaded out of order");
+            assert_eq!(field(row), Some(cell), "{test}'s {name} as loaded");
+            if let Some(json_field) = json_field {
+                let entry = summary
+                    .as_array()
+                    .and_then(|entries| entries.iter().find(|entry| entry["test"] == *test))
+                    .unwrap_or_else(|| panic!("no summary entry for {test}"));
+                let value = &entry[json_field];
+                let number = value.as_f64().or(value.as_bool().map(f64::from));
+                assert_eq!(
+                    number,
+                    Some(cell),
+                    "{test}'s {name} as {json_field}: {value}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        SUMMARY_FIELDS.len(),
+        SUMMARY_COLUMNS.len(),
+        "an entry for no summary column"
+    );
     let (itself, _) = bench_json(&["compare", "--json", &rows, &rows], 0);
     assert_eq!(sorted_strings(&itself["results"], Some("test")), names);
     assert_eq!(sorted_strings(&itself["baseline_only"], None), none);

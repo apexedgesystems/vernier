@@ -1,0 +1,128 @@
+{
+  "tests": [
+    {
+      "name": "PerfStatsTest.EmptyVectorReturnsZeroStats",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["benchmarking", "unit"]
+        }
+      ],
+      "command": [
+        "@TREE@/bin/tests/TestBench",
+        "--gtest_filter=PerfStatsTest.EmptyVectorReturnsZeroStats"
+      ]
+    },
+    {
+      "name": "PerfCaseTargetTimeTest.FastOperationRoundNearTarget",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["Timing", "benchmarking", "unit"]
+        }
+      ],
+      "command": [
+        "@TREE@/bin/tests/TestBench",
+        "--gtest_filter=PerfCaseTargetTimeTest.FastOperationRoundNearTarget"
+      ]
+    },
+    {
+      "name": "PerfContentionTest.WorkerThatThrowsEndsTheRun",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["benchmarking", "component"]
+        }
+      ],
+      "command": [
+        "@TREE@/bin/tests/TestBench",
+        "--gtest_filter=PerfContentionTest.WorkerThatThrowsEndsTheRun"
+      ]
+    },
+    {
+      "name": "RaplRunTest.ReadsTheEnergyCounter",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["benchmarking", "component", "rig"]
+        }
+      ],
+      "command": [
+        "@TREE@/bin/tests/TestBench",
+        "--gtest_filter=RaplRunTest.ReadsTheEnergyCounter"
+      ]
+    },
+    {
+      "name": "TypedQueueTest/0.PushesAndPops",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["benchmarking", "unit"]
+        }
+      ],
+      "command": [
+        "@TREE@/bin/tests/../tests/TestBench",
+        "--gtest_filter=TypedQueueTest/0.PushesAndPops"
+      ]
+    },
+    {
+      "name": "TestBenchCoverage",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["Coverage"]
+        }
+      ],
+      "command": ["@TREE@/bin/tests/TestBench"]
+    },
+    {
+      "name": "MonitorTagTest.KeepsItsName",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["monitor", "unit"]
+        }
+      ],
+      "command": [
+        "@TREE@/bin/tests/TestMonitor",
+        "--gtest_filter=MonitorTagTest.KeepsItsName"
+      ]
+    },
+    {
+      "name": "CuptiCollectorDecision.RegistersWithoutASession",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["benchmarking", "unit"]
+        }
+      ]
+    },
+    {
+      "name": "CudaArchitecturesResolveTest",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["benchmarking", "cmake", "unit"]
+        }
+      ],
+      "command": [
+        "/usr/local/bin/cmake",
+        "-P",
+        "@TREE@/../cmake/vernier/utst/CudaArchitectures_test.cmake"
+      ]
+    },
+    {
+      "name": "ScratchClassTest.RegisteredWithoutAClass",
+      "properties": [
+        {
+          "name": "LABELS",
+          "value": ["benchmarking"]
+        }
+      ],
+      "command": [
+        "@TREE@/bin/tests/TestBench",
+        "--gtest_filter=ScratchClassTest.RegisteredWithoutAClass"
+      ]
+    }
+  ]
+}

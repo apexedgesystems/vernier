@@ -1,0 +1,11 @@
+Running main() from /opt/vernier-deps/googletest/googletest/src/gtest_main.cc
+PerfStatsTest.
+  EmptyVectorReturnsZeroStats
+  SingleValueAllStatsMatch
+TypedQueueTest/0.  # TypeParam = int
+  PushesAndPops
+TypedQueueTest/1.  # TypeParam = double
+  PushesAndPops
+SizesTest/BufferSizesTest.
+  FitsTheBuffer/0  # GetParam() = 4
+  FitsTheBuffer/1  # GetParam() = 64

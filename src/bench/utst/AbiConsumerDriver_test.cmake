@@ -1,59 +1,60 @@
 # ==============================================================================
-# AbiConsumerDriver_test.cmake - Checks that AbiConsumer_test.cmake refuses a
-# run whose output carries a sanitizer report
+# AbiConsumerDriver_test.cmake - Checks how AbiConsumer_test.cmake reads a run
 #
 # Run with: cmake -DDRIVER=<AbiConsumer_test.cmake> -DWORK_DIR=<dir>
 #                 -P AbiConsumerDriver_test.cmake
 #
-# Needs no sanitizer: a stand-in consumer (a shell script written here) prints
-# what a recovering UBSan prints, then the success marker, and exits 0. The
-# driver has to fail it for that reason; a stand-in without the report has to
-# pass. This covers the driver's reading of the output only; that
-# halt_on_error reaches a real sanitizer runtime is outside a plain build.
+# Each stand-in consumer is a shell script written here. The driver has to pass
+# a clean match and a mismatch that writes only where it runs, and fail each
+# other run naming its problems: a sanitizer report, also with exit 0 (a
+# recovering UBSan); a match that builds nothing and exits 1, the unprofiled
+# fallback, or another profiler than gperf; a mismatch that leaves an artifact,
+# or exits 0 without the layout message after building one. halt_on_error is
+# not run here.
 # ==============================================================================
 
 cmake_minimum_required(VERSION 3.24)
 
 file(REMOVE_RECURSE "${WORK_DIR}")
-file(MAKE_DIRECTORY "${WORK_DIR}")
 
-function (run_driver _name _report _expect_pass)
+# The driver runs the stand-in with body _body; a run with a _failure has to
+# fail naming it, one without has to pass.
+function (run_driver _name _expect _body _failure)
   # Written without the execute bit, then copied with it.
-  file(WRITE "${WORK_DIR}/plain/${_name}.sh"
-       "#!/bin/sh\n${_report}echo 'consumer: constructed profiler stand-in' >&2\nexit 0\n"
-  )
+  file(WRITE "${WORK_DIR}/plain/${_name}.sh" "#!/bin/sh\n${_body}")
   file(
     COPY "${WORK_DIR}/plain/${_name}.sh"
     DESTINATION "${WORK_DIR}"
     FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
   )
-  set(_consumer "${WORK_DIR}/${_name}.sh")
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" -DCONSUMER=${_consumer} -DEXPECT=match
+    COMMAND "${CMAKE_COMMAND}" -DCONSUMER=${WORK_DIR}/${_name}.sh -DEXPECT=${_expect}
             -DWORK_DIR=${WORK_DIR}/${_name}_work -P "${DRIVER}"
     RESULT_VARIABLE _rc
     OUTPUT_VARIABLE _out
     ERROR_VARIABLE _out
   )
-  if (_expect_pass AND NOT _rc EQUAL 0)
-    message(SEND_ERROR "${_name}: the driver failed a run without a report:\n${_out}")
-  elseif (NOT _expect_pass AND (_rc EQUAL 0 OR NOT _out MATCHES "sanitizer report in the output"))
-    message(
-      SEND_ERROR "${_name}: the driver did not fail the run for its report (rc=${_rc}):\n${_out}"
-    )
+  string(REGEX REPLACE "[ \n]+" " " _out "${_out}") # the driver's message unwrapped
+  if ((_failure STREQUAL "" AND NOT _rc EQUAL 0)
+      OR (NOT _failure STREQUAL "" AND (_rc EQUAL 0 OR NOT _out MATCHES "${_failure}"))
+  )
+    message(SEND_ERROR "${_name}: expected '${_failure}' (none: a pass), rc=${_rc}:\n${_out}")
   else ()
     message(STATUS "PASS ${_name}")
   endif ()
 endfunction ()
 
-run_driver(clean "" TRUE)
-run_driver(
-  recovering_ubsan
-  "echo 'probe.cpp:3:52: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented' >&2\n"
-  FALSE
-)
-run_driver(
-  asan_summary "echo 'SUMMARY: AddressSanitizer: heap-use-after-free probe.cpp:3' >&2\n" FALSE
-)
+set(_built "echo \"consumer: constructed profiler 'gperf'\" >&2\nexit 0\n")
+set(_refused "echo '[bench] ABI mismatch: sizeof(PerfConfig): benchmark 9, library 8' >&2\nexit 3")
+set(_not_built "was not constructed")
+run_driver(clean match "${_built}" "")
+run_driver(ubsan match "echo 'runtime error: x' >&2\n${_built}" "sanitizer report")
+run_driver(asan match "echo 'AddressSanitizer: x' >&2\n${_built}" "sanitizer report")
+run_driver(silent match "exit 1" "exit 0;.*${_not_built}")
+run_driver(fallback match "echo \"consumer: constructed profiler ''\" >&2" "${_not_built}")
+run_driver(another match "echo \"consumer: constructed profiler 'perf'\" >&2" "${_not_built}")
+run_driver(coverage_file mismatch ": > default.profraw\n${_refused}" "")
+run_driver(artifact mismatch "mkdir -p \"$1/AbiConsumer.Case\"\n${_refused}" "an artifact")
+run_driver(wrong_end mismatch "${_built}" "status 3;.*message.*constructed from")
 
 file(REMOVE_RECURSE "${WORK_DIR}")

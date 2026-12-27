@@ -1,0 +1,49 @@
+
+[----------] 1 test from TsanNegativeControl
+[ RUN      ] TsanNegativeControl.DataRace
+==================
+WARNING: ThreadSanitizer: data race (pid=153)
+  Write of size 4 at 0x7fffffffdd04 by main thread:
+    #0 TsanNegativeControl_DataRace_Test::TestBody() /workspace/src/bench/utst/PerfStats_uTest.cpp:202:10 (TestBench+0x2d2450) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #1 void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10 (libgtest.so.1.16.0+0x13e6a5) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #2 void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14 (libgtest.so.1.16.0+0x100503) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #3 testing::Test::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2728:5 (libgtest.so.1.16.0+0xd0298) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #4 testing::TestInfo::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2874:11 (libgtest.so.1.16.0+0xd1165) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #5 testing::TestSuite::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:3052:30 (libgtest.so.1.16.0+0xd1e4a) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #6 testing::internal::UnitTestImpl::RunAllTests() /opt/vernier-deps/googletest/googletest/src/gtest.cc:6004:44 (libgtest.so.1.16.0+0xe6150) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #7 bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10 (libgtest.so.1.16.0+0x141618) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #8 bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14 (libgtest.so.1.16.0+0x1044f3) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #9 testing::UnitTest::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:5583:10 (libgtest.so.1.16.0+0xe5a45) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #10 RUN_ALL_TESTS() /opt/vernier-deps/googletest/googletest/include/gtest/gtest.h:2334:73 (libgtest_main.so.1.16.0+0x1c74) (BuildId: ccc9112d109337702cbe35c10b63c979aaf0014c)
+    #11 main /opt/vernier-deps/googletest/googletest/src/gtest_main.cc:64:10 (libgtest_main.so.1.16.0+0x1c20) (BuildId: ccc9112d109337702cbe35c10b63c979aaf0014c)
+
+  Previous write of size 4 at 0x7fffffffdd04 by thread T1:
+    #0 TsanNegativeControl_DataRace_Test::TestBody()::$_0::operator()() const /workspace/src/bench/utst/PerfStats_uTest.cpp:201:41 (TestBench+0x2d2b49) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #1 void std::__invoke_impl<void, TsanNegativeControl_DataRace_Test::TestBody()::$_0>(std::__invoke_other, TsanNegativeControl_DataRace_Test::TestBody()::$_0&&) /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:61:14 (TestBench+0x2d2af5) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #2 std::__invoke_result<TsanNegativeControl_DataRace_Test::TestBody()::$_0>::type std::__invoke<TsanNegativeControl_DataRace_Test::TestBody()::$_0>(TsanNegativeControl_DataRace_Test::TestBody()::$_0&&) /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:96:14 (TestBench+0x2d2a65) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #3 void std::thread::_Invoker<std::tuple<TsanNegativeControl_DataRace_Test::TestBody()::$_0>>::_M_invoke<0ul>(std::_Index_tuple<0ul>) /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:292:13 (TestBench+0x2d2a1d) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #4 std::thread::_Invoker<std::tuple<TsanNegativeControl_DataRace_Test::TestBody()::$_0>>::operator()() /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:299:11 (TestBench+0x2d29c5) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #5 std::thread::_State_impl<std::thread::_Invoker<std::tuple<TsanNegativeControl_DataRace_Test::TestBody()::$_0>>>::_M_run() /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:244:13 (TestBench+0x2d2889) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #6 <null> <null> (libstdc++.so.6+0xecdb3) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+
+  Location is stack of main thread.
+
+  Thread T1 (tid=164, finished) created by main thread at:
+    #0 pthread_create <null> (TestBench+0x24746e) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State>>, void (*)()) <null> (libstdc++.so.6+0xeceb0) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+    #2 TsanNegativeControl_DataRace_Test::TestBody() /workspace/src/bench/utst/PerfStats_uTest.cpp:201:15 (TestBench+0x2d2445) (BuildId: 70a15c041eec73aa0b817ebfb0e99866ed6aa47f)
+    #3 void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10 (libgtest.so.1.16.0+0x13e6a5) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #4 void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14 (libgtest.so.1.16.0+0x100503) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #5 testing::Test::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2728:5 (libgtest.so.1.16.0+0xd0298) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #6 testing::TestInfo::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:2874:11 (libgtest.so.1.16.0+0xd1165) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #7 testing::TestSuite::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:3052:30 (libgtest.so.1.16.0+0xd1e4a) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #8 testing::internal::UnitTestImpl::RunAllTests() /opt/vernier-deps/googletest/googletest/src/gtest.cc:6004:44 (libgtest.so.1.16.0+0xe6150) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #9 bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2653:10 (libgtest.so.1.16.0+0x141618) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #10 bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /opt/vernier-deps/googletest/googletest/src/gtest.cc:2689:14 (libgtest.so.1.16.0+0x1044f3) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #11 testing::UnitTest::Run() /opt/vernier-deps/googletest/googletest/src/gtest.cc:5583:10 (libgtest.so.1.16.0+0xe5a45) (BuildId: e38961e176dd6d23ada67430d4f9270a1f49fc2b)
+    #12 RUN_ALL_TESTS() /opt/vernier-deps/googletest/googletest/include/gtest/gtest.h:2334:73 (libgtest_main.so.1.16.0+0x1c74) (BuildId: ccc9112d109337702cbe35c10b63c979aaf0014c)
+    #13 main /opt/vernier-deps/googletest/googletest/src/gtest_main.cc:64:10 (libgtest_main.so.1.16.0+0x1c20) (BuildId: ccc9112d109337702cbe35c10b63c979aaf0014c)
+
+SUMMARY: ThreadSanitizer: data race /workspace/src/bench/utst/PerfStats_uTest.cpp:202:10 in TsanNegativeControl_DataRace_Test::TestBody()
+==================
+[       OK ] TsanNegativeControl.DataRace (127 ms)
