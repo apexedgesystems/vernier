@@ -757,8 +757,8 @@ sizes: the heap is what `Massif.JoinPeakHeap` checks.
   ```
 
   On this rig `-L massif` selects four tests, the check and Vernier's own
-  three `MassifWrapRun` tests, and all pass. `-L demo` selects 168 tests:
-  164 pass and four skip. The two jemalloc checks skip
+  three `MassifWrapRun` tests, and all pass. `-L demo` selects 170 tests:
+  166 pass and four skip. The two jemalloc checks skip
   because the jemalloc preloaded here is built without profiling
   (`<jemalloc>: Invalid conf pair: prof:true`), `Rapl.EnergyPerCall` because
   RAPL cannot measure here (it reads Intel's energy registers, and

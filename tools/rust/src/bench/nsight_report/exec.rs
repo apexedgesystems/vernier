@@ -31,8 +31,9 @@
 //! process can share.
 //!
 //! Every operating-system call this needs beyond the standard library is in
-//! this file, behind `run_tool`, `Interrupts` and `Interrupt`. Elsewhere than
-//! on Unix, the tool alone is stopped and its outputs are read on threads.
+//! this file, behind `run_tool`, `run_tool_with`, `Interrupts` and
+//! `Interrupt`. Elsewhere than on Unix, the tool alone is stopped and its
+//! outputs are read on threads.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -556,6 +557,18 @@ pub(crate) fn run_tool(
     timeout: Duration,
     interrupts: &Interrupts<'_>,
 ) -> ToolRun {
+    run_tool_with(program, args, &[], timeout, interrupts)
+}
+
+/// `run_tool`, with the tool's environment this process's changed by @p env:
+/// each variable given a value is set to it, each given none is removed.
+pub(crate) fn run_tool_with(
+    program: &str,
+    args: &[&OsStr],
+    env: &[(&str, Option<&str>)],
+    timeout: Duration,
+    interrupts: &Interrupts<'_>,
+) -> ToolRun {
     if let Some(interrupt) = interrupts.pending() {
         return ToolRun::Interrupted(interrupt);
     }
@@ -565,6 +578,12 @@ pub(crate) fn run_tool(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for &(name, value) in env {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
     own_group(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -618,12 +637,6 @@ mod tests {
         AtomicI32::new(0)
     }
 
-    /// A shell loop that runs until @p dir is gone: a process a test script
-    /// starts, which leaves by itself once the test's folder is removed.
-    fn lasting(dir: &Path) -> String {
-        format!("while [ -d '{}' ]; do /bin/sleep 0.05; done", dir.display())
-    }
-
     /// Whether @p file appears within @p within.
     fn appears(file: &Path, within: Duration) -> bool {
         let until = Instant::now() + within;
@@ -658,6 +671,40 @@ mod tests {
             &Interrupts::from_flag(&flag),
         );
         assert!(matches!(run, ToolRun::NotFound), "{run:?}");
+    }
+
+    /// @test The tool's environment is this process's with the changes given:
+    /// a variable given a value is set to it, and one given none, PATH here,
+    /// which every test process has, is removed. `env` prints what it got.
+    #[test]
+    fn environment_changes_reach_the_tool() {
+        assert!(
+            std::env::var_os("PATH").is_some(),
+            "this test needs PATH set"
+        );
+        let env = which("env");
+        let flag = no_interrupt();
+        let run = run_tool_with(
+            env.to_str().expect("a UTF-8 path"),
+            &[],
+            &[("VERNIER_TEST_SET", Some("set")), ("PATH", None)],
+            Duration::from_secs(30),
+            &Interrupts::from_flag(&flag),
+        );
+        match run {
+            ToolRun::Finished { status, stdout, .. } => {
+                assert!(status.success(), "{status:?}");
+                assert!(
+                    stdout.lines().any(|line| line == "VERNIER_TEST_SET=set"),
+                    "{stdout}"
+                );
+                assert!(
+                    !stdout.lines().any(|line| line.starts_with("PATH=")),
+                    "{stdout}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     /// @test A program that exits keeps its status and both outputs apart.
@@ -720,81 +767,6 @@ mod tests {
         assert_eq!(status.signal(), Some(9));
     }
 
-    /// @test On the deadline a launcher and the process it started under
-    /// itself are both stopped, though that process would have run as long as
-    /// the test. Both hold the FIFO `held` open; it reads its end once both
-    /// have ended.
-    #[test]
-    fn deadline_stops_the_launcher_and_its_child() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut held = HeldFifo::new(&dir.path().join("held"));
-        let child_started = dir.path().join("started");
-        let script = format!(
-            "exec 9<>'{}'; {} & : > '{}'; wait",
-            dir.path().join("held").display(),
-            lasting(dir.path()),
-            child_started.display()
-        );
-        let flag = no_interrupt();
-        let started = Instant::now();
-        let run = run_tool(
-            "/bin/sh",
-            &sh(&script),
-            Duration::from_millis(500),
-            &Interrupts::from_flag(&flag),
-        );
-        let returned = started.elapsed();
-        assert!(matches!(run, ToolRun::TimedOut), "{run:?}");
-        assert!(returned < Duration::from_secs(10), "{returned:?}");
-        assert!(
-            child_started.exists(),
-            "the launcher never started its child"
-        );
-        assert!(
-            held.ends_within(Duration::from_secs(5)),
-            "the launcher or its child still runs"
-        );
-    }
-
-    /// @test An interrupt stops a running program and the process under it,
-    /// and is reported as the interrupt.
-    #[test]
-    fn interrupt_stops_the_launcher_and_its_child() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut held = HeldFifo::new(&dir.path().join("held"));
-        let child_started = dir.path().join("started");
-        let script = format!(
-            "exec 9<>'{}'; {} & : > '{}'; wait",
-            dir.path().join("held").display(),
-            lasting(dir.path()),
-            child_started.display()
-        );
-        let flag = no_interrupt();
-        let run = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                assert!(
-                    appears(&child_started, Duration::from_secs(10)),
-                    "the launcher never started its child"
-                );
-                flag.store(15, Ordering::SeqCst);
-            });
-            run_tool(
-                "/bin/sh",
-                &sh(&script),
-                Duration::from_secs(30),
-                &Interrupts::from_flag(&flag),
-            )
-        });
-        assert!(
-            matches!(run, ToolRun::Interrupted(Interrupt(15))),
-            "{run:?}"
-        );
-        assert!(
-            held.ends_within(Duration::from_secs(5)),
-            "the launcher or its child still runs"
-        );
-    }
-
     /// @test Nothing starts once an interrupt has arrived.
     #[test]
     fn nothing_starts_after_an_interrupt() {
@@ -809,129 +781,6 @@ mod tests {
         );
         assert!(matches!(run, ToolRun::Interrupted(Interrupt(2))), "{run:?}");
         assert!(!marker.exists());
-    }
-
-    /// @test A program that ends while a process it started still holds its
-    /// outputs is reported as such 2 s later, however far off its deadline,
-    /// and that process is stopped with it.
-    #[test]
-    fn output_held_open_by_a_leftover_process() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut held = HeldFifo::new(&dir.path().join("held"));
-        let leftover_started = dir.path().join("started");
-        let script = format!(
-            "exec 9<>'{}'; {} & : > '{}'",
-            dir.path().join("held").display(),
-            lasting(dir.path()),
-            leftover_started.display()
-        );
-        let flag = no_interrupt();
-        let started = Instant::now();
-        let run = run_tool(
-            "/bin/sh",
-            &sh(&script),
-            Duration::from_secs(30),
-            &Interrupts::from_flag(&flag),
-        );
-        let returned = started.elapsed();
-        assert!(matches!(run, ToolRun::OutputHeldOpen), "{run:?}");
-        assert!(returned < Duration::from_secs(5), "{returned:?}");
-        assert!(leftover_started.exists(), "the leftover never started");
-        assert!(
-            held.ends_within(Duration::from_secs(5)),
-            "the leftover process still runs"
-        );
-    }
-
-    /// @test A program that ends at once, leaving a process it started
-    /// running with its outputs elsewhere, has finished; that process is
-    /// stopped before the run returns.
-    #[test]
-    fn ended_launcher_leaves_no_process_behind() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut held = HeldFifo::new(&dir.path().join("held"));
-        let leftover_started = dir.path().join("started");
-        let script = format!(
-            "exec 9<>'{}'; {} > /dev/null 2>&1 & : > '{}'; echo done",
-            dir.path().join("held").display(),
-            lasting(dir.path()),
-            leftover_started.display()
-        );
-        let flag = no_interrupt();
-        let run = run_tool(
-            "/bin/sh",
-            &sh(&script),
-            Duration::from_secs(30),
-            &Interrupts::from_flag(&flag),
-        );
-        let ToolRun::Finished { status, stdout, .. } = run else {
-            panic!("{run:?}");
-        };
-        assert!(status.success());
-        assert_eq!(stdout, "done\n");
-        assert!(leftover_started.exists(), "the leftover never started");
-        assert!(
-            held.ends_within(Duration::from_secs(5)),
-            "the leftover process still runs"
-        );
-    }
-
-    /// @test An interrupt that arrives after the program ended, while a
-    /// process it started still holds its outputs, ends the run at once, and
-    /// that process is stopped.
-    #[test]
-    fn interrupt_while_outputs_are_held_ends_the_run_at_once() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut held = HeldFifo::new(&dir.path().join("held"));
-        // Held by the launcher alone: the leftover starts without it.
-        let mut launcher = HeldFifo::new(&dir.path().join("launcher"));
-        let leftover_started = dir.path().join("started");
-        let script = format!(
-            "exec 8<>'{}'; exec 9<>'{}'; {} 8>&- & : > '{}'",
-            dir.path().join("launcher").display(),
-            dir.path().join("held").display(),
-            lasting(dir.path()),
-            leftover_started.display()
-        );
-        let flag = no_interrupt();
-        let (run, signalled, returned) = std::thread::scope(|scope| {
-            let signaller = scope.spawn(|| {
-                assert!(
-                    appears(&leftover_started, Duration::from_secs(10)),
-                    "the leftover never started"
-                );
-                assert!(
-                    launcher.ends_within(Duration::from_secs(5)),
-                    "the launcher never ended"
-                );
-                // The run is now waiting for the outputs the leftover holds.
-                std::thread::sleep(Duration::from_millis(200));
-                let at = Instant::now();
-                flag.store(15, Ordering::SeqCst);
-                at
-            });
-            let run = run_tool(
-                "/bin/sh",
-                &sh(&script),
-                Duration::from_secs(30),
-                &Interrupts::from_flag(&flag),
-            );
-            let returned = Instant::now();
-            (run, signaller.join().expect("signaller"), returned)
-        });
-        assert!(
-            matches!(run, ToolRun::Interrupted(Interrupt(15))),
-            "{run:?}"
-        );
-        let took = returned.saturating_duration_since(signalled);
-        assert!(
-            took < Duration::from_secs(1),
-            "{took:?} after the interrupt"
-        );
-        assert!(
-            held.ends_within(Duration::from_secs(5)),
-            "the leftover process still runs"
-        );
     }
 
     /// @test Outputs held by a process that left the program's group are

@@ -14,6 +14,7 @@
 #include <vector>
 #include <random>
 #include <algorithm>
+#include <numeric>
 
 namespace vernier {
 namespace bench {
@@ -159,6 +160,27 @@ inline void reuseAndFill(std::vector<std::uint8_t>& buf, std::size_t size) {
   buf.resize(size);
   std::fill(buf.begin(), buf.end(), std::uint8_t{0xFF});
   observeBuffer(buf.data());
+}
+
+/**
+ * @brief 1, 2, ..., @p n: every element its own value (exact in a float up to
+ *        2^24), so a copy or a read that misses or misplaces an element shows,
+ *        and none is 0, the value a cleared buffer holds.
+ */
+inline std::vector<float> indexPattern(int n) {
+  std::vector<float> values(static_cast<std::size_t>(n));
+  std::iota(values.begin(), values.end(), 1.0F);
+  return values;
+}
+
+/** @brief Index of the first element where @p got differs from @p want, or -1 when all agree. */
+inline int firstMismatch(const std::vector<float>& got, const std::vector<float>& want) {
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    if (got[i] != want[i]) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
 }
 
 } // namespace test

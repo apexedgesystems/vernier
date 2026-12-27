@@ -65,11 +65,13 @@ namespace bench {
 /// Version of the layout shared with the bench libraries. Raise it for every
 /// change to the members of PerfConfig, Stats, PerfGpuConfig, of a struct the
 /// libraries hand back (GpuStats, PerfGpuResult, MultiGpuResult, PerfRow), of
-/// the PerfRegistry both sides publish rows through, of a profiler class
-/// these headers declare (a benchmark may construct one itself, in storage of
-/// the size its headers give, through a constructor libbench runs), or of a
-/// readiness plan such a profiler takes (BpftracePlan, OffCpuPlan): added
-/// (also at the end), removed, reordered or retyped; and for every change to
+/// the PerfRegistry both sides publish rows through, of a GPU kernel builder
+/// (CudaKernelBuilder, MultiGpuKernelBuilder: header code sets its members,
+/// libbench_cuda's measure() reads them), of a profiler class these headers
+/// declare (a benchmark may construct one itself, in storage of the size its
+/// headers give, through a constructor libbench runs), or of a readiness plan
+/// such a profiler takes (BpftracePlan, OffCpuPlan): added (also at the end),
+/// removed, reordered or retyped; and for every change to
 /// Profiler's virtual functions, which no compared size shows.
 /// 3: Profiler::abortMeasure(). 4: JemallocProfiler's members;
 /// OffCpuProfiler's outcome member.
