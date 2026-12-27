@@ -106,8 +106,10 @@ pub fn discover() -> TopologyReport {
     };
 
     let topo_matrix = nvidia_smi_topo_matrix();
-    if topo_matrix.is_none() {
-        warnings.push("nvidia-smi topo -m failed; peer-link annotations omitted.".to_string());
+    if let Err(why) = &topo_matrix {
+        warnings.push(format!(
+            "nvidia-smi topo -m {why}; peer-link annotations omitted."
+        ));
     }
 
     let gpus = bus_ids
@@ -249,13 +251,21 @@ fn nvidia_smi_name(idx: u32) -> Option<String> {
 
 /// Parse the GPUs * GPUs matrix from `nvidia-smi topo -m`. Each row also has
 /// a "CPU Affinity" column (and on newer drivers, "NUMA Affinity").
-struct TopoMatrix {
+pub(super) struct TopoMatrix {
     gpus: usize,
     rows: Vec<Vec<String>>, // peer link table cells
     cpu_affinity: Vec<String>,
 }
 
 impl TopoMatrix {
+    /// Whether a link between two of the GPUs is of one of @p kinds, by its
+    /// first letters (`NV` for NVLink: `NV1`, `NV2`, ...).
+    pub(super) fn has_link(&self, kinds: &[&str]) -> bool {
+        self.rows
+            .iter()
+            .flatten()
+            .any(|cell| kinds.iter().any(|kind| cell.starts_with(kind)))
+    }
     fn cpu_affinity_for(&self, gpu: u32) -> Option<String> {
         self.cpu_affinity.get(gpu as usize).cloned()
     }
@@ -281,63 +291,42 @@ impl TopoMatrix {
     }
 }
 
-fn nvidia_smi_topo_matrix() -> Option<TopoMatrix> {
-    let out = Command::new("nvidia-smi")
-        .args(["topo", "-m"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+/// The matrix `nvidia-smi topo -m` prints, or why there is none, as words
+/// that follow the command's name.
+pub(super) fn nvidia_smi_topo_matrix() -> Result<TopoMatrix, &'static str> {
+    match Command::new("nvidia-smi").args(["topo", "-m"]).output() {
+        Ok(out) if out.status.success() => parse_topo_matrix(&String::from_utf8_lossy(&out.stdout))
+            .ok_or("printed no matrix bench can read"),
+        _ => Err("failed"),
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    parse_topo_matrix(&text)
 }
 
-fn parse_topo_matrix(text: &str) -> Option<TopoMatrix> {
-    // Format (example):
-    //         GPU0    GPU1    CPU Affinity    NUMA Affinity
-    //   GPU0  X       NV1     0-15            0
-    //   GPU1  NV1     X       16-31           1
+pub(super) fn parse_topo_matrix(text: &str) -> Option<TopoMatrix> {
+    // Format (example), the cells separated by tabs, some of them empty, and
+    // the header underlined by terminal escapes, into a pipe as well:
+    //         GPU0    GPU1    NIC0    CPU Affinity    NUMA Affinity
+    //   GPU0  X       NV1     PXB     0-15            0
+    //   GPU1  NV1     X       SYS     16-31           1
     //   ...
     // Lines beyond the GPU rows describe NICs etc.; we ignore them.
-    let mut lines = text.lines();
-    let header = lines.find(|l| l.contains("GPU0"))?;
-    let columns: Vec<&str> = header.split_whitespace().collect();
-    let gpu_count = columns.iter().take_while(|c| c.starts_with("GPU")).count();
-    if gpu_count == 0 {
-        return None;
-    }
-    let aff_col = columns.iter().position(|c| *c == "CPU")?;
-    // CPU column is "CPU Affinity"; absolute index is 1 (label) + aff_col
+    let text = text.replace("\x1b[4m", "").replace("\x1b[0m", "");
+    let mut lines = text
+        .lines()
+        .map(|line| line.split('\t').map(str::trim).collect::<Vec<_>>());
+    let header = lines.find(|cells| cells.get(1) == Some(&"GPU0"))?;
+    let gpu_count = header[1..]
+        .iter()
+        .take_while(|cell| cell.starts_with("GPU"))
+        .count();
+    let aff_col = header.iter().position(|cell| *cell == "CPU Affinity")?;
     let mut rows = Vec::with_capacity(gpu_count);
     let mut cpu_affinity = Vec::with_capacity(gpu_count);
     for _ in 0..gpu_count {
-        let line = loop {
-            match lines.next() {
-                Some(l) if l.trim_start().starts_with("GPU") => break l,
-                Some(_) => continue,
-                None => return None,
-            }
-        };
-        let cells: Vec<&str> = line.split_whitespace().collect();
-        if cells.len() < 1 + gpu_count + 1 {
-            return None;
-        }
-        let peer_cells: Vec<String> = cells[1..1 + gpu_count]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        rows.push(peer_cells);
-        // "CPU Affinity" cell sits at index 1 + gpu_count (the header gpu_count GPUs + name col)
-        let aff_cell_idx = 1 + gpu_count;
-        cpu_affinity.push(
-            cells
-                .get(aff_cell_idx)
-                .map(|s| s.to_string())
-                .unwrap_or_default(),
-        );
+        let cells = lines.find(|cells| cells[0].starts_with("GPU"))?;
+        let peers = cells.get(1..1 + gpu_count)?;
+        rows.push(peers.iter().map(|cell| cell.to_string()).collect());
+        cpu_affinity.push(cells.get(aff_col)?.to_string());
     }
-    let _ = aff_col; // header position retained for future use; we index by structure above
     Some(TopoMatrix {
         gpus: gpu_count,
         rows,
@@ -437,6 +426,32 @@ fn truncate(s: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// @test The matrix is read through the header's underline, and the CPU
+    /// affinity by the header's place for it, past the network cards' columns.
+    #[test]
+    fn topo_matrix_reads_what_the_driver_prints() {
+        // As driver 580 prints it on a host with one GPU.
+        let one = parse_topo_matrix(
+            "\t\x1b[4mGPU0\tCPU Affinity\tNUMA Affinity\tGPU NUMA ID\x1b[0m\n\
+             GPU0\t X \t0-21\t0\t\tN/A\n",
+        )
+        .expect("an underlined matrix");
+        assert_eq!(one.cpu_affinity_for(0).as_deref(), Some("0-21"));
+        assert!(one.peers_for(0).is_empty());
+
+        let two = parse_topo_matrix(
+            "\tGPU0\tGPU1\tNIC0\tCPU Affinity\tNUMA Affinity\n\
+             GPU0\t X \tNV2\tPXB\t0-63\t0\n\
+             GPU1\tNV2\t X \tSYS\t64-127\t1\n\
+             NIC0\tPXB\tSYS\t X \n",
+        )
+        .expect("a matrix with a network card");
+        for (gpu, cpus) in [(0, "0-63"), (1, "64-127")] {
+            assert_eq!(two.cpu_affinity_for(gpu).as_deref(), Some(cpus));
+            assert_eq!(two.peers_for(gpu)[0].link_type, "NV2");
+        }
+    }
 
     /// A sysfs tree under a temporary folder holding PCI device @p device
     /// on NUMA node @p node, and node @p node's CPUs @p cpus when given.

@@ -409,6 +409,11 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `bench gpu-topo` shows each GPU's NUMA node, CPU affinity and peer links as
+  sysfs and `nvidia-smi topo -m` give them, and recommends the CPU affinity for
+  a GPU on no NUMA node (`recommended_cpu_source` in `--json` says which it
+  took).
+- `bench gpu-env` reports NVLink only where it joins two of the GPUs.
 - A CPU row's `warmup` cell in the CSV counts the `warmup()` calls made for
   that row, 0 when none ran.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
@@ -1164,10 +1169,6 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   `wallP90` and its whiskers to `wallMin` and `wallMax`, where it drew the
   five values' own quartiles and whiskers at most 1.5 IQR long, which hid a
   far `wallMax`.
-- `bench gpu-topo` finds a GPU's NUMA node in sysfs when nvidia-smi prints its
-  bus id with upper-case hex digits or a domain other than 0, and where the
-  GPU has no NUMA node (-1) recommends the CPUs `nvidia-smi topo -m` gives
-  it; `--json` names the source in `recommended_cpu_source`.
 - Time each measured repeat at the clock's own resolution, so a call shorter
   than a microsecond no longer records 0 us/call and a false `[UNSTABLE]`.
   ([#77](https://github.com/apexedgesystems/vernier/pull/77))

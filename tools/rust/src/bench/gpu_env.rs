@@ -7,6 +7,7 @@
 
 use std::process::Command;
 
+use super::gpu_topo::{nvidia_smi_topo_matrix, TopoMatrix};
 use super::{find_in_path, CheckResult, CheckStatus};
 
 /* ----------------------------- API ----------------------------- */
@@ -542,32 +543,25 @@ fn check_p2p_access() -> Vec<CheckResult> {
         return vec![];
     }
 
-    // Use nvidia-smi topo to check P2P connectivity
-    match Command::new("nvidia-smi").arg("topo").arg("-m").output() {
-        Ok(output) if output.status.success() => {
-            let topo = String::from_utf8_lossy(&output.stdout);
-            let has_nvlink = topo.contains("NV");
-            let has_pix = topo.contains("PIX") || topo.contains("PXB") || topo.contains("PHB");
+    let (status, detail) = match nvidia_smi_topo_matrix() {
+        Ok(matrix) => (CheckStatus::Ok, p2p_detail(&matrix)),
+        Err(_) => (CheckStatus::Warn, "cannot query GPU topology"),
+    };
+    vec![CheckResult {
+        label: "P2P topology".into(),
+        status,
+        detail: detail.into(),
+    }]
+}
 
-            let detail = if has_nvlink {
-                "NVLink detected; high-bandwidth P2P available".to_string()
-            } else if has_pix {
-                "PCIe P2P available; no NVLink".to_string()
-            } else {
-                "P2P topology queried; check 'nvidia-smi topo -m' for details".to_string()
-            };
-
-            vec![CheckResult {
-                label: "P2P topology".into(),
-                status: CheckStatus::Ok,
-                detail,
-            }]
-        }
-        _ => vec![CheckResult {
-            label: "P2P topology".into(),
-            status: CheckStatus::Warn,
-            detail: "cannot query GPU topology".into(),
-        }],
+/// What the links between the GPUs of @p matrix say of peer-to-peer copies.
+fn p2p_detail(matrix: &TopoMatrix) -> &'static str {
+    if matrix.has_link(&["NV"]) {
+        "NVLink detected; high-bandwidth P2P available"
+    } else if matrix.has_link(&["PIX", "PXB", "PHB"]) {
+        "PCIe P2P available; no NVLink"
+    } else {
+        "P2P topology queried; check 'nvidia-smi topo -m' for details"
     }
 }
 
@@ -645,6 +639,7 @@ fn check_nsys_trace_compat() -> CheckResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bench::gpu_topo::parse_topo_matrix;
 
     /// @test run_checks returns non-empty results.
     #[test]
@@ -732,14 +727,22 @@ mod tests {
         assert!(has_failures(&with_fail));
     }
 
-    /// @test P2P check returns empty vec for environments with <2 GPUs.
+    /// @test The P2P row names the link between the GPUs, not one the legend
+    /// under the matrix names, which holds every kind.
     #[test]
-    fn p2p_skipped_single_gpu() {
-        // We can't control GPU count, but verify it doesn't panic
-        let results = check_p2p_access();
-        // Either empty (0-1 GPUs) or has a result (multi-GPU)
-        for r in &results {
-            assert!(!r.label.is_empty());
+    fn p2p_detail_reads_the_links_not_the_legend() {
+        for (link, detail) in [
+            ("NV2", "NVLink detected; high-bandwidth P2P available"),
+            ("PHB", "PCIe P2P available; no NVLink"),
+        ] {
+            let topo = format!(
+                "\tGPU0\tGPU1\tCPU Affinity\n\
+                 GPU0\t X \t{link}\t0-21\n\
+                 GPU1\t{link}\t X \t0-21\n\n\
+                 Legend:\n\n  PHB  = Connection traversing PCIe\n  NV#  = Connection traversing NVLinks\n"
+            );
+            let matrix = parse_topo_matrix(&topo).expect("a matrix");
+            assert_eq!(p2p_detail(&matrix), detail, "{link}");
         }
     }
 }
