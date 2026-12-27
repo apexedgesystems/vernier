@@ -336,19 +336,6 @@ fn parse_row<'a>(
 
 /* ----------------------------- API ----------------------------- */
 
-/// Load benchmark rows from a CSV file.
-///
-/// Uses flexible mode and manual field extraction to handle all CSV variants:
-/// old/new format, with/without GPU columns, short rows (CPU rows with
-/// GPU-extended headers). A numeric field that is missing, empty or not a
-/// number gets its default and a NaN or infinity is kept as read;
-/// `load_csv_strict` refuses them in the columns a caller names. A row whose
-/// test name is empty or only whitespace, and a header that names a column
-/// more than once, are errors here too.
-pub fn load_csv(path: &Path) -> Result<Vec<BenchRow>, Error> {
-    load_csv_strict(path, &[])
-}
-
 /// Load benchmark rows, checking every row against the caller's `needs`.
 ///
 /// A file that is not UTF-8 is an error naming the line of its first byte
@@ -357,15 +344,16 @@ pub fn load_csv(path: &Path) -> Result<Vec<BenchRow>, Error> {
 /// test name that is not empty or only whitespace.
 ///
 /// A caller that computes from or presents a numeric column cannot tell the
-/// default `load_csv` gives an unreadable field, or a NaN, from a measured
-/// value, so it names the column here with how it needs it. A row that falls
-/// short is an error naming the file, the line the row starts on, the test,
-/// the column and what the field held; an empty timing cell in a row whose
-/// every timing cell is empty and whose other numbers are sound, as the
-/// benchmark writes a row it did not time, adds that a run under Nsight
-/// Compute leaves such a row. Every other column is read as `load_csv` reads
-/// it. A line, in a message, is counted as an editor counts it: each CRLF,
-/// lone CR or LF ends one, and blank lines count.
+/// default an unreadable field gets, or a NaN, from a measured value, so it
+/// names the column here with how it needs it. A row that falls short is an
+/// error naming the file, the line the row starts on, the test, the column
+/// and what the field held; an empty timing cell in a row whose every timing
+/// cell is empty and whose other numbers are sound, as the benchmark writes a
+/// row it did not time, adds that a run under Nsight Compute leaves such a
+/// row. In every other numeric column a field that is missing, empty or not a
+/// number gets its default, and a NaN or infinity is kept as read. A line, in
+/// a message, is counted as an editor counts it: each CRLF, lone CR or LF
+/// ends one, and blank lines count.
 pub fn load_csv_strict(path: &Path, needs: &[(&str, Need)]) -> Result<Vec<BenchRow>, Error> {
     let bytes = std::fs::read(path).map_err(csv::Error::from)?;
     // Before any field is read: a byte that is not UTF-8 is named by its line.
@@ -460,7 +448,7 @@ mod tests {
         writeln!(tmp, "Foo.Bar,1000,10,1,1,64,0,0,INFO,0.05,0.04,0.06,0.03,0.07,0.05,0.01,0.2,20000000,1,0.10").unwrap();
         tmp.flush().unwrap();
 
-        let rows = load_csv(tmp.path()).unwrap();
+        let rows = load_csv_strict(tmp.path(), &[]).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].test, "Foo.Bar");
         assert_eq!(rows[0].stable, Some(1));
@@ -475,7 +463,7 @@ mod tests {
         writeln!(tmp, "Baz.Qux,5000,5,2,1,64,0,0,INFO,0.10,0.09,0.11,0.08,0.12,0.10,0.01,0.1,10000000,2025-12-22T07:13:11Z,abc123,host,x86_64").unwrap();
         tmp.flush().unwrap();
 
-        let rows = load_csv(tmp.path()).unwrap();
+        let rows = load_csv_strict(tmp.path(), &[]).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].test, "Baz.Qux");
         // The old format has neither column.
@@ -495,7 +483,7 @@ mod tests {
         writeln!(tmp, "Foo.Gpu,1000,10,1,1,64,0,0,INFO,0.03,0.02,0.04,0.01,0.05,0.03,0.005,0.15,33333333,2025-01-01,abc,host,x86_64,RTX 5000,8.9,11.7").unwrap();
         tmp.flush().unwrap();
 
-        let rows = load_csv(tmp.path()).unwrap();
+        let rows = load_csv_strict(tmp.path(), &[]).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].test, "Foo.Cpu");
         assert_eq!(rows[1].test, "Foo.Gpu");
@@ -511,7 +499,7 @@ mod tests {
         writeln!(tmp, "test,cycles,repeats,warmup,threads,msgBytes,console,nonBlocking,minLevel,wallMedian,wallP10,wallP90,wallMin,wallMax,wallMean,wallStddev,wallCV,callsPerSecond").unwrap();
         tmp.flush().unwrap();
 
-        let result = load_csv(tmp.path());
+        let result = load_csv_strict(tmp.path(), &[]);
         assert!(result.is_err());
     }
 
@@ -523,7 +511,7 @@ mod tests {
         writeln!(tmp, "Foo,1000").unwrap();
         tmp.flush().unwrap();
 
-        let result = load_csv(tmp.path());
+        let result = load_csv_strict(tmp.path(), &[]);
         assert!(result.is_err());
     }
 
@@ -750,15 +738,6 @@ mod tests {
         assert_eq!(rows.len(), 2);
     }
 
-    /// @test The lenient loader still gives an unreadable field its default.
-    #[test]
-    fn lenient_load_defaults_unreadable_fields() {
-        let tmp = minimal_csv(&["A,1,garbage,1", "B,1"]);
-        let rows = load_csv(tmp.path()).unwrap();
-        assert_eq!(rows[0].wall_cv, 0.0);
-        assert_eq!(rows[1].wall_cv, 0.0);
-    }
-
     /// Write `rows` under `header`.
     fn csv_with(header: &str, rows: &[&str]) -> tempfile::NamedTempFile {
         let mut tmp = tempfile::NamedTempFile::new().unwrap();
@@ -841,8 +820,8 @@ mod tests {
         }
     }
 
-    /// @test A header that names a column more than once is refused, by the
-    /// lenient and the strict loader, naming the column and the file.
+    /// @test A header that names a column more than once is refused, whether a
+    /// need names it or not, naming the column and the file.
     #[test]
     fn repeated_column_is_refused() {
         let tmp = csv_with(
@@ -854,21 +833,11 @@ mod tests {
             tmp.path().display()
         );
         for err in [
-            load_csv(tmp.path()).unwrap_err(),
+            load_csv_strict(tmp.path(), &[]).unwrap_err(),
             load_csv_strict(tmp.path(), &[("wallMedian", Need::Required)]).unwrap_err(),
         ] {
             assert_eq!(err.to_string(), expected);
         }
-    }
-
-    /// @test The lenient loader keeps a NaN as read and defaults text it cannot parse.
-    #[test]
-    fn lenient_load_keeps_what_it_reads() {
-        let tmp = minimal_csv(&["A,nan,inf,garbage"]);
-        let rows = load_csv(tmp.path()).unwrap();
-        assert!(rows[0].wall_median.is_nan());
-        assert_eq!(rows[0].wall_cv, f64::INFINITY);
-        assert_eq!(rows[0].calls_per_second, 0.0);
     }
 
     /// @test A need for a column no row field is read from is an error, not a silent pass.
@@ -882,8 +851,8 @@ mod tests {
         );
     }
 
-    /// @test A row whose test name is empty or only whitespace is an error, loaded
-    /// leniently or strictly.
+    /// @test A row whose test name is empty or only whitespace is an error,
+    /// whatever the needs.
     #[test]
     fn blank_test_name_errors() {
         for (row, problem) in [
@@ -894,13 +863,10 @@ mod tests {
         ] {
             let tmp = minimal_csv(&["A,1,0.1,1", row]);
             let expected = format!("parse error: {}, line 3: {problem}", tmp.path().display());
-            assert_eq!(load_csv(tmp.path()).unwrap_err().to_string(), expected);
-            assert_eq!(
-                load_csv_strict(tmp.path(), &MEASURED)
-                    .unwrap_err()
-                    .to_string(),
-                expected
-            );
+            for needs in [&[][..], &MEASURED] {
+                let err = load_csv_strict(tmp.path(), needs).unwrap_err();
+                assert_eq!(err.to_string(), expected);
+            }
         }
     }
 
@@ -908,7 +874,7 @@ mod tests {
     #[test]
     fn test_name_is_kept_as_written() {
         let tmp = minimal_csv(&[" Padded.Name ,1,0.1,1", "Padded.Name,1,0.1,1"]);
-        let rows = load_csv(tmp.path()).unwrap();
+        let rows = load_csv_strict(tmp.path(), &[]).unwrap();
         assert_eq!(rows[0].test, " Padded.Name ");
         assert_eq!(rows[1].test, "Padded.Name");
     }
