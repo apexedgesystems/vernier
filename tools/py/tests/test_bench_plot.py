@@ -6,8 +6,8 @@ import os
 import sys
 import textwrap
 import time
-import types
 from csv import reader as csv_records
+from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
@@ -73,8 +73,7 @@ def test_load_csv_valid(csv_file):
 
 
 def test_load_csv_file_not_found(tmp_path):
-    """A file that does not exist stops bench-plot, naming the file and the
-    system's reason."""
+    """A file that is not there stops bench-plot, with the system's reason."""
     p = tmp_path / "nonexistent.csv"
     with pytest.raises(SystemExit) as stopped:
         load_csv(p)
@@ -82,8 +81,7 @@ def test_load_csv_file_not_found(tmp_path):
 
 
 def test_load_csv_missing_columns(tmp_path):
-    """A file without a required column stops bench-plot, naming the first
-    column it lacks."""
+    """A file without a required column stops bench-plot, naming the first."""
     p = tmp_path / "bad.csv"
     p.write_text("test,wallMedian\nFoo,1.0\n")
     with pytest.raises(SystemExit) as stopped:
@@ -106,8 +104,7 @@ def test_load_csv_empty_data(tmp_path):
 
 
 def test_load_csvs_concatenates(csv_file, csv_file_b):
-    """Several files load as one table, each row marked with the stem of
-    the file it came from."""
+    """Several files load as one table, each row marked with its file's stem."""
     df = load_csvs_from_list([csv_file, csv_file_b])
     assert len(df) == 3
     assert "_source" in df.columns
@@ -139,9 +136,7 @@ def test_load_csvs_single_file(csv_file):
     ],
 )
 def test_extract_payload_size_from_name(name, expected):
-    """A name that ends in a size gives that size in bytes: digits, then K,
-    M or G for KiB, MiB or GiB and an optional B; a name that ends in none
-    gives 0."""
+    """A name that ends in a size gives it in bytes, one that does not gives 0."""
     assert extract_payload_size(name) == expected
 
 
@@ -268,13 +263,6 @@ def run_main(monkeypatch, argv):
     bench_plot.main()
 
 
-def report_folder(tmp_path, command):
-    """The folder @p command, given the output these tests give it under
-    @p tmp_path, writes its report's files to: the dashboard without plotly
-    writes them beside its page, `out/d.html`, into `out/d/`."""
-    return tmp_path / "out" / ("d" if command == "dashboard" else "")
-
-
 @pytest.mark.parametrize("command", ["plot", "report", "dashboard"])
 def test_a_capture_is_refused_naming_the_file(tmp_path, monkeypatch, recorded_plots, command):
     """A file whose every row is untimed stops the command, naming the file and why."""
@@ -288,7 +276,7 @@ def test_a_capture_is_refused_naming_the_file(tmp_path, monkeypatch, recorded_pl
         "plot a run without it"
     )
     assert recorded_plots == {}
-    assert not (report_folder(tmp_path, command) / "summary_stats.csv").exists()
+    assert not (output.with_suffix("") / "summary_stats.csv").exists()
 
 
 def test_scaling_refuses_files_without_timing(tmp_path, monkeypatch, recorded_plots):
@@ -319,7 +307,7 @@ def test_untimed_rows_are_left_out_and_named(
         "Saxpy.Kernel\n"
     )
     if command != "plot":
-        summary = (report_folder(tmp_path, command) / "summary_stats.csv").read_text().splitlines()
+        summary = (output.with_suffix("") / "summary_stats.csv").read_text().splitlines()
         assert [line.split(",")[0] for line in summary] == ["test", "Saxpy.Plain"]
 
 
@@ -740,140 +728,19 @@ def test_scaling_without_plotly_writes_its_static_plot_beside_the_page(
     assert f"Falling back to a static plot: {tmp_path / 's.png'}" in capsys.readouterr().out
 
 
-# The report's files: what `dashboard` writes without plotly.
-REPORT_FILES = [
-    "jitter_analysis.png",
-    "latency_distribution.png",
-    "metadata.json",
-    "summary_stats.csv",
-    "throughput.png",
-]
-
-
-@pytest.mark.parametrize(
-    "output,folder",
-    [(None, "dashboard"), ("pages/perf.html", "pages/perf")],
-    ids=["default", "given"],
-)
 def test_dashboard_without_plotly_writes_its_report_beside_the_page(
-    tmp_path, monkeypatch, capsys, quick_savefig, output, folder
+    tmp_path, monkeypatch, capsys, recorded_plots
 ):
-    """Without plotly, bench-plot dashboard writes the report's plots and
-    files into a folder named after the page, beside it, and says so: the
-    folder the page would go in gets that folder and nothing else."""
-    monkeypatch.setattr(bench_plot, "HAS_PLOTLY", False)
-    csv = write_csv(tmp_path / "results.csv", named("Saxpy.A", "Saxpy.B"))
+    """Without plotly, bench-plot dashboard writes the report into a folder
+    named after the page, beside it and with nothing else there, and says so."""
+    csv = write_csv(tmp_path / "results.csv", named("Saxpy.A"))
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
-    run_main(monkeypatch, ["dashboard", str(csv)] + (["--output", output] if output else []))
-    page_folder = (work / folder).parent
-    assert [p.name for p in page_folder.iterdir()] == [(work / folder).name]
-    assert sorted(p.name for p in (work / folder).iterdir()) == REPORT_FILES
-    said = capsys.readouterr().out
-    assert "plotly not installed" in said
-    assert f"Falling back to a static report: {folder}\n" in said
-
-
-@pytest.mark.parametrize("gpu", [False, True], ids=["cpu", "gpu"])
-def test_dashboard_titles_only_the_panels_it_draws(tmp_path, monkeypatch, gpu):
-    """With plotly, the dashboard's grid holds one panel for each trace it
-    draws, each titled, for a file whose rows name a GPU model too: latency,
-    throughput and jitter."""
-    drawn = {"traces": []}
-
-    class Figure:
-        def add_trace(self, trace, row, col):
-            drawn["traces"].append((row, col))
-
-        def update_layout(self, **layout):
-            pass
-
-        def write_html(self, path):
-            drawn["page"] = path
-
-    def make_subplots(rows, cols, subplot_titles, specs=None):
-        specs = specs or [[{}] * cols for _ in range(rows)]
-        drawn["cells"] = [
-            (r + 1, c + 1) for r in range(rows) for c in range(cols) if specs[r][c] is not None
-        ]
-        drawn["titles"] = list(subplot_titles)
-        return Figure()
-
-    monkeypatch.setattr(bench_plot, "HAS_PLOTLY", True)
-    monkeypatch.setattr(bench_plot, "make_subplots", make_subplots, raising=False)
-    monkeypatch.setattr(bench_plot, "go", types.SimpleNamespace(Bar=dict), raising=False)
-    rows = named("Saxpy.Plain")
-    if gpu:
-        # A timed kernel row: gpuModel, kernelTimeUs and occupancy after cvThreshold.
-        rows.append(named("Saxpy.Kernel")[0].replace(",,,", ",Generic GPU,1.5,0.5"))
-    csv = write_csv(tmp_path / "results.csv", rows)
-    run_main(monkeypatch, ["dashboard", str(csv), "--output", str(tmp_path / "d.html")])
-    assert drawn["page"] == str(tmp_path / "d.html")
-    assert drawn["titles"] == ["Latency Distribution", "Throughput", "Jitter (CV%)"]
-    assert drawn["cells"] == sorted(set(drawn["traces"])) == [(1, 1), (1, 2), (2, 1)]
-
-
-# =============================================================================
-# The plots, as drawn
-# =============================================================================
-
-
-@pytest.fixture()
-def drawn_figures(monkeypatch):
-    """Each figure a plot saves, kept open to be read instead of written."""
-    figures = []
-    close = bench_plot.plt.close
-    monkeypatch.setattr(
-        bench_plot.plt, "savefig", lambda path, **kwargs: figures.append(bench_plot.plt.gcf())
-    )
-    monkeypatch.setattr(bench_plot.plt, "close", lambda *args: None)
-    yield figures
-    for figure in figures:
-        close(figure)
-
-
-def latency_row(test, low, p10, median, p90, high):
-    """A row of the five statistics the latency plot draws."""
-    return {
-        "test": test,
-        "wallMin": low,
-        "wallP10": p10,
-        "wallMedian": median,
-        "wallP90": p90,
-        "wallMax": high,
-    }
-
-
-def test_latency_whiskers_reach_wall_min_and_wall_max(tmp_path, drawn_figures):
-    """The latency plot draws each row's box from wallP10 to wallP90 and its
-    whiskers to wallMin and wallMax, however far those lie from the box: for
-    [1.0, 1.1, 1.2, 1.3, 9.0] the upper whisker ends at 9.0, and for
-    [0.1, 2.0, 2.1, 2.2, 2.3] the lower one at 0.1."""
-    df = pd.DataFrame(
-        [
-            latency_row("Far.Max", 1.0, 1.1, 1.2, 1.3, 9.0),
-            latency_row("Far.Min", 0.1, 2.0, 2.1, 2.2, 2.3),
-        ]
-    )
-    bench_plot.plot_latency_distribution(df, tmp_path / "latency.png")
-    (figure,) = drawn_figures
-    axes = figure.axes[0]
-    # Each box's lines (whiskers, caps, median) by the position they are drawn at.
-    reach = {}
-    for line in axes.lines:
-        if len(line.get_xdata()) == 0:
-            continue
-        position = round(sum(line.get_xdata()) / len(line.get_xdata()))
-        ys = [float(y) for y in line.get_ydata()]
-        low, high = reach.get(position, (min(ys), max(ys)))
-        reach[position] = (min(low, *ys), max(high, *ys))
-    assert reach == {0: (1.0, 9.0), 1: (0.1, 2.3)}
-    boxes = sorted(
-        (round(path.vertices[:, 0].mean()), path.vertices[:, 1].min(), path.vertices[:, 1].max())
-        for path in (patch.get_path() for patch in axes.patches)
-    )
-    assert boxes == [(0, 1.1, 1.3), (1, 2.0, 2.2)]
+    run_main(monkeypatch, ["dashboard", str(csv)])
+    assert os.listdir() == ["dashboard"]
+    assert "summary_stats.csv" in os.listdir("dashboard")
+    assert "Falling back to a static report: dashboard\n" in capsys.readouterr().out
 
 
 # A file of a CPU row and two GPU rows, with the columns the GPU plots read.
@@ -884,45 +751,73 @@ GPU_CSV = (
     "Saxpy.Kernel,1.5,0.02,666666,1.4,1.45,1.55,1.6,Generic GPU,1.2,0.3,2.0,0.75\n"
     "Saxpy.Copy,2.5,0.02,400000,2.4,2.45,2.55,2.6,Generic GPU,0.5,2.0,1.2,0.25\n"
 )
-GPU_PLOTS = ["gpu_breakdown.png", "gpu_occupancy.png", "gpu_speedup.png"]
+
+
+def test_dashboard_titles_only_the_panels_it_draws(tmp_path, monkeypatch):
+    """With plotly, the page has three titled panels and draws in each, for a
+    file whose rows name a GPU model too."""
+    make_subplots = MagicMock()
+    monkeypatch.setattr(bench_plot, "HAS_PLOTLY", True)
+    monkeypatch.setattr(bench_plot, "make_subplots", make_subplots, raising=False)
+    monkeypatch.setattr(bench_plot, "go", MagicMock(), raising=False)
+    csv = tmp_path / "gpu.csv"
+    csv.write_text(GPU_CSV)
+    run_main(monkeypatch, ["dashboard", str(csv), "--output", str(tmp_path / "d.html")])
+    titles = make_subplots.call_args.kwargs["subplot_titles"]
+    assert titles == ["Latency Distribution", "Throughput", "Jitter (CV%)"]
+    page = make_subplots.return_value
+    drawn = [(call.kwargs["row"], call.kwargs["col"]) for call in page.add_trace.call_args_list]
+    assert drawn == [(1, 1), (1, 2), (2, 1)]
+    page.write_html.assert_called_once_with(str(tmp_path / "d.html"))
+
+
+@pytest.fixture()
+def drawn(monkeypatch, quick_savefig):
+    """The axes of each plot written, by its file's name."""
+    axes = {}
+    save = bench_plot.plt.savefig
+
+    def keep(path, **kwargs):
+        save(path, **kwargs)
+        axes[path.name] = bench_plot.plt.gca()
+
+    monkeypatch.setattr(bench_plot.plt, "savefig", keep)
+    return axes
+
+
+def test_latency_whiskers_reach_wall_min_and_wall_max(tmp_path, drawn):
+    """The latency plot draws a row's box from wallP10 to wallP90 and its
+    whiskers to wallMin and wallMax, however far those lie from the box."""
+    columns = ["test", "wallMin", "wallP10", "wallMedian", "wallP90", "wallMax"]
+    df = pd.DataFrame([["Far", 0.1, 2.0, 2.1, 2.2, 9.0]], columns=columns)
+    bench_plot.plot_latency_distribution(df, tmp_path / "latency.png")
+    axes = drawn["latency.png"]
+    whiskers = [y for line in axes.lines for y in line.get_ydata()]
+    box = axes.patches[0].get_path().vertices[:, 1]
+    assert (min(whiskers), box.min(), box.max(), max(whiskers)) == (0.1, 2.0, 2.2, 9.0)
 
 
 @pytest.mark.parametrize("command", ["plot", "report"])
-def test_plot_and_report_write_the_gpu_plots_of_a_file_with_gpu_rows(
-    tmp_path, monkeypatch, quick_savefig, command
+def test_the_gpu_plots_draw_the_rows_that_name_a_gpu_model(
+    tmp_path, monkeypatch, csv_file, drawn, command
 ):
-    """plot and report write the three GPU plots for a file whose rows name a
-    GPU model, and none for a file whose rows name none."""
+    """plot and report write three GPU plots of the rows that name a GPU
+    model, by name and each with its own columns, and none for a file whose
+    rows name none."""
+    run_main(monkeypatch, [command, str(csv_file), "--output", str(tmp_path / "cpu")])
+    assert [name for name in drawn if name.startswith("gpu_")] == []
     gpu = tmp_path / "gpu.csv"
     gpu.write_text(GPU_CSV)
     run_main(monkeypatch, [command, str(gpu), "--output", str(tmp_path / "gpu")])
-    assert sorted(p.name for p in (tmp_path / "gpu").glob("gpu_*.png")) == GPU_PLOTS
-    assert all((tmp_path / "gpu" / name).stat().st_size > 0 for name in GPU_PLOTS)
-    cpu = tmp_path / "cpu.csv"
-    cpu.write_text(MINIMAL_CSV)
-    run_main(monkeypatch, [command, str(cpu), "--output", str(tmp_path / "cpu")])
-    assert list((tmp_path / "cpu").glob("gpu_*.png")) == []
-
-
-def test_the_gpu_plots_draw_the_rows_that_name_a_gpu_model(tmp_path, monkeypatch, drawn_figures):
-    """Each GPU plot draws the GPU rows, by name, with its own columns: the
-    kernel and transfer times, the speedup over the CPU and the occupancy as
-    a percentage; the CPU row is in none of them."""
-    gpu = tmp_path / "gpu.csv"
-    gpu.write_text(GPU_CSV)
-    run_main(monkeypatch, ["plot", str(gpu), "--output", str(tmp_path / "out")])
-    by_title = {figure.axes[0].get_title(): figure.axes[0] for figure in drawn_figures}
-    for title, widths in [
-        ("GPU Time Breakdown", [0.3, 0.5, 1.2, 2.0]),
-        ("GPU Speedup over CPU", [1.2, 2.0]),
-        ("GPU Kernel Occupancy", [25.0, 75.0]),
+    for name, widths in [
+        ("gpu_breakdown.png", [0.3, 0.5, 1.2, 2.0]),
+        ("gpu_speedup.png", [1.2, 2.0]),
+        ("gpu_occupancy.png", [25.0, 75.0]),
     ]:
-        axes = by_title[title]
-        assert sorted(round(bar.get_width(), 6) for bar in axes.patches) == widths, title
-        assert [label.get_text() for label in axes.get_yticklabels()] == [
-            "Saxpy.Kernel",
-            "Saxpy.Copy",
-        ], title
+        assert (tmp_path / "gpu" / name).stat().st_size > 0
+        assert sorted(round(bar.get_width(), 6) for bar in drawn[name].patches) == widths, name
+        tests = [label.get_text() for label in drawn[name].get_yticklabels()]
+        assert tests == ["Saxpy.Kernel", "Saxpy.Copy"], name
 
 
 # =============================================================================

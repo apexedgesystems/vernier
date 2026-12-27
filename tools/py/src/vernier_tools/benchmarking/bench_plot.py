@@ -416,9 +416,7 @@ def setup_plot_style():
 
 
 def plot_latency_distribution(df: pd.DataFrame, output_path: Path):
-    """Box plot of each test's latency from its row's statistics: the box
-    from wallP10 to wallP90 with a line at wallMedian, the whiskers to
-    wallMin and wallMax."""
+    """Box plot showing latency distribution (p10/median/p90, min and max)."""
     setup_plot_style()
 
     fig, ax = plt.subplots(figsize=(14, 8))
@@ -426,22 +424,21 @@ def plot_latency_distribution(df: pd.DataFrame, output_path: Path):
     tests = df["test"].tolist()
     positions = list(range(len(tests)))
 
-    # bxp draws each row's statistics as they are given, nothing computed
-    # from them.
-    stats = [
-        {
-            "whislo": row["wallMin"],
-            "q1": row["wallP10"],
-            "med": row["wallMedian"],
-            "q3": row["wallP90"],
-            "whishi": row["wallMax"],
-            "fliers": [],
-        }
-        for _, row in df.iterrows()
-    ]
+    box_data = []
+    for _, row in df.iterrows():
+        box_data.append(
+            {
+                "whislo": row["wallMin"],
+                "q1": row["wallP10"],
+                "med": row["wallMedian"],
+                "q3": row["wallP90"],
+                "whishi": row["wallMax"],
+            }
+        )
 
+    # bxp draws the statistics as given; boxplot computes its own from samples.
     bp = ax.bxp(
-        stats,
+        box_data,
         positions=positions,
         widths=0.6,
         patch_artist=True,
@@ -828,11 +825,8 @@ def _plot_scaling_plotly(df: pd.DataFrame, output_path: Path):
 
 
 def create_interactive_dashboard(df: pd.DataFrame, output_path: Path):
-    """The interactive HTML dashboard at @p output_path, drawn with plotly:
-    three panels, the latency, the throughput and the jitter. Without plotly,
-    the report's plots and files (generate_report) go into a folder named
-    after the page, beside it (`dashboard.html` gives `dashboard/`), and the
-    command says so."""
+    """Generate interactive HTML dashboard with Plotly; without it, the report
+    in a folder named after the page, beside it."""
     if not HAS_PLOTLY:
         report_dir = output_path.with_suffix("")
         print("  plotly not installed. Install with: pip install plotly")
@@ -840,8 +834,7 @@ def create_interactive_dashboard(df: pd.DataFrame, output_path: Path):
         generate_report(df, report_dir)
         return
 
-    # One titled panel for each of the three traces below; the grid's fourth
-    # cell is left without axes.
+    # One titled panel for each trace below, and none in the fourth cell.
     fig = make_subplots(
         rows=2,
         cols=2,
