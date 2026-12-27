@@ -547,8 +547,7 @@ JoinV1's energy per call is not at most a third of JoinV0's
 [  PASSED  ] 1 test.
 ```
 
-The performance sample `Profilers.RAPLIntegration` measured with access, and,
-run as the ordinary user, was refused and exited with status 4:
+The performance sample `Profilers.RAPLIntegration` measured with access:
 
 ```
 [Profilers.RAPLIntegration]  0.451 us/call  CV=5.6%  ~2.2M calls/s  (p10=0.444 p90=0.466 sd=0.026)
@@ -558,10 +557,20 @@ Average power:       41.27 Watts
 Energy per op:       0.019 mJ/call (average power x median call time)
 ...
 [  PASSED  ] 1 test.
-...
+```
+
+Run as the ordinary user, its request was refused: the sample skipped,
+quoting the refusal, and the run exited with status 4:
+
+```
 [FAIL] Profiler 'rapl': denied: cannot open /dev/cpu/0/msr: Permission denied
-[Profilers.RAPLIntegration]  0.482 us/call  CV=7.4%  ~2.1M calls/s  (p10=0.481 p90=0.510 sd=0.037)
-[  PASSED  ] 1 test.
+...
+RAPL cannot measure here: denied: cannot open /dev/cpu/0/msr: Permission denied
+...
+[  PASSED  ] 0 tests.
+[  SKIPPED ] 1 test, listed below:
+[  SKIPPED ] Profilers.RAPLIntegration
+
 [profile] --profile rapl failed; the run exits with status 4:
 ```
 

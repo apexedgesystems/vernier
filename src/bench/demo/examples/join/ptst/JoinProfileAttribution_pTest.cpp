@@ -11,9 +11,10 @@
  *
  * A profile's shares are samples, so this is a performance test: built into
  * bin/ptests, never registered with ctest, and run by hand on the reference
- * rig before a release, as walkthrough 03 says.
+ * rig before a release, as walkthrough 03 says. Its shares assume an
+ * optimized build's inlining, so a build without optimization skips it.
  *
- * Usage:
+ * Usage, from a Release build:
  *   @code{.sh}
  *   taskset -c 3 ./build/bin/ptests/JoinProfileAttribution
  *   @endcode
@@ -62,6 +63,15 @@ static constexpr double SELF_PERCENT_SPLIT = 25.0;
 static constexpr const char* JOIN_V0 = "vernier::bench::demo::joinV0";
 static constexpr const char* JOIN_V1 = "vernier::bench::demo::joinV1";
 
+/// Whether the compiler optimized this build: the shares above hold for the
+/// inlining an optimized build does, and not for an unoptimized one, where
+/// joinV1's string code stays in calls of its own.
+#if defined(__OPTIMIZE__)
+static constexpr bool OPTIMIZED_BUILD = true;
+#else
+static constexpr bool OPTIMIZED_BUILD = false;
+#endif
+
 /* ----------------------------- Tests ----------------------------- */
 
 /**
@@ -77,6 +87,10 @@ static constexpr const char* JOIN_V1 = "vernier::bench::demo::joinV1";
  * differing. Writes no CSV row.
  */
 PERF_TEST(GperfProfiler, ProfileAttribution) {
+  if (!OPTIMIZED_BUILD) {
+    GTEST_SKIP() << "built without optimization; the shares this checks are an optimized build's "
+                    "(run it from a Release build)";
+  }
   if (!ub::detail::getPerfConfig().profileTool.empty()) {
     GTEST_SKIP() << "runs its own profiles; run it without --profile";
   }
@@ -104,6 +118,8 @@ PERF_TEST(GperfProfiler, ProfileAttribution) {
 
   const check::FunctionShare V0 = check::readShare(V0_PROFILE, JOIN_V0);
   const check::FunctionShare V1 = check::readShare(V1_PROFILE, JOIN_V1);
+  ASSERT_TRUE(V0.failure.empty()) << V0.failure;
+  ASSERT_TRUE(V1.failure.empty()) << V1.failure;
 
   std::printf("[GperfProfiler.ProfileAttribution]  V0: %ld samples, joinV0 %.1f%% self, %.1f%% "
               "total\n",

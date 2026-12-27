@@ -22,6 +22,7 @@
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/Profiler.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/utst/ProfileRoutesTable.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/SharedTables.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
@@ -33,7 +34,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <fstream>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -57,8 +57,10 @@ using vernier::bench::ReadinessResult;
 using vernier::bench::readinessResult;
 using vernier::bench::ReadinessScope;
 using vernier::bench::ReadinessStage;
+using vernier::bench::ScopeReading;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::sharedTableRows;
 using vernier::bench::test::StderrCapture;
 
 // Backends compiled into libbench that self-register on load. compute-sanitizer
@@ -187,7 +189,8 @@ public:
 
   /** @brief Register a readiness backend whose check is @p decide. */
   void readiness(std::function<ReadinessResult(const ReadinessRequest&)> decide,
-                 std::vector<std::string> contextKeys = {}) {
+                 std::vector<std::string> contextKeys = {},
+                 ScopeReading scopeReading = ScopeReading::ANY) {
     auto calls = calls_;
     ProfilerRegistry::instance().registerReadinessBackend(
         name_,
@@ -199,7 +202,7 @@ public:
           calls->factories.fetch_add(1);
           return std::unique_ptr<Profiler>(std::make_unique<FakeProfiler>(name, r.plan));
         },
-        "install the test tool", std::move(contextKeys));
+        "install the test tool", std::move(contextKeys), scopeReading);
   }
 
   /** @brief Register a legacy backend; an empty @p check registers none. */
@@ -621,6 +624,109 @@ TEST(ProfilerReadinessRouting, DoctorJsonKeys) {
 }
 
 /**
+ * @test In one doctor run, a selected request that differs from its backend's
+ * row in nothing but its scope takes the row's report when the backend's
+ * check reads a run's scope alone, in the text and the JSON alike, so the
+ * check runs once; a request with text or an analysis of its own is decided
+ * on its own, and a name no backend has gets the unknown-profiler row
+ */
+TEST(ProfilerReadinessRouting, DoctorDecidesAnEqualSelectedRequestOnce) {
+  const EmptyToolPath NO_TOOLS;
+  ScopedBackend backend("once");
+  backend.readiness(
+      [](const ReadinessRequest& request) {
+        return readinessResult(ReadinessCause::CAVEAT, "asked about '" + request.profileArgs + "'",
+                               "a caveat");
+      },
+      {}, ScopeReading::RUNTIME_ONLY);
+  const auto CHECKS = [&backend] { return backend.calls()->checks.load(); };
+
+  testing::internal::CaptureStdout();
+  (void)ProfilerRegistry::instance().printDoctor(configFor(backend.name()));
+  const std::string TEXT = testing::internal::GetCapturedStdout();
+  EXPECT_EQ(CHECKS(), 1) << TEXT;
+  EXPECT_NE(TEXT.find("Selected request: --profile " + backend.name() + "\n  [WARN] " +
+                      backend.name() + " "),
+            std::string::npos)
+      << TEXT;
+
+  testing::internal::CaptureStdout();
+  vernier::bench::runProfileCheckJson(configFor(backend.name()));
+  const std::string JSON = testing::internal::GetCapturedStdout();
+  EXPECT_EQ(CHECKS(), 2) << JSON;
+  EXPECT_NE(JSON.find("\"selected\": {\"name\": \"" + backend.name() +
+                      "\", \"profileArgs\": \"\", \"status\": \"warn\", \"message\": \"asked "
+                      "about ''\", \"hint\": \"a caveat\"}"),
+            std::string::npos)
+      << JSON;
+
+  PerfConfig analyzed = configFor(backend.name());
+  analyzed.profileAnalyze = true;
+  for (const PerfConfig& CFG : {configFor(backend.name(), "m"), analyzed}) {
+    const int BEFORE = CHECKS();
+    testing::internal::CaptureStdout();
+    (void)ProfilerRegistry::instance().printDoctor(CFG);
+    (void)testing::internal::GetCapturedStdout();
+    EXPECT_EQ(CHECKS(), BEFORE + 2) << "'" << CFG.profileArgs << "', analyze " << CFG.profileAnalyze
+                                    << ": a request of its own";
+  }
+
+  testing::internal::CaptureStdout();
+  (void)ProfilerRegistry::instance().printDoctor(configFor("no-such-doctor-row"));
+  const std::string UNKNOWN = testing::internal::GetCapturedStdout();
+  EXPECT_NE(UNKNOWN.find("Selected request: --profile no-such-doctor-row\n  [FAIL] "
+                         "no-such-doctor-row"),
+            std::string::npos)
+      << UNKNOWN;
+  EXPECT_NE(UNKNOWN.find("unknown profiler 'no-such-doctor-row'"), std::string::npos) << UNKNOWN;
+}
+
+/**
+ * @test A backend whose registration does not say its check reads a run's
+ * scope alone is asked about the selected request itself, in the text and
+ * the JSON alike: a check ready for the doctor's row and denied before a run
+ * gives each its own answer, and runs twice in each doctor run
+ */
+TEST(ProfilerReadinessRouting, DoctorAsksAScopeReadingCheckAboutTheSelectedRequest) {
+  const EmptyToolPath NO_TOOLS;
+  ScopedBackend backend("scoped");
+  backend.readiness([](const ReadinessRequest& request) {
+    return request.scope == ReadinessScope::PREFLIGHT
+               ? readinessResult(ReadinessCause::DENIED, "refused before a run", "ask for access")
+               : readinessResult(ReadinessCause::READY, "ready in the inventory", "");
+  });
+  const auto CHECKS = [&backend] { return backend.calls()->checks.load(); };
+
+  testing::internal::CaptureStdout();
+  (void)ProfilerRegistry::instance().printDoctor(configFor(backend.name()));
+  const std::string TEXT = testing::internal::GetCapturedStdout();
+  EXPECT_NE(TEXT.find("  [OK]   " + backend.name() + " ready in the inventory\n"),
+            std::string::npos)
+      << TEXT;
+  EXPECT_NE(TEXT.find("Selected request: --profile " + backend.name() + "\n  [FAIL] " +
+                      backend.name() +
+                      " denied: refused before a run\n             ask for "
+                      "access\n"),
+            std::string::npos)
+      << TEXT;
+  EXPECT_EQ(CHECKS(), 2);
+
+  testing::internal::CaptureStdout();
+  vernier::bench::runProfileCheckJson(configFor(backend.name()));
+  const std::string JSON = testing::internal::GetCapturedStdout();
+  EXPECT_NE(JSON.find("{\"name\": \"" + backend.name() +
+                      "\", \"status\": \"ok\", \"message\": \"ready in the inventory\""),
+            std::string::npos)
+      << JSON;
+  EXPECT_NE(JSON.find("\"selected\": {\"name\": \"" + backend.name() +
+                      "\", \"profileArgs\": \"\", \"status\": \"fail\", \"message\": \"denied: "
+                      "refused before a run\", \"hint\": \"ask for access\"}"),
+            std::string::npos)
+      << JSON;
+  EXPECT_EQ(CHECKS(), 4);
+}
+
+/**
  * @test An analysis-stage Error is a failure in every view of the request, and its analysis-off
  * twin is Ok
  *
@@ -897,29 +1003,6 @@ TEST_F(ProfilerOutcomeTest, NoProfilerCreatedNotice) {
 }
 
 /* ----------------------------- Shared Route Table ----------------------------- */
-
-/** @brief The rows of @p kind in the table the Rust tools are tested against too. */
-std::vector<std::vector<std::string>> sharedTableRows(const std::string& kind) {
-  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/profile_routes.tsv");
-  std::vector<std::vector<std::string>> rows;
-  std::string line;
-  while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
-    std::vector<std::string> fields;
-    std::size_t start = 0;
-    for (std::size_t tab = line.find('\t'); tab != std::string::npos;
-         start = tab + 1, tab = line.find('\t', start)) {
-      fields.push_back(line.substr(start, tab - start));
-    }
-    fields.push_back(line.substr(start));
-    if (fields[0] == kind) {
-      rows.push_back(fields);
-    }
-  }
-  return rows;
-}
 
 /**
  * @test The aliases and the profile-failed status are the ones `bench run`

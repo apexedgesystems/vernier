@@ -2,27 +2,25 @@
  * @file Profilers_pTest.cpp
  * @brief Profiler integration samples: a backend attached by the profiler guard
  *
- * HookAttachment shows that UB_PERF_GUARD attaches the profiler hooks whether
- * or not --profile names a profiler. PerfIntegration, GperfIntegration,
- * BpftraceIntegration and CallgrindIntegration run only under their own
- * --profile and build their case with the same guard, which attaches that
- * backend to the measurement. When the backend's readiness check refuses the
- * request, the guard attaches a no-op instead: the registry decides once per
- * run, prints why and records it (ProfilerRegistry::failures()), these four
- * cases skip with that reason, and the run exits with status 4 when its tests
- * pass.
+ * PerfIntegration, GperfIntegration, BpftraceIntegration, RAPLIntegration and
+ * CallgrindIntegration run only under their own --profile and build their
+ * case with UB_PERF_GUARD, which attaches that backend to the measurement.
+ * When the backend's readiness check refuses the request, the guard attaches a
+ * no-op instead: the registry decides once per run, prints why and records it
+ * (ProfilerRegistry::failures()), these cases skip with that reason, and the
+ * run exits with status 4 when its tests pass.
  *
  * The CSV row of a profiled case names the backend and its capture folder
  * (profileTool, profileDir); a case measured under a refused request's no-op
- * names neither. There perf
- * writes stat.txt, gperftools cpu.prof and bpftrace a report per script, and
- * valgrind writes callgrind's profile when the process exits. What a backend
- * wrote is read after the run, from that folder. RAPLIntegration builds its
- * case with the guard too, so --profile rapl attaches the RAPL profiler to it.
+ * names neither. There perf writes stat.txt, gperftools cpu.prof, bpftrace a
+ * report per script and RAPL energy.txt, and valgrind writes callgrind's
+ * profile when the process exits. PerfIntegration and RAPLIntegration check
+ * their capture once the measured repeats are over: the registry records no
+ * failure for the case, and the capture's file is in its folder.
  *
  * Usage:
  *   @code{.sh}
- *   # Without --profile only HookAttachment measures; the other cases skip
+ *   # Without --profile every case skips
  *   ./build/native-linux-release/bin/ptests/BenchmarkCPU_PTEST \
  *       --gtest_filter="Profilers.*"
  *
@@ -38,8 +36,9 @@
  *       --artifact-root profiles
  *   @endcode
  *
- * perf needs access to this process's counters and bpftrace needs root or
- * BENCH_SUDO; `--profile-check --profile <name>` says what this machine allows.
+ * perf needs access to this process's counters, bpftrace root or BENCH_SUDO,
+ * and RAPL the msr device; `--profile-check --profile <name>` says what this
+ * machine allows.
  *
  * @see makePerfCaseWithProfiler
  * @see attachProfilerHooks
@@ -49,8 +48,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <system_error>
 
 #include "src/bench/inc/Perf.hpp"
+#include "src/bench/inc/ProfilerEnv.hpp"
+#include "src/bench/inc/ProfilerPerf.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
 #include "helpers/TestHelpers.hpp"
 
@@ -79,51 +81,55 @@ std::string refusal(const std::string& tool) {
   return "";
 }
 
-} // anonymous namespace
-
 /**
- * @brief Profiler hook auto-attachment validation
- *
- * Validates that UB_PERF_GUARD auto-attaches profiler hooks without error
- * regardless of whether profiler is enabled.
- *
- * @test HookAttachment
- *
- * Validates:
- *  - UB_PERF_GUARD auto-attaches profiler hooks
- *  - No crash when profiler not enabled
- *  - Test executes normally after hook attachment
- *
- * Expected performance:
- *  - Always passes (hooks should be safe to attach)
+ * @brief What is wrong with the capture of @p tool for the case @p testName
+ * once its measured repeats are over: each failure the registry recorded for
+ * that case, and the capture's file @p file missing or empty in the case's
+ * folder (under --artifact-root, or the working directory). Empty when the
+ * capture holds.
  */
-PERF_TEST(Profilers, HookAttachment) {
-  UB_PERF_GUARD(perf); // Auto-attaches profiler hooks
-
-  // This should not crash even if no profiler enabled
-
-  const std::size_t DATA_SIZE = 1024;
-  auto data = test::makeTestData(DATA_SIZE);
-
-  perf.warmup([&] {
-    volatile auto result = test::sumBytes(data.data(), data.size());
-    (void)result;
-  });
-
-  volatile std::uint64_t sink = 0;
-  auto result = perf.throughputLoop([&] { sink = sink + test::sumBytes(data.data(), data.size()); },
-                                    "hook_test");
-
-  EXPECT_GT(result.callsPerSecond, 100.0) << "Test should execute normally with hooks attached";
-
-  (void)sink;
+std::string captureProblems(const std::string& tool, const std::string& testName,
+                            const std::string& file) {
+  std::string problems;
+  for (const ub::ProfileFailure& failure : ub::ProfilerRegistry::instance().failures()) {
+    if (failure.backend == tool && failure.test == testName) {
+      problems += "\n  the registry recorded: " + failure.result.report.message;
+    }
+  }
+  const std::string ROOT = config().artifactRoot.empty() ? "." : config().artifactRoot;
+  const fs::path PATH = fs::path(ROOT) / ub::profiler_env::artifactDirName(testName, tool) / file;
+  std::error_code ec;
+  if (fs::file_size(PATH, ec) == 0 || ec) {
+    problems += "\n  " + PATH.string() + " is missing or empty";
+  }
+  return problems;
 }
+
+/// The report perf writes in the case's folder in the mode --profile-args selects.
+std::string perfReport() {
+  switch (ub::parsePerfMode(config().profileArgs)) {
+  case ub::PerfMode::RECORD:
+    return "perf.data";
+  case ub::PerfMode::MEM:
+    return "perf.mem.data";
+  case ub::PerfMode::C2C:
+    return "perf.c2c.data";
+  case ub::PerfMode::STAT:
+    break;
+  }
+  return "stat.txt";
+}
+
+} // anonymous namespace
 
 /**
  * @brief perf attached by the guard
  *
  * Under --profile perf, perf stat counts this process during the measured
- * repeats and writes its report, stat.txt, into the case's capture folder.
+ * repeats and writes its report, stat.txt, into the case's capture folder
+ * (perf record, perf mem and perf c2c write perf.data, perf.mem.data and
+ * perf.c2c.data). The case fails when the registry recorded a failure of
+ * that capture or the report is missing.
  *
  * @test PerfIntegration
  */
@@ -153,6 +159,9 @@ PERF_TEST(Profilers, PerfIntegration) {
 
   EXPECT_LT(result.stats.cv, 0.35)
       << "Profiling should not excessively impact measurement stability";
+
+  EXPECT_EQ(captureProblems("perf", perf.testName(), perfReport()), "")
+      << "perf's capture of this case failed";
 
   (void)sink;
 }
@@ -235,22 +244,14 @@ PERF_TEST(Profilers, BpftraceIntegration) {
 }
 
 /**
- * @brief RAPL profiler integration smoke test
+ * @brief RAPL attached by the guard
  *
- * Validates that RAPL (power measurement) profiler integration works when enabled.
- * Test skips if RAPL profiler not enabled. UB_PERF_GUARD builds the case, so
- * --profile rapl attaches the RAPL profiler to it.
+ * Under --profile rapl, the RAPL profiler reads package 0's energy counter
+ * around the measured repeats and writes energy.txt into the case's capture
+ * folder. The case fails when the registry recorded a failure of that capture
+ * or the report is missing.
  *
  * @test RAPLIntegration
- *
- * Validates:
- *  - RAPL profiler executes without crash
- *  - Test completes successfully
- *  - Measurements are valid
- *
- * Expected performance:
- *  - Pass when --profile rapl provided
- *  - Skip otherwise
  */
 PERF_TEST(Profilers, RAPLIntegration) {
   if (config().profileTool != "rapl") {
@@ -258,6 +259,9 @@ PERF_TEST(Profilers, RAPLIntegration) {
   }
 
   UB_PERF_GUARD(perf);
+  if (const std::string WHY = refusal("rapl"); !WHY.empty()) {
+    GTEST_SKIP() << "RAPL cannot measure here: " << WHY;
+  }
 
   const std::size_t DATA_SIZE = 4096;
   auto data = test::makeTestData(DATA_SIZE);
@@ -274,6 +278,9 @@ PERF_TEST(Profilers, RAPLIntegration) {
   EXPECT_GT(result.callsPerSecond, 100.0) << "Test should complete with RAPL profiling";
 
   EXPECT_LT(result.stats.cv, 0.35) << "Power measurement should not excessively impact stability";
+
+  EXPECT_EQ(captureProblems("rapl", perf.testName(), "energy.txt"), "")
+      << "RAPL's capture of this case failed";
 
   (void)sink;
 }

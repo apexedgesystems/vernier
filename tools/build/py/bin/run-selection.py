@@ -8,11 +8,16 @@
 
 Run from inside a build tree. A program is named as under bin/tests, or as
 dtests/<name> for one under bin/dtests, and runs with the tree's lib folder
-first in LD_LIBRARY_PATH.
+first in LD_LIBRARY_PATH and without the caller's GoogleTest settings for
+sharding, repeats and disabled tests. GoogleTest passes a run of no test, so a
+selection that leaves a program none to run fails, named, before it starts, and
+so does a run whose report, <name>.json, is missing or holds fewer tests run
+than the selection leaves.
 
 patterns: each PROGRAM=PATTERN[:PATTERN]... word, in order, runs its program
-on its patterns, writing <name>.json; each pattern must select a test on its
-own. With --no-skips, a missing report or a skipped test fails.
+on its patterns; a pattern led by - leaves out the tests it selects, wherever
+it stands. Each pattern must select a test on its own, and one at least must
+not be led by -. With --no-skips, a skipped test fails.
 
 class: each PROGRAM, in order, runs on its cases that the tree's CTest
 inventory labels -L INCLUDE and not -LE EXCLUDE, kept in <name>.<NAME>.flags;
@@ -26,7 +31,7 @@ ctest: each NAME runs as ctest -R '^NAME$', what it prints appended to LOG.
 
 Exit status: 0 when every selection passed; 1 when a rule above failed, or a
 program under --sanitizer; otherwise a program's or ctest's own nonzero
-status, which stops the run there; 2 on a usage error.
+status, which stops the run there; 2 on a usage error, blank arguments too.
 """
 
 import argparse
@@ -37,9 +42,25 @@ import signal
 import subprocess
 import sys
 
+# In a report, a test that ran, one that skipped included, and one that skipped.
+RAN = b'"status": "RUN"'
 SKIPPED = b'"result": "SKIPPED"'
 UNCLASSED = "has no class label in the CTest inventory, so no selection runs it"
 FIRST_FIELD = re.compile(rb"[ \t]*([^ \t]*)")
+# GoogleTest lists such a case and leaves it out of a run.
+DISABLED = re.compile(rb"(^|[./])DISABLED_")
+
+# GoogleTest's variables that change which of the listed tests a run executes: a
+# shard runs its part, GTEST_REPEAT=0 runs none and a negative count never ends,
+# and the last one runs the disabled tests too. The others stay the caller's: a
+# run's own flags override the filter and the report's name, and the rest change
+# what a run prints, its order, or what follows a failure.
+NOT_PASSED_ON = (
+    "GTEST_TOTAL_SHARDS",
+    "GTEST_SHARD_INDEX",
+    "GTEST_REPEAT",
+    "GTEST_ALSO_RUN_DISABLED_TESTS",
+)
 
 # A report must fail the run whatever options the caller gives the runtimes. A
 # runtime takes an option's last value, so the policy is appended to the
@@ -98,7 +119,7 @@ def logical_cwd():
 
 
 def tree_environment():
-    environment = dict(os.environ)
+    environment = {k: v for k, v in os.environ.items() if k not in NOT_PASSED_ON}
     caller = os.environ.get("LD_LIBRARY_PATH", "")
     environment["LD_LIBRARY_PATH"] = "%s/lib:%s" % (logical_cwd(), caller)
     return environment
@@ -150,38 +171,42 @@ def run_copied(command, environment, log):
     return child.wait()
 
 
+def words(arguments):
+    """The arguments' words, in order; a run of none would pass, so none is a usage error."""
+    found = [word for argument in arguments for word in argument.split()]
+    if not found:
+        raise Stop(2, "run-selection: the arguments name nothing to run")
+    return found
+
+
 def selections(arguments):
     """Each PROGRAM=PATTERN[:PATTERN]... word as (program, [patterns])."""
-    for word in (w for argument in arguments for w in argument.split()):
+    for word in words(arguments):
         program, _, patterns = word.partition("=")
         yield program, [p for p in patterns.split(":") if p]
 
 
+def listed(path, selection, environment):
+    """The cases the program lists under a selection, a --gtest_filter or --gtest_flagfile."""
+    listing = run([path, "--gtest_list_tests", selection], stdout=subprocess.PIPE, env=environment)
+    if listing.returncode != 0:
+        raise Stop(status_of(listing.returncode))
+    return listed_cases(listing.stdout)
+
+
 def require_each_pattern(path, name, patterns, environment):
-    if not patterns:
+    if not any(not p.startswith("-") for p in patterns):
         raise Stop(1, "%s: the selection names no pattern" % name)
     for pattern in patterns:
-        listing = run(
-            [path, "--gtest_list_tests", "--gtest_filter=" + pattern],
-            stdout=subprocess.PIPE,
-            env=environment,
-        )
-        if listing.returncode != 0:
-            raise Stop(status_of(listing.returncode))
-        if not any(line.startswith(b"  ") for line in listing.stdout.split(b"\n")):
+        if not listed(path, "--gtest_filter=" + pattern.removeprefix("-"), environment):
             raise Stop(1, "%s: %s selects no test" % (name, pattern))
 
 
-def refuse_skips(name, report):
-    try:
-        with open(report, "rb") as handle:
-            data = handle.read()
-    except OSError:
-        data = b""
-    if not data:
-        raise Stop(1, "%s: gtest wrote no JSON report" % name)
-    if SKIPPED in data:
-        raise Stop(1, "%s: a selected test skipped, and this selection refuses skips" % name)
+def gtest_filter(patterns):
+    """GoogleTest's filter for the patterns: those led by - after its own -."""
+    chosen = [p for p in patterns if not p.startswith("-")]
+    left_out = [p[1:] for p in patterns if p.startswith("-")]
+    return ":".join(chosen) + ("-" + ":".join(left_out) if left_out else "")
 
 
 def remove(path):
@@ -193,21 +218,36 @@ def remove(path):
         raise Stop(1, "run-selection: cannot remove %s: %s" % (path, error.strerror))
 
 
+def launch(path, name, selection, environment):
+    """Run the program on each test a selection leaves it, one at least; return its report."""
+    left = sum(not DISABLED.search(case) for case in listed(path, selection, environment))
+    if not left:
+        raise Stop(1, "%s: the selection leaves no test to run" % name)
+    report = name + ".json"
+    remove(report)
+    done = run([path, selection, "--gtest_output=json:" + report], env=environment)
+    if done.returncode != 0:
+        raise Stop(status_of(done.returncode))
+    leaves = "the %d tests the selection leaves to run" % left
+    try:
+        with open(report, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        raise Stop(1, "%s: gtest wrote no JSON report of %s" % (name, leaves))
+    ran = data.count(RAN)
+    if ran < left:
+        raise Stop(1, "%s: ran %d of %s" % (name, ran, leaves))
+    return data
+
+
 def run_patterns(arguments, no_skips):
     environment = tree_environment()
     for program, patterns in selections(arguments):
         path, name = program_path(program), os.path.basename(program)
         require_each_pattern(path, name, patterns, environment)
-        report = name + ".json"
-        remove(report)
-        done = run(
-            [path, "--gtest_filter=" + ":".join(patterns), "--gtest_output=json:" + report],
-            env=environment,
-        )
-        if done.returncode != 0:
-            raise Stop(status_of(done.returncode))
-        if no_skips:
-            refuse_skips(name, report)
+        report = launch(path, name, "--gtest_filter=" + gtest_filter(patterns), environment)
+        if no_skips and SKIPPED in report:
+            raise Stop(1, "%s: a selected test skipped, and this selection refuses skips" % name)
 
 
 def inventory(labels):
@@ -271,14 +311,7 @@ def run_class(programs, name_of_class, include, exclude, classed):
         write(
             unclassed_flags, "--gtest_filter=*-" + program_filter(inventory(["-L", classed]), path)
         )
-        listing = run(
-            [path, "--gtest_list_tests", "--gtest_flagfile=" + unclassed_flags],
-            stdout=subprocess.PIPE,
-            env=environment,
-        )
-        if listing.returncode != 0:
-            raise Stop(status_of(listing.returncode))
-        unclassed = listed_cases(listing.stdout)
+        unclassed = listed(path, "--gtest_flagfile=" + unclassed_flags, environment)
         if unclassed:
             raise Stop(
                 1, "\n".join("%s: %s %s" % (name, os.fsdecode(c), UNCLASSED) for c in unclassed)
@@ -289,13 +322,7 @@ def run_class(programs, name_of_class, include, exclude, classed):
             "%s: the cases the CTest inventory labels %s (%s)" % (name, name_of_class, flags),
             flush=True,
         )
-        report = name + ".json"
-        remove(report)
-        done = run(
-            [path, "--gtest_flagfile=" + flags, "--gtest_output=json:" + report], env=environment
-        )
-        if done.returncode != 0:
-            raise Stop(status_of(done.returncode))
+        launch(path, name, "--gtest_flagfile=" + flags, environment)
 
 
 def policy_environment(sanitizer, caller):
@@ -339,9 +366,9 @@ def run_sanitized(args):
 
 
 def run_ctest(log, arguments):
-    environment = tree_environment()
+    environment, names = tree_environment(), words(arguments)
     with open(log, "ab") as copy:
-        for name in (n for argument in arguments for n in argument.split()):
+        for name in names:
             pattern = "^%s$" % name.replace(".", "\\.")
             command = ["ctest", "--output-on-failure", "--no-tests=error", "-R", pattern]
             returncode = run_copied(command, environment, copy)

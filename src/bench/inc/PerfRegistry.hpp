@@ -93,7 +93,7 @@ struct PerfRow {
   /// first device's median); empty without a baseline to use.
   std::optional<double> speedupVsCpu;
   // The declared transfers' bytes over their time (empty when a test declares
-  // none) and the harness's occupancy estimate (empty without a launch
+  // none) and the harness's occupancy estimate (empty without a valid launch
   // configuration; not a measured occupancy).
   std::optional<double> memBandwidthGBs;
   std::optional<double> occupancy;
@@ -122,8 +122,8 @@ struct PerfRow {
   std::optional<std::uint32_t> cuptiDynamicSmemBytes;
 
   // Multi-GPU fields
-  /// The device a single-device row's withDeviceId() named, empty when the
-  /// case's own device ran it; -1 in a multi-GPU row.
+  /// The device a single-device row's measurement ran on, the one
+  /// withDeviceId() named or else the case's own; empty in a multi-GPU row.
   std::optional<int> deviceId;
   std::optional<int> deviceCount;           ///< Total GPUs used in this test
   std::optional<double> multiGpuEfficiency; ///< Not measured: always empty
