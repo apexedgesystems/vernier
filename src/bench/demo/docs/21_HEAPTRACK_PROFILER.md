@@ -492,7 +492,7 @@ Two things check what this page shows, and both fail loudly:
   On this rig the label selects 170 tests, and its summary line reads:
 
   ```
-  100% tests passed, 0 tests failed out of 168
+  100% tests passed, 0 tests failed out of 170
   ```
 
   Four of them skip, each saying why: the two jemalloc checks, because the
