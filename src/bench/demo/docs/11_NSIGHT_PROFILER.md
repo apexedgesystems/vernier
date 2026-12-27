@@ -59,8 +59,8 @@ So the collector stands down when the process runs inside an Nsight session:
 `bench run`'s wrap, which it recognizes by the variable `bench run` sets, or a
 wrap typed by hand, which it recognizes by the `NSYS_PROFILING_SESSION_ID` or
 `NV_NSIGHT_INJECTION_PORT_BASE` variable those versions put in the program's
-environment. It says so on stderr each time it measures a kernel, and the
-`cupti*` cells of that run are empty (the line as Step 4's run prints it):
+environment. It says so on stderr once, and the `cupti*` cells of that run
+are empty (the line as Step 4's run prints it):
 
 ```
 [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
@@ -587,13 +587,13 @@ call, against Step 5's 894 us. Step 1's `G1`, 630 us, is in that faster band.
 Nsight Systems report once, into a private temporary folder it removes
 afterwards, and reads the four summaries from that export with
 `nsys stats --format csv`; it imports an Nsight Compute report with
-`ncu --import ... --csv --print-summary per-kernel`. It is part of the `bench`
-CLI, so the rig's build has it, and it needs only `nsys` and `ncu`. Run after
-Step 5, it reads the reports of Steps 5 and 4, laid out as `bench run` leaves
-them: in its folders, with the summaries and the SQLite export it writes beside
-the Nsight Systems report. Step 5's run replaced Step 2's report in the Nsight
-Systems folder, so the rows below are `G1`'s; to read Step 2's report, run the
-first command before Step 5.
+`ncu --import ... --csv --print-summary per-kernel --print-units base`, in the
+C numeric locale. It is part of the `bench` CLI, so the rig's build has it, and
+it needs only `nsys` and `ncu`. Run after Step 5, it reads the reports of Steps
+5 and 4, laid out as `bench run` leaves them: in its folders, with the
+summaries and the SQLite export it writes beside the Nsight Systems report.
+Step 5's run replaced Step 2's report in the Nsight Systems folder, so the rows
+below are `G1`'s; to read Step 2's report, run the first command before Step 5.
 
 ```bash
 bench nsight-parse bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/ --csv nsys_summaries.csv
@@ -605,13 +605,13 @@ bench nsight-parse bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/ --csv nsys_
 
 `nsys_summaries.csv` has one row per row of the four summaries (per kernel
 name, per CUDA call, per kind of copy), not one per launch; after its first
-seven columns come the summaries' own. Its first rows:
+eight columns come the summaries' own. Its first rows:
 
 ```
-source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
-nsys,cuda_gpu_kern_sum,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,1398336,22923.5,100.0,,,,41024,,22560.0,,22496,,,2368.2,
-nsys,cuda_api_sum,cudaMalloc,2,85281991,42640995.5,77.5,,,,85192112,,42640995.5,,89879,,,60176366.0,
-nsys,cuda_api_sum,cudaStreamSynchronize,61,16914373,277284.8,15.4,,,,311861,,279342.0,,97408,,,24080.6,
+source,report,file,kernel,instances,time_total_ns,time_avg_ns,time_pct,Avg (MB),Count,Max (MB),Max (ns),Med (MB),Med (ns),Min (MB),Min (ns),Operation,StdDev (MB),StdDev (ns),Total (MB)
+nsys,cuda_gpu_kern_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,"vernier::bench::demo::<unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",61,1398336,22923.5,100.0,,,,41024,,22560.0,,22496,,,2368.2,
+nsys,cuda_api_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,cudaMalloc,2,85281991,42640995.5,77.5,,,,85192112,,42640995.5,,89879,,,60176366.0,
+nsys,cuda_api_sum,bench-out/BenchDemo_Gpu_02_NsightProfiler.nsight/profile.nsys-rep,cudaStreamSynchronize,61,16914373,277284.8,15.4,,,,311861,,279342.0,,97408,,,24080.6,
 ...
 ```
 
@@ -627,13 +627,13 @@ bench nsight-parse bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/ --csv ncu_metr
 the occupancy rows of the two shapes:
 
 ```
-source,report,kernel,instances,time_total_ns,time_avg_ns,time_pct,average,block_size,cc,device,grid_size,host_name,invocations,maximum,metric_name,metric_unit,minimum,process_id,process_name,section_name
+source,report,file,kernel,instances,time_total_ns,time_avg_ns,time_pct,average,block_size,cc,device,grid_size,host_name,invocations,maximum,metric_name,metric_unit,minimum,process_id,process_name,section_name
 ...
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,100.00,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,100.00,Theoretical Occupancy,%,100.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,77.16,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,78.56,Achieved Occupancy,%,76.53,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,100.00,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,100.00,Theoretical Occupancy,%,100.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,77.16,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,78.56,Achieved Occupancy,%,76.53,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
 ...
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,50.00,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,50.00,Theoretical Occupancy,%,50.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
-ncu,per_kernel,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,29.16,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,29.93,Achieved Occupancy,%,28.54,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,50.00,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,50.00,Theoretical Occupancy,%,50.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,29.16,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,29.93,Achieved Occupancy,%,28.54,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
 ...
 ```
 
@@ -762,10 +762,12 @@ this rig's; a discrete GPU was not checked for them.
   Give it `--force-export=true`, as Step 2 does.
 
 - **The report has no kernels.** A kernel test's report holds no kernels when
-  the harness's CUPTI collector stayed registered inside the capture (`G0` and
-  `G1` do not use the collector). The collector stands down inside
-  `bench run`'s wrap, and inside a wrap typed by hand that the harness
-  recognizes by the variables named in
+  the harness's CUPTI collector registered with CUPTI inside the capture (`G0`
+  and `G1` do not use the collector), and `bench run` then warns for each
+  summary that came back empty
+  ([Troubleshooting](../../docs/TROUBLESHOOTING.md#nsight-not-generating-reports),
+  step 4). The collector stands down inside `bench run`'s wrap, and inside a
+  wrap typed by hand that the harness recognizes by the variables named in
   [What are Nsight Systems and Nsight Compute?](#what-are-nsight-systems-and-nsight-compute);
   with a tool version that sets neither, run again with
   `VERNIER_DISABLE_CUPTI=1`.

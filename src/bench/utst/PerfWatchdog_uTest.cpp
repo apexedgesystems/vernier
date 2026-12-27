@@ -371,6 +371,18 @@ TEST(PerfWatchdogTest, ItsThreadTakesNoSignal) {
 }
 
 /**
+ * @test The watchdog's thread runs under the name vernier-watch, which an
+ * off-CPU capture does not record: the first arm() starts it under that name,
+ * a thread taking the name of the thread that starts it, and the arming
+ * thread keeps its own.
+ */
+TEST(PerfWatchdogTest, ItsThreadCarriesItsOwnName) {
+  const ProbeResult RUN = runThreaded({"thread-name"});
+  ASSERT_TRUE(RUN.succeeded()) << RUN.describe() << "\n" << RUN.output << RUN.errorOutput;
+  EXPECT_EQ(RUN.output, "started: vernier-watch\narming thread: helper-armer\n");
+}
+
+/**
  * @test Arming and disarming the timer engine (the single-threaded helper)
  * leave the arming thread's signal mask as it was.
  */

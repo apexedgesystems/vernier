@@ -19,6 +19,7 @@
 #include "src/bench/inc/ProfilerNsightChecks.hpp"
 #include "src/bench/inc/ProfilerReadiness.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/utst/ProfileRoutesTable.hpp"
 #include "src/bench/utst/ReadinessFixtures.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
@@ -35,10 +36,6 @@
 #include <string>
 #include <system_error>
 #include <vector>
-
-#ifndef VERNIER_SHARED_FIXTURE_DIR
-#error "VERNIER_SHARED_FIXTURE_DIR must name tools/rust/tests/fixtures"
-#endif
 
 using vernier::bench::checkComputeSanitizerRequest;
 using vernier::bench::checkComputeSanitizerRequestWithMaps;
@@ -62,37 +59,10 @@ using vernier::bench::ReadinessStage;
 using vernier::bench::replayMetricList;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::sharedTableRows;
 using vernier::bench::test::StderrCapture;
 
 namespace {
-
-/** @brief The rows of @p kind in the route table `bench run` reads; '-' is an empty field. */
-std::vector<std::vector<std::string>> sharedTableRows(const std::string& kind) {
-  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/profile_routes.tsv");
-  std::vector<std::vector<std::string>> rows;
-  std::string line;
-  while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
-    std::vector<std::string> fields;
-    std::size_t start = 0;
-    for (std::size_t tab = line.find('\t'); tab != std::string::npos;
-         start = tab + 1, tab = line.find('\t', start)) {
-      fields.push_back(line.substr(start, tab - start));
-    }
-    fields.push_back(line.substr(start));
-    for (auto& field : fields) {
-      if (field == "-") {
-        field.clear();
-      }
-    }
-    if (fields[0] == kind) {
-      rows.push_back(fields);
-    }
-  }
-  return rows;
-}
 
 /** @brief A request for @p backend with @p profileArgs at @p scope. */
 ReadinessRequest request(const std::string& backend, const std::string& profileArgs,
@@ -372,6 +342,54 @@ TEST(GpuDoctorRows, BrokenOrMissingTools) {
             "unverified: " + SANITIZER +
                 " runs here (Version 2025.4.0.0 (build 36782660) (public-release)); whether its "
                 "racecheck checks the benchmark's kernels is not checked before the run");
+}
+
+/**
+ * @test compute-sanitizer's own check refuses, at a run and before one, what
+ * it does not run, in the parse's words and with no tool started: a word that
+ * names no tool, and two tools at once. A tool that does not run is unusable
+ * in its own words, and a run with none on PATH is missing it.
+ */
+TEST(GpuDoctorRows, ComputeSanitizerRefusalsComeFromItsCheck) {
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  const std::string SANITIZER = dir.install("fake_nvidia_tool.sh", "compute-sanitizer");
+  const struct {
+    const char* args;
+    const char* message;
+  } REFUSED[] = {
+      {"leaks", "configuration: 'leaks' is not a mode of compute-sanitizer; its modes are "
+                "memcheck, racecheck, synccheck, initcheck"},
+      {"memcheck,racecheck", "configuration: compute-sanitizer runs one tool at a time; choose "
+                             "one of memcheck, racecheck, synccheck, initcheck"},
+  };
+  for (const auto& CASE : REFUSED) {
+    for (const ReadinessScope SCOPE : {ReadinessScope::RUNTIME, ReadinessScope::PREFLIGHT}) {
+      SCOPED_TRACE(std::string(CASE.args) +
+                   (SCOPE == ReadinessScope::RUNTIME ? " at a run" : " before a run"));
+      const ReadinessResult REFUSAL = checkComputeSanitizerRequestWithMaps(
+          request("compute-sanitizer", CASE.args, SCOPE), dir.context({}, 0), "");
+      EXPECT_EQ(REFUSAL.cause, ReadinessCause::CONFIGURATION);
+      EXPECT_EQ(REFUSAL.report.message, CASE.message);
+    }
+  }
+  EXPECT_EQ(dir.log(), "") << "a refused request started the tool";
+
+  const ReadinessResult BROKEN =
+      checkComputeSanitizerRequest(request("compute-sanitizer", "", ReadinessScope::PREFLIGHT),
+                                   dir.context({{"FAKE_NVIDIA_TOOL_MODE", "broken"}}, 0));
+  EXPECT_EQ(BROKEN.cause, ReadinessCause::UNUSABLE);
+  EXPECT_EQ(BROKEN.report.message,
+            "unusable: " + SANITIZER +
+                " --version: exit status 127: compute-sanitizer: error while loading shared "
+                "libraries: libcuda.so.1: cannot open shared object file");
+
+  FakeToolDir empty;
+  ASSERT_TRUE(empty.ok());
+  const ReadinessResult NONE = checkComputeSanitizerRequestWithMaps(
+      request("compute-sanitizer", "", ReadinessScope::RUNTIME), empty.context({}, 0), "");
+  EXPECT_EQ(NONE.cause, ReadinessCause::MISSING);
+  EXPECT_EQ(NONE.report.message, "missing: compute-sanitizer not found on PATH");
 }
 
 /**
