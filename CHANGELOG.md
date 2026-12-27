@@ -9,6 +9,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** GPU builds keep no nvcc intermediates, and the
+  `CUDA_KEEP_INTERMEDIATES` option is gone. To keep them, configure with
+  `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
+  (pull request pending)
 - **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
   headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
