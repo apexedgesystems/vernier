@@ -16,6 +16,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use anstream::println;
+
 use super::runner::owned_run;
 use super::{lookup_in_path, CheckStatus, Error, InPath};
 

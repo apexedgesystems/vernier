@@ -409,6 +409,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `bench`'s text reports hold colour codes on a terminal only, and none where
+  `NO_COLOR` is set. Set `CLICOLOR_FORCE=1` to keep them in a pipe.
 - `bench gpu-topo` shows each GPU's NUMA node, CPU affinity and peer links as
   sysfs and `nvidia-smi topo -m` give them, and recommends the CPU affinity for
   a GPU on no NUMA node (`recommended_cpu_source` in `--json` says which it

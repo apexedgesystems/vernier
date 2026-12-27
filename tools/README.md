@@ -59,6 +59,9 @@ Single binary with 15 subcommands for benchmarking analysis, profiling
 orchestration, profiler report extraction, GPU environment management, and
 project setup.
 
+Its text reports are coloured on a terminal only, and not there when
+`NO_COLOR` is set; `CLICOLOR_FORCE=1` keeps the colours in a pipe.
+
 ### summary - Display Results
 
 Pretty-print a benchmark CSV with sorting and filtering.

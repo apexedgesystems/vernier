@@ -7,6 +7,8 @@
 
 use std::process::Command;
 
+use anstream::println;
+
 use super::gpu_topo::{nvidia_smi_topo_matrix, TopoMatrix};
 use super::{find_in_path, CheckResult, CheckStatus};
 

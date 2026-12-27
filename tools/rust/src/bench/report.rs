@@ -1,6 +1,9 @@
 //! Output formatting: terminal tables, markdown, and JSON.
 //!
-//! Uses ANSI escape codes for colored terminal output.
+//! Uses ANSI escape codes for colored terminal output; `anstream` leaves them
+//! out where stdout is no terminal or NO_COLOR is set.
+
+use anstream::{print, println};
 
 use super::{BenchRow, Classification, Comparison, Need, SortColumn};
 
