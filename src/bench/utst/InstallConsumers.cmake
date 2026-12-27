@@ -16,7 +16,7 @@
 #
 # Tests:
 #   InstallConsumerTest
-#   InstallConsumerGpu*  (7 steps, with bench_cuda; a device to run on)
+#   InstallConsumerGpu*  (8 steps, with bench_cuda; a device to run on)
 # ==============================================================================
 
 # Nothing built by a cross toolchain can run here, and a platform without POSIX
@@ -52,7 +52,7 @@ set_tests_properties(
 )
 
 # ------------------------------------------------------------------------------
-# GPU Consumer Tests (7, with bench_cuda)
+# GPU Consumer Tests (8, with bench_cuda)
 # ------------------------------------------------------------------------------
 # One step each, ordered by fixtures:
 #   Clean       empty the work directory
@@ -60,6 +60,7 @@ set_tests_properties(
 #   Package     this tree built with the GPU (bench, monitor, bench_cuda) and
 #               installed; ctest --build-and-test configures and builds it,
 #               and its test command is the install
+#   Export      the installed targets name no NVML library of this host
 #   Build       InstallConsumer/ configured against the install with
 #               VERNIER_CONSUMER_GPU, and its two GPU benchmarks built
 #   Run_<style> the benchmark run on the device with --csv: its first case
@@ -115,6 +116,10 @@ if (TARGET bench_cuda)
       -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${googletest_SOURCE_DIR} --test-command
       "${CMAKE_COMMAND}" --install "${_gpu_dir}/vernier-build" --prefix "${_gpu_dir}/prefix"
   )
+  add_test(NAME InstallConsumerGpuExport
+           COMMAND "${CMAKE_COMMAND}" -E cat
+                   "${_gpu_dir}/prefix/${CMAKE_INSTALL_LIBDIR}/cmake/vernier/vernierTargets.cmake"
+  )
   add_test(
     NAME InstallConsumerGpuBuild
     COMMAND
@@ -135,6 +140,11 @@ if (TARGET bench_cuda)
                                          install_consumer_gpu_package
   )
   set_tests_properties(
+    InstallConsumerGpuExport
+    PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_package"
+               FAIL_REGULAR_EXPRESSION "libnvidia-ml"
+  )
+  set_tests_properties(
     InstallConsumerGpuBuild
     PROPERTIES FIXTURES_REQUIRED
                "install_consumer_gpu;install_consumer_gpu_gtest;install_consumer_gpu_package"
@@ -146,7 +156,7 @@ if (TARGET bench_cuda)
   )
 
   set(_gpu_steps InstallConsumerGpuClean InstallConsumerGpuGTest InstallConsumerGpuPackage
-                 InstallConsumerGpuBuild
+                 InstallConsumerGpuExport InstallConsumerGpuBuild
   )
   foreach (_style short qualified)
     add_test(NAME InstallConsumerGpuRun_${_style}

@@ -176,12 +176,18 @@ function (vernier_nvml_enable _target)
     return()
   endif ()
 
+  # The installed package names no path of this host: the library comes from its
+  # consumer's toolkit, and no installed header includes nvml.h.
+  set(_nvml_package "$<INSTALL_INTERFACE:$<TARGET_NAME_IF_EXISTS:CUDA::nvml>>")
+
   # Use cached result if already searched
   if (DEFINED NVML_LIBRARY AND DEFINED NVML_INCLUDE_DIR)
     if (NVML_INCLUDE_DIR AND NVML_LIBRARY)
       target_compile_definitions(${_target} ${_scope} COMPAT_NVML_AVAILABLE=1)
-      target_include_directories(${_target} ${_scope} "${NVML_INCLUDE_DIR}")
-      target_link_libraries(${_target} ${_scope} "${NVML_LIBRARY}")
+      target_include_directories(${_target} ${_scope} "$<BUILD_INTERFACE:${NVML_INCLUDE_DIR}>")
+      target_link_libraries(
+        ${_target} ${_scope} "$<BUILD_INTERFACE:${NVML_LIBRARY}>" ${_nvml_package}
+      )
     else ()
       target_compile_definitions(${_target} ${_scope} COMPAT_NVML_AVAILABLE=0)
     endif ()
@@ -236,8 +242,10 @@ function (vernier_nvml_enable _target)
       message(STATUS "NVML found: ${NVML_LIBRARY}")
     endif ()
     target_compile_definitions(${_target} ${_scope} COMPAT_NVML_AVAILABLE=1)
-    target_include_directories(${_target} ${_scope} "${NVML_INCLUDE_DIR}")
-    target_link_libraries(${_target} ${_scope} "${NVML_LIBRARY}")
+    target_include_directories(${_target} ${_scope} "$<BUILD_INTERFACE:${NVML_INCLUDE_DIR}>")
+    target_link_libraries(
+      ${_target} ${_scope} "$<BUILD_INTERFACE:${NVML_LIBRARY}>" ${_nvml_package}
+    )
 
     # RPATH handling only for non-INTERFACE targets
     get_target_property(_tgt_type "${_target}" TYPE)

@@ -176,7 +176,10 @@ a message naming `GTest::gtest`. To point CMake at an installed GoogleTest, set
 `GTest_DIR` to the directory holding its `GTestConfig.cmake`, or add its install
 prefix to `CMAKE_PREFIX_PATH`. A benchmark may still link `GTest::gtest` itself;
 it needs no `GTest::gtest_main`, because `PERF_MAIN()` supplies `main()`. A GPU
-benchmark links `vernier::bench_cuda` together with `vernier::bench`.
+benchmark links `vernier::bench_cuda` together with `vernier::bench`. A package
+built with the CUDA toolkit, such as a release's `-cuda` archive, needs a toolkit
+where it is used: without one, `find_package(vernier)` stops and asks for
+`CUDAToolkit_ROOT`.
 
 The install tree contains headers, shared libraries, CMake config, and documentation
 under `build/native-linux-release/install/`.
