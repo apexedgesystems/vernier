@@ -812,7 +812,7 @@ bench gpu-env --json
 | ---------------- | -------- | ------------------------------------------------ |
 | nvidia-smi       | FAIL     | Binary exists and runs                           |
 | NVIDIA driver    | FAIL     | Driver version query                             |
-| CUDA toolkit     | WARN     | nvcc version, falls back to driver-reported CUDA |
+| CUDA toolkit     | FAIL     | nvcc, or a CUDA version from the driver (WARN)   |
 | nsys trace       | WARN     | nsys needs a toolkit no newer than the driver's  |
 | GPU devices      | FAIL     | Device enumeration with name, memory, SM version |
 | Persistence mode | WARN     | Cold-start overhead if disabled                  |
@@ -823,6 +823,8 @@ bench gpu-env --json
 | Nsight Systems   | WARN     | nsys version for timeline profiling              |
 | Nsight Compute   | WARN     | ncu version for kernel-level profiling           |
 | P2P topology     | INFO     | NVLink / PCIe topology (multi-GPU only)          |
+
+The command exits 1 where a check says FAIL.
 
 **Options:**
 

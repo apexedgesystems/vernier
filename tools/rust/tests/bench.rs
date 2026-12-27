@@ -1844,18 +1844,21 @@ fn validate_operational_errors_exit_one() {
 
 /* ----------------------------- GPU Env ----------------------------- */
 
+/// @test gpu-env prints its report and exits 1 without an nvidia-smi.
 #[test]
-fn gpu_env_runs_successfully() {
-    let (code, out, _) = run(&["gpu-env"]);
-    assert_eq!(code, 0);
+fn gpu_env_exits_1_without_a_gpu() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, out, _) = run_without_tools(dir.path(), &["gpu-env"]);
+    assert_eq!(code, 1);
     assert!(out.contains("GPU Environment Check"));
     assert!(out.contains("passed"));
 }
 
+/// @test On any host gpu-env --json exits 1 where a row says fail, else 0.
 #[test]
 fn gpu_env_json_output() {
     let (code, out, _) = run(&["gpu-env", "--json"]);
-    assert_eq!(code, 0);
+    assert_eq!(code, i32::from(out.contains(r#""status": "fail""#)));
     let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid JSON");
     assert!(parsed.is_array());
     // Should always have at least nvidia-smi, driver, toolkit checks

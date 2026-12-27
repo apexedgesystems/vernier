@@ -693,6 +693,9 @@ fn run(args: Args) -> Result<u8, Error> {
             } else {
                 bench::gpu_env::print_results(&results);
             }
+            if bench::gpu_env::has_failures(&results) {
+                return Ok(1);
+            }
         }
 
         Command::GpuTopo { json } => {
