@@ -202,6 +202,30 @@ target_include_directories(TestBenchNvmlAbsent BEFORE PRIVATE "${PROJECT_SOURCE_
 target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 
 # ------------------------------------------------------------------------------
+# Host Tests without valgrind's Client Requests (1)
+# ------------------------------------------------------------------------------
+# libbench's two request sources, compiled into the test as a build with
+# VERNIER_USE_VALGRIND_REQUESTS off compiles them (NVALGRIND, no valgrind
+# header). libbench's calls reach the program's definitions before its own, so
+# its callgrind and helgrind backends decide here as they do in such a build.
+# ------------------------------------------------------------------------------
+
+vernier_add_gtest(
+  TARGET
+  TestBenchValgrindRequestsAbsent
+  SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/ValgrindRequestsAbsent_uTest.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/CallgrindRequests.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/HelgrindRequests.cpp"
+  LINK
+  bench
+  bench_test_support
+  LABELS
+  benchmarking
+)
+target_compile_definitions(TestBenchValgrindRequestsAbsent PRIVATE NVALGRIND)
+
+# ------------------------------------------------------------------------------
 # GPU Tests (4 files)
 # ------------------------------------------------------------------------------
 # TestBenchGpu: what the GPU harness measures and publishes. Its tests run a
@@ -409,9 +433,9 @@ set_tests_properties(SkipPatternNamesTheCaseTest PROPERTIES LABELS "benchmarking
 # context whose PATH is it; the command-line tests run a fixture benchmark with
 # that PATH. The bpftrace tests also read the bundled scripts, where the
 # library looks them up. Both directories belong to bench_test_support, which
-# TestBench, TestBenchComponent (../dtst) and TestValgrindWindowWraps link for
-# the helpers here they share (ReadinessFixtures.hpp, StderrCapture.hpp,
-# ZombieChildren.hpp).
+# TestBench, TestBenchComponent (../dtst), TestBenchValgrindRequestsAbsent and
+# TestValgrindWindowWraps link for the helpers here they share
+# (ReadinessFixtures.hpp, StderrCapture.hpp, ZombieChildren.hpp).
 # ------------------------------------------------------------------------------
 
 add_library(bench_test_support INTERFACE)

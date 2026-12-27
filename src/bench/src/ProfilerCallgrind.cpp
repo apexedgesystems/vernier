@@ -80,9 +80,9 @@ ReadinessResult decideCallgrind(const ReadinessRequest& request, const Readiness
                     "client requests (it was built with NVALGRIND): callgrind_control switches "
                     "the measured window through valgrind's gdbserver, so a wrap started with "
                     "--vgdb=no records nothing, and each switch runs callgrind_control",
-                    "Keep valgrind's gdbserver on (no --vgdb=no), rebuild libbench without "
-                    "NVALGRIND, or run it with bench run --profile callgrind, which records the "
-                    "whole process.")
+                    "Keep valgrind's gdbserver on (no --vgdb=no), rebuild libbench with "
+                    "-DVERNIER_USE_VALGRIND_REQUESTS=ON, or run it with bench run --profile "
+                    "callgrind, which records the whole process.")
               : readinessResult(
                     ReadinessCause::CAVEAT,
                     "valgrind's callgrind runs this process, but this libbench has no callgrind "
@@ -90,9 +90,9 @@ ReadinessResult decideCallgrind(const ReadinessRequest& request, const Readiness
                     "on PATH: the measured window cannot be switched on and off, so the profile "
                     "holds what the wrap records (nothing, for a wrap started with "
                     "--instr-atstart=no)",
-                    "Put valgrind's callgrind_control on PATH, rebuild libbench without "
-                    "NVALGRIND, or run it with bench run --profile callgrind, which records the "
-                    "whole process.");
+                    "Put valgrind's callgrind_control on PATH, rebuild libbench with "
+                    "-DVERNIER_USE_VALGRIND_REQUESTS=ON, or run it with bench run --profile "
+                    "callgrind, which records the whole process.");
       caveat.plan = std::move(plan);
       result = std::move(caveat);
     }

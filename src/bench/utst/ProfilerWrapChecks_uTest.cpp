@@ -434,10 +434,12 @@ TEST(ValgrindDoctor, EachToolIsProbedAsRequested) {
                 requestFor("helgrind", ReadinessScope::PREFLIGHT, "drd"), CTX)
                 .cause,
             ReadinessCause::READY);
+  // A libbench without callgrind's client requests has a stated limitation.
   EXPECT_EQ(vernier::bench::checkCallgrindRequest(
                 requestFor("callgrind", ReadinessScope::DEFAULT_INVENTORY), CTX)
                 .cause,
-            ReadinessCause::READY);
+            vernier::bench::callgrind::requestsBuiltIn() ? ReadinessCause::READY
+                                                         : ReadinessCause::CAVEAT);
   EXPECT_EQ(vernier::bench::checkMemcheckRequest(
                 requestFor("memcheck", ReadinessScope::PREFLIGHT, "track-origins"), CTX)
                 .cause,
@@ -558,6 +560,10 @@ TEST(ValgrindAnalysis, CallgrindAnalyzeInTheDoctorNeedsTheAnnotator) {
   EXPECT_TRUE(WITHOUT.collectionReady());
   const std::string ANNOTATE = dir.install("fake_pprof.sh", "callgrind_annotate");
   const ReadinessResult WITH = vernier::bench::checkCallgrindRequest(REQUEST, dir.context());
+  if (!vernier::bench::callgrind::requestsBuiltIn()) {
+    EXPECT_EQ(WITH.cause, ReadinessCause::CAVEAT) << "the row says what this libbench lacks";
+    return;
+  }
   EXPECT_EQ(WITH.cause, ReadinessCause::READY);
   EXPECT_NE(
       WITH.report.message.find("annotates the profile after the process exits with " + ANNOTATE),
@@ -597,9 +603,9 @@ TEST(ValgrindAnalysis, CallgrindManualWrapCannotAnnotate) {
 /* ----------------------------- Callgrind's Window ----------------------------- */
 
 /**
- * @test Every libbench has callgrind's client requests, from the callgrind.h
- * it carries, whatever its build machine has installed: only NVALGRIND, the
- * way to compile them out, leaves the window to callgrind_control.
+ * @test libbench has callgrind's client requests unless it was built with
+ * NVALGRIND (VERNIER_USE_VALGRIND_REQUESTS off), which leaves the window to
+ * callgrind_control.
  */
 TEST(CallgrindWindowCheck, RequestsBuiltInUnlessBuiltWithNvalgrind) {
 #if defined(NVALGRIND)

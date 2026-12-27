@@ -276,9 +276,8 @@ bool reportsWorkerRace(const std::string& log) {
 /* ----------------------------- API Tests ----------------------------- */
 
 /**
- * @test libbench marks the gate in every build, from the helgrind.h it
- * carries, whatever its build machine has installed: only NVALGRIND, the way
- * to compile the requests out, leaves it unmarked
+ * @test libbench marks the gate unless it was built with NVALGRIND
+ * (VERNIER_USE_VALGRIND_REQUESTS off)
  */
 TEST(StartGateHelgrindTest, MarkedUnlessBuiltWithNvalgrind) {
 #if defined(NVALGRIND)
