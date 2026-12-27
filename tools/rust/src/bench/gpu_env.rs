@@ -28,8 +28,16 @@ pub fn run_checks() -> Vec<CheckResult> {
     results.push(check_ecc_mode());
     results.push(check_power_state());
     results.push(check_thermal_state());
-    results.push(check_nsight_systems());
-    results.push(check_nsight_compute());
+    results.push(check_nsight(
+        "Nsight Systems",
+        "nsys",
+        "GPU timeline profiling",
+    ));
+    results.push(check_nsight(
+        "Nsight Compute",
+        "ncu",
+        "kernel-level profiling",
+    ));
     results.extend(check_p2p_access());
 
     results
@@ -483,57 +491,28 @@ fn check_thermal_state() -> CheckResult {
     }
 }
 
-fn check_nsight_systems() -> CheckResult {
-    if let Some(out) = cmd_stdout("nsys", &["--version"]) {
-        let version = out
-            .lines()
-            .find(|l| l.contains("version"))
-            .unwrap_or(&out)
-            .trim();
-        CheckResult {
-            label: "Nsight Systems".into(),
-            status: CheckStatus::Ok,
-            detail: version.to_string(),
+/// The Nsight tool @p program, shown as @p label: its version, or that it is
+/// not there, or does not run, and so gives no @p purpose.
+fn check_nsight(label: &str, program: &str, purpose: &str) -> CheckResult {
+    let version = cmd_stdout(program, &["--version"]);
+    let (status, detail) = match (&version, find_in_path(program)) {
+        (Some(out), _) => {
+            let line = out.lines().find(|l| l.to_lowercase().contains("version"));
+            (CheckStatus::Ok, line.unwrap_or(out).trim().to_string())
         }
-    } else if find_in_path("nsys").is_some() {
-        CheckResult {
-            label: "Nsight Systems".into(),
-            status: CheckStatus::Ok,
-            detail: "nsys found in PATH".into(),
-        }
-    } else {
-        CheckResult {
-            label: "Nsight Systems".into(),
-            status: CheckStatus::Warn,
-            detail: "nsys not found; install CUDA toolkit for GPU timeline profiling".into(),
-        }
-    }
-}
-
-fn check_nsight_compute() -> CheckResult {
-    if let Some(out) = cmd_stdout("ncu", &["--version"]) {
-        let version = out
-            .lines()
-            .find(|l| l.contains("version") || l.contains("Version"))
-            .unwrap_or(&out)
-            .trim();
-        CheckResult {
-            label: "Nsight Compute".into(),
-            status: CheckStatus::Ok,
-            detail: version.to_string(),
-        }
-    } else if find_in_path("ncu").is_some() {
-        CheckResult {
-            label: "Nsight Compute".into(),
-            status: CheckStatus::Ok,
-            detail: "ncu found in PATH".into(),
-        }
-    } else {
-        CheckResult {
-            label: "Nsight Compute".into(),
-            status: CheckStatus::Warn,
-            detail: "ncu not found; install CUDA toolkit for kernel-level profiling".into(),
-        }
+        (None, Some(path)) => (
+            CheckStatus::Warn,
+            format!("{} does not run: its --version failed", path.display()),
+        ),
+        (None, None) => (
+            CheckStatus::Warn,
+            format!("{program} not found; install CUDA toolkit for {purpose}"),
+        ),
+    };
+    CheckResult {
+        label: label.into(),
+        status,
+        detail,
     }
 }
 
@@ -686,6 +665,15 @@ mod tests {
     fn smi_query_graceful_on_missing() {
         // This test verifies we don't panic; result depends on environment
         let _ = smi_query("name");
+    }
+
+    /// @test An Nsight tool that is on PATH and does not run is a warning
+    /// that says so (`false --version` exits 1).
+    #[test]
+    fn an_nsight_tool_that_does_not_run_is_a_warning() {
+        let row = check_nsight("Nsight Systems", "false", "profiling");
+        assert_eq!(row.status, CheckStatus::Warn, "{}", row.detail);
+        assert!(row.detail.contains("does not run"), "{}", row.detail);
     }
 
     /// @test cmd_stdout returns None for nonexistent commands.

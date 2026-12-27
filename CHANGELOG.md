@@ -416,6 +416,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - `bench gpu-monitor snapshot` names nvidia-smi where it is not there, and
   gives its message where it fails.
 - `bench compare` states its `--threshold` with every digit given.
+- `bench gpu-env` warns of an nsys or ncu that is on PATH and does not run.
 - `bench gpu-topo` shows each GPU's NUMA node, CPU affinity and peer links as
   sysfs and `nvidia-smi topo -m` give them, and recommends the CPU affinity for
   a GPU on no NUMA node (`recommended_cpu_source` in `--json` says which it

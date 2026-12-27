@@ -784,6 +784,7 @@ bench gpu-env --json
 | nvidia-smi       | FAIL     | Binary exists and runs                           |
 | NVIDIA driver    | FAIL     | Driver version query                             |
 | CUDA toolkit     | WARN     | nvcc version, falls back to driver-reported CUDA |
+| nsys trace       | WARN     | nsys needs a toolkit no newer than the driver's  |
 | GPU devices      | FAIL     | Device enumeration with name, memory, SM version |
 | Persistence mode | WARN     | Cold-start overhead if disabled                  |
 | GPU clocks       | WARN     | Current vs max, lock recommendation              |
