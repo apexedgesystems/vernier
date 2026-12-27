@@ -735,9 +735,10 @@ Three things check what this page shows, and all fail loudly:
   `HelgrindReportTest` holds the report reading to its cases (a lock held, a
   frame at another line or in another function, a file named with its
   directory, a frame valgrind could not name, a wrong frame beside an unnamed
-  one, a log without a race), and `HelgrindLogTest` holds each check's
-  start-up log to the reader's assertion before the program started, and not
-  after a race report.
+  one, a log without a race). The reading of valgrind's assertion that the
+  first two skip on is the memcheck check's, held by `MemcheckLogTest` and by
+  the shared reader's own `ValgrindReaderAssertionTest`: taken before the
+  program started, and not after anything of the run.
 - `StartGateHelgrindTest.GateReportsNothing` and
   `StartGateHelgrindTest.WorkerRaceIsStillReported`, the harness's own test of
   the gate
@@ -764,8 +765,8 @@ and the demo's check runs with the example's tests under the `demo` label:
 ctest --test-dir build -L demo
 ```
 
-On this rig `-L helgrind` selects 20 tests, and all pass. `-L demo` selects
-161: 157 pass and four skip, each saying why: the two jemalloc checks, because
+On this rig `-L helgrind` selects 21 tests, and all pass. `-L demo` selects
+168: 164 pass and four skip, each saying why: the two jemalloc checks, because
 the jemalloc loaded is built without profiling; the RAPL check, which needs an
 Intel CPU; and the Compute Sanitizer helper's run under the tool, which is not
 on `PATH`. The racy probe of the harness's test,

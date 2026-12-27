@@ -11,7 +11,8 @@
  * set their own PATH for the utilities they use, and append each invocation
  * to the directory's log (FAKE_LOG), which the test reads back. ScopedEnv
  * (ScopedEnv.hpp), for what a test must set in the live environment, comes
- * with it, and ChildReaping, for a test of how this process reaps children.
+ * with it, and ChildReaping, for a test of how this process reaps children;
+ * readText() and csvRows() read the files a run leaves.
  */
 
 #include "src/bench/inc/ProfilerReadiness.hpp"
@@ -21,9 +22,11 @@
 #include <unistd.h>
 
 #include <csignal>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <string>
@@ -184,6 +187,52 @@ private:
   struct sigaction saved_{};
   bool ok_ = false;
 };
+
+/* ----------------------------- A Run's Files ----------------------------- */
+
+/// A whole file as text; empty when it cannot be read.
+inline std::string readText(const std::string& path) {
+  std::ifstream in(path);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+/**
+ * @brief The data rows of the CSV at @p path, each a map from the header's
+ * column names to the row's cells (the line split at every comma); none when
+ * the file is missing.
+ */
+inline std::vector<std::map<std::string, std::string>> csvRows(const std::string& path) {
+  const auto SPLIT = [](const std::string& line) {
+    std::vector<std::string> cells;
+    std::size_t start = 0;
+    for (std::size_t comma = line.find(','); comma != std::string::npos;
+         comma = line.find(',', start)) {
+      cells.push_back(line.substr(start, comma - start));
+      start = comma + 1;
+    }
+    cells.push_back(line.substr(start));
+    return cells;
+  };
+  std::vector<std::map<std::string, std::string>> rows;
+  std::ifstream in(path);
+  std::string line;
+  if (!std::getline(in, line)) {
+    return rows;
+  }
+  const std::vector<std::string> COLUMNS = SPLIT(line);
+  while (std::getline(in, line)) {
+    if (line.empty()) {
+      continue;
+    }
+    const std::vector<std::string> CELLS = SPLIT(line);
+    std::map<std::string, std::string> row;
+    for (std::size_t i = 0; i < COLUMNS.size() && i < CELLS.size(); ++i) {
+      row[COLUMNS[i]] = CELLS[i];
+    }
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
 
 } // namespace test
 } // namespace bench

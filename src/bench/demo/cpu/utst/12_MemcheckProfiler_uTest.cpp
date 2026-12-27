@@ -23,11 +23,16 @@
 #include "src/bench/demo/helpers/SkipUnlessUnderValgrind.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 
+#include <sys/wait.h>
+
+#include <cerrno>
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -82,7 +87,7 @@ constexpr const char* ALLOCATION_STATEMENT = "char* buf = new char[";
 /* ----------------------------- Tests ----------------------------- */
 
 /**
- * @test memcheck reports JoinOffByOne's write, and nothing for JoinV1.
+ * @test memcheck reports JoinOffByOne's write and read, and nothing for JoinV1.
  *
  * Runs the demo binary under memcheck twice, as `bench run --profile memcheck`
  * wraps it plus valgrind's error list: on JoinOffByOne, which must run to its
@@ -91,10 +96,12 @@ constexpr const char* ALLOCATION_STATEMENT = "char* buf = new char[";
  * place every one right after a block the size of the joined string, the write
  * in joinOffByOne at one of its lines and the block allocated by joinOffByOne
  * at the line that allocates it (the function's lines and that line found in
- * the wrong join's source), with valgrind exiting with the error status it was
- * given; then on JoinV1 with one call per phase, which must run to its end,
- * whose summary must count no error and whose valgrind must exit 0. One report
- * is suppressed in both runs, a start-up memory probe of gperftools' profiler
+ * the wrong join's source), and one invalid read of one byte per call at the
+ * same place, strlen's of the terminator, and no other error, two per call in
+ * all, with valgrind exiting with the error status it was given; then on
+ * JoinV1 with one call per phase, which must run to its end, whose summary
+ * must count no error and whose valgrind must exit 0. One report is
+ * suppressed in both runs, a start-up memory probe of gperftools' profiler
  * library that is not the program's (the check header says which).
  *
  * The write is looked for at any line of joinOffByOne, not only the
@@ -188,11 +195,15 @@ TEST(Memcheck, FindsTheOffByOne) {
   const std::vector<const check::ReportedError*> WRITES =
       check::errorsOfKind(ERRORS, "Invalid write of size 1");
   const long WRITE_COUNT = check::occurrences(WRITES);
+  const std::vector<const check::ReportedError*> READS =
+      check::errorsOfKind(ERRORS, "Invalid read of size 1");
+  const long READ_COUNT = check::occurrences(READS);
   std::printf("[Memcheck.FindsTheOffByOne]  JoinOffByOne: %ld errors from %ld contexts; invalid "
-              "write of size 1: %ld times in %zu contexts, %ld bytes after a block of size %ld\n",
+              "write of size 1: %ld times in %zu contexts, %ld bytes after a block of size %ld; "
+              "invalid read of size 1: %ld times in %zu contexts\n",
               WRONG_SUMMARY.errors, WRONG_SUMMARY.contexts, WRITE_COUNT, WRITES.size(),
               WRITES.empty() ? -1L : check::bytesAfterBlock(*WRITES.front()),
-              WRITES.empty() ? -1L : check::blockSize(*WRITES.front()));
+              WRITES.empty() ? -1L : check::blockSize(*WRITES.front()), READ_COUNT, READS.size());
 
   ASSERT_FALSE(WRITES.empty()) << "memcheck reported no invalid write of size 1 for JoinOffByOne ("
                                << WRONG_SUMMARY.errors << " errors from " << WRONG_SUMMARY.contexts
@@ -230,7 +241,19 @@ TEST(Memcheck, FindsTheOffByOne) {
     namesUnreadable = namesUnreadable || FRAMES.write == check::FrameReading::UNNAMED_IN_BINARY ||
                       FRAMES.allocation == check::FrameReading::UNNAMED_IN_BINARY;
   }
-  EXPECT_GE(WRONG_SUMMARY.errors, OFF_BY_ONE_CALLS);
+  // strlen, memcheck's replacement of the C library's, reads the terminator
+  // back for the returned string: the same byte, once per call.
+  EXPECT_EQ(READ_COUNT, OFF_BY_ONE_CALLS) << "one invalid read per call was expected";
+  for (const check::ReportedError* read : READS) {
+    EXPECT_EQ(check::bytesAfterBlock(*read), 0)
+        << "the read is not right after the end of a heap block:\n"
+        << read->text;
+    EXPECT_EQ(check::blockSize(*read), JOINED)
+        << "the block memcheck describes is not the joined string's buffer:\n"
+        << read->text;
+  }
+  EXPECT_EQ(WRONG_SUMMARY.errors, 2 * OFF_BY_ONE_CALLS)
+      << "one write and one read per call, and no other error, were expected";
   EXPECT_TRUE(check::exitedWith(WRONG.end, MEMCHECK_ERROR_EXIT))
       << "valgrind " << check::describe(WRONG.end) << ", not the --error-exitcode "
       << MEMCHECK_ERROR_EXIT << " it was given for a run with errors";
@@ -273,18 +296,19 @@ TEST(Memcheck, FindsTheOffByOne) {
 // from real runs (the laptop's valgrind 3.18.1: its mold build's warning, the
 // reader's give-up on a clang 21 Debug build and on a GCC 11.4 UBSan Debug
 // build linked by GNU ld, the reader's assertion on a GCC 11.4 Debug build
-// that mold linked, before a program started and after one had, a program's
-// own failed assertion, and the write's frames in its GCC 11.4 Release builds,
-// named with GNU ld and unnamed with mold; the Pi's valgrind 3.24.0: a write's
-// whole entry; valgrind 3.22.0 in this project's container: a write's whole
-// entry in a clang 21.1.8 Release build, given the address of the loop's
-// exit jump), with a short binary path and process id and the function's
-// argument list and the iterator's template arguments shortened. The other
-// assertion lines, the named frames moved to another function or line, the
-// unnamed frame in a library, the write in a function the wrong join calls
-// and the write on a stack are shaped as valgrind prints them; no run printed
-// them. The mixed-frame cases pair frames of real reports that no one run
-// printed together: each frame is judged on its own.
+// that mold linked, before a program started, and the write's frames in its
+// GCC 11.4 Release builds, named with GNU ld and unnamed with mold; the Pi's
+// valgrind 3.24.0: a write's whole entry; valgrind 3.22.0 in this project's
+// container: a write's whole entry in a clang 21.1.8 Release build, given the
+// address of the loop's exit jump), with a short binary path and process id
+// and the function's argument list and the iterator's template arguments
+// shortened. The named frames moved to another function or line, the unnamed
+// frame in a library, the write in a function the wrong join calls and the
+// write on a stack are shaped as valgrind prints them; no run printed them.
+// The mixed-frame cases pair frames of real reports that no one run printed
+// together: each frame is judged on its own. Which lines the shared reader
+// takes for the assertion is checked with it (ValgrindReaderAssertion_uTest.cpp);
+// the cases here check this check's use of it.
 
 namespace {
 
@@ -315,35 +339,6 @@ std::string logEndingWith(const std::string& line) {
 
 /// How that run ended: valgrind killed by SIGSEGV. The program wrote nothing.
 constexpr check::ChildExit KILLED_BY_SIGSEGV{check::ChildExit::How::Signaled, SIGSEGV};
-
-/// What valgrind printed after the same assertion once a program had started
-/// (it had printed GoogleTest's first line, then loaded the demo's Debug
-/// binary), most frames cut; it then exited with status 1.
-constexpr const char* CRASH_REPORT =
-    "\n"
-    "host stacktrace:\n"
-    "==7==    at 0x5804284A: ??? (in /usr/libexec/valgrind/memcheck-amd64-linux)\n"
-    "\n"
-    "sched status:\n"
-    "  running_tid=1\n"
-    "\n"
-    "Thread 1: status = VgTs_Runnable syscall 9 (lwpid 7)\n"
-    "==7==    at 0x4026CB7: __mmap64 (mmap64.c:58)\n"
-    "==7==    by 0x4902687: dlopen@@GLIBC_2.34 (dlopen.c:81)\n"
-    "\n"
-    "\n"
-    "Note: see also the FAQ in the source distribution.\n"
-    "It contains workarounds to several common problems.\n"
-    "In particular, if Valgrind aborted or crashed after\n"
-    "identifying problems in your program, there's a good chance\n"
-    "that fixing those problems will prevent Valgrind aborting or\n"
-    "crashing, especially if it happened in m_mallocfree.c.\n"
-    "\n"
-    "If that doesn't help, please report this bug to: www.valgrind.org\n"
-    "\n"
-    "In the bug report, send all the above text, the valgrind\n"
-    "version, and what OS and version you are using.  Thanks.\n"
-    "\n";
 
 /// valgrind's lines when it could not read @p file's symbols.
 std::string mappingWarning(const std::string& file) {
@@ -743,30 +738,6 @@ TEST(MemcheckLogTest, DebugInfoGiveUpOnlyOnValgrindsLines) {
                    .empty());
 }
 
-/** @test valgrind's reader assertion before the program started is quoted as printed */
-TEST(MemcheckLogTest, ReaderAssertionBeforeStartQuotesValgrind) {
-  EXPECT_EQ(
-      check::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", logEndingWith(READER_ASSERTION)),
-      READER_ASSERTION);
-}
-
-/** @test The same assertion once the program had started is not taken, on any one sign of it */
-TEST(MemcheckLogTest, ReaderAssertionAfterTheProgramStartedIsNotTaken) {
-  const std::string STARTED = "[==========] Running 1 test from 1 test suite.\n";
-  const std::string AFTER_START_LOG = logEndingWith(READER_ASSERTION) + CRASH_REPORT;
-  constexpr check::ChildExit EXITED_1{check::ChildExit::How::Exited, 1};
-
-  EXPECT_TRUE(check::readerAssertionBeforeStart(EXITED_1, STARTED, AFTER_START_LOG).empty());
-  // The program's output, valgrind's report after the line, valgrind's exit
-  // status: each on its own
-  EXPECT_TRUE(
-      check::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, STARTED, logEndingWith(READER_ASSERTION))
-          .empty());
-  EXPECT_TRUE(check::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", AFTER_START_LOG).empty());
-  EXPECT_TRUE(
-      check::readerAssertionBeforeStart(EXITED_1, "", logEndingWith(READER_ASSERTION)).empty());
-}
-
 /** @test The assertion is not taken after anything of the run, or without valgrind's opening */
 TEST(MemcheckLogTest, ReaderAssertionNeedsNothingBeforeIt) {
   const std::string AFTER_A_REPORT =
@@ -784,81 +755,19 @@ TEST(MemcheckLogTest, ReaderAssertionNeedsNothingBeforeIt) {
           .empty());
 }
 
-/** @test Only a killed valgrind stopped before the program started */
+/**
+ * @test This check's run is read by the shared reader with valgrind's end:
+ * killed by a signal, its line is quoted as printed; exited, or not started,
+ * it is not taken
+ */
 TEST(MemcheckLogTest, ReaderAssertionNeedsValgrindKilled) {
   const std::string LOG = logEndingWith(READER_ASSERTION);
 
+  EXPECT_EQ(check::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", LOG), READER_ASSERTION);
   EXPECT_TRUE(
       check::readerAssertionBeforeStart({check::ChildExit::How::Exited, 0}, "", LOG).empty());
   EXPECT_TRUE(
       check::readerAssertionBeforeStart({check::ChildExit::How::NotStarted, 2}, "", LOG).empty());
-}
-
-/** @test Another assertion, or the reader's text not as a line of its own, is not taken */
-TEST(MemcheckLogTest, OnlyTheReadersAssertionIsTaken) {
-  const std::vector<std::string> OTHERS = {
-      // The same function's other assertion, and another function's
-      "valgrind: m_debuginfo/readelf.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
-      "'di->sbss_svma + di->sbss_size == svma' failed.",
-      "valgrind: m_debuginfo/readelf.c:2478 (read_elf_symtab__normal): Assertion "
-      "'di->bss_svma + di->bss_size == svma' failed.",
-      // Another reader's source, valgrind's core elsewhere, the tool itself
-      "valgrind: m_debuginfo/readdwarf3.c:2478 (vgModuleLocal_read_elf_debug_info): Assertion "
-      "'di->bss_svma + di->bss_size == svma' failed.",
-      "valgrind: m_mallocfree.c:303 (get_bszB_as_is): Assertion 'bszB_lo == bszB_hi' failed.",
-      "Memcheck: mc_leakcheck.c:1106 (lc_scan_memory): Assertion 'bad_scanned_addr >= "
-      "VG_ROUNDUP(start, sizeof(Addr))' failed.",
-      // The reader's text behind a log prefix, without its line number, with
-      // more after it
-      std::string("==7== ") + READER_ASSERTION,
-      "valgrind: m_debuginfo/readelf.c: (vgModuleLocal_read_elf_debug_info): Assertion "
-      "'di->bss_svma + di->bss_size == svma' failed.",
-      std::string(READER_ASSERTION) + " Sorry.",
-  };
-  for (const std::string& other : OTHERS) {
-    EXPECT_TRUE(
-        check::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", logEndingWith(other)).empty())
-        << other;
-  }
-  // The same assertion at another line of another release's source
-  const std::string ELSEWHERE = "valgrind: m_debuginfo/readelf.c:2512 "
-                                "(vgModuleLocal_read_elf_debug_info): Assertion "
-                                "'di->bss_svma + di->bss_size == svma' failed.";
-  EXPECT_EQ(check::readerAssertionBeforeStart(KILLED_BY_SIGSEGV, "", logEndingWith(ELSEWHERE)),
-            ELSEWHERE);
-}
-
-/** @test The program's own failed assertion before its tests is not valgrind's */
-TEST(MemcheckLogTest, TheProgramsAssertionIsNotTaken) {
-  // As valgrind 3.18.1 logged a program whose assert() failed before main,
-  // most frames cut
-  const std::string OUTPUT = "assert_before_main: assert_before_main.cpp:5: "
-                             "FailsAtStartup::FailsAtStartup(): Assertion `!\"the program's own "
-                             "assertion before main\"' failed.";
-  const std::string LOG =
-      "==7== Memcheck, a memory error detector\n"
-      "==7== Copyright (C) 2002-2017, and GNU GPL'd, by Julian Seward et al.\n"
-      "==7== Using Valgrind-3.18.1 and LibVEX; rerun with -h for copyright info\n"
-      "==7== Command: ./assert_before_main\n"
-      "==7== Parent PID: 6\n"
-      "==7== \n"
-      "==7== \n"
-      "==7== Process terminating with default action of signal 6 (SIGABRT)\n"
-      "==7==    at 0x49089BC: __pthread_kill_implementation (pthread_kill.c:44)\n"
-      "==7==    by 0x48ABE95: __assert_fail (assert.c:103)\n"
-      "==7== \n"
-      "==7== HEAP SUMMARY:\n"
-      "==7==     in use at exit: 0 bytes in 0 blocks\n"
-      "==7==   total heap usage: 3 allocs, 3 frees, 544 bytes allocated\n"
-      "==7== \n"
-      "==7== All heap blocks were freed -- no leaks are possible\n"
-      "==7== \n"
-      "==7== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)\n";
-  constexpr check::ChildExit KILLED_BY_SIGABRT{check::ChildExit::How::Signaled, SIGABRT};
-
-  EXPECT_TRUE(check::readerAssertionBeforeStart(KILLED_BY_SIGABRT, OUTPUT + "\n", LOG).empty());
-  EXPECT_TRUE(
-      check::readerAssertionBeforeStart(KILLED_BY_SIGABRT, "", logEndingWith(OUTPUT)).empty());
 }
 
 /** @test The reader's give-up and its assertion are each their own reading */
@@ -880,4 +789,92 @@ TEST(MemcheckLogTest, GiveUpAndAssertionAreTold) {
   EXPECT_TRUE(check::readerAssertionBeforeStart({check::ChildExit::How::Exited, 1}, "", GIVE_UP_LOG)
                   .empty());
   EXPECT_TRUE(check::debugInfoGiveUp(logEndingWith(READER_ASSERTION)).empty());
+}
+
+/* ----------------------------- Child Run Tests ----------------------------- */
+
+// How runLogged() ends a child's run: every check here starts its tools
+// through it, and its failure messages say how the child ended.
+
+namespace {
+
+/// A new temporary directory for one test's child output, removed with it.
+class ChildRunDir {
+public:
+  ChildRunDir() {
+    std::string dirTemplate = (fs::temp_directory_path() / "vernier-childrun-XXXXXX").string();
+    if (::mkdtemp(dirTemplate.data()) != nullptr) {
+      path_ = dirTemplate;
+    }
+  }
+  ~ChildRunDir() {
+    std::error_code ec;
+    fs::remove_all(path_, ec);
+  }
+  ChildRunDir(const ChildRunDir&) = delete;
+  ChildRunDir& operator=(const ChildRunDir&) = delete;
+
+  /// The directory; empty when it could not be made.
+  const fs::path& path() const { return path_; }
+
+private:
+  fs::path path_;
+};
+
+} // namespace
+
+/** @test A child that ends before its deadline is waited for, its output kept */
+TEST(ChildRunTest, ChildEndingBeforeItsDeadlineIsWaitedFor) {
+  const ChildRunDir DIR;
+  ASSERT_FALSE(DIR.path().empty()) << "cannot create a temporary directory";
+
+  const check::ChildExit END = check::runLogged({"sh", "-c", "echo said; exit 3"},
+                                                DIR.path() / "out.txt", std::chrono::seconds{10});
+
+  EXPECT_TRUE(check::exitedWith(END, 3)) << check::describe(END);
+  EXPECT_EQ(check::readText(DIR.path() / "out.txt"), "said\n");
+}
+
+/**
+ * @test A child still running at its deadline is killed and reaped, and the
+ * run says so: no child of this process is left
+ */
+TEST(ChildRunTest, ChildStillRunningAtItsDeadlineIsKilled) {
+  const ChildRunDir DIR;
+  ASSERT_FALSE(DIR.path().empty()) << "cannot create a temporary directory";
+
+  const auto STARTED = std::chrono::steady_clock::now();
+  const check::ChildExit END =
+      check::runLogged({"sleep", "10"}, DIR.path() / "out.txt", std::chrono::milliseconds{100});
+  const auto TOOK = std::chrono::steady_clock::now() - STARTED;
+  int status = 0;
+  const pid_t LEFT = ::waitpid(-1, &status, WNOHANG);
+  const int WHY = errno;
+
+  EXPECT_EQ(END.how, check::ChildExit::How::TimedOut) << check::describe(END);
+  EXPECT_EQ(check::describe(END), "was still running after 100 ms and was killed");
+  EXPECT_LT(TOOK, std::chrono::seconds{5});
+  EXPECT_EQ(LEFT, -1) << "a child of this process was left";
+  EXPECT_EQ(WHY, ECHILD);
+}
+
+/**
+ * @test A child that cannot be waited for is named so, not as one that could
+ * not be run: with SIGCHLD ignored, the system reaps it and waitpid() finds
+ * no child
+ */
+TEST(ChildRunTest, ChildThatCannotBeWaitedForIsNamed) {
+  const ChildRunDir DIR;
+  ASSERT_FALSE(DIR.path().empty()) << "cannot create a temporary directory";
+  struct sigaction ignore{};
+  ignore.sa_handler = SIG_IGN;
+  struct sigaction previous{};
+  ASSERT_EQ(::sigaction(SIGCHLD, &ignore, &previous), 0);
+
+  const check::ChildExit END = check::runLogged({"true"}, DIR.path() / "out.txt");
+  ::sigaction(SIGCHLD, &previous, nullptr);
+
+  EXPECT_EQ(END.how, check::ChildExit::How::NotWaited) << check::describe(END);
+  EXPECT_EQ(END.code, ECHILD);
+  EXPECT_EQ(check::describe(END), std::string("could not be waited for: ") + std::strerror(ECHILD));
 }

@@ -6,7 +6,9 @@
 # FAKE_SUDO_DENY holds patterns separated by '|'; each is matched as a
 # substring of the command line after "-n --" (for example "-q|kill -2"),
 # or, when it ends in '$', as the end of that command line (" 1234$"). A
-# match answers the way `sudo -n` answers without a grant. FAKE_SUDO_FAIL,
+# match answers the way `sudo -n` answers without a grant; with
+# FAKE_SUDO_DENY_LATE set, a refused `kill -9` answers so only once SIGINT has
+# ended the process it names, as a tracer that ends meanwhile. FAKE_SUDO_FAIL,
 # when set, is printed for every command instead, which then fails: sudo
 # itself cannot run (for example its "no new privileges" refusal).
 # FAKE_SUDO_STAYS says how the command runs: unset, executed in this process,
@@ -30,6 +32,14 @@ if [ "${1:-}" = "--" ]; then
 fi
 command_line="$*"
 refuse() {
+  if [ -n "${FAKE_SUDO_DENY_LATE:-}" ] && [ "${command_line#* -9 }" != "$command_line" ]; then
+    named=${command_line##* }
+    kill -INT "$named"
+    # An ended process has no executable left to name, reaped or not.
+    while [ -e "/proc/$named/exe" ]; do
+      /usr/bin/sleep 0.01
+    done
+  fi
   echo "sudo: a password is required" >&2
   exit 1
 }

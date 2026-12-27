@@ -11,7 +11,10 @@
  * skip on that line, quoting it, only with the evidence that the program never
  * ran. This is the one reading of that evidence, whether valgrind writes to a
  * log file of its own or shares a stream with the program;
- * ValgrindReaderAssertionCli.cpp gives it to checks written in CMake.
+ * ValgrindReaderAssertionCli.cpp gives it to checks written in CMake. Beside
+ * it, the reading of the lines valgrind prints when its debug-information
+ * reader gives up before the program runs, and the two read together for a
+ * check's skip.
  */
 
 #include <cstddef>
@@ -124,6 +127,54 @@ inline std::string readerAssertionBeforeStart(bool killedBySignal, const std::st
     return "";
   }
   return ASSERTION;
+}
+
+/* ----------------------------- The Reader's Give-Up ----------------------------- */
+
+/**
+ * @brief valgrind's own two lines, as it printed them, when its
+ * debug-information reader gave up before the program ran, as a valgrind
+ * older than the compiler that wrote a file does: the reader's line
+ * ("Valgrind: debuginfo reader: Possibly corrupted debuginfo file.") and the
+ * next one, "Valgrind: I can't recover.  Giving up.  Sorry.". Empty for any
+ * other outcome. A skip quotes these lines, so what it rests on is valgrind's
+ * text, not the check's.
+ */
+inline std::string debugInfoGiveUp(const std::string& text) {
+  const std::size_t GAVE_UP = text.find("Valgrind: I can't recover.  Giving up.");
+  if (GAVE_UP == std::string::npos) {
+    return "";
+  }
+  const std::size_t LINE_START = text.rfind('\n', GAVE_UP);
+  if (LINE_START == std::string::npos || LINE_START == 0) {
+    return "";
+  }
+  const std::size_t READER_BREAK = text.rfind('\n', LINE_START - 1);
+  const std::size_t FROM = READER_BREAK == std::string::npos ? 0 : READER_BREAK + 1;
+  if (text.substr(FROM, LINE_START - FROM).find("Valgrind: debuginfo reader: ") ==
+      std::string::npos) {
+    return "";
+  }
+  const std::size_t TO = text.find('\n', GAVE_UP);
+  return text.substr(FROM, (TO == std::string::npos ? text.size() : TO) - FROM);
+}
+
+/* ----------------------------- What a Skip Quotes ----------------------------- */
+
+/**
+ * @brief Why valgrind stopped before the program started, in its own words
+ * after the caller's: @p gaveUp and debugInfoGiveUp()'s lines, read in @p log
+ * and @p output together, or else @p asserted and the line
+ * readerAssertionBeforeStart() takes. Empty for any other outcome.
+ */
+inline std::string valgrindStoppedFirst(bool killedBySignal, const std::string& output,
+                                        const std::string& log, const std::string& gaveUp = "",
+                                        const std::string& asserted = "") {
+  if (const std::string GAVE_UP = debugInfoGiveUp(log + output); !GAVE_UP.empty()) {
+    return gaveUp + GAVE_UP;
+  }
+  const std::string ASSERTED = readerAssertionBeforeStart(killedBySignal, output, log);
+  return ASSERTED.empty() ? ASSERTED : asserted + ASSERTED;
 }
 
 } // namespace test

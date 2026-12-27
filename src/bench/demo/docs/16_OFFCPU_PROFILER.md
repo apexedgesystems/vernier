@@ -77,7 +77,10 @@ for a capture checked from start to stop in which nothing slept; or a line
 saying what failed, with the files kept, and the run then fails with status 4
 once its tests pass. The thread names `vernier-arm`, `vernier-wait` (the
 capture's own waits, which are not recorded) and `vernier-stop` are reserved: a
-test's own thread given one of them disturbs the capture.
+test's own thread given one of them disturbs the capture. Nor does the script
+record the thread of the watchdog that a measured loop under `--profile`
+starts, which runs under the name `vernier-watch`; a test's own thread given
+that name is not recorded either.
 
 **Needs:** bpftrace, from the rig document's
 [package list](../../docs/rigs/RIG_PI4.md#2-one-time-setup), and tracefs,
@@ -735,6 +738,9 @@ to meet, and another run of the same command can land outside them.
   lock and futex waits, as Ubuntu 22.04's does on x86-64, and the demo's
   build sets up none either, the stacks hold a frame or two, often addresses
   bpftrace cannot name, and none reaches `addUnderCoarseLock` or the test.
+  Where bpftrace printed every frame of a stack as an address, the backend
+  names those frames in `offcpu.txt` from the objects the benchmark has
+  loaded, where one holds them; that does not make the stack any longer.
   The capture itself is whole, and the run prints `stacks written`: only the
   stacks are short. On this rig they run from the C library to `_start` and
   `thread_start` (step 3).
@@ -832,7 +838,7 @@ ctest --test-dir build -L demo
 ctest --test-dir build -L bpftrace
 ```
 
-On this rig the `demo` label selects 161 tests, and none fails: four skip,
+On this rig the `demo` label selects 168 tests, and none fails: four skip,
 each saying why: the two jemalloc checks, because the jemalloc loaded is built
 without profiling; the RAPL check, which needs an Intel CPU; and the Compute
 Sanitizer helper's run under the tool, which is not on `PATH`. The `bpftrace`

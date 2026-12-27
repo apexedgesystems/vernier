@@ -22,21 +22,28 @@
  *  - captureFolder(): where that test's files are
  *  - cannotTraceHere(): the run's notice when it could not trace here
  *  - backendLines(): what a backend printed about its tracers
- *  - acknowledgement(), linesWith(): the capture window's lines in a report
+ *  - windowAcks(), linesWith(): the capture window's lines in a report, the
+ *    first read with the backend's own parsers
  *  - boundThread(): the thread a run copy's capture window names
  *  - filledInPid(): the pid a run's copy of a script was given
- *  - histogramTotal(): the sum of a bpftrace histogram's counts
+ *  - histogramBuckets(): a bpftrace histogram's buckets; histogramTotal(),
+ *    histogramBelow() and histogramText(): their counts' sum, the sum of
+ *    those below a bound, and their lines
+ *  - writeLatencyOutsideBound(): whether write_latency.bt's histogram reads
+ *    as a write's cost in microseconds
  *
  * Test support for 09_BpftraceProfiler_uTest.cpp; not part of the demo.
  */
 
 #include "src/bench/demo/cpu/utst/12_MemcheckProfiler_Check.hpp"
+#include "src/bench/inc/ProfilerBpftrace.hpp"
 #include "src/bench/inc/ProfilerEnv.hpp"
 
 #include <cstddef>
 #include <cstdlib>
 
 #include <filesystem>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -175,31 +182,30 @@ inline std::string backendLines(const std::string& output, const std::string& ba
   return found;
 }
 
+/// The capture window's acknowledgements in a report, as the backend reads them.
+struct WindowAcks {
+  std::optional<bpftrace_tool::WindowAck> armed;    ///< The first "<label> armed <pid> <tid>"
+  std::optional<bpftrace_tool::WindowAck> disarmed; ///< The first "<label> disarmed <pid> <tid>"
+};
+
 /**
- * @brief The numbers after "<label> <word> " in the first line of @p report
- *        that holds it, for instance {pid, tid} for "bpftrace armed 812 815"
- *        and "bpftrace disarmed 812 812": the capture window's
- *        acknowledgements, which a backend's tracer prints before the
- *        measured repeats start and after they end. Empty when no line holds
- *        it.
+ * @brief The capture window's acknowledgements in @p report, which a
+ *        backend's tracer prints before the measured repeats start and after
+ *        they end, read line by line with the backend's own parsers
+ *        (bpftrace_tool::parseArmAck and parseDisarmAck). Each is empty when
+ *        no line holds one.
  */
-inline std::vector<long> acknowledgement(const std::string& report, const std::string& label,
-                                         const std::string& word) {
-  const std::string PREFIX = label + " " + word + " ";
+inline WindowAcks windowAcks(const std::string& report, const std::string& label) {
+  WindowAcks acks;
   for (const std::string& line : linesOfText(report)) {
-    const std::size_t AT = line.find(PREFIX);
-    if (AT == std::string::npos) {
-      continue;
+    if (!acks.armed) {
+      acks.armed = bpftrace_tool::parseArmAck(line, label);
     }
-    std::vector<long> numbers;
-    std::istringstream rest(line.substr(AT + PREFIX.size()));
-    long number = 0;
-    while (rest >> number) {
-      numbers.push_back(number);
+    if (!acks.disarmed) {
+      acks.disarmed = bpftrace_tool::parseDisarmAck(line, label);
     }
-    return numbers;
   }
-  return {};
+  return acks;
 }
 
 /// How many lines of @p report hold @p text.
@@ -249,9 +255,44 @@ inline std::string trimmedEnd(const std::string& text) {
 }
 
 /**
- * @brief The sum of the counts of the bpftrace histogram @p map in
- *        @p report, the text bpftrace printed at its exit; -1 when the report
- *        holds no such map.
+ * @brief The value a bucket end of a bpftrace histogram names: digits, with
+ *        bpftrace's K, M or G for 2^10, 2^20 or 2^30 ("[1K, 2K)"); -1 when
+ *        @p text is not such a value.
+ */
+inline long bucketValue(const std::string& text) {
+  char* end = nullptr;
+  const long VALUE = std::strtol(text.c_str(), &end, 10);
+  if (end == text.c_str()) {
+    return -1;
+  }
+  const std::string SUFFIX = end;
+  if (SUFFIX.empty()) {
+    return VALUE;
+  }
+  if (SUFFIX == "K") {
+    return VALUE << 10;
+  }
+  if (SUFFIX == "M") {
+    return VALUE << 20;
+  }
+  if (SUFFIX == "G") {
+    return VALUE << 30;
+  }
+  return -1;
+}
+
+/// One bucket of a bpftrace histogram, as its report prints it.
+struct HistogramBucket {
+  std::string line; ///< The bucket's line.
+  long end = -1;    ///< Every value the bucket holds is below it: v + 1 for [v], hi for
+                    ///< [lo, hi) and 0 for (..., 0); -1 when its range cannot be read.
+  long count = 0;   ///< Its count.
+};
+
+/**
+ * @brief The buckets of the bpftrace histogram @p map in @p report, the text
+ *        bpftrace printed at its exit, in their order; nullopt when the
+ *        report holds no such map.
  *
  * bpftrace prints a histogram as its name and a colon (bpftrace 0.14 adds a
  * space), then one line per bucket, the bucket's range in brackets and its
@@ -266,9 +307,10 @@ inline std::string trimmedEnd(const std::string& text) {
  * empty lines for a script whose probe never fired), so an absent map is a
  * script that saw no event.
  */
-inline long histogramTotal(const std::string& report, const std::string& map) {
+inline std::optional<std::vector<HistogramBucket>> histogramBuckets(const std::string& report,
+                                                                    const std::string& map) {
   bool found = false;
-  long total = 0;
+  std::vector<HistogramBucket> buckets;
   for (const std::string& line : linesOfText(report)) {
     if (!found) {
       found = trimmedEnd(line) == map + ":";
@@ -281,9 +323,100 @@ inline long histogramTotal(const std::string& report, const std::string& map) {
     if (CLOSE == std::string::npos) {
       break;
     }
-    total += std::strtol(line.c_str() + CLOSE + 1, nullptr, 10);
+    HistogramBucket bucket;
+    bucket.line = line;
+    const std::string RANGE = line.substr(1, CLOSE - 1);
+    const std::size_t COMMA = RANGE.find(", ");
+    if (COMMA == std::string::npos) {
+      const long VALUE = bucketValue(RANGE);
+      bucket.end = VALUE < 0 ? -1 : VALUE + 1;
+    } else {
+      bucket.end = bucketValue(RANGE.substr(COMMA + 2));
+    }
+    bucket.count = std::strtol(line.c_str() + CLOSE + 1, nullptr, 10);
+    buckets.push_back(bucket);
   }
-  return found ? total : -1;
+  if (!found) {
+    return std::nullopt;
+  }
+  return buckets;
+}
+
+/**
+ * @brief The sum of the counts of the bpftrace histogram @p map in
+ *        @p report; -1 when the report holds no such map.
+ */
+inline long histogramTotal(const std::string& report, const std::string& map) {
+  const std::optional<std::vector<HistogramBucket>> BUCKETS = histogramBuckets(report, map);
+  if (!BUCKETS) {
+    return -1;
+  }
+  long total = 0;
+  for (const HistogramBucket& bucket : *BUCKETS) {
+    total += bucket.count;
+  }
+  return total;
+}
+
+/**
+ * @brief The sum of the counts of the buckets of the bpftrace histogram
+ *        @p map in @p report whose every value is below @p bound ([0] to
+ *        [4, 8) for 8); -1 when the report holds no such map.
+ */
+inline long histogramBelow(const std::string& report, const std::string& map, long bound) {
+  const std::optional<std::vector<HistogramBucket>> BUCKETS = histogramBuckets(report, map);
+  if (!BUCKETS) {
+    return -1;
+  }
+  long below = 0;
+  for (const HistogramBucket& bucket : *BUCKETS) {
+    if (bucket.end >= 0 && bucket.end <= bound) {
+      below += bucket.count;
+    }
+  }
+  return below;
+}
+
+/**
+ * @brief The bpftrace histogram @p map in @p report as lines: its name and a
+ *        colon, then its buckets' lines, each line ending with a newline;
+ *        empty when the report holds no such map.
+ */
+inline std::string histogramText(const std::string& report, const std::string& map) {
+  const std::optional<std::vector<HistogramBucket>> BUCKETS = histogramBuckets(report, map);
+  if (!BUCKETS) {
+    return "";
+  }
+  std::string text = map + ":\n";
+  for (const HistogramBucket& bucket : *BUCKETS) {
+    text += bucket.line + "\n";
+  }
+  return text;
+}
+
+/**
+ * @brief Why the write latencies in @p report break the traced check's bound,
+ *        or empty when they keep it: at least 90% of the writes the
+ *        @write_latency_us histogram counts took under 8 us.
+ *
+ * A write to /dev/null costs a system call and nothing else, well under a
+ * microsecond: 99.998% of a run's writes on the Pi rig and 99.99% on an
+ * x86-64 laptop took under 8 us (the two reports in the demo's test). The
+ * bound leaves a margin for a loaded machine, whose preemptions slow a few
+ * writes; a script that times in nanoseconds (its division by 1000 dropped),
+ * or times more than the write, puts none or nearly none below 8.
+ */
+inline std::string writeLatencyOutsideBound(const std::string& report) {
+  const long TOTAL = histogramTotal(report, "@write_latency_us");
+  if (TOTAL <= 0) {
+    return "the report holds no count in @write_latency_us";
+  }
+  const long UNDER = histogramBelow(report, "@write_latency_us", 8);
+  if (UNDER * 10 >= TOTAL * 9) {
+    return "";
+  }
+  return std::to_string(UNDER) + " of the " + std::to_string(TOTAL) +
+         " writes took under 8 us, fewer than 90%";
 }
 
 } // namespace bpftrace_check

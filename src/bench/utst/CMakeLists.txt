@@ -7,7 +7,7 @@
 include(vernier/All)
 
 # ------------------------------------------------------------------------------
-# Sources (26 files)
+# Sources (28 files)
 # ------------------------------------------------------------------------------
 
 set(UNIT_TEST_SOURCES
@@ -30,6 +30,8 @@ set(UNIT_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerRAPL_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerReadiness_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerReadinessChecks_uTest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PerfStatReport_uTest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FrameNames_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerGperfLifecycle_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerGperfSampling_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerWrapChecks_uTest.cpp"
@@ -50,11 +52,14 @@ set(UNIT_TEST_SOURCES
 # watchdog cases that start the helper program and check its protocol end to
 # end in either engine (a deadline, a re-arm, a fork, the signal mask, a
 # blocked, taken or foreign signal, a process that starts a thread, a thread
-# that cannot start, the threads of a run, under callgrind and helgrind),
-# whatever they take; the three that check it in-process are unit.
-# PerfContentionTest's cases are component too: they start real workers and
-# take a run through a worker that throws or cannot start (under a resource
-# limit) to the abort hook.
+# that cannot start, the threads of a run, its thread's name, under callgrind
+# and helgrind), whatever they take; the three that check it in-process are
+# unit. PerfContentionTest's cases are component too: they start real workers
+# and take a run through a worker that throws or cannot start (under a
+# resource limit) to the abort hook. So are five perf checks, named below,
+# that take the stand-in perf through its probes or a launch, and three gperf
+# cases that capture with gperftools or run the stand-in analyzer; the
+# refusals the perf check reads before perf runs are unit.
 # ------------------------------------------------------------------------------
 
 vernier_add_gtest(
@@ -98,6 +103,13 @@ vernier_add_gtest(
   "^PerfContentionTest\\.WorkerThatThrowsEndsTheRunThroughTheAbortHook$"
   "^PerfContentionTest\\.WorkerThatCannotStartEndsTheRunThroughTheAbortHook$"
   "^PerfContentionTest\\.WorkerThatCannotStartAfterOthersEndsTheRunThroughTheAbortHook$"
+  "^PerfWatchdogTest\\.ItsThreadCarriesItsOwnName$"
+  "^PerfCheckTest\\.(OtherVersionFailureQuotesItsLastLines|KernelRefusalQuotesPerf)$"
+  "^PerfCheckTest\\.LaunchKeepsTheTextAfterTheModeWord$"
+  "^PerfCheckTest\\.(StatOptionsTheBackendReadsAreNotRefused|StatTextIsProbedAsTheRunGivesIt)$"
+  "^GperfCheckTest\\.PlanCarriesTheAnalysisDecision$"
+  "^GperfLifecycleTest\\.DestroyedWhileCapturingStopsTheCapture$"
+  "^GperfLifecycleTest\\.AnalysisLeavesOutTheRowsOnEverySample$"
   TIMING_PATTERNS
   "^PerfCaseTargetTimeTest\\."
   "^PerfCaseTimingTest\\."
@@ -386,8 +398,9 @@ set_tests_properties(SkipPatternNamesTheCaseTest PROPERTIES LABELS "benchmarking
 # context whose PATH is it; the command-line tests run a fixture benchmark with
 # that PATH. The bpftrace tests also read the bundled scripts, where the
 # library looks them up. Both directories belong to bench_test_support, which
-# TestBench and TestBenchComponent (../dtst) link for the helpers here they
-# share (ReadinessFixtures.hpp, StderrCapture.hpp, ZombieChildren.hpp).
+# TestBench, TestBenchComponent (../dtst) and TestValgrindWindowWraps link for
+# the helpers here they share (ReadinessFixtures.hpp, StderrCapture.hpp,
+# ZombieChildren.hpp).
 # ------------------------------------------------------------------------------
 
 add_library(bench_test_support INTERFACE)
@@ -564,6 +577,44 @@ if (TARGET CallgrindWindowProbe)
                                              SKIP_REGULAR_EXPRESSION "-- SKIPPED: "
     )
   endforeach ()
+endif ()
+
+# ------------------------------------------------------------------------------
+# Valgrind Wraps of the Window Probe (1 program)
+# ------------------------------------------------------------------------------
+# The window probe under a real valgrind, started by a C++ program as a user's
+# wrap or bench run's starts it: under massif's wrap a massif request collects
+# and the CSV names massif, a callgrind request fails naming both tools, and
+# under bench run's wrap of either tool the backend's own factory builds a
+# profiler that reports the wrap's folder. Component tests: each runs
+# valgrind. They skip without valgrind and in a build with the address or the
+# thread sanitizer, which the program learns from the build's SANITIZER
+# setting.
+# ------------------------------------------------------------------------------
+
+if (TARGET CallgrindWindowProbe)
+  vernier_add_gtest(
+    TARGET
+    TestValgrindWindowWraps
+    SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/ValgrindWindowWraps_uTest.cpp"
+    LINK
+    bench_test_support
+    LABELS
+    benchmarking
+    massif
+    callgrind
+    CLASS
+    component
+  )
+endif ()
+if (TARGET TestValgrindWindowWraps)
+  target_compile_definitions(
+    TestValgrindWindowWraps
+    PRIVATE VERNIER_CALLGRIND_WINDOW_PROBE="$<TARGET_FILE:CallgrindWindowProbe>"
+            VALGRIND_WRAP_SANITIZER="${_probe_sanitizer}"
+  )
+  add_dependencies(TestValgrindWindowWraps CallgrindWindowProbe)
 endif ()
 
 # ------------------------------------------------------------------------------

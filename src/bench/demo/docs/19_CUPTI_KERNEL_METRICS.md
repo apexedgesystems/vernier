@@ -527,18 +527,15 @@ An ordinary test run includes the check, and every test it runs should pass:
 ctest --test-dir build -L demo
 ```
 
-On this rig, run as an ordinary user, the label selects 177 tests. 170 pass,
-`KernelColumns.MatchTheirSources` among them. Six skip, each saying why: the
-two jemalloc checks (this rig's jemalloc is built without profiling), the
-bpftrace check (the kernel has no `syscalls` tracepoints), the RAPL check
-(RAPL reads Intel's energy registers), the NVTX check (`nsys` could not write
-`/tmp/nvidia`, the state [If It Does Not Match](#if-it-does-not-match)
-describes) and the bank-conflict check (Nsight Compute may not read the GPU's
-counters as this user). One fails, walkthrough 16's
-`OffCpu.CapturesTheLockWait`: of the coarse-lock case's 1,092 sleeping
-switch-outs it finds none in the lock under `addUnderCoarseLock`. The one
-stack it resolves is the main thread's wait in `std::thread::join`; the other
-1,086 switch-outs' stacks are unresolved addresses.
+On this rig, run as an ordinary user with `TMPDIR` set to a folder of your
+own, the label selects 184 tests. 179 pass, `KernelColumns.MatchTheirSources`
+among them. Five skip, each saying why: the two jemalloc checks (this rig's
+jemalloc is built without profiling), the bpftrace check (the kernel has no
+`syscalls` tracepoints), the RAPL check (RAPL reads Intel's energy registers)
+and the bank-conflict check (Nsight Compute may not read the GPU's counters
+as this user). Run without that `TMPDIR` while `/tmp/nvidia` is root's, the
+NVTX check skips as well (`nsys` could not write there, the state
+[If It Does Not Match](#if-it-does-not-match) describes).
 
 The demo's timing tests are not registered: what they measure belongs to the
 machine they run on.

@@ -752,12 +752,13 @@ sizes: the heap is what `Massif.JoinPeakHeap` checks.
   where it is:
 
   ```bash
-  ctest --test-dir build -L massif     # the check alone
+  ctest --test-dir build -L massif     # the check, with Vernier's own massif tests
   ctest --test-dir build -L demo       # with the example's tests and the other demos' checks
   ```
 
-  On this rig `-L massif` selects the check alone, and it passes. `-L demo`
-  selects 161 tests: 157 pass and four skip. The two jemalloc checks skip
+  On this rig `-L massif` selects four tests, the check and Vernier's own
+  three `MassifWrapRun` tests, and all pass. `-L demo` selects 168 tests:
+  164 pass and four skip. The two jemalloc checks skip
   because the jemalloc preloaded here is built without profiling
   (`<jemalloc>: Invalid conf pair: prof:true`), `Rapl.EnergyPerCall` because
   RAPL cannot measure here (it reads Intel's energy registers, and

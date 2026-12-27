@@ -353,18 +353,17 @@ TEST(Bpftrace, CountsEveryWrite) {
   const long PID = check::filledInPid(COPY);
   const long ARM_THREAD = check::boundThread(COPY, "vernier-arm");
   const long STOP_THREAD = check::boundThread(COPY, "vernier-stop");
-  const std::vector<long> ARMED = check::acknowledgement(REPORT, "bpftrace", "armed");
-  const std::vector<long> DISARMED = check::acknowledgement(REPORT, "bpftrace", "disarmed");
+  const check::WindowAcks ACKS = check::windowAcks(REPORT, "bpftrace");
   ASSERT_GT(PID, 0) << "the run's copy names no pid";
   ASSERT_GT(ARM_THREAD, 0) << "the run's copy names no arm thread:\n" << COPY;
   ASSERT_GT(STOP_THREAD, 0) << "the run's copy names no stopping thread:\n" << COPY;
   EXPECT_NE(ARM_THREAD, PID) << "the run's copy binds the arm to the main thread";
-  ASSERT_EQ(ARMED.size(), 2U) << "no arm acknowledgement in the report:\n" << REPORT;
-  EXPECT_EQ(ARMED[0], PID) << "the arm was acknowledged for another process";
-  EXPECT_EQ(ARMED[1], ARM_THREAD) << "the arm was acknowledged from another thread";
-  ASSERT_EQ(DISARMED.size(), 2U) << "no stop acknowledgement in the report:\n" << REPORT;
-  EXPECT_EQ(DISARMED[0], PID) << "the stop was acknowledged for another process";
-  EXPECT_EQ(DISARMED[1], STOP_THREAD) << "the stop was acknowledged from another thread";
+  ASSERT_TRUE(ACKS.armed.has_value()) << "no arm acknowledgement in the report:\n" << REPORT;
+  EXPECT_EQ(ACKS.armed->pid, PID) << "the arm was acknowledged for another process";
+  EXPECT_EQ(ACKS.armed->tid, ARM_THREAD) << "the arm was acknowledged from another thread";
+  ASSERT_TRUE(ACKS.disarmed.has_value()) << "no stop acknowledgement in the report:\n" << REPORT;
+  EXPECT_EQ(ACKS.disarmed->pid, PID) << "the stop was acknowledged for another process";
+  EXPECT_EQ(ACKS.disarmed->tid, STOP_THREAD) << "the stop was acknowledged from another thread";
   EXPECT_EQ(check::linesWith(REPORT, "bpftrace armed "), 1) << REPORT;
   EXPECT_EQ(check::linesWith(REPORT, "bpftrace disarmed "), 1) << REPORT;
   const long TOTAL = check::histogramTotal(REPORT, "@write_latency_us");
@@ -372,6 +371,12 @@ TEST(Bpftrace, CountsEveryWrite) {
   std::printf("[Bpftrace.CountsEveryWrite]  write_latency.bt counted %ld writes; WritePerLine made "
               "%ld in its measured calls (%d x %d calls of %zu lines)\n",
               TOTAL, MADE, TRACED_REPEATS, TRACED_CALLS, PART_COUNT);
+  if (TOTAL > 0) {
+    const long UNDER_8_US = check::histogramBelow(REPORT, "@write_latency_us", 8);
+    std::printf("[Bpftrace.CountsEveryWrite]  %ld of those writes took under 8 us (%.3f%%):\n%s",
+                UNDER_8_US, 100.0 * static_cast<double>(UNDER_8_US) / static_cast<double>(TOTAL),
+                check::histogramText(REPORT, "@write_latency_us").c_str());
+  }
   if (TOTAL == -1) {
     ADD_FAILURE() << "the report holds no @write_latency_us histogram, so the tracer saw no write "
                      "of the process. The report:\n"
@@ -381,6 +386,10 @@ TEST(Bpftrace, CountsEveryWrite) {
     EXPECT_GE(TOTAL, MADE) << "the tracer missed writes WritePerLine made";
     EXPECT_LT(TOTAL, MADE + static_cast<long>(PART_COUNT))
         << "the tracer counted a call's worth of writes more than WritePerLine made";
+    const std::string OUTSIDE = check::writeLatencyOutsideBound(REPORT);
+    EXPECT_TRUE(OUTSIDE.empty()) << "write_latency.bt's histogram does not read as the cost of "
+                                    "a write to /dev/null in microseconds: "
+                                 << OUTSIDE;
   }
 
   if (HasFailure()) {
@@ -482,14 +491,122 @@ TEST(BpftraceReportTest, HistogramTotalAfterANameWithASpace) {
   EXPECT_EQ(check::histogramTotal(LAPTOP_REPORT, "@write_latency_us"), 40000);
 }
 
-/** @test The capture window's lines give their ids; a report without them gives none */
-TEST(BpftraceReportTest, AcknowledgementReadsTheWindowsLines) {
-  EXPECT_EQ(check::acknowledgement(LAPTOP_REPORT, "bpftrace", "armed"),
-            (std::vector<long>{1782012, 1782070}));
-  EXPECT_EQ(check::acknowledgement(LAPTOP_REPORT, "bpftrace", "disarmed"),
-            (std::vector<long>{1782012, 1782012}));
-  EXPECT_TRUE(check::acknowledgement(RIG_REPORT, "bpftrace", "armed").empty());
-  EXPECT_TRUE(check::acknowledgement(LAPTOP_REPORT, "offcpu", "armed").empty());
+/** @test The buckets below a bound are those whose every value is below it */
+TEST(BpftraceReportTest, HistogramBelowAddsTheBucketsUnderTheBound) {
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 0), 0);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 1), 1023352);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 2), 1023755);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 7), 1023759);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 8), 1023978);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@write_latency_us", 64), 1024002);
+  EXPECT_EQ(check::histogramBelow(LAPTOP_REPORT, "@write_latency_us", 8), 39996);
+  EXPECT_EQ(check::histogramBelow(RIG_REPORT, "@fsync_latency_us", 8), -1);
+}
+
+/**
+ * @test bpftrace's K, M and G bucket ends are 2^10, 2^20 and 2^30, and the
+ * bucket of negative values ends at 0; the histogram is written for this
+ * case in bpftrace's layout.
+ */
+TEST(BpftraceReportTest, HistogramBelowReadsSuffixedEnds) {
+  const std::string REPORT = "@write_latency_us:\n"
+                             "(..., 0)              3 |@                                     |\n"
+                             "[0]                   5 |@@                                    |\n"
+                             "[512, 1K)           170 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|\n"
+                             "[1K, 2K)             12 |@@@                                   |\n"
+                             "[1M, 2M)              2 |                                      |\n"
+                             "[1G, 2G)              1 |                                      |\n"
+                             "\n";
+  EXPECT_EQ(check::histogramTotal(REPORT, "@write_latency_us"), 193);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 0), 3);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 8), 8);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 1023), 8);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 1024), 178);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2000), 178);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2048), 190);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2000000), 190);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2L << 20), 192);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2000000000), 192);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 2L << 30), 193);
+}
+
+/**
+ * @test A bucket whose range is not a value, or is empty, or whose end
+ * carries a suffix bpftrace does not print, counts in the total and below no
+ * bound; a line cut before its range closes ends the histogram
+ */
+TEST(BpftraceReportTest, UnreadBucketIsBelowNoBound) {
+  const std::string REPORT = "@write_latency_us:\n"
+                             "[0]                   5 |@@                                    |\n"
+                             "[x]                   3 |@                                     |\n"
+                             "[1, 2x)               2 |@                                     |\n"
+                             "[]                    4 |@                                     |\n"
+                             "[2, 4\n"
+                             "[4, 8)                7 |@                                     |\n"
+                             "\n";
+  EXPECT_EQ(check::histogramTotal(REPORT, "@write_latency_us"), 14);
+  EXPECT_EQ(check::histogramBelow(REPORT, "@write_latency_us", 1L << 40), 5);
+}
+
+/**
+ * @test The traced check's bound: the rig's and the laptop's reports keep it;
+ * a histogram with 90% of its writes under 8 us keeps it, one with 89% does
+ * not, nor one in nanoseconds, nor one that counts nothing, nor a report
+ * without it (the histograms written for this case in bpftrace's layout)
+ */
+TEST(BpftraceReportTest, WriteLatencyBoundIsNinetyPercentUnderEightMicroseconds) {
+  EXPECT_EQ(check::writeLatencyOutsideBound(RIG_REPORT), "");
+  EXPECT_EQ(check::writeLatencyOutsideBound(LAPTOP_REPORT), "");
+  const auto HISTOGRAM = [](long under, long over) {
+    return "@write_latency_us:\n[4, 8)  " + std::to_string(under) + " |@|\n[8, 16)  " +
+           std::to_string(over) + " |@|\n\n";
+  };
+  EXPECT_EQ(check::writeLatencyOutsideBound(HISTOGRAM(90, 10)), "");
+  EXPECT_EQ(check::writeLatencyOutsideBound(HISTOGRAM(89, 11)),
+            "89 of the 100 writes took under 8 us, fewer than 90%");
+  const std::string NANOSECONDS = "@write_latency_us:\n"
+                                  "[256, 512)          17 |@@@@@                         |\n"
+                                  "[512, 1K)          170 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|\n"
+                                  "[1K, 2K)            12 |@@@                           |\n"
+                                  "\n";
+  EXPECT_EQ(check::writeLatencyOutsideBound(NANOSECONDS),
+            "0 of the 199 writes took under 8 us, fewer than 90%");
+  EXPECT_EQ(check::writeLatencyOutsideBound("\n\n\n"),
+            "the report holds no count in @write_latency_us");
+  EXPECT_EQ(check::writeLatencyOutsideBound(HISTOGRAM(0, 0)),
+            "the report holds no count in @write_latency_us");
+}
+
+/** @test A histogram's text is its name and its bucket lines, nothing after them */
+TEST(BpftraceReportTest, HistogramTextIsTheMapsLines) {
+  EXPECT_EQ(
+      check::histogramText(std::string(LAPTOP_REPORT) + "@start[4242]: 17\n", "@write_latency_us"),
+      "@write_latency_us:\n"
+      "[0]                39988 |@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@|\n"
+      "[1]                    1 |                                                    |\n"
+      "[2, 4)                 1 |                                                    |\n"
+      "[4, 8)                 6 |                                                    |\n"
+      "[8, 16)                4 |                                                    |\n");
+  EXPECT_EQ(check::histogramText(RIG_REPORT, "@fsync_latency_us"), "");
+}
+
+/**
+ * @test The backend's own parsers read the capture window's lines of the
+ * laptop's real report: their ids; a report without them, or another label,
+ * gives none
+ */
+TEST(BpftraceReportTest, WindowAcksReadTheWindowsLines) {
+  const check::WindowAcks LAPTOP = check::windowAcks(LAPTOP_REPORT, "bpftrace");
+  ASSERT_TRUE(LAPTOP.armed.has_value());
+  EXPECT_EQ(LAPTOP.armed->pid, 1782012);
+  EXPECT_EQ(LAPTOP.armed->tid, 1782070);
+  ASSERT_TRUE(LAPTOP.disarmed.has_value());
+  EXPECT_EQ(LAPTOP.disarmed->pid, 1782012);
+  EXPECT_EQ(LAPTOP.disarmed->tid, 1782012);
+  const check::WindowAcks RIG = check::windowAcks(RIG_REPORT, "bpftrace");
+  EXPECT_FALSE(RIG.armed.has_value());
+  EXPECT_FALSE(RIG.disarmed.has_value());
+  EXPECT_FALSE(check::windowAcks(LAPTOP_REPORT, "offcpu").armed.has_value());
 }
 
 /** @test Each of the window's lines is counted, so a second stop line would show */

@@ -38,6 +38,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -65,6 +66,13 @@ struct ProfileFailure {
 };
 
 /* ------------------------------ Registry ------------------------------ */
+
+/** @brief What a backend's check reads of a request's scope, as its registration states. */
+enum class ScopeReading : std::uint8_t {
+  ANY,         ///< Its decision may change with any scope: the doctor asks it about each.
+  RUNTIME_ONLY ///< It tells a run's request (RUNTIME) apart and nothing else, so it decides
+               ///< a PREFLIGHT request as the same request in DEFAULT_INVENTORY.
+};
 
 class ProfilerRegistry {
 public:
@@ -100,12 +108,17 @@ public:
    *                        lists SAMPLING_RATE_VARIABLE takes a sampling rate
    *                        (--profile-frequency); every other backend's
    *                        decision refuses one as a configuration error.
+   * @param scopeReading    What @p check reads of a request's scope; with
+   *                        RUNTIME_ONLY the doctor decides a selected request
+   *                        that differs from the backend's row in nothing but
+   *                        its scope by the row's decision.
    *
    * Re-registering a name replaces the prior entry. Startup-only, like registerBackend().
    */
   void registerReadinessBackend(std::string name, ReadinessCheck check, PlannedFactory factory,
                                 std::string unavailableHint,
-                                std::vector<std::string> contextKeys = {});
+                                std::vector<std::string> contextKeys = {},
+                                ScopeReading scopeReading = ScopeReading::ANY);
 
   /**
    * @brief registerReadinessBackend(), unless @p name is registered already.
@@ -118,7 +131,8 @@ public:
    */
   bool registerReadinessBackendIfAbsent(std::string name, ReadinessCheck check,
                                         PlannedFactory factory, std::string unavailableHint,
-                                        std::vector<std::string> contextKeys = {});
+                                        std::vector<std::string> contextKeys = {},
+                                        ScopeReading scopeReading = ScopeReading::ANY);
 
   /**
    * @brief Remove a registration; true when there was one.
@@ -282,9 +296,30 @@ public:
    * @brief printDoctor(), plus the selected row for the request @p cfg states
    * (`--profile` with its `--profile-args`, `--bpf` and `--profile-analyze`),
    * when it names a backend. The selected row does not count toward the
-   * returned number.
+   * returned number. The rows are doctorReports()'s.
    */
   int printDoctor(const PerfConfig& cfg) const;
+
+  /** @brief What one doctor run reports, every report decided in one snapshot. */
+  struct DoctorReports {
+    std::vector<std::pair<std::string, EnvReport>> rows; ///< Each backend's default mode.
+    /// The request the configuration states, and its report; none when it names no backend.
+    std::optional<std::pair<ReadinessRequest, EnvReport>> selected;
+  };
+
+  /**
+   * @brief The doctor's rows (each backend's default mode, as runAllChecks()
+   * gives them) and, when @p cfg names a backend, the report for the request
+   * it states, decided in one snapshot of the environment. A selected request
+   * that differs from its backend's row in nothing but its scope takes the
+   * row's report when the two are known to be decided alike, and the
+   * backend's check runs once: the check was registered as reading a run's
+   * scope alone (ScopeReading::RUNTIME_ONLY), as every shipped backend's is,
+   * or it is a zero-argument check, which the registry reads differently only
+   * for a request with `--profile-args` text. printDoctor() and
+   * runProfileCheckJson() print these.
+   */
+  DoctorReports doctorReports(const PerfConfig& cfg) const;
 
   ~ProfilerRegistry();
   ProfilerRegistry(const ProfilerRegistry&) = delete;
@@ -302,6 +337,7 @@ private:
     PlannedFactory planned;               ///< Factory that receives the decision.
     std::string unavailableHint;          ///< Printed when a factory returns nullptr.
     std::vector<std::string> contextKeys; ///< Extra decision inputs (memo key).
+    ScopeReading scopeReading{};          ///< What the request check reads of the scope (ANY).
   };
 
   ReadinessResult decide(const std::string& name, const Entry& entry,
@@ -333,6 +369,24 @@ private:
 namespace detail {
 
 /**
+ * @brief The trailing arguments of a readiness registration macro: context
+ * keys, each a string, and a ScopeReading, when one is given.
+ */
+struct ReadinessOptions {
+  std::vector<std::string> contextKeys;
+  ScopeReading scopeReading = ScopeReading::ANY;
+
+  template <typename... Options>
+  ReadinessOptions(Options&&... options) { // NOLINT(google-explicit-constructor): a macro's tail
+    (take(std::forward<Options>(options)), ...);
+  }
+
+private:
+  void take(std::string key) { contextKeys.push_back(std::move(key)); }
+  void take(ScopeReading reading) { scopeReading = reading; }
+};
+
+/**
  * @brief RAII registrar; one instance per backend at file scope triggers registration.
  */
 struct ProfilerRegistrar {
@@ -346,20 +400,20 @@ struct ProfilerRegistrar {
 /** @brief RAII registrar for VERNIER_REGISTER_READINESS_BACKEND. */
 struct ReadinessRegistrar {
   ReadinessRegistrar(std::string name, ReadinessCheck check, PlannedFactory factory,
-                     std::string hint, std::vector<std::string> contextKeys) {
-    ProfilerRegistry::instance().registerReadinessBackend(std::move(name), std::move(check),
-                                                          std::move(factory), std::move(hint),
-                                                          std::move(contextKeys));
+                     std::string hint, ReadinessOptions options) {
+    ProfilerRegistry::instance().registerReadinessBackend(
+        std::move(name), std::move(check), std::move(factory), std::move(hint),
+        std::move(options.contextKeys), options.scopeReading);
   }
 };
 
 /** @brief RAII registrar for VERNIER_REGISTER_READINESS_FALLBACK. */
 struct ReadinessFallbackRegistrar {
   ReadinessFallbackRegistrar(std::string name, ReadinessCheck check, PlannedFactory factory,
-                             std::string hint, std::vector<std::string> contextKeys) {
+                             std::string hint, ReadinessOptions options) {
     (void)ProfilerRegistry::instance().registerReadinessBackendIfAbsent(
         std::move(name), std::move(check), std::move(factory), std::move(hint),
-        std::move(contextKeys));
+        std::move(options.contextKeys), options.scopeReading);
   }
 };
 
@@ -403,13 +457,16 @@ struct ReadinessFallbackRegistrar {
  * @endcode
  *
  * Optional trailing arguments name the environment variables the check reads
- * beyond PATH, BENCH_SUDO and the runner's wrap variables.
+ * beyond PATH, BENCH_SUDO and the runner's wrap variables, and may add
+ * ScopeReading::RUNTIME_ONLY for a check that tells a run's request apart and
+ * reads the scope for nothing else.
  */
 #define VERNIER_REGISTER_READINESS_BACKEND(NAME, CHECK, FACTORY, HINT, ...)                        \
   namespace {                                                                                      \
   const ::vernier::bench::detail::ReadinessRegistrar VERNIER_REG_CONCAT(UB_READINESS_REGISTRAR_,   \
                                                                         __LINE__){                 \
-      (NAME), (CHECK), (FACTORY), (HINT), std::vector<std::string>{__VA_ARGS__}};                  \
+      (NAME), (CHECK), (FACTORY), (HINT),                                                          \
+      ::vernier::bench::detail::ReadinessOptions{__VA_ARGS__}};                                    \
   }
 
 /**
@@ -420,8 +477,9 @@ struct ReadinessFallbackRegistrar {
 #define VERNIER_REGISTER_READINESS_FALLBACK(NAME, CHECK, FACTORY, HINT, ...)                       \
   namespace {                                                                                      \
   const ::vernier::bench::detail::ReadinessFallbackRegistrar                                       \
-      VERNIER_REG_CONCAT(UB_READINESS_FALLBACK_, __LINE__){(NAME), (CHECK), (FACTORY), (HINT),     \
-                                                           std::vector<std::string>{__VA_ARGS__}}; \
+      VERNIER_REG_CONCAT(UB_READINESS_FALLBACK_,                                                   \
+                         __LINE__){(NAME), (CHECK), (FACTORY), (HINT),                             \
+                                   ::vernier::bench::detail::ReadinessOptions{__VA_ARGS__}};       \
   }
 
 } // namespace bench

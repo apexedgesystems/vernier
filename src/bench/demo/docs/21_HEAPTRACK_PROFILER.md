@@ -489,10 +489,10 @@ Two things check what this page shows, and both fail loudly:
   ctest --test-dir build -L demo
   ```
 
-  On this rig the label selects 161 tests, and its summary line reads:
+  On this rig the label selects 168 tests, and its summary line reads:
 
   ```
-  100% tests passed, 0 tests failed out of 161
+  100% tests passed, 0 tests failed out of 168
   ```
 
   Four of them skip, each saying why: the two jemalloc checks, because the
