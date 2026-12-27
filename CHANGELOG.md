@@ -441,8 +441,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - `bench run`'s `Running:` line quotes a word that holds a space or a quote.
 - `bench run` and `bench profile-all` end the benchmark too when a signal ends
   them, unless a tool started it (heaptrack, nsys, ncu, compute-sanitizer).
-- `bench`'s text reports hold colour codes on a terminal only, and none where
-  `NO_COLOR` is set. Set `CLICOLOR_FORCE=1` to keep them in a pipe.
+- `bench`'s text reports hold colour codes on a terminal only, none where
+  `NO_COLOR` is set, and keep their exit status when their reader closes the
+  pipe. Set `CLICOLOR_FORCE=1` to keep the codes in a pipe.
 - `bench summary`, `bench compare`, `bench gpu-monitor` and `bench init` name
   the file they cannot read or write, and `bench gpu-monitor snapshot` names
   nvidia-smi and gives its message where that fails.
