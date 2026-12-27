@@ -22,42 +22,11 @@ use serde::{Deserialize, Serialize};
 use super::gpu_lock::failure;
 use super::Error;
 
-/* ----------------------------- Constants ----------------------------- */
-
-/// The fields of the snapshot's main query, in the order `parse_devices`
-/// reads them.
-const FIELDS: [&str; 14] = [
-    "index",
-    "name",
-    "temperature.gpu",
-    "power.draw",
-    "power.limit",
-    "power.default_limit",
-    "clocks.current.graphics",
-    "clocks.current.memory",
-    "clocks.max.graphics",
-    "memory.used",
-    "memory.total",
-    "utilization.gpu",
-    "utilization.memory",
-    "pstate",
-];
-
-/// The throttle reasons' field, by the name current drivers give it, then by
-/// the name drivers before it know. nvidia-smi refuses a whole query that
-/// names a field it does not know, so the reasons are asked for apart from
-/// the main query, by each name in turn until one is answered.
-const REASON_FIELDS: [&str; 2] = [
-    "clocks_event_reasons.active",
-    "clocks_throttle_reasons.active",
-];
-
-/// The throttle-reason bits a diff leaves out: GpuIdle (0x1), set whenever
-/// the GPU has nothing to run, and DisplayClockSetting (0x100), a display's
-/// clock request. Neither says that the GPU was held back from work.
+/// The throttle reasons a diff leaves out, an idle GPU (0x1) and a display's
+/// clock request (0x100): neither says that the GPU was held back.
 const IDLE_REASONS: u64 = 0x1 | 0x100;
 
-/// How a diff shows a value its snapshot could not read.
+/// How a diff shows a reading its snapshot does not hold.
 const UNREADABLE: &str = "unreadable";
 
 /* ----------------------------- Types ----------------------------- */
@@ -72,10 +41,7 @@ pub struct GpuSnapshot {
     pub devices: Vec<DeviceState>,
 }
 
-/// State of a single GPU device. Each reading (the numbers, the throttle
-/// reasons, the performance state) is None where nvidia-smi could not read
-/// it, written as null, and None where a file does not hold it. The index
-/// and the name identify the device and are required.
+/// State of a single GPU device.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceState {
     pub index: u32,
@@ -84,8 +50,7 @@ pub struct DeviceState {
     // Thermal
     pub temperature_c: Option<f64>,
 
-    // Power: the draw, and the limit in force (power.limit), or the default
-    // limit (power.default_limit) where nvidia-smi gives none in force.
+    // Power: the draw, and the limit in force, else the default limit
     pub power_draw_w: Option<f64>,
     pub power_limit_w: Option<f64>,
 
@@ -102,10 +67,10 @@ pub struct DeviceState {
     pub gpu_utilization_pct: Option<f64>,
     pub memory_utilization_pct: Option<f64>,
 
-    // Throttle: the reasons' bitmask as nvidia-smi prints it (REASON_FIELDS)
+    // Throttle
     pub throttle_reasons: Option<String>,
 
-    // Performance state (P0-P12), as nvidia-smi prints it
+    // Performance state (P0-P12)
     pub pstate: Option<String>,
 }
 
@@ -131,15 +96,11 @@ pub enum DiffSeverity {
 
 /// Capture a GPU state snapshot right now.
 pub fn take_snapshot() -> Result<GpuSnapshot, Error> {
-    snapshot_with(&mut |args| answer_of("nvidia-smi", args))
+    snapshot_with(|args| answer_of("nvidia-smi", args))
 }
 
-/// What one nvidia-smi query gave: its output, or why there is none (no
-/// driver, a GPU it cannot read, a field it does not know).
-type Answer = Result<String, Error>;
-
-/// The answer of @p program, nvidia-smi in a run, to one query with @p args.
-fn answer_of(program: &str, args: &[&str]) -> Answer {
+/// The answer of @p program, nvidia-smi in a run, to one query.
+fn answer_of(program: &str, args: &[&str]) -> Result<String, Error> {
     let output = Command::new(program)
         .args(args)
         .output()
@@ -150,97 +111,83 @@ fn answer_of(program: &str, args: &[&str]) -> Answer {
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let said = failure(&stdout, &stderr, output.status);
-    Err(Error::Io(std::io::Error::other(format!(
-        "{program} failed: {said}"
-    ))))
+    let failed = format!("{program} failed: {said}");
+    Err(Error::Io(std::io::Error::other(failed)))
 }
 
-/// A snapshot from what @p query answers (nvidia-smi in a run): the main
-/// query of `FIELDS`, then the throttle reasons by each of `REASON_FIELDS`
-/// in turn until one is answered. With neither answered, each device's
-/// reasons are None.
-fn snapshot_with(query: &mut dyn FnMut(&[&str]) -> Answer) -> Result<GpuSnapshot, Error> {
-    let fields = FIELDS.join(",");
-    let text = query(&["--query-gpu", &fields, "--format=csv,noheader,nounits"])?;
-    let mut devices = parse_devices(&text);
-    for field in REASON_FIELDS {
-        let ask = format!("--query-gpu=index,{field}");
-        if let Ok(reasons) = query(&[&ask, "--format=csv,noheader"]) {
-            apply_reasons(&mut devices, &reasons);
-            break;
-        }
-    }
-    Ok(GpuSnapshot {
-        timestamp: chrono_now(),
-        devices,
-    })
-}
+/// A snapshot from the answers of @p smi, nvidia-smi in a run.
+fn snapshot_with(smi: impl Fn(&[&str]) -> Result<String, Error>) -> Result<GpuSnapshot, Error> {
+    let query = [
+        "index",
+        "name",
+        "temperature.gpu",
+        "power.draw",
+        "power.limit",
+        "power.default_limit",
+        "clocks.current.graphics",
+        "clocks.current.memory",
+        "clocks.max.graphics",
+        "memory.used",
+        "memory.total",
+        "utilization.gpu",
+        "utilization.memory",
+        "pstate",
+    ]
+    .join(",");
 
-/// The devices of the main query's output @p text, one line each, read by
-/// `FIELDS`. A line that is no device's row (not one cell for each field,
-/// or an index that is not a number) is left out, and stderr names it.
-fn parse_devices(text: &str) -> Vec<DeviceState> {
+    let text = smi(&["--query-gpu", &query, "--format=csv,noheader,nounits"])?;
     let mut devices = Vec::new();
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let cells: Vec<&str> = line.split(',').map(str::trim).collect();
-        let index = if cells.len() == FIELDS.len() {
-            cells[0].parse::<u32>().ok()
-        } else {
-            None
-        };
-        let Some(index) = index else {
+
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+        let (14, Ok(index)) = (fields.len(), fields[0].parse()) else {
             lossy_eprintln!(
                 "[bench] gpu-monitor: left out a row nvidia-smi gave that is no device's: {line}"
             );
             continue;
         };
+
         devices.push(DeviceState {
             index,
-            name: cells[1].to_string(),
-            temperature_c: number(cells[2]),
-            power_draw_w: number(cells[3]),
-            power_limit_w: number(cells[4]).or_else(|| number(cells[5])),
-            clock_graphics_mhz: number(cells[6]),
-            clock_mem_mhz: number(cells[7]),
-            clock_max_graphics_mhz: number(cells[8]),
-            memory_used_mib: number(cells[9]),
-            memory_total_mib: number(cells[10]),
-            gpu_utilization_pct: number(cells[11]),
-            memory_utilization_pct: number(cells[12]),
+            name: fields[1].to_string(),
+            temperature_c: fields[2].parse().ok(),
+            power_draw_w: fields[3].parse().ok(),
+            power_limit_w: fields[4].parse().or(fields[5].parse()).ok(),
+            clock_graphics_mhz: fields[6].parse().ok(),
+            clock_mem_mhz: fields[7].parse().ok(),
+            clock_max_graphics_mhz: fields[8].parse().ok(),
+            memory_used_mib: fields[9].parse().ok(),
+            memory_total_mib: fields[10].parse().ok(),
+            gpu_utilization_pct: fields[11].parse().ok(),
+            memory_utilization_pct: fields[12].parse().ok(),
             throttle_reasons: None,
-            pstate: reading(cells[13]).map(str::to_string),
+            pstate: reading(fields[13]),
         });
     }
-    devices
-}
 
-/// Give each device of @p devices the throttle reasons the reasons query's
-/// output @p text holds for its index, a line `<index>, <reasons>` each;
-/// reasons nvidia-smi cannot read are None.
-fn apply_reasons(devices: &mut [DeviceState], text: &str) {
-    for line in text.lines() {
-        let Some((index, reasons)) = line.split_once(',') else {
-            continue;
-        };
-        let Ok(index) = index.trim().parse::<u32>() else {
-            continue;
-        };
-        if let Some(device) = devices.iter_mut().find(|d| d.index == index) {
-            device.throttle_reasons = reading(reasons).map(str::to_string);
-        }
+    // Also query throttle reasons separately: nvidia-smi refuses a whole query
+    // that names a field it does not know, and older drivers know the reasons
+    // by the second name only.
+    let ask = |field| smi(&[field, "--format=csv,noheader"]);
+    let reasons = ask("--query-gpu=index,clocks_event_reasons.active")
+        .or_else(|_| ask("--query-gpu=index,clocks_throttle_reasons.active"))
+        .unwrap_or_default();
+    for dev in &mut devices {
+        let index = format!("{},", dev.index);
+        let row = reasons.lines().find_map(|row| row.strip_prefix(&index));
+        dev.throttle_reasons = row.and_then(reading);
     }
+
+    let timestamp = chrono_now();
+
+    Ok(GpuSnapshot { timestamp, devices })
 }
 
-/// The value nvidia-smi gives in @p cell, or None where it gives none: an
-/// empty cell, or an answer in brackets (`[N/A]`, `[Not Supported]`).
-fn reading(cell: &str) -> Option<&str> {
+/// The text of @p cell, or None where nvidia-smi could give none: an empty
+/// cell, or an answer in brackets (`[N/A]`, `[Not Supported]`).
+fn reading(cell: &str) -> Option<String> {
     let cell = cell.trim();
-    (!cell.is_empty() && !cell.starts_with('[')).then_some(cell)
-}
-
-/// The number @p cell holds, or None where it holds none.
-fn number(cell: &str) -> Option<f64> {
-    reading(cell)?.parse().ok()
+    (!cell.is_empty() && !cell.starts_with('[')).then(|| cell.to_string())
 }
 
 /// Load a snapshot from a JSON file.
@@ -275,7 +222,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         };
 
         // Temperature drift
-        diff_value(
+        diff_float(
             &mut diffs,
             b_dev.index,
             "temperature_c",
@@ -285,7 +232,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // Power draw change
-        diff_value(
+        diff_float(
             &mut diffs,
             b_dev.index,
             "power_draw_w",
@@ -295,7 +242,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // Clock speed changes
-        diff_value(
+        diff_float(
             &mut diffs,
             b_dev.index,
             "clock_graphics_mhz",
@@ -304,7 +251,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
             50.0, // 50 MHz or more is a warning
         );
 
-        diff_value(
+        diff_float(
             &mut diffs,
             b_dev.index,
             "clock_mem_mhz",
@@ -314,7 +261,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // Memory usage change
-        diff_value(
+        diff_float(
             &mut diffs,
             b_dev.index,
             "memory_used_mib",
@@ -324,7 +271,7 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // Utilization change
-        diff_value(
+        diff_float(
             &mut diffs,
             b_dev.index,
             "gpu_utilization_pct",
@@ -334,25 +281,16 @@ pub fn diff_snapshots(before: &GpuSnapshot, after: &GpuSnapshot) -> Vec<FieldDif
         );
 
         // P-state change
-        diff_text(
-            &mut diffs,
-            b_dev.index,
-            "pstate",
-            b_dev.pstate.as_deref(),
-            a_dev.pstate.as_deref(),
-            |before, after| before == after,
-        );
+        let (before, after) = (&b_dev.pstate, &a_dev.pstate);
+        if before != after {
+            diffs.push(text_diff(b_dev.index, "pstate", before, after));
+        }
 
-        // Throttle reasons change, the bits that say nothing of a held-back
-        // GPU left out (IDLE_REASONS)
-        diff_text(
-            &mut diffs,
-            b_dev.index,
-            "throttle_reasons",
-            b_dev.throttle_reasons.as_deref(),
-            a_dev.throttle_reasons.as_deref(),
-            same_reasons,
-        );
+        // Throttle reasons change
+        let (before, after) = (&b_dev.throttle_reasons, &a_dev.throttle_reasons);
+        if !same_reasons(before, after) {
+            diffs.push(text_diff(b_dev.index, "throttle_reasons", before, after));
+        }
     }
 
     // Check for new devices in after
@@ -425,10 +363,44 @@ pub fn print_diff(before: &GpuSnapshot, after: &GpuSnapshot, diffs: &[FieldDiff]
 
 /* ----------------------------- Helpers ----------------------------- */
 
-/// Compare a field two snapshots hold as numbers (`diff_float`); a value one
-/// of them could not read is an info entry, shown as unreadable, and a field
-/// neither could read is no entry.
-fn diff_value(
+/// The entry of a text reading that changed: a warning, or info where one of
+/// the snapshots does not hold it.
+fn text_diff(
+    device: u32,
+    field: &str,
+    before: &Option<String>,
+    after: &Option<String>,
+) -> FieldDiff {
+    let shown = |text: &Option<String>| text.clone().unwrap_or(UNREADABLE.into());
+    FieldDiff {
+        device,
+        field: field.into(),
+        before: shown(before),
+        after: shown(after),
+        severity: if before.is_some() && after.is_some() {
+            DiffSeverity::Warning
+        } else {
+            DiffSeverity::Info
+        },
+    }
+}
+
+/// Whether two throttle bitmasks hold the same reasons, `IDLE_REASONS` left
+/// out; text that is no hexadecimal number is compared as written.
+fn same_reasons(before: &Option<String>, after: &Option<String>) -> bool {
+    let mask = |text: &Option<String>| {
+        let digits = text.as_deref()?.strip_prefix("0x")?;
+        Some(u64::from_str_radix(digits, 16).ok()? & !IDLE_REASONS)
+    };
+    match (mask(before), mask(after)) {
+        (Some(before), Some(after)) => before == after,
+        _ => before == after,
+    }
+}
+
+/// Compare two float fields and add a diff entry if they differ significantly,
+/// or, at info level, if only one snapshot holds the value.
+fn diff_float(
     diffs: &mut Vec<FieldDiff>,
     device: u32,
     field: &str,
@@ -436,92 +408,23 @@ fn diff_value(
     after: Option<f64>,
     warn_threshold: f64,
 ) {
-    let shown =
-        |value: Option<f64>| value.map_or_else(|| UNREADABLE.to_string(), |v| format!("{v:.1}"));
-    match (before, after) {
-        (Some(before), Some(after)) => {
-            diff_float(diffs, device, field, before, after, warn_threshold)
-        }
-        (None, None) => {}
-        (before, after) => diffs.push(FieldDiff {
-            device,
-            field: field.to_string(),
-            before: shown(before),
-            after: shown(after),
-            severity: DiffSeverity::Info,
-        }),
-    }
-}
-
-/// Compare a field two snapshots hold as text: values that differ by
-/// @p same are a warning, shown as written; a value one of them could not
-/// read is an info entry, shown as unreadable; a field neither could read is
-/// no entry.
-fn diff_text(
-    diffs: &mut Vec<FieldDiff>,
-    device: u32,
-    field: &str,
-    before: Option<&str>,
-    after: Option<&str>,
-    same: fn(&str, &str) -> bool,
-) {
-    let severity = match (before, after) {
-        (Some(before), Some(after)) if same(before, after) => return,
-        (None, None) => return,
-        (Some(_), Some(_)) => DiffSeverity::Warning,
-        _ => DiffSeverity::Info,
-    };
-    diffs.push(FieldDiff {
-        device,
-        field: field.to_string(),
-        before: before.unwrap_or(UNREADABLE).to_string(),
-        after: after.unwrap_or(UNREADABLE).to_string(),
-        severity,
-    });
-}
-
-/// Whether two throttle-reason bitmasks hold the same reasons once the bits
-/// that say nothing of a held-back GPU (`IDLE_REASONS`) are left out. Masks
-/// that are not hexadecimal numbers are compared as written.
-fn same_reasons(before: &str, after: &str) -> bool {
-    let mask = |text: &str| {
-        let text = text.trim();
-        let digits = text
-            .strip_prefix("0x")
-            .or_else(|| text.strip_prefix("0X"))?;
-        u64::from_str_radix(digits, 16).ok()
-    };
-    match (mask(before), mask(after)) {
-        (Some(before), Some(after)) => before & !IDLE_REASONS == after & !IDLE_REASONS,
-        _ => before == after,
-    }
-}
-
-/// Compare two float fields and add a diff entry if they differ significantly.
-fn diff_float(
-    diffs: &mut Vec<FieldDiff>,
-    device: u32,
-    field: &str,
-    before: f64,
-    after: f64,
-    warn_threshold: f64,
-) {
-    let delta = (after - before).abs();
-    if delta < 0.01 {
+    let delta = before.zip(after).map(|(b, a)| (a - b).abs());
+    if before == after || delta.is_some_and(|delta| delta < 0.01) {
         return; // No meaningful change
     }
 
-    let severity = if delta >= warn_threshold {
+    let severity = if delta.is_some_and(|delta| delta >= warn_threshold) {
         DiffSeverity::Warning
     } else {
         DiffSeverity::Info
     };
 
+    let shown = |value: Option<f64>| value.map_or(UNREADABLE.into(), |v| format!("{v:.1}"));
     diffs.push(FieldDiff {
         device,
         field: field.to_string(),
-        before: format!("{before:.1}"),
-        after: format!("{after:.1}"),
+        before: shown(before),
+        after: shown(after),
         severity,
     });
 }
@@ -753,7 +656,7 @@ mod tests {
     /// The snapshot of a driver that gives @p main to the main query, and to
     /// the throttle reasons' two @p event and @p throttle (None: refused).
     fn snapshot_of(main: &str, event: Option<&str>, throttle: Option<&str>) -> GpuSnapshot {
-        let mut smi = |args: &[&str]| {
+        let smi = |args: &[&str]| {
             let answer = match args {
                 ["--query-gpu", FIELDS, "--format=csv,noheader,nounits"] => Some(main),
                 ["--query-gpu=index,clocks_event_reasons.active", _] => event,
@@ -762,7 +665,7 @@ mod tests {
             };
             answer.map(String::from).ok_or(Error::Parse("no".into()))
         };
-        snapshot_with(&mut smi).expect("a snapshot")
+        snapshot_with(smi).expect("a snapshot")
     }
 
     /// @test Each reading is read from its place in the query and written under
@@ -837,7 +740,7 @@ mod tests {
     #[test]
     fn diff_float_ignores_tiny() {
         let mut diffs = Vec::new();
-        diff_float(&mut diffs, 0, "test", 100.0, 100.005, 5.0);
+        diff_float(&mut diffs, 0, "test", Some(100.0), Some(100.005), 5.0);
         assert!(diffs.is_empty());
     }
 }
