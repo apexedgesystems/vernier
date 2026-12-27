@@ -423,6 +423,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `FetchContent` of vernier leaves the fetching project's libraries, compiler
+  launchers and `docs` target alone. A project whose own libraries were shared
+  only through vernier sets `BUILD_SHARED_LIBS=ON` itself.
+  (pull request pending)
 - `find_package(vernier)` of a package built with the CUDA toolkit takes NVML
   from the consumer's toolkit instead of a path of the build machine. Without a
   toolkit it stops and asks for `CUDAToolkit_ROOT`; use a package built without

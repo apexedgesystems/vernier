@@ -14,8 +14,12 @@
 # Where this tree builds bench_cuda, the package's GPU half is tested too, in
 # steps that CTest runs in order through fixtures (GPU Consumer Tests, below).
 #
+# A project that builds vernier from its sources instead is configured by
+# FetchConsumerTest (FetchConsumer/CMakeLists.txt says what it checks).
+#
 # Tests:
 #   InstallConsumerTest
+#   FetchConsumerTest
 #   InstallConsumerGpu*  (8 steps, with bench_cuda; a device to run on)
 # ==============================================================================
 
@@ -27,7 +31,7 @@ if (CMAKE_CROSSCOMPILING OR NOT TARGET bench)
 endif ()
 
 # ------------------------------------------------------------------------------
-# Tests (1)
+# Tests (2)
 # ------------------------------------------------------------------------------
 # The nested builds run this many jobs; PROCESSORS reserves them from ctest's
 # parallel slots.
@@ -50,6 +54,17 @@ set_tests_properties(
   InstallConsumerTest PROPERTIES LABELS "benchmarking;install;component" PROCESSORS
                                  ${_install_consumer_jobs} TIMEOUT 600
 )
+
+add_test(
+  NAME FetchConsumerTest
+  COMMAND
+    "${CMAKE_COMMAND}" --fresh -S "${CMAKE_CURRENT_LIST_DIR}/FetchConsumer" -B
+    "${CMAKE_CURRENT_BINARY_DIR}/fetch_consumer" -G "${CMAKE_GENERATOR}"
+    -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+    -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} -DVERNIER_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+    -DVERNIER_BUILD_GPU=OFF -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${googletest_SOURCE_DIR}
+)
+set_tests_properties(FetchConsumerTest PROPERTIES LABELS "benchmarking;component" TIMEOUT 120)
 
 # ------------------------------------------------------------------------------
 # GPU Consumer Tests (8, with bench_cuda)

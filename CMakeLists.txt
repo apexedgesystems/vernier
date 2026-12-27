@@ -63,7 +63,12 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall> $<$<COMPILE_LANGUAGE:CXX>:-
 # ------------------------------------------------------------------------------
 # Shared libraries
 # ------------------------------------------------------------------------------
-option(BUILD_SHARED_LIBS "Build shared libraries" ON)
+# A project that fetches vernier keeps its own setting for its libraries.
+if (PROJECT_IS_TOP_LEVEL)
+  option(BUILD_SHARED_LIBS "Build shared libraries" ON)
+elseif (NOT DEFINED BUILD_SHARED_LIBS)
+  set(BUILD_SHARED_LIBS ON)
+endif ()
 
 # ------------------------------------------------------------------------------
 # Feature toggles

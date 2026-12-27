@@ -28,23 +28,13 @@ if (VERNIER_USE_CCACHE)
     # Determine which one we found
     get_filename_component(_CCACHE_NAME "${_CCACHE_PROGRAM}" NAME)
 
-    set(CMAKE_C_COMPILER_LAUNCHER
-        "${_CCACHE_PROGRAM}"
-        CACHE STRING ""
-    )
-    set(CMAKE_CXX_COMPILER_LAUNCHER
-        "${_CCACHE_PROGRAM}"
-        CACHE STRING ""
-    )
-
-    # CUDA support: ccache 4.4+, sccache 0.2.14+
-    # Check if nvcc wrapper works (some versions have issues)
-    if (CMAKE_CUDA_COMPILER)
-      set(CMAKE_CUDA_COMPILER_LAUNCHER
-          "${_CCACHE_PROGRAM}"
-          CACHE STRING ""
-      )
-    endif ()
+    # Not cached, so a project that fetches vernier keeps its own launchers.
+    # CUDA needs ccache 4.4 or sccache 0.2.14.
+    foreach (_lang C CXX CUDA)
+      if (CMAKE_${_lang}_COMPILER AND NOT DEFINED CMAKE_${_lang}_COMPILER_LAUNCHER)
+        set(CMAKE_${_lang}_COMPILER_LAUNCHER "${_CCACHE_PROGRAM}")
+      endif ()
+    endforeach ()
 
     message(STATUS "Compiler cache: ${_CCACHE_NAME} (${_CCACHE_PROGRAM})")
   endif ()
