@@ -5045,9 +5045,9 @@ fn run_passes_the_configured_target_time() {
     );
 }
 
-/// @test A --quick given to bench run takes precedence over the file's
-/// cycles, repeats and target_time: the benchmark gets --quick and none of
-/// them, while the file's filter, which is no size, still applies. A
+/// @test A --quick given to bench run or after `--` takes precedence over
+/// the file's cycles, repeats and target_time: the benchmark gets --quick and
+/// none of them, while the file's filter, which is no size, still applies. A
 /// --cycles given beside --quick on the command line reaches the benchmark
 /// too, which then runs that many cycles and quick's other sizes.
 #[test]
@@ -5059,11 +5059,14 @@ fn run_quick_takes_precedence_over_the_files_sizes() {
     );
     let (code, err, _) = run_rig(&rig, &["--quick"]);
     assert_eq!(code, 0, "{err}");
+    let (code, err, _) = run_rig(&rig, &["--", "--quick"]);
+    assert_eq!(code, 0, "{err}");
     let (code, err, log) = run_rig(&rig, &["--quick", "--cycles", "7"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         log,
         "bench wrap= --quick --gtest_filter=Join.*\n\
+         bench wrap= --gtest_filter=Join.* --quick\n\
          bench wrap= --quick --cycles 7 --gtest_filter=Join.*\n"
     );
 }

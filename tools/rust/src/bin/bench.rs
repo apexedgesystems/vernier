@@ -575,13 +575,14 @@ fn run(args: Args) -> Result<u8, Error> {
             )?;
             // Pull defaults from .bench.yaml if one exists; unset CLI flags
             // win from the file. CLI takes precedence when both are set, and
-            // a --quick given here over the file's sizes.
+            // a --quick over the file's sizes, given here or after `--`.
             let (file, file_cfg) = project_defaults()?;
             // Accept either a full path or a short name, looked for where
             // the environment, else the file, else the default says.
             let search = bench::workflow::BinSearch::new(&file_cfg, file.as_deref());
             let resolved = bench::workflow::resolve_binary(&binary, &search)?;
-            let sizes = file_sizes(&file_cfg, quick);
+            let any_quick = quick || extra_args.iter().any(|arg| arg == "--quick");
+            let sizes = file_sizes(&file_cfg, any_quick);
             let cfg = bench::runner::RunConfig {
                 binary: resolved,
                 csv: csv.clone(),
