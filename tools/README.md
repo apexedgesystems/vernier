@@ -357,6 +357,8 @@ after a benchmark that exited 0 fails as a failed collection, each with
 heaptrack's trace kept. After the benchmark exits 0, the file must exist and
 hold something: the run prints `[bench] <tool> wrote <file> (<n> bytes)`, and
 otherwise fails with `completion: <file> was not written` (or `is empty`).
+After one that fails, as when one of its tests does, the file is named, not
+analysed: `[bench] <tool>'s output is kept: <file> (<n> bytes)`.
 When the run under ncu named metrics (a replay, or `--metrics`), `bench run`
 then reads the report back with ncu's per-kernel summary in ncu's own units,
 `ncu --import <report> --csv --print-summary per-kernel` (the summary

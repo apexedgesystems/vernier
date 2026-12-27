@@ -3541,6 +3541,11 @@ exit "${{FAKE_BENCH_STATUS:-0}}"
     );
 }
 
+/// What a run whose benchmark failed says of the trace the rig's heaptrack
+/// wrote.
+const HEAPTRACK_KEPT: &str =
+    "[bench] heaptrack's output is kept: bench-out/fake_bench.heaptrack/run.gz (22 bytes)\n";
+
 /// The names in the heaptrack wrap's folder of the rig, sorted.
 fn heaptrack_folder(rig: &RouteRig) -> Vec<String> {
     let mut names: Vec<String> =
@@ -3680,7 +3685,7 @@ fn run_heaptrack_that_drops_the_status_fails_a_benchmark_that_exits_non_zero_aft
 
 /// @test Under a heaptrack that drops the benchmark's exit status, the
 /// benchmark's own status fails the run: 1 for a failed test, 2 for the
-/// watchdog's stop, 3 for an ABI mismatch, each named.
+/// watchdog's stop, 3 for an ABI mismatch, each named, as is the trace kept.
 #[test]
 fn run_heaptrack_that_drops_the_status_fails_with_the_benchmarks_status() {
     let rig = route_rig(&["heaptrack"]);
@@ -3694,6 +3699,7 @@ fn run_heaptrack_that_drops_the_status_fails_with_the_benchmarks_status() {
             )),
             "{status}: {err}"
         );
+        assert!(stdout.contains(HEAPTRACK_KEPT), "{status}: {stdout}");
         assert!(!stdout.contains("heaptrack wrote"), "{status}: {stdout}");
     }
 }
@@ -3815,7 +3821,7 @@ fn run_heaptrack_that_drops_the_status_names_a_benchmark_whose_status_was_not_re
         err.lines().any(|line| line
             == "Error: the shell that ran the benchmark under heaptrack reported no status for \
                 it, so whether it passed is not known. heaptrack, which does not pass the \
-                benchmark's exit status through, exited with status 0; heaptrack's trace is \
+                benchmark's exit status through, exited with status 0; heaptrack's output is \
                 kept: bench-out/fake_bench.heaptrack/run.gz (22 bytes)"),
         "{err}"
     );
@@ -3834,7 +3840,7 @@ fn run_heaptrack_that_drops_the_status_fails_when_heaptrack_fails() {
     assert!(
         err.contains(
             "Error: --profile heaptrack failed: collection: heaptrack exited with status 2 after \
-             the benchmark exited with status 0; heaptrack's trace is kept: \
+             the benchmark exited with status 0; heaptrack's output is kept: \
              bench-out/fake_bench.heaptrack/run.gz (22 bytes)"
         ),
         "{err}"
@@ -3891,6 +3897,7 @@ fn run_heaptrack_that_passes_the_status_runs_as_the_route_names_it() {
         err.contains("Error: the benchmark exited with status 137\n"),
         "{err}"
     );
+    assert!(stdout.contains(HEAPTRACK_KEPT), "{stdout}");
 }
 
 /// @test A heaptrack that passes its program's status through, as heaptrack

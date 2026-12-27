@@ -276,6 +276,9 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
         )?,
         _ => {
             if let Some(end) = benchmark_exit(status) {
+                if let Some(ref r) = route {
+                    println!("[bench] {}", kept_output(&r.tool, &r.dir, r.outputs));
+                }
                 return Err(Error::Benchmark(end));
             }
         }
@@ -1025,6 +1028,7 @@ impl ShellStatus {
         match read_reported(&self.report()) {
             Some(code) => {
                 if let Some(end) = exit_of_code(code) {
+                    println!("[bench] {kept}");
                     return Err(Error::Benchmark(end));
                 }
                 if !wrap.success() {
@@ -1085,14 +1089,14 @@ fn kept_output(tool: &str, dir: &Path, outputs: &[&[&str]]) -> String {
         if let Ok(meta) = fs::metadata(&path) {
             if meta.is_file() {
                 return format!(
-                    "{tool}'s trace is kept: {} ({} bytes)",
+                    "{tool}'s output is kept: {} ({} bytes)",
                     path.display(),
                     meta.len()
                 );
             }
         }
     }
-    format!("{tool} wrote no trace in {}", dir.display())
+    format!("{tool} wrote no output in {}", dir.display())
 }
 
 /* ----------------------------- Start-up settings ----------------------------- */
