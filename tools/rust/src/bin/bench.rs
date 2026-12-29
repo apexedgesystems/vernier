@@ -581,15 +581,13 @@ fn run(args: Args) -> Result<u8, Error> {
             // the environment, else the file, else the default says.
             let search = bench::workflow::BinSearch::new(&file_cfg, file.as_deref());
             let resolved = bench::workflow::resolve_binary(&binary, &search)?;
-            let any_quick = quick || extra_args.iter().any(|arg| arg == "--quick");
-            let sizes = file_sizes(&file_cfg, any_quick);
             let cfg = bench::runner::RunConfig {
                 binary: resolved,
                 csv: csv.clone(),
                 quick,
-                cycles: cycles.or(sizes.cycles),
-                target_time: target_time.or(sizes.target_time),
-                repeats: repeats.or(sizes.repeats),
+                cycles,
+                target_time,
+                repeats,
                 profile,
                 profile_args,
                 profile_frequency,
@@ -600,9 +598,17 @@ fn run(args: Args) -> Result<u8, Error> {
                 profile_analyze,
                 taskset,
                 // Given unless a filter follows `--` (runner::configured_filter).
-                gtest_filter: file_cfg.gtest_filter,
+                gtest_filter: file_cfg.gtest_filter.clone(),
                 extra_args,
             };
+            // A --quick after `--` is looked for once the options read there
+            // have their values, so that a CSV may have that name.
+            let mut cfg = bench::runner::effective_request(&cfg, "bench run")?;
+            let any_quick = quick || cfg.extra_args.iter().any(|arg| arg == "--quick");
+            let sizes = file_sizes(&file_cfg, any_quick);
+            cfg.cycles = cfg.cycles.or(sizes.cycles);
+            cfg.target_time = cfg.target_time.or(sizes.target_time);
+            cfg.repeats = cfg.repeats.or(sizes.repeats);
 
             // The summary is of the run's timing, which a run under Nsight
             // Compute does not have: refused before the run starts.

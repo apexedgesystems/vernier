@@ -5043,7 +5043,8 @@ fn run_passes_the_configured_target_time() {
 /// the file's cycles, repeats and target_time: the benchmark gets --quick and
 /// none of them, while the file's filter, which is no size, still applies. A
 /// --cycles given beside --quick on the command line reaches the benchmark
-/// too, which then runs that many cycles and quick's other sizes.
+/// too, which then runs that many cycles and quick's other sizes. A CSV named
+/// --quick is no --quick: that run gets the file's sizes, as with any path.
 #[test]
 fn run_quick_takes_precedence_over_the_files_sizes() {
     let rig = route_rig(&[]);
@@ -5055,13 +5056,19 @@ fn run_quick_takes_precedence_over_the_files_sizes() {
     assert_eq!(code, 0, "{err}");
     let (code, err, _) = run_rig(&rig, &["--", "--quick"]);
     assert_eq!(code, 0, "{err}");
-    let (code, err, log) = run_rig(&rig, &["--quick", "--cycles", "7"]);
+    let (code, err, _) = run_rig(&rig, &["--quick", "--cycles", "7"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, err, _) = run_rig(&rig, &["--", "--csv", "--quick"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, err, log) = run_rig(&rig, &["--", "--csv", "run.csv"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         log,
         "bench wrap= --quick --gtest_filter=Join.*\n\
          bench wrap= --gtest_filter=Join.* --quick\n\
-         bench wrap= --quick --cycles 7 --gtest_filter=Join.*\n"
+         bench wrap= --quick --cycles 7 --gtest_filter=Join.*\n\
+         bench wrap= --csv --quick --cycles 10000 --target-time 100ms --repeats 10 --gtest_filter=Join.*\n\
+         bench wrap= --csv run.csv --cycles 10000 --target-time 100ms --repeats 10 --gtest_filter=Join.*\n"
     );
 }
 
