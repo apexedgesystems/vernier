@@ -423,6 +423,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `--console`, `--nonblocking` and `--min-level` are documented as values that
+  the benchmark can read and the CSV records: Vernier acts on none of them, and
+  `--min-level` takes any text.
 - `bench doctor` and `--profile-check` report debug info and split DWARF as the
   benchmark binary has them, and frame pointers as not verified, instead of
   the same rows for every build. A Release build's "Debug info" row now reads

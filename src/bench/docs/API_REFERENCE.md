@@ -233,9 +233,9 @@ struct PerfConfig {
   int warmup = 1;                   // Warmup repeats (0 = auto-scale)
   int threads = 1;                  // Worker threads
   int msgBytes = 64;                // Payload size (bytes)
-  bool console = false;             // Echo to console (when relevant)
-  bool nonBlocking = false;         // Non-blocking mode (when relevant)
-  std::string minLevel = "INFO";    // DEBUG|INFO|WARNING|ERROR|FATAL
+  bool console = false;             // For the benchmark and the CSV; Vernier does not act on it
+  bool nonBlocking = false;         // For the benchmark and the CSV; Vernier does not act on it
+  std::string minLevel = "INFO";    // As the two above; any text
   std::optional<std::string> csv{}; // CSV output path
 
   // Profiling knobs (default off)
@@ -992,12 +992,12 @@ a run whose tests pass exits with status 4. See the GPU guide's
 
 ### Output Flags
 
-| Flag              | Type   | Default  | Description                                 |
-| ----------------- | ------ | -------- | ------------------------------------------- |
-| `--csv PATH`      | string | -        | CSV output path ([CSV Schema](#csv-schema)) |
-| `--console`       | bool   | false    | Echo to console (when relevant)             |
-| `--nonblocking`   | bool   | false    | Non-blocking mode (when relevant)           |
-| `--min-level STR` | string | `"INFO"` | DEBUG\|INFO\|WARNING\|ERROR\|FATAL          |
+| Flag              | Type   | Default  | Description                                                                                         |
+| ----------------- | ------ | -------- | --------------------------------------------------------------------------------------------------- |
+| `--csv PATH`      | string | -        | CSV output path ([CSV Schema](#csv-schema))                                                         |
+| `--console`       | bool   | false    | For the benchmark to read (`config().console`), and recorded in the CSV; Vernier does not act on it |
+| `--nonblocking`   | bool   | false    | As `--console` (`config().nonBlocking`)                                                             |
+| `--min-level STR` | string | `"INFO"` | As `--console` (`config().minLevel`); any text                                                      |
 
 ### Profiling Flags
 

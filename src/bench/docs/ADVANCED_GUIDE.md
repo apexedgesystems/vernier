@@ -857,9 +857,9 @@ std::printf("Running with %d cycles\n", cfg.cycles);
 
 ```bash
 --csv PATH        # CSV output file
---console         # Echo to console (default: false)
---nonblocking     # Non-blocking mode
---min-level STR   # Minimum log level (default: INFO)
+--console         # For the benchmark to read, and recorded in the CSV; Vernier does not act on it
+--nonblocking     # As --console
+--min-level STR   # As --console; any text (default: INFO)
 ```
 
 **Profiling flags:**

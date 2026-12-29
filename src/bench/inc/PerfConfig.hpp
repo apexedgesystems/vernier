@@ -35,9 +35,9 @@ struct PerfConfig {
   int warmup = 1;                   ///< Warmup repeats (0 = auto-scale: <1k->5, <10k->3, >=10k->1)
   int threads = 1;                  ///< Worker threads
   int msgBytes = 64;                ///< Payload size (bytes) when relevant
-  bool console = false;             ///< Echo to console (when relevant)
-  bool nonBlocking = false;         ///< Non-blocking mode (when relevant)
-  std::string minLevel = "INFO";    ///< DEBUG|INFO|WARNING|ERROR|FATAL
+  bool console = false;             ///< For the benchmark and the CSV; Vernier does not act on it
+  bool nonBlocking = false;         ///< For the benchmark and the CSV; Vernier does not act on it
+  std::string minLevel = "INFO";    ///< As the two above; any text
   std::optional<std::string> csv{}; ///< Optional CSV output path
 
   // ---- Profiling / artifact knobs (default off) ----
