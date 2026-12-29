@@ -523,6 +523,43 @@ if (TARGET TestBench AND TARGET WatchdogHelper)
 endif ()
 
 # ------------------------------------------------------------------------------
+# Doctor Rows (2 tests)
+# ------------------------------------------------------------------------------
+# DoctorRows.cpp prints the doctor's rows on its own build (0 OK, 1 WARN,
+# 2 FAIL): built with split debug info, and optimized without any and without
+# frame pointers, each program must get the rows that are true of it.
+# ------------------------------------------------------------------------------
+
+foreach (_build IN ITEMS DebugInfo Stripped)
+  vernier_add_test_program(
+    TARGET DoctorRows${_build} SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/DoctorRows.cpp" LINK bench
+  )
+  add_test(NAME DoctorRows.${_build} COMMAND DoctorRows${_build})
+  set_tests_properties(DoctorRows.${_build} PROPERTIES LABELS "benchmarking;unit")
+endforeach ()
+target_compile_options(
+  DoctorRowsDebugInfo
+  PRIVATE -g -gsplit-dwarf
+)
+target_compile_options(
+  DoctorRowsStripped
+  PRIVATE -O2 -g0 -fomit-frame-pointer
+)
+target_link_options(
+  DoctorRowsStripped PRIVATE -s
+)
+set_tests_properties(
+  DoctorRows.DebugInfo
+  PROPERTIES PASS_REGULAR_EXPRESSION
+             "1 Frame pointers: not verified.*0 Debug info: present.*1 Split DWARF: detected"
+)
+set_tests_properties(
+  DoctorRows.Stripped
+  PROPERTIES PASS_REGULAR_EXPRESSION
+             "1 Frame pointers: not verified.*2 Debug info: not found.*0 Split DWARF: not detected"
+)
+
+# ------------------------------------------------------------------------------
 # Startup-Fault Fixture
 # ------------------------------------------------------------------------------
 # StartupFaultUnderValgrind.cpp aborts during static initialization when its

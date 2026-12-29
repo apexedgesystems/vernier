@@ -423,6 +423,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `bench doctor` and `--profile-check` report debug info and split DWARF as the
+  benchmark binary has them, and frame pointers as not verified, instead of
+  the same rows for every build. A Release build's "Debug info" row now reads
+  FAIL.
 - `MultiGpuMetrics::p2pEnabled` is true only when, after `withP2PAccess()`, a
   pair of the measured devices has peer access, and the console's
   `P2P enabled:` line then reads `yes`, otherwise `no`.

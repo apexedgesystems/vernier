@@ -14,6 +14,7 @@
 #include <fstream> // profile-check file reads
 #include <limits>  // std::numeric_limits
 #include <optional>
+#include <sstream>      // profile-check reads the program file whole
 #include <system_error> // std::errc
 #include <string>
 #include <string_view>
@@ -529,8 +530,8 @@ inline void parsePerfFlags(PerfConfig& cfg, int* argc, char** argv) {
  * @brief Validate the current binary's profiling readiness.
  *
  * Checks:
- *  - Frame pointers (-fno-omit-frame-pointer)
- *  - DWARF version (v4 preferred for gperftools compatibility)
+ *  - Frame pointers: not verified, the row names the build flag
+ *  - Debug info (a .debug_info section)
  *  - ASLR status (/proc/sys/kernel/randomize_va_space)
  *  - gperftools linkage (libprofiler)
  *  - Split DWARF (.dwo files)
@@ -560,46 +561,25 @@ inline std::vector<ReadinessRow> collectReadinessChecks() {
     rows.push_back(ReadinessRow{2, label, std::move(detail)});
   };
 
-  // 1. Frame pointers: simplest runtime probe -- __builtin_frame_address.
-#if defined(__GCC_HAVE_DWARF2_CFI_ASM) || defined(__clang__)
-  {
-    volatile void* fp = __builtin_frame_address(0);
-    if (fp != nullptr) {
-      pass("Frame pointers", "detected (__builtin_frame_address accessible)");
-    } else {
-      fail("Frame pointers", "not detected; add -fno-omit-frame-pointer");
-    }
-  }
-#else
-  warn("Frame pointers", "cannot detect at runtime; ensure -fno-omit-frame-pointer");
-#endif
+  // 1. Frame pointers: how the benchmark was compiled leaves nothing to read.
+  warn("Frame pointers", "not verified; build with -fno-omit-frame-pointer");
 
-  // 2. Debug info: search /proc/self/exe for a .debug_info section name.
-  {
-    std::ifstream exe("/proc/self/exe", std::ios::binary);
-    if (exe) {
-      char buf[8192];
-      bool foundDebug = false;
-      while (exe.read(buf, sizeof(buf)) || exe.gcount() > 0) {
-        auto count = exe.gcount();
-        for (std::streamsize i = 0; i <= count - 11; ++i) {
-          if (std::memcmp(buf + i, ".debug_info", 11) == 0) {
-            foundDebug = true;
-            break;
-          }
-        }
-        if (foundDebug) {
-          break;
-        }
-      }
-      if (foundDebug) {
-        pass("Debug info", "present (.debug_info found in binary)");
-      } else {
-        fail("Debug info", "not found; rebuild with -g");
-      }
-    } else {
-      warn("Debug info", "cannot read /proc/self/exe");
-    }
+  // 2. Debug info, and 5. split DWARF: the section and the .dwo files that the
+  // program file names. A name is put together at run time: with the whole name
+  // in this code, every program file would hold it.
+  std::ifstream exe("/proc/self/exe", std::ios::binary);
+  std::ostringstream content;
+  content << exe.rdbuf();
+  const std::string PROGRAM = content.str();
+  const auto HOLDS = [&](const char* name) {
+    return PROGRAM.find(std::string(".") + name) != std::string::npos;
+  };
+  if (PROGRAM.empty()) {
+    warn("Debug info", "cannot read /proc/self/exe");
+  } else if (HOLDS("debug_info")) {
+    pass("Debug info", "present in the binary");
+  } else {
+    fail("Debug info", "not found; rebuild with -g");
   }
 
   // 3. ASLR status
@@ -640,30 +620,13 @@ inline std::vector<ReadinessRow> collectReadinessChecks() {
     }
   }
 
-  // 5. Split DWARF: .dwo references in the binary
-  {
-    std::ifstream exe("/proc/self/exe", std::ios::binary);
-    bool hasSplitDwarf = false;
-    if (exe) {
-      char buf[8192];
-      while (exe.read(buf, sizeof(buf)) || exe.gcount() > 0) {
-        auto count = exe.gcount();
-        for (std::streamsize i = 0; i <= count - 4; ++i) {
-          if (std::memcmp(buf + i, ".dwo", 4) == 0) {
-            hasSplitDwarf = true;
-            break;
-          }
-        }
-        if (hasSplitDwarf) {
-          break;
-        }
-      }
-    }
-    if (hasSplitDwarf) {
-      warn("Split DWARF", "detected; rebuild without -gsplit-dwarf for profiling");
-    } else {
-      pass("Split DWARF", "not detected (debug info in main binary)");
-    }
+  // 5. Split DWARF
+  if (PROGRAM.empty()) {
+    warn("Split DWARF", "cannot read /proc/self/exe");
+  } else if (HOLDS("dwo")) {
+    warn("Split DWARF", "detected; rebuild without -gsplit-dwarf for profiling");
+  } else {
+    pass("Split DWARF", "not detected");
   }
 
   return rows;

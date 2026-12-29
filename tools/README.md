@@ -457,8 +457,9 @@ entry in [Troubleshooting](../src/bench/docs/TROUBLESHOOTING.md)).
 ### doctor - Backend Environment Check
 
 Runs `--profile-check` against a ptest binary, printing both the binary
-readiness section (frame pointers, DWARF, ASLR, gperftools linkage) and the
-per-backend doctor (whether each registered profiler can actually run here).
+readiness section (debug info, split DWARF, ASLR, gperftools linkage; frame
+pointers are not verified) and the per-backend doctor (whether each registered
+profiler can actually run here).
 
 ```bash
 bench doctor ./build/native-linux-release/bin/ptests/MyComponent_PTEST
