@@ -25,7 +25,7 @@ esac
 
 file="${1:-ExternalDependencies.cmake}"
 
-# grep's status in the process substitution below is not seen: a file it
+# awk's status in the process substitution below is not seen: a file it
 # cannot read would leave the loop with no tag to check, and pass.
 if [ ! -r "$file" ] || [ -d "$file" ]; then
   echo "$file: cannot read it" >&2
@@ -34,15 +34,19 @@ fi
 
 status=0
 
+# A tag is the word after GIT_TAG, on its line or the next, comments left out.
 while read -r tag; do
-  [ -n "$tag" ] || continue
   if [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?$ ]] ||
     [[ "$tag" =~ ^[0-9a-fA-F]{40}$ ]]; then
     continue
   fi
   echo "$file: GIT_TAG '$tag' is not an immutable ref (use a version tag or a full commit SHA)"
   status=1
-done < <(grep -E '^[[:space:]]*GIT_TAG[[:space:]]' "$file" | awk '{print $2}')
+done < <(awk '{
+  sub(/(^|[ \t])#.*/, "")
+  gsub(/[()]/, " & ")
+  for (i = 1; i <= NF; i++) { if (tag) print $i; tag = ($i == "GIT_TAG") }
+}' "$file")
 
 if [ "$status" -eq 0 ]; then
   echo "ExternalDependencies: all FetchContent GIT_TAGs are immutable pins"
