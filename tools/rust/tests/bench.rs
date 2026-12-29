@@ -4694,7 +4694,7 @@ fn run_rate_starts_the_benchmark_with_it() {
     );
     assert!(
         out.contains("Running: CPUPROFILE_FREQUENCY=250 ")
-            && out.contains(" --profile gperf --profile-frequency 250 --gtest_filter=A.*"),
+            && out.contains(" --profile gperf --profile-frequency 250 '--gtest_filter=A.*'"),
         "{out}"
     );
     assert!(
@@ -5004,7 +5004,7 @@ fn run_configured_filter_goes_before_the_forwarded_arguments() {
         "bench wrap= --cycles 7 --profile perf --gtest_filter=Join.* --repeats 2\n"
     );
     assert!(
-        out.contains(" --profile perf --gtest_filter=Join.* --repeats 2"),
+        out.contains(" --profile perf '--gtest_filter=Join.*' --repeats 2"),
         "{out}"
     );
 }

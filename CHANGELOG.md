@@ -440,7 +440,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `bench run` names the profile that a wrapped tool wrote when the benchmark
   under it fails. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
-- `bench run`'s `Running:` line quotes a word that holds a space or a quote.
+- `bench run`'s `Running:` line quotes every word a shell would change or drop.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - `bench run` and `bench profile-all` end the benchmark too when a signal ends
   them, unless a tool started it (heaptrack, nsys, ncu, compute-sanitizer).

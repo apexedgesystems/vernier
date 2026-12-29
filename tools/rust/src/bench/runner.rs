@@ -2446,12 +2446,14 @@ fn launch_command(
     launch
 }
 
-/// @p word, quoted for a shell when it holds a space or a quote.
+/// @p word as a shell reads it back: quoted, unless it is made of characters
+/// that stand for themselves in every shell.
 fn shell_word(word: &str) -> String {
-    if word.contains([' ', '\'', '"']) {
-        return format!("'{}'", word.replace('\'', r"'\''"));
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.to_string();
     }
-    word.to_string()
+    format!("'{}'", word.replace('\'', r"'\''"))
 }
 
 /// The `Running:` line's command: @p launch (`launch_command`), then @p args.
@@ -2626,15 +2628,32 @@ mod tests {
         );
     }
 
-    /// @test A word that holds a space or a quote is quoted as a shell reads
-    /// it, any other printed as it is.
+    /// @test A shell that runs the printed command gives the program the words
+    /// bench gives it, each whole. A word a shell reads as it is written is
+    /// printed so.
     #[test]
-    fn format_command_quotes_a_word_that_holds_a_space_or_a_quote() {
-        let args = ["--profile-args", "record -g", "it's", "--gtest_filter=A.*"];
-        assert_eq!(
-            format_command(&["./my bench".into()], &args.map(String::from)),
-            r"'./my bench' --profile-args 'record -g' 'it'\''s' --gtest_filter=A.*"
-        );
+    fn a_shell_reads_the_printed_command_back_word_for_word() {
+        let words = [
+            "$HOME.csv",
+            "",
+            "one\tword",
+            "./it's my bench",
+            "--gtest_filter=A.*",
+            "a;b&c|d>e#f~g`h`\\",
+            "--csv=out/run-1.csv",
+        ];
+        let mut args = vec!["[%s]".to_string()];
+        args.extend(words.map(String::from));
+        let printed = format_command(&["printf".into()], &args);
+        assert!(printed.ends_with(" --csv=out/run-1.csv"), "{printed}");
+        // Run beside a file whose name the filter's wildcard matches.
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("--gtest_filter=A.b"), "").expect("write");
+        let mut shell = Command::new("sh");
+        shell.args(["-c", &printed]).current_dir(dir.path());
+        let read = String::from_utf8(shell.output().expect("sh runs").stdout);
+        let words = words.map(|word| format!("[{word}]")).concat();
+        assert_eq!(read.expect("UTF-8"), words);
     }
 
     /// @test The launch keeps each argument whole, a path with a space in it
