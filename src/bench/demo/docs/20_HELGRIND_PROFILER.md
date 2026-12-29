@@ -765,12 +765,12 @@ and the demo's check runs with the example's tests under the `demo` label:
 ctest --test-dir build -L demo
 ```
 
-On this rig `-L helgrind` selects 21 tests, and all pass. `-L demo` selects
-170: 166 pass and four skip, each saying why: the two jemalloc checks, because
+On this rig every test of the `helgrind` label passes. Every test of the `demo`
+label passes, or skips saying why. These skip: the jemalloc checks, because
 the jemalloc loaded is built without profiling; the RAPL check, which needs an
 Intel CPU; and the Compute Sanitizer helper's run under the tool, which is not
 on `PATH`. The racy probe of the harness's test,
-`StartGateProbe.RacyWorkers`, is not among them: it is compiled into that
+`StartGateProbe.RacyWorkers`, carries neither label: it is compiled into that
 test's program, which runs it under helgrind, and is not registered, since
 outside valgrind it only skips. The demo's timing test is not registered:
 what it measures belongs to the machine it runs on; run it on the rig with the

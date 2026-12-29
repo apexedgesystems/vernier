@@ -518,10 +518,10 @@ the join functions and the allocator.
   ctest --test-dir build -L callgrind
   ```
 
-  On this rig it selects 14 tests, and every one passes. Four of them check the
-  checks: two run copies of the probe and of step 4's check that abort at
+  On this rig every test of the label passes. Some of them check the
+  checks: some run copies of the probe and of step 4's check that abort at
   startup under valgrind, and pass only when the tests above report that abort
-  as a failure; two run the window tests' driver against a stand-in valgrind,
+  as a failure; others run the window tests' driver against a stand-in valgrind,
   and pass only when the driver accepts a positive instruction total and fails
   a zero, a missing and a malformed one, and when it skips on valgrind's
   debug-information assertion only where valgrind stopped before the probe

@@ -530,8 +530,8 @@ ctest --test-dir build -L demo
 ```
 
 On this rig, run as an ordinary user with `TMPDIR` set to a folder of your
-own, the label selects 186 tests. 181 pass, `KernelColumns.MatchTheirSources`
-among them. Five skip, each saying why: the two jemalloc checks (this rig's
+own, `KernelColumns.MatchTheirSources` passes, and the label's other tests
+pass, or skip saying why. These skip: the jemalloc checks (this rig's
 jemalloc is built without profiling), the bpftrace check (the kernel has no
 `syscalls` tracepoints), the RAPL check (RAPL reads Intel's energy registers)
 and the bank-conflict check (Nsight Compute may not read the GPU's counters
