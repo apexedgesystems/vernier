@@ -22,6 +22,8 @@ COVERAGE_MK_GUARD := 1
 # Targets
 # ------------------------------------------------------------------------------
 
+# The run sets GTEST_FILTER so that every test runs, whatever the caller's
+# environment selects: a program whose filter matches no test passes.
 coverage: prep coverage-clean
 	$(call log,coverage,Configuring with coverage instrumentation)
 	@cmake -DCMAKE_BUILD_TYPE=Debug \
@@ -32,8 +34,8 @@ coverage: prep coverage-clean
 	$(call log,coverage,Building)
 	@cd "$(BUILD_DIR)" && ninja -j$(NUM_JOBS)
 	$(call log,coverage,Running coverage tests)
-	@cd "$(BUILD_DIR)" && $(call with_lib_path,ctest -L Coverage -j1 --no-tests=error \
-	  --output-on-failure)
+	@cd "$(BUILD_DIR)" && $(call with_lib_path,GTEST_FILTER='*' ctest -L Coverage -j1 \
+	  --no-tests=error --output-on-failure)
 	$(call log,coverage,Generating the report)
 	@cmake --build "$(BUILD_DIR)" --target coverage-report
 
