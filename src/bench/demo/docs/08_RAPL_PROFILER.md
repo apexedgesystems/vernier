@@ -521,7 +521,7 @@ much, for 2.077 s against 0.507 s, 4.10 times as long, the rest the power
 call, 4.984 mJ against 3.927 mJ, is 1.269 times as much: the power's 1.232
 times the median's 1.030 (115.055 / 111.662).
 
-`TestDemoRapl`, run as root, passed its eight tests; its effect test put
+`TestDemoRapl`, run as root, passed; its effect test put
 JoinV0's estimate at 31.9 times JoinV1's:
 
 ```

@@ -543,16 +543,10 @@ by the test below.
   must put at least 90% of `JoinV0`'s sampled bytes, and at least 400 MB for
   its 102 calls, under `joinV0`, while `JoinV1`'s run puts under `joinV1` less
   than 2% of that. It is registered with `ctest` under the `demo` and
-  `jemalloc` labels. On this rig, with the profiling build selected:
+  `jemalloc` labels. On this rig it passes with the profiling build selected:
 
   ```bash
   LD_LIBRARY_PATH=$JEMALLOC_PROF/lib ctest --test-dir build -L jemalloc
-  ```
-
-  The summary line of its output:
-
-  ```
-  100% tests passed, 0 tests failed out of 2
   ```
 
   With the distribution's jemalloc it skips, quoting jemalloc's
