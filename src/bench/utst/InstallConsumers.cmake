@@ -75,7 +75,8 @@ set_tests_properties(FetchConsumerTest PROPERTIES LABELS "benchmarking;component
 #   Package     this tree built with the GPU (bench, monitor, bench_cuda) and
 #               installed; ctest --build-and-test configures and builds it,
 #               and its test command is the install
-#   Export      the installed targets name no NVML library of this host
+#   Export      the installed targets name no NVML library of this host, and
+#               CUDA::nvtx3 only if the consumer has it
 #   Build       InstallConsumer/ configured against the install with
 #               VERNIER_CONSUMER_GPU, and its two GPU benchmarks built
 #   Run_<style> the benchmark run on the device with --csv: its first case
@@ -157,7 +158,7 @@ if (TARGET bench_cuda)
   set_tests_properties(
     InstallConsumerGpuExport
     PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_package"
-               FAIL_REGULAR_EXPRESSION "libnvidia-ml"
+               FAIL_REGULAR_EXPRESSION "libnvidia-ml;[^:]CUDA::nvtx3"
   )
   set_tests_properties(
     InstallConsumerGpuBuild

@@ -464,7 +464,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   only through vernier sets `BUILD_SHARED_LIBS=ON` itself.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `find_package(vernier)` of a package built with the CUDA toolkit takes NVML
-  from the consumer's toolkit instead of a path of the build machine. Without a
+  from the consumer's toolkit instead of a path of the build machine, and does
+  not need its `CUDA::nvtx3` target, which CMake defines from 3.25. Without a
   toolkit it stops and asks for `CUDAToolkit_ROOT`; use a package built without
   CUDA there. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make docker-lint` and `make docker-validate` fail on a hadolint error.

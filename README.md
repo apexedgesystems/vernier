@@ -179,7 +179,9 @@ it needs no `GTest::gtest_main`, because `PERF_MAIN()` supplies `main()`. A GPU
 benchmark links `vernier::bench_cuda` together with `vernier::bench`. A package
 built with the CUDA toolkit, such as a release's `-cuda` archive, needs a toolkit
 where it is used: without one, `find_package(vernier)` stops and asks for
-`CUDAToolkit_ROOT`.
+`CUDAToolkit_ROOT`. It does not need the toolkit's `CUDA::nvtx3` target, which
+CMake defines from 3.25: without it, the NVTX macros emit ranges only where
+`<nvtx3/nvToolsExt.h>` can be included.
 
 The install tree contains headers, shared libraries, CMake config, and documentation
 under `build/native-linux-release/install/`.

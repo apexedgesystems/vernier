@@ -281,6 +281,9 @@ endfunction ()
 # target's translation units access to <nvtx3/nvToolsExt.h> at zero
 # runtime cost (no library to load). When absent, the macros stay no-op
 # so the same code builds on CPU-only hosts.
+#
+# An installed package names the target only where its consumer's toolkit
+# provides it, which takes CMake 3.25: Nvtx.hpp looks for the header itself.
 # ------------------------------------------------------------------------------
 function (vernier_nvtx_enable _target)
   if (NOT TARGET "${_target}")
@@ -291,7 +294,10 @@ function (vernier_nvtx_enable _target)
 
   if (TARGET CUDA::nvtx3)
     target_compile_definitions(${_target} ${_scope} COMPAT_NVTX_AVAILABLE=1)
-    target_link_libraries(${_target} ${_scope} CUDA::nvtx3)
+    target_link_libraries(
+      ${_target} ${_scope} $<BUILD_INTERFACE:CUDA::nvtx3>
+      $<INSTALL_INTERFACE:$<TARGET_NAME_IF_EXISTS:CUDA::nvtx3>>
+    )
   else ()
     target_compile_definitions(${_target} ${_scope} COMPAT_NVTX_AVAILABLE=0)
   endif ()
