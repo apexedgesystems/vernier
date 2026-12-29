@@ -9,10 +9,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Breaking:** GPU builds keep no nvcc intermediates, and the
-  `CUDA_KEEP_INTERMEDIATES` option is gone. To keep them, configure with
-  `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
-  (pull request pending)
 - **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
   headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
@@ -56,6 +52,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   median whose two middle values lie either side of zero only within 1/256 of
   their magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `make format-check` also reads the workflows, the compose files and
+  `CMakePresets.json`, and fails on a dependency tag that can move, such as
+  `v1` or `1.x`. (pull request pending)
+- `make debug`, and every other preset build, sets `VERNIER_BUILD_GPU=ON` and
+  `ENABLE_COVERAGE=OFF`, whatever its folder was last configured with. To build
+  without the GPU, pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
+  (pull request pending)
+- `BenchmarkCPU_PTEST` has one cache case,
+  `CacheSweep.LoadCostRisesWithEachLevel`, in place of `CacheEffects.*`,
+  `CacheHierarchy.*`, `Sizes/PayloadScaling.*`, `MemoryBandwidth.SequentialRead`
+  and `MemoryBandwidth.StridedRead`, and no `BranchPrediction.*` cases.
+  Re-record a baseline that holds a removed row. (pull request pending)
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))
@@ -425,6 +433,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `make format-check`, which run over the files git tracks. Add a new file to
   git to have it checked, and for part of the tree run
   `pre-commit run --hook-stage manual --files <files>`. (pull request pending)
+- **Breaking:** The `CUDA_KEEP_INTERMEDIATES` option; GPU builds keep no nvcc
+  intermediates. To keep them, configure with
+  `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
+  (pull request pending)
 - `make static` and `make compose-static`, which failed in vernier's images.
   (pull request pending)
 
@@ -436,16 +448,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
-- `make coverage` writes one report on all the code the tests cover, from its own
-  run alone, and fails when a test fails; `make -i coverage` reports all the
-  same. Read `html/`, `summary.txt` and `lcov.info` from the build directory's
-  `coverage/` folder, not from a folder per library below it.
-  (pull request pending)
-- `make debug` after `make verify` or `make coverage` builds a GPU host's GPU
-  tests again, without coverage instrumentation. Every preset build sets
-  `VERNIER_BUILD_GPU=ON` and `ENABLE_COVERAGE=OFF`: to build without the GPU,
-  pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
-  (pull request pending)
+- `make coverage` writes one report on all the code the tests cover, from its
+  own run alone, and fails when a test fails. Read it in the build folder's
+  `coverage/`, not in a folder per library below that; after a failed test,
+  `make -i coverage` still writes it. (pull request pending)
 - `FetchContent` of vernier leaves the fetching project's libraries, compiler
   launchers and `docs` target alone. A project whose own libraries were shared
   only through vernier sets `BUILD_SHARED_LIBS=ON` itself.
@@ -454,42 +460,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   from the consumer's toolkit instead of a path of the build machine. Without a
   toolkit it stops and asks for `CUDAToolkit_ROOT`; use a package built without
   CUDA there. (pull request pending)
-- **`make docker-lint` fails on a hadolint error** -- it returned `find`'s
-  status, so it and `make docker-validate` passed over error-level findings.
+- `make docker-lint` and `make docker-validate` fail on a hadolint error.
   (pull request pending)
-- **The dependency-pin guard accepts only full version tags and commit SHAs**
-  -- `tools/build/sh/check-pinned-deps.sh` passed short and branch-style tags
-  such as `v1.16.x`, `1.x`, `v1` and `2`, which projects move.
-  (pull request pending)
-- **Image rebuilds follow every commit of a push to main** --
-  `docker-images.yml` compared a push's last commit only, so an image input
-  changed earlier in the push was not rebuilt, and a change to a compose file
-  or `.dockerignore` started no rebuild. (pull request pending)
-- **The branch-prediction sample is removed** --
-  `BranchPrediction.BranchyCount` and `BranchPrediction.BranchlessCount`
-  (`BenchmarkCPU_PTEST`) timed the same code: optimizing compilers turn the
-  branchy count into the branchless one, so the pair showed no branch effect.
-  Walkthrough 02's filter cases show the effect on code whose branch survives
-  optimization. Re-record a baseline that holds the two rows.
-  (pull request pending)
-- **One cache sweep replaces the cache, bandwidth and payload samples** --
-  `CacheEffects.*`, `CacheHierarchy.*`, `Sizes/PayloadScaling.*`,
-  `MemoryBandwidth.SequentialRead` and `MemoryBandwidth.StridedRead`
-  (`BenchmarkCPU_PTEST`) named cache effects but timed a byte sum bound by its
-  own arithmetic, which costs the same per line from 32 KiB to 96 MiB, or a
-  strided sum, and checked only floors and CV.
-  `CacheSweep.LoadCostRisesWithEachLevel` walks a random cycle of 64-byte
-  lines, one dependent load per line, in a buffer inside each cache level the
-  host reports and in one four times the last, and reports nanoseconds per
-  line for each. Run as the rig pages say (an optimized build pinned to one
-  CPU at a fixed frequency, the other CPUs idle), it fails when a level costs
-  less than 1.5 times the one before; otherwise it skips and says why.
-  Re-record a baseline that holds the removed rows. (pull request pending)
-- **The `.bench.yaml` that `bench init` writes shows a filter that matches**
-  -- its commented `gtest_filter` example excluded `*Large*` and
-  `*PayloadScaling*`, which name no case of `BenchmarkCPU_PTEST`; it excludes
-  the multi-threaded `Contention` and `ThreadScaling` cases instead.
-  (pull request pending)
+- `bench init` writes a `.bench.yaml` whose commented `gtest_filter` example
+  names cases `BenchmarkCPU_PTEST` has. (pull request pending)
 - `MultiGpuMetrics::p2pEnabled` is true only when, after `withP2PAccess()`, a
   pair of the measured devices has peer access, and the console's
   `P2P enabled:` line then reads `yes`, otherwise `no`.
