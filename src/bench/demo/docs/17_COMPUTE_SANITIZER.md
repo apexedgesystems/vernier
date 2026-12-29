@@ -649,7 +649,7 @@ Three things check what this page shows, and all fail loudly:
   under the `demo` and `compute-sanitizer` labels wherever the GPU demos are
   built, and skip only where the tool is not on `PATH`, where the CUDA
   runtime sees no device, or in a build with the address or the thread
-  sanitizer, in which the demo does not run, saying which. Six more tests,
+  sanitizer, in which the demo does not run, saying which. More tests,
   in `TestDemoComputeSanitizerReport`
   ([`04_ComputeSanitizerProfiler_Report_uTest.cpp`](../gpu/utst/04_ComputeSanitizerProfiler_Report_uTest.cpp)),
   hold the report reading to real report text from both tool versions; they
@@ -660,8 +660,7 @@ Three things check what this page shows, and all fail loudly:
   ctest --test-dir build -L compute-sanitizer
   ```
 
-  On this rig it selects 15 tests, the nine of `TestDemoComputeSanitizer`
-  named above and those six, and all 15 pass; none skips.
+  On this rig every test it selects passes; none skips.
 
 - The helper's own tests, in `TestDemoHelpers`, run their binary on a probe
   case that uses the helper, plainly and under the tool, and fail if the
