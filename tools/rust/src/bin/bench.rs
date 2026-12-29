@@ -516,7 +516,7 @@ fn run(args: Args) -> Result<u8, Error> {
             if json {
                 println!("{}", bench::to_json(&comparison));
             } else if markdown {
-                print!("{}", bench::to_markdown(&comparison));
+                anstream::print!("{}", bench::to_markdown(&comparison));
             } else {
                 bench::print_comparison_table(&comparison);
             }
@@ -620,8 +620,7 @@ fn run(args: Args) -> Result<u8, Error> {
             if analyze {
                 if let Some(ref path) = csv_path {
                     let rows = bench::load_csv_strict(path, &bench::report::SUMMARY_COLUMNS)?;
-                    println!();
-                    println!("--- Post-run analysis ---");
+                    anstream::println!("\n--- Post-run analysis ---");
                     bench::print_summary_table(&rows, SortColumn::Name);
                 } else {
                     lossy_eprintln!("Warning: --analyze requires --csv to produce output");
@@ -797,7 +796,7 @@ fn run(args: Args) -> Result<u8, Error> {
 
         Command::Init { path, force } => {
             bench::config::write_template(&path, force)?;
-            println!("[bench] wrote scaffold to {}", path.display());
+            anstream::println!("[bench] wrote scaffold to {}", path.display());
         }
 
         Command::ConfigValidate { path } => {

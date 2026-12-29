@@ -19,6 +19,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use anstream::println;
+
 use super::Error;
 
 /* ----------------------------- Binary resolution ----------------------------- */

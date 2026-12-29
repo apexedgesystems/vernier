@@ -28,33 +28,29 @@ fn write_executable(path: &Path, script: &str) {
 
 /// `command.output()`, started while no stand-in is being written.
 fn output_of(command: &mut Command) -> Output {
+    output_to(command, Stdio::piped(), Stdio::piped())
+}
+
+/// `output_of` with the command's stdout and stderr set to @p out and @p err.
+fn output_to(command: &mut Command, out: Stdio, err: Stdio) -> Output {
     let child = {
         let _gate = START_GATE.read().unwrap_or_else(|e| e.into_inner());
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn bench")
+        command.stdin(Stdio::null()).stdout(out).stderr(err);
+        command.spawn().expect("spawn bench")
     };
     child.wait_with_output().expect("wait for bench")
 }
 
-/// `output_of` with stderr a pipe whose read end is already closed: a stderr
-/// no one reads, where every write fails.
-fn output_with_stderr_no_one_reads(command: &mut Command) -> Output {
+/// A pipe whose read end is already closed: an output no one reads, where
+/// every write fails.
+fn no_one_reads() -> Stdio {
     let (reader, writer) = std::io::pipe().expect("a pipe");
     drop(reader);
-    let child = {
-        let _gate = START_GATE.read().unwrap_or_else(|e| e.into_inner());
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(writer)
-            .spawn()
-            .expect("spawn bench")
-    };
-    child.wait_with_output().expect("wait for bench")
+    writer.into()
+}
+
+fn output_with_stderr_no_one_reads(command: &mut Command) -> Output {
+    output_to(command, Stdio::piped(), no_one_reads())
 }
 
 /// Give @p command's process @p holder, a pipe's write end, open without
@@ -417,6 +413,37 @@ fn an_error_keeps_its_status_with_a_stderr_no_one_reads() {
     );
     assert_eq!(out.status.code(), Some(1), "{:?}", out.status);
     assert!(out.stdout.is_empty(), "printed a summary");
+}
+
+/// @test A command that prints text keeps its status, its own failure's too,
+/// with a stdout no one reads.
+#[test]
+fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let doctor = doctor_stand_in(dir.path(), DOCTOR_DOC);
+    let doctor = doctor.to_str().expect("UTF-8");
+    let same = fixture("sample_bench.csv");
+    let slower = fixture("sample_bench_regressed.csv");
+    let gate = ["--markdown", "--fail-on-regression"];
+    for (args, status) in [
+        (vec!["compare", &same, &same, "--markdown"], 0),
+        ([&["compare", &same, &slower][..], &gate].concat(), 1),
+        (vec!["run", "/bin/true", "--csv", &same, "--analyze"], 0),
+        (vec!["run", "/bin/false", "--csv", &same, "--analyze"], 1),
+        (vec!["profile-summarize", "."], 0),
+        (vec!["profile-summarize", "not-there"], 1),
+        (vec!["doctor", doctor, "--require", "perf"], 0),
+        (vec!["doctor", doctor, "--require", "perf,offcpu"], 1),
+        (vec!["init"], 0),
+        (vec!["config-validate"], 0),
+        (vec!["config-validate", doctor], 1),
+    ] {
+        let mut command = Command::new(bin());
+        command.args(&args).current_dir(dir.path());
+        let out = output_to(&mut command, no_one_reads(), Stdio::piped());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(status), "{args:?}: {err}");
+    }
 }
 
 /// A header and three rows as summary reads them, the third row's test name
@@ -2376,6 +2403,44 @@ fn run_and_doctor_started_with_sigchld_ignored_read_the_status() {
     let (status, stdout, stderr) = started(&["doctor", &doctor.to_string_lossy()]);
     assert_eq!(status, Some(3), "{stderr}");
     assert!(stdout.contains("text doctor"), "{stdout}{stderr}");
+}
+
+/// @test The Running: line, run by a shell, gives the benchmark the words
+/// bench run gave it, each whole. A word that a shell reads as it is written
+/// is printed so.
+#[test]
+fn run_prints_a_command_a_shell_reads_back_word_for_word() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bench = dir.path().join("it's my bench");
+    write_executable(&bench, "#!/bin/sh\nprintf '[%s]' \"$@\"\n");
+    // A file whose name the filter's wildcard matches.
+    std::fs::write(dir.path().join("--gtest_filter=A.b"), "").expect("write");
+    let words = [
+        "$HOME.csv",
+        "",
+        "one\tword",
+        "--gtest_filter=A.*",
+        "a;b&c|d>e#f~g`h`\\",
+        "\x1b[1m",
+        "--csv=out/run-1.csv",
+    ];
+    let given = words.map(|word| format!("[{word}]")).concat();
+    let read = |command: &mut Command| {
+        let out = output_of(command.current_dir(dir.path())).stdout;
+        String::from_utf8(out).expect("UTF-8")
+    };
+    let out = read(
+        Command::new(bin())
+            .arg("run")
+            .arg(&bench)
+            .arg("--")
+            .args(words),
+    );
+    let (line, started) = out.split_once('\n').expect("the Running: line");
+    assert_eq!(started, given);
+    let command = line.strip_prefix("Running: ").expect("the command");
+    assert!(command.ends_with(" --csv=out/run-1.csv"), "{command}");
+    assert_eq!(read(Command::new("sh").args(["-c", command])), given);
 }
 
 /// @test A benchmark is sent SIGTERM when its bench run is killed: a stand-in

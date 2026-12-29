@@ -16,6 +16,8 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use anstream::println;
+
 use super::exec::{run_tool, run_tool_with, Interrupt, Interrupts, ToolRun, DRAIN};
 use super::parse::{self, Row};
 use super::{ncu_summary_args, COMMAND, NSYS_SUMMARIES};

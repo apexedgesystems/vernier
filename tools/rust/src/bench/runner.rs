@@ -28,8 +28,11 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+
+use anstream::println;
 
 use super::workflow::canonical_backend;
 use super::{
@@ -228,7 +231,10 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
         .chain(startup.iter())
         .map(|(k, v)| format!("{k}={} ", shell_word(v)))
         .collect::<String>();
-    println!("Running: {}{}", env_prefix, format_command(&launch, &args));
+    // Not by println!, which here takes an escape character out of a word that
+    // a shell is to read back.
+    let command = format_command(&launch, &args);
+    let _ = writeln!(std::io::stdout(), "Running: {env_prefix}{command}");
 
     // Should a signal end bench run, the process started here gets one too.
     #[cfg(target_os = "linux")]
@@ -2640,34 +2646,6 @@ mod tests {
             "taskset -c 0,1 valgrind --tool=massif --massif-out-file=out/foo.massif/massif.out \
              ./my_test --profile massif"
         );
-    }
-
-    /// @test A shell that runs the printed command gives the program the words
-    /// bench gives it, each whole. A word a shell reads as it is written is
-    /// printed so.
-    #[test]
-    fn a_shell_reads_the_printed_command_back_word_for_word() {
-        let words = [
-            "$HOME.csv",
-            "",
-            "one\tword",
-            "./it's my bench",
-            "--gtest_filter=A.*",
-            "a;b&c|d>e#f~g`h`\\",
-            "--csv=out/run-1.csv",
-        ];
-        let mut args = vec!["[%s]".to_string()];
-        args.extend(words.map(String::from));
-        let printed = format_command(&["printf".into()], &args);
-        assert!(printed.ends_with(" --csv=out/run-1.csv"), "{printed}");
-        // Run beside a file whose name the filter's wildcard matches.
-        let dir = tempfile::tempdir().expect("tempdir");
-        fs::write(dir.path().join("--gtest_filter=A.b"), "").expect("write");
-        let mut shell = Command::new("sh");
-        shell.args(["-c", &printed]).current_dir(dir.path());
-        let read = String::from_utf8(shell.output().expect("sh runs").stdout);
-        let words = words.map(|word| format!("[{word}]")).concat();
-        assert_eq!(read.expect("UTF-8"), words);
     }
 
     /// @test A program is started for the bench that waits on it, and none for

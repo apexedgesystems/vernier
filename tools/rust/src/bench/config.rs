@@ -42,6 +42,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use anstream::println;
+
 use super::Error;
 
 /* ----------------------------- Config ----------------------------- */

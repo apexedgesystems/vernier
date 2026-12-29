@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use anstream::println;
+
 use super::{find_in_path, Error};
 
 /* ----------------------------- FlameGraphConfig ----------------------------- */
