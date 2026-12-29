@@ -1067,11 +1067,12 @@ Two distinct, fixable causes:
 - **Build toolkit ahead of the driver.** A binary built with a CUDA toolkit
   whose minor version is higher than the CUDA the driver provides (the "CUDA
   Version" `nvidia-smi` reports) still runs via minor-version forward
-  compatibility, but nsys cannot trace its CUDA activity. Build with a toolkit
-  whose CUDA is `<=` the driver's, or upgrade the driver. `ncu` and the
-  in-process CUPTI columns use other interfaces and keep working, which is the
-  tell-tale: GPU benchmarks and CSV metrics succeed while the nsys timeline is
-  empty.
+  compatibility, but nsys may not trace its CUDA activity (the
+  [GPU guide](GPU_GUIDE.md#gpu-side-backends) says what has been tried). Build
+  with a toolkit whose CUDA is `<=` the driver's, or upgrade the driver. `ncu`
+  and the in-process CUPTI columns use other interfaces and keep working, which
+  is the tell-tale: GPU benchmarks and CSV metrics succeed while the nsys
+  timeline is empty.
 
 - **Another CUPTI client holds the single client slot.** CUPTI allows one
   client per process. The in-process CUPTI collector (the automatic GPU CSV

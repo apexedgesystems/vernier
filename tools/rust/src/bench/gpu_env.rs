@@ -535,12 +535,13 @@ fn check_p2p_access() -> Vec<CheckResult> {
     }]
 }
 
-/// What the links between the GPUs of @p matrix say of peer-to-peer copies.
+/// The link between the GPUs of @p matrix, which does not say whether one can
+/// reach the other's memory.
 fn p2p_detail(matrix: &TopoMatrix) -> &'static str {
     if matrix.has_link(&["NV"]) {
-        "NVLink detected; high-bandwidth P2P available"
+        "NVLink between GPUs; peer access was not checked"
     } else if matrix.has_link(&["PIX", "PXB", "PHB"]) {
-        "PCIe P2P available; no NVLink"
+        "PCIe between GPUs, no NVLink; peer access was not checked"
     } else {
         "P2P topology queried; check 'nvidia-smi topo -m' for details"
     }
@@ -561,9 +562,9 @@ fn parse_cuda_version(text: &str) -> Option<(u32, u32)> {
 }
 
 /// Compare the local CUDA toolkit (nvcc) against the CUDA version the driver
-/// provides (nvidia-smi). nsys can only trace a binary whose toolkit CUDA is
-/// not newer than the driver's, so a toolkit ahead of the driver is the common
-/// cause of a silent empty nsys trace. ncu and in-process CUPTI are unaffected.
+/// provides (nvidia-smi): a toolkit ahead of the driver can leave an nsys
+/// report without CUDA activity. Neither version says which toolkit built a
+/// benchmark, and nothing is traced.
 fn check_nsys_trace_compat() -> CheckResult {
     let toolkit = cmd_stdout("nvcc", &["--version"])
         .and_then(|out| {
@@ -593,9 +594,9 @@ fn nsys_trace_compat(toolkit: Option<(u32, u32)>, driver: Option<(u32, u32)>) ->
             label,
             status: CheckStatus::Warn,
             detail: format!(
-                "CUDA toolkit {}.{} is ahead of the driver's CUDA {}.{}; nsys cannot trace CUDA \
-                 activity (build with a toolkit <= the driver's CUDA, or upgrade the driver). ncu \
-                 and in-process CUPTI are unaffected.",
+                "CUDA toolkit {}.{} is newer than the driver's CUDA {}.{}: an nsys report may \
+                 hold no CUDA activity; no trace was tried (see \"GPU-side backends\" in \
+                 GPU_GUIDE.md)",
                 t.0, t.1, d.0, d.1
             ),
         },
@@ -603,7 +604,7 @@ fn nsys_trace_compat(toolkit: Option<(u32, u32)>, driver: Option<(u32, u32)>) ->
             label,
             status: CheckStatus::Ok,
             detail: format!(
-                "toolkit {}.{} <= driver CUDA {}.{}; nsys can trace",
+                "CUDA toolkit {}.{} is no newer than the driver's CUDA {}.{}; no trace was tried",
                 t.0, t.1, d.0, d.1
             ),
         },
@@ -640,18 +641,21 @@ mod tests {
     }
 
     /// @test A toolkit newer than the driver's CUDA is a warning, as is a driver
-    /// whose CUDA cannot be read; an older or equal one, or none, is OK.
+    /// whose CUDA cannot be read; an older or equal one, or none, is OK. The
+    /// two versions are all the row says it knows: no trace was tried.
     #[test]
     fn a_toolkit_newer_than_the_driver_is_a_warning() {
-        for (toolkit, driver, status) in [
-            (Some((13, 1)), Some((13, 0)), CheckStatus::Warn),
-            (Some((13, 0)), Some((13, 0)), CheckStatus::Ok),
-            (Some((12, 9)), Some((13, 0)), CheckStatus::Ok),
-            (Some((13, 0)), None, CheckStatus::Warn),
-            (None, Some((13, 0)), CheckStatus::Ok),
+        let (warn, ok) = (CheckStatus::Warn, CheckStatus::Ok);
+        for (toolkit, driver, status, says) in [
+            (Some((13, 1)), Some((13, 0)), warn, "no trace was tried"),
+            (Some((13, 0)), Some((13, 0)), ok, "no trace was tried"),
+            (Some((12, 9)), Some((13, 0)), ok, "no trace was tried"),
+            (Some((13, 0)), None, warn, "cannot read the driver's"),
+            (None, Some((13, 0)), ok, "no local CUDA toolkit"),
         ] {
             let row = nsys_trace_compat(toolkit, driver);
             assert_eq!(row.status, status, "{toolkit:?} on {driver:?}");
+            assert!(row.detail.contains(says), "{}", row.detail);
         }
     }
 
@@ -700,8 +704,11 @@ mod tests {
     #[test]
     fn p2p_detail_reads_the_links_not_the_legend() {
         for (link, detail) in [
-            ("NV2", "NVLink detected; high-bandwidth P2P available"),
-            ("PHB", "PCIe P2P available; no NVLink"),
+            ("NV2", "NVLink between GPUs; peer access was not checked"),
+            (
+                "PHB",
+                "PCIe between GPUs, no NVLink; peer access was not checked",
+            ),
         ] {
             let topo = format!(
                 "\tGPU0\tGPU1\tCPU Affinity\n\

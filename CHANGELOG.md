@@ -459,8 +459,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   reasons of older drivers too, and in `diff` takes a change of the GPU-idle or
   display-clock bit alone as none.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
-- `bench gpu-env` warns of an nsys or ncu that is on PATH and does not run, and
-  reports NVLink only where it joins two of the GPUs.
+- `bench gpu-env` warns of an nsys or ncu that is on PATH and does not run,
+  reports NVLink only where it joins two of the GPUs, and makes no claim about
+  peer access or nsys traces, which it does not try.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - `bench gpu-topo` shows each GPU's NUMA node, CPU affinity and peer links as
   sysfs and `nvidia-smi topo -m` give them, and recommends the CPU affinity for

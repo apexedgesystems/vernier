@@ -815,7 +815,7 @@ bench gpu-env --json
 | nvidia-smi       | FAIL     | Binary exists and runs                           |
 | NVIDIA driver    | FAIL     | Driver version query                             |
 | CUDA toolkit     | FAIL     | nvcc, or a CUDA version from the driver (WARN)   |
-| nsys trace       | WARN     | nsys needs a toolkit no newer than the driver's  |
+| nsys trace       | WARN     | nvcc's CUDA version newer than the driver's      |
 | GPU devices      | FAIL     | Device enumeration with name, memory, SM version |
 | Persistence mode | WARN     | Cold-start overhead if disabled                  |
 | GPU clocks       | WARN     | Current vs max, lock recommendation              |
@@ -826,7 +826,11 @@ bench gpu-env --json
 | Nsight Compute   | WARN     | ncu version for kernel-level profiling           |
 | P2P topology     | INFO     | NVLink / PCIe topology (multi-GPU only)          |
 
-The command exits 1 where a check says FAIL.
+The command exits 1 where a check says FAIL. The nsys trace row compares two
+versions and tries no trace: the
+[GPU guide](../src/bench/docs/GPU_GUIDE.md#gpu-side-backends) says what decides
+whether nsys can trace a benchmark. The P2P row names the link that
+`nvidia-smi topo -m` shows, and does not check peer access.
 
 **Options:**
 
@@ -963,11 +967,11 @@ The readings, each number, `throttle_reasons` and `pstate`, are null in the
 JSON where nvidia-smi cannot read them (`[N/A]`, `[Not Supported]`, an empty
 cell, a number that is not finite), and a file that does not hold one reads it
 as null: a reader of snapshot files takes null for any of them. `index` and
-`name` identify the device and are required. `power_limit_w` is the limit in force (`power.limit`), or the
-default limit where nvidia-smi gives none in force. `throttle_reasons` is
-`clocks_event_reasons.active`, or `clocks_throttle_reasons.active` on a driver
-that does not know the first name. A row whose index is not a number is left
-out, and stderr names it.
+`name` identify the device and are required. `power_limit_w` is the limit in
+force (`power.limit`), or the default limit where nvidia-smi gives none in
+force. `throttle_reasons` is `clocks_event_reasons.active`, or
+`clocks_throttle_reasons.active` on a driver that does not know the first name.
+A row whose index is not a number is left out, and stderr names it.
 
 **Diff severity thresholds:**
 
