@@ -10,9 +10,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **Breaking:** `bench gpu-monitor` records `null` for a reading nvidia-smi
-  cannot give, and `diff` shows it as `unreadable`. Read a device's fields,
-  `index` and `name` apart, as a value or `null` in the JSON and as an `Option`
-  in the Rust crate's `DeviceState`; earlier snapshots still load.
+  cannot give, which `diff` shows as `unreadable` where it compares that
+  reading. Read a device's fields, `index` and `name` apart, as a value or
+  `null` in the JSON and as an `Option` in the Rust crate's `DeviceState`;
+  earlier snapshots still load.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
   headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))

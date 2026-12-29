@@ -961,9 +961,9 @@ clocks, memory usage, GPU/memory utilization, throttle reasons, P-state.
 
 The readings, each number, `throttle_reasons` and `pstate`, are null in the
 JSON where nvidia-smi cannot read them (`[N/A]`, `[Not Supported]`, an empty
-cell), and a file that does not hold one reads it as null: a reader of snapshot
-files takes null for any of them. `index` and `name` identify the device and
-are required. `power_limit_w` is the limit in force (`power.limit`), or the
+cell, a number that is not finite), and a file that does not hold one reads it
+as null: a reader of snapshot files takes null for any of them. `index` and
+`name` identify the device and are required. `power_limit_w` is the limit in force (`power.limit`), or the
 default limit where nvidia-smi gives none in force. `throttle_reasons` is
 `clocks_event_reasons.active`, or `clocks_throttle_reasons.active` on a driver
 that does not know the first name. A row whose index is not a number is left
@@ -985,9 +985,11 @@ out, and stderr names it.
 (1) A change in the GPU-idle (0x1) or display-clock (0x100) bit alone is no
 change: neither says that the GPU was held back from work.
 
-A reading one snapshot holds and the other could not read is reported at info
-level, shown as `unreadable`; one that neither could read is not reported.
-`diff` is advisory: it exits 0 whatever changed, warnings included.
+Where only one snapshot holds a reading of this table, `diff` reports that at
+info level and shows the other as `unreadable`; where neither holds it, `diff`
+reports nothing. The other readings, `power_limit_w` among them, are recorded
+and not compared. `diff` is advisory: it exits 0 whatever changed, warnings
+included.
 
 ---
 

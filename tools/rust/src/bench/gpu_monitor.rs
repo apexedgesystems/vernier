@@ -9,9 +9,10 @@
 //!   - `bench gpu-monitor snapshot -o before.json` --> JSON to file
 //!   - `bench gpu-monitor diff before.json after.json` --> highlights changes
 //!
-//! A reading (a number, the throttle reasons, the performance state) is null
-//! where nvidia-smi could not give it, and a file may leave it out. `diff`
-//! shows one that only one snapshot holds as unreadable, at info level.
+//! A reading (a finite number, the throttle reasons, the performance state) is
+//! null where nvidia-smi could not give it, and a file may leave it out. One
+//! that `diff` compares and only one snapshot holds shows there as unreadable,
+//! at info level.
 
 use std::path::Path;
 use std::process::Command;
@@ -150,16 +151,16 @@ fn snapshot_with(smi: impl Fn(&[&str]) -> Result<String, Error>) -> Result<GpuSn
         devices.push(DeviceState {
             index,
             name: fields[1].to_string(),
-            temperature_c: fields[2].parse().ok(),
-            power_draw_w: fields[3].parse().ok(),
-            power_limit_w: fields[4].parse().or(fields[5].parse()).ok(),
-            clock_graphics_mhz: fields[6].parse().ok(),
-            clock_mem_mhz: fields[7].parse().ok(),
-            clock_max_graphics_mhz: fields[8].parse().ok(),
-            memory_used_mib: fields[9].parse().ok(),
-            memory_total_mib: fields[10].parse().ok(),
-            gpu_utilization_pct: fields[11].parse().ok(),
-            memory_utilization_pct: fields[12].parse().ok(),
+            temperature_c: number(fields[2]),
+            power_draw_w: number(fields[3]),
+            power_limit_w: number(fields[4]).or(number(fields[5])),
+            clock_graphics_mhz: number(fields[6]),
+            clock_mem_mhz: number(fields[7]),
+            clock_max_graphics_mhz: number(fields[8]),
+            memory_used_mib: number(fields[9]),
+            memory_total_mib: number(fields[10]),
+            gpu_utilization_pct: number(fields[11]),
+            memory_utilization_pct: number(fields[12]),
             throttle_reasons: None,
             pstate: reading(fields[13]),
         });
@@ -181,6 +182,11 @@ fn snapshot_with(smi: impl Fn(&[&str]) -> Result<String, Error>) -> Result<GpuSn
     let timestamp = chrono_now();
 
     Ok(GpuSnapshot { timestamp, devices })
+}
+
+/// The number in @p cell, or None where nvidia-smi gives no finite one.
+fn number(cell: &str) -> Option<f64> {
+    cell.parse().ok().filter(|value: &f64| value.is_finite())
 }
 
 /// The text of @p cell, or None where nvidia-smi could give none: an empty
@@ -688,19 +694,39 @@ mod tests {
         );
     }
 
-    /// @test Each reading nvidia-smi cannot give is null, not 0; without a power
-    /// limit in force the limit is the default one.
+    /// @test Each reading nvidia-smi cannot give is none, not 0, and so is each
+    /// of the ten numbers where it gives one that is not finite.
     #[test]
-    fn a_reading_nvidia_smi_cannot_give_is_null() {
-        for cell in ["[N/A]", "[Not Supported]", ""] {
+    fn a_reading_nvidia_smi_cannot_give_is_none() {
+        for (cell, none) in [
+            ("[N/A]", 12),
+            ("[Not Supported]", 12),
+            ("", 12),
+            ("NaN", 10),
+            ("1e999", 10),
+        ] {
             let row = format!("0, G{}", format!(", {cell}").repeat(12));
             let snapshot = snapshot_of(&row, Some(&format!("0, {cell}")), None);
-            let device = serde_json::to_value(&snapshot.devices[0]).unwrap();
-            let values = device.as_object().unwrap().values();
-            assert_eq!(values.filter(|v| v.is_null()).count(), 12, "{device}");
+            let device = format!("{:?}", snapshot.devices[0]);
+            assert_eq!(device.matches("None").count(), none, "{device}");
         }
-        let limit = snapshot_of(ROW, None, None).devices[0].power_limit_w;
-        assert_eq!(limit, Some(80.0));
+    }
+
+    /// @test The power limit is the one in force, else the default one, each
+    /// where nvidia-smi gives a finite number for it.
+    #[test]
+    fn the_power_limit_is_the_one_in_force_or_the_default() {
+        for (cells, limit) in [
+            ("175, 80.00", Some(175.0)),
+            ("[N/A], 80.00", Some(80.0)),
+            ("NaN, 80.00", Some(80.0)),
+            ("1e999, 80.00", Some(80.0)),
+            ("NaN, [N/A]", None),
+        ] {
+            let row = ROW.replace("[N/A], 80.00", cells);
+            let device = &snapshot_of(&row, None, None).devices[0];
+            assert_eq!(device.power_limit_w, limit, "{cells}");
+        }
     }
 
     /// @test Where the driver refuses the event-reasons field the reasons are
