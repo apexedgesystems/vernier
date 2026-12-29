@@ -96,7 +96,7 @@ jobs:
               src/*|CMakeLists.txt|cmake/*|CMakePresets.json) cpp=true ;;
               # Gate-image inputs (the images the jobs below run in)
               docker/base.Dockerfile|docker/dev/cpu.Dockerfile) docker=true ;;
-              docker-compose.yml|docker-compose.ci-cache.yml) docker=true ;;
+              docker-compose.yml|docker-compose.ci-cache.yml|.dockerignore) docker=true ;;
               docker/scripts/*) docker=true ;;
               # Platform leaves: built by the image-graph check, not the test jobs.
               # builder/* and final.Dockerfile are release-time (they embed a full
