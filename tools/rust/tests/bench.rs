@@ -147,6 +147,38 @@ fn the_library_offers_its_helpers() {
     let _: fn() -> Vec<Row> = run_checks;
 }
 
+/// @test A run through the library names a binary that is not there, before it
+/// makes a folder.
+#[test]
+fn a_library_run_names_a_missing_binary() {
+    use vernier_rust_tools::bench::runner::{run_benchmark, RunConfig};
+    use vernier_rust_tools::bench::workflow::{profile_all, ProfileAllConfig};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = tmp.path().join("Gone_PTEST");
+    let folder = tmp.path().join("out");
+    let one = run_benchmark(&RunConfig {
+        binary: binary.clone(),
+        profile: Some("callgrind".to_string()),
+        profile_output_dir: Some(folder.clone()),
+        ..Default::default()
+    });
+    let all = profile_all(&ProfileAllConfig {
+        binary: binary.clone(),
+        profilers: vec!["callgrind".to_string()],
+        artifact_root: Some(folder.clone()),
+        gtest_filter: None,
+        cycles: None,
+        repeats: None,
+        quick: true,
+    });
+    let expected = format!("invalid arguments: binary not found: {}", binary.display());
+    for result in [one.map(drop), all] {
+        assert_eq!(result.expect_err("no such file").to_string(), expected);
+    }
+    assert!(!folder.exists());
+}
+
 /* ----------------------------- Help ----------------------------- */
 
 #[test]

@@ -91,6 +91,12 @@ pub struct RunConfig {
 /// Streams stdout/stderr to the terminal. Returns the CSV path (if set)
 /// for use in post-run analysis.
 pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
+    if !cfg.binary.is_file() {
+        return Err(Error::InvalidArgs(format!(
+            "binary not found: {}",
+            cfg.binary.display()
+        )));
+    }
     // One request decides the wrap, the benchmark's arguments and the folder.
     let cfg = &effective_request(cfg, "bench run")?;
     // What the benchmark reads only as it starts (gperf's sampling rate):

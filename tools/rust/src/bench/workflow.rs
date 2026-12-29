@@ -779,6 +779,12 @@ struct ProfileAllRun {
 /// folder, and the reason) and fails when any of them failed: every profiler
 /// in the list, given or default, is required.
 pub fn profile_all(cfg: &ProfileAllConfig) -> Result<(), Error> {
+    if !cfg.binary.is_file() {
+        return Err(Error::InvalidArgs(format!(
+            "binary not found: {}",
+            cfg.binary.display()
+        )));
+    }
     let profilers: Vec<&str> = if cfg.profilers.is_empty() {
         DEFAULT_PROFILERS.to_vec()
     } else {

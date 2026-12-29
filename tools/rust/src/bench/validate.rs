@@ -174,14 +174,21 @@ pub fn print_results(rows: &[Row], binary: Option<&Path>) {
     }
     println!();
 
-    let (mut ok, mut warn) = (0, 0);
+    let (mut ok, mut warn, mut fail) = (0, 0, 0);
     for r in rows {
-        let (tag, color) = if r.status == CheckStatus::Ok {
-            ok += 1;
-            ("OK", "\x1b[92m")
-        } else {
-            warn += 1;
-            ("WARN", "\x1b[93m")
+        let (tag, color) = match r.status {
+            CheckStatus::Ok => {
+                ok += 1;
+                ("OK", "\x1b[92m")
+            }
+            CheckStatus::Warn => {
+                warn += 1;
+                ("WARN", "\x1b[93m")
+            }
+            CheckStatus::Fail => {
+                fail += 1;
+                ("FAIL", "\x1b[91m")
+            }
         };
         println!("  {color}[{tag:>4}]\x1b[0m {:<30} {}", r.label, r.detail);
         if !r.hint.is_empty() {
@@ -191,7 +198,11 @@ pub fn print_results(rows: &[Row], binary: Option<&Path>) {
 
     println!();
     println!("  ---");
-    println!("  {ok} OK, {warn} WARN");
+    if fail > 0 {
+        println!("  {ok} OK, {warn} WARN, {fail} FAIL");
+    } else {
+        println!("  {ok} OK, {warn} WARN");
+    }
     println!();
     println!("  Advisory: this command does not fail on these rows. To fail a lane on");
     println!("  the profilers it needs: bench doctor <binary> --require <backends>.");
