@@ -3017,6 +3017,48 @@ TEST_F(PerfGpuHarnessTest, ALaunchShapeNoLaunchCanHaveGivesNoOccupancyEstimate) 
   }
 }
 
+/**
+ * @test A capture toggle turned off empties its own cell and no other, the
+ *       copies still counted and timed; with the occupancy toggle off, neither
+ *       builder makes an estimate or says on stderr why there is none
+ */
+TEST_F(PerfGpuHarnessTest, ACaptureToggleOffEmptiesItsCellAlone) {
+  SaxpyFixtureData data;
+  const auto CELLS_WITH = [&](const ub::PerfGpuConfig& gpu) {
+    const ScopedGpuConfig SET(gpu);
+    ub::PerfRegistry::instance().set(
+        measureUnderSession(cfg_, uniqueSuite("GpuToggle"), data).first);
+    return writeRowsAndRead().at(0);
+  };
+  ub::PerfGpuConfig noBandwidth;
+  noBandwidth.captureMemoryBandwidth = false;
+  ub::PerfGpuConfig noOccupancy;
+  noOccupancy.captureOccupancy = false;
+
+  const std::map<std::string, std::string> ON = CELLS_WITH({});
+  for (const auto& [CELL, OFF] : {std::pair{"memBandwidthGBs", CELLS_WITH(noBandwidth)},
+                                  std::pair{"occupancy", CELLS_WITH(noOccupancy)}}) {
+    SCOPED_TRACE(CELL);
+    EXPECT_NE(ON.at(CELL), "");
+    for (const auto& [COLUMN, VALUE] : ON) {
+      EXPECT_EQ(OFF.at(COLUMN).empty(), VALUE.empty() || COLUMN == CELL) << COLUMN;
+    }
+    EXPECT_EQ(OFF.at("h2dBytes") + OFF.at("d2hBytes"), ON.at("h2dBytes") + ON.at("d2hBytes"));
+    EXPECT_GT(std::stod(OFF.at("transferTimeUs")), 0.0);
+  }
+
+  const ScopedGpuConfig SET(noOccupancy);
+  ub::PerfGpuCase perf{uniqueSuite("GpuToggle") + ".Kernel", cfg_};
+  vernier::bench::test::StderrCapture capture;
+  static_cast<void>(perf.cudaKernel([](cudaStream_t) {}).measure());
+  const ub::MultiGpuResult MULTI = perf.cudaKernelMultiGpu(1, [](int, cudaStream_t) {})
+                                       .withLaunchConfig(GRID, BLOCK_DIM)
+                                       .measure();
+  expectNoEstimate(MULTI.perDevice.at(0).stats.occupancy);
+  const std::string SAID = capture.text();
+  EXPECT_EQ(SAID.find("occupancy"), std::string::npos) << SAID;
+}
+
 /* ----------------------------- Device Selection ----------------------------- */
 
 namespace {

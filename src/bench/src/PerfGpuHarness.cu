@@ -970,7 +970,7 @@ public:
     result.stats.transfers.h2dTimeUs = h2dStats.median;
     result.stats.transfers.d2hTimeUs = d2hStats.median;
 
-    if (hasLaunchConfig) {
+    if (hasLaunchConfig && gpuCfg_.captureOccupancy) {
       calculateOccupancy(result.stats.occupancy, grid, block, sharedMemBytes, dev.prop);
     }
 
@@ -1125,7 +1125,7 @@ public:
             cudaDeviceProp prop;
             CUDA_CHECK(cudaGetDeviceProperties(&prop, dev));
             devResult.stats.deviceInfo = deviceInfoOf(prop, dev);
-            if (hasLaunchConfig) {
+            if (hasLaunchConfig && gpuCfg_.captureOccupancy) {
               calculateOccupancy(devResult.stats.occupancy, grid, block, sharedMemBytes, prop);
             }
 
@@ -1420,10 +1420,14 @@ private:
   /**
    * @brief Says on stderr why @p occ holds no estimate: no launch shape was
    *        declared, which a kernel passed as a callable does not reveal, or
-   *        no launch can have the declared one.
+   *        no launch can have the declared one. Silent with captureOccupancy
+   *        off, which asks for none.
    */
   void stateMissingOccupancy(bool hasLaunchConfig, dim3 grid, dim3 block,
                              const OccupancyMetrics& occ) const {
+    if (!gpuCfg_.captureOccupancy) {
+      return;
+    }
     if (!hasLaunchConfig) {
       std::fprintf(stderr,
                    "[gpu] %s declares no launch configuration (.withLaunchConfig(grid, block)), "
@@ -1459,7 +1463,8 @@ private:
     // A rate needs bytes moved over a measured time: a test that declares no
     // transfer has no bandwidth cell rather than a 0.
     const MemoryTransferProfile& XFER = result.stats.transfers;
-    if (XFER.h2dBytes + XFER.d2hBytes > 0 && XFER.h2dTimeUs + XFER.d2hTimeUs > 0.0) {
+    if (gpuCfg_.captureMemoryBandwidth && XFER.h2dBytes + XFER.d2hBytes > 0 &&
+        XFER.h2dTimeUs + XFER.d2hTimeUs > 0.0) {
       row.memBandwidthGBs = XFER.bandwidthGBs();
     }
     // Without an estimate (calculateOccupancy()) the block size is 0 and the

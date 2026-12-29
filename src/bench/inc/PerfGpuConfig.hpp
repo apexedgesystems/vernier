@@ -36,9 +36,12 @@ struct PerfGpuConfig {
   MemoryStrategy memStrategy = MemoryStrategy::Explicit;
 
   // ---- Profiling options ----
-  bool captureOccupancy = true;
-  bool captureClockSpeeds = true;
-  bool captureMemoryBandwidth = true;
+  /// What a row holds besides its times: off leaves the cells empty. No flag
+  /// sets these three; a benchmark does, in the configuration it gives
+  /// detail::setGlobalGpuConfig() before it builds the case.
+  bool captureOccupancy = true;       ///< The occupancy estimate (or why there is none, on stderr)
+  bool captureClockSpeeds = true;     ///< NVML's clock, power and temperature readings
+  bool captureMemoryBandwidth = true; ///< The copies' rate; they are counted and timed either way
 
   /// An explicit request for unified-memory counters: --capture-um sets it,
   /// and a caller that sets it makes the same request. Choosing a memory
