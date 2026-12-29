@@ -943,10 +943,17 @@ A sum over an array hardly shows the cache levels: its own arithmetic and the
 prefetcher set its pace. Walk a random cycle of cache lines instead, each
 holding the address of the next, so that every load waits for the one before.
 `CacheSweep.LoadCostRisesWithEachLevel`
-([`CacheSweep_pTest.cpp`](../ptst/cpu/CacheSweep_pTest.cpp)) does this for each
-cache level the host reports and for memory, and gives nanoseconds per line. The
-file's opening comment says how it sizes the buffers and what the machine must
-hold still.
+([`CacheSweep_pTest.cpp`](../ptst/cpu/CacheSweep_pTest.cpp)) does this in a
+buffer a quarter of the size of each cache level the host reports, then in one
+four times the last level's size for memory, and gives nanoseconds per line. It
+leaves a level out when that quarter is less than twice the largest level below
+it.
+
+The test checks that each step costs at least 1.5 times the one before only in
+an optimized build, pinned to one CPU whose frequency is fixed, with the other
+CPUs at most 5% busy. Otherwise it prints its figures, names what did not hold
+and skips. It measures nothing, and skips, where the host reports no data cache
+size.
 
 ```bash
 taskset -c 3 ./build/native-linux-release/bin/ptests/BenchmarkCPU_PTEST \

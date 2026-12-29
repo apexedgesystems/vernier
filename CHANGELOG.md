@@ -439,6 +439,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   intermediates. To keep them, configure with
   `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- **Breaking:** `make clean-upx`. `make clean` removes the UPX copies with the
+  rest of each build; to remove them alone, run
+  `find build -name '*.upx' -delete`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make static` and `make compose-static`, which failed in vernier's images.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 
