@@ -230,20 +230,9 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
         .collect::<String>();
     println!("Running: {}{}", env_prefix, format_command(&launch, &args));
 
-    // A signal can end bench run while the benchmark runs: the kernel then
-    // ends the process started here too.
+    // Should a signal end bench run, the process started here gets one too.
     #[cfg(target_os = "linux")]
-    // SAFETY: the closure runs in the child between fork and exec and calls
-    // only prctl(2), which is async-signal-safe.
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        cmd.pre_exec(
-            || match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
-            },
-        );
-    }
+    sigterm_when_gone(&mut cmd, std::process::id());
 
     // The process started here is the benchmark (taskset execs it): jemalloc
     // names its exit dump after this process id.
@@ -310,6 +299,31 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
     }
 
     Ok(cfg.csv.clone())
+}
+
+/// Ask the kernel to send @p cmd's process a SIGTERM when @p bench, the
+/// process that starts it, ends. No more than that: the process may ignore or
+/// block the signal, and for a program with file capabilities the kernel drops
+/// the request (prctl(2)).
+#[cfg(target_os = "linux")]
+fn sigterm_when_gone(cmd: &mut Command, bench: u32) {
+    use std::os::unix::process::CommandExt;
+
+    // SAFETY: the closure runs in the child between fork and exec and calls
+    // only prctl(2), getppid(2) and _exit(2), which are async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // An end before the request sends nothing: start nothing then.
+            // Not an error, which the child would abort on, bench being gone.
+            if libc::getppid() as u32 != bench {
+                libc::_exit(1);
+            }
+            Ok(())
+        });
+    }
 }
 
 /// Refuse `bench run --analyze` for a run that is a profiling capture under
@@ -2654,6 +2668,21 @@ mod tests {
         let read = String::from_utf8(shell.output().expect("sh runs").stdout);
         let words = words.map(|word| format!("[{word}]")).concat();
         assert_eq!(read.expect("UTF-8"), words);
+    }
+
+    /// @test A program is started for the bench that waits on it, and none for
+    /// one that has ended.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn nothing_is_started_for_a_bench_that_has_ended() {
+        let start = |bench| {
+            let mut cmd = Command::new("true");
+            sigterm_when_gone(&mut cmd, bench);
+            cmd.status().expect("a process").code()
+        };
+        assert_eq!(start(std::process::id()), Some(0));
+        // No process has this id, so it is not the parent.
+        assert_eq!(start(u32::MAX), Some(1));
     }
 
     /// @test The launch keeps each argument whole, a path with a space in it

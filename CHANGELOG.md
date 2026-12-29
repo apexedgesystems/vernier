@@ -442,9 +442,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   under it fails. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - `bench run`'s `Running:` line quotes every word a shell would change or drop.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
-- `bench run` and `bench profile-all` end the benchmark too when a signal ends
-  them, unless a tool started it (heaptrack, nsys, ncu, compute-sanitizer).
-  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- On Linux the process that `bench run` or `bench profile-all` started is sent
+  SIGTERM when a signal ends them. A benchmark that ignores or blocks it, has
+  file capabilities or runs under heaptrack, nsys, ncu or compute-sanitizer may
+  run on. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - `bench`'s text reports hold colour codes on a terminal only, none where
   `NO_COLOR` is set, and keep their exit status when their reader closes the
   pipe. Set `CLICOLOR_FORCE=1` to keep the codes in a pipe.

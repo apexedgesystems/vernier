@@ -459,9 +459,11 @@ benchmark's own `[profile]` report, printed just above, lists each failure. A
 benchmark run directly exits with that status itself (see the exit status 4
 entry in [Troubleshooting](../src/bench/docs/TROUBLESHOOTING.md)).
 
-A signal that ends `bench run` ends the benchmark too. Under a tool that starts
-the benchmark itself (heaptrack, nsys, ncu, compute-sanitizer), it is the tool
-that is ended, and the benchmark may run on.
+When a signal ends `bench run`, Linux sends a SIGTERM to the process it
+started. That ends the benchmark, unless it ignores or blocks SIGTERM, by itself
+or as it was started, or has file capabilities (`setcap`), for which Linux sends
+none. Under a tool that starts the benchmark itself (heaptrack, nsys, ncu,
+compute-sanitizer) the tool gets the signal, and the benchmark may run on.
 
 ### doctor - Backend Environment Check
 
