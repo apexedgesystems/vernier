@@ -20,6 +20,10 @@ libc = "0.2"                       # process groups, waitid(2), signals: bench r
 [dev-dependencies]
 tempfile = "3.10"
 
+[features]
+default = []
+cuda = []                          # selects nothing; kept for a build that passes --features cuda
+
 [profile.dev]
 debug = true
 overflow-checks = true

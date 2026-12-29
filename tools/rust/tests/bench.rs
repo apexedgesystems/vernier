@@ -130,6 +130,27 @@ fn fixture(name: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/* ----------------------------- Library ----------------------------- */
+
+/// @test Another crate can load a CSV, take a median and a percentile, compare
+/// and ask for a regression by the names under `bench`, all of which the
+/// command line itself does not use.
+#[test]
+fn the_library_offers_its_helpers() {
+    use vernier_rust_tools::bench::validate::Row;
+    use vernier_rust_tools::bench::{compare_runs, has_regressions, load_csv};
+    use vernier_rust_tools::bench::{median, percentile, run_checks};
+
+    let rows = load_csv(Path::new(&fixture("sample_bench.csv"))).expect("load the CSV");
+    let medians: Vec<f64> = rows.iter().map(|row| row.wall_median).collect();
+    assert_eq!(median(&medians), 0.045);
+    assert_eq!(percentile(&medians, 100.0), 0.08);
+    let same = compare_runs(&rows, &rows, 5.0).expect("comparable");
+    assert!(!has_regressions(&same.results));
+    // Named and not called: it starts every tool on this host's PATH.
+    let _: fn() -> Vec<Row> = run_checks;
+}
+
 /* ----------------------------- Help ----------------------------- */
 
 #[test]

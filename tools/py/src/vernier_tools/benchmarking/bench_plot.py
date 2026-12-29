@@ -528,6 +528,37 @@ def plot_cv_analysis(df: pd.DataFrame, output_path: Path):
     print(f"  Saved jitter analysis: {output_path}")
 
 
+def plot_comparison_waterfall(comparison_df: pd.DataFrame, output_path: Path):
+    """Waterfall chart showing performance delta between baseline and candidate."""
+    setup_plot_style()
+
+    fig, ax = plt.subplots(figsize=(14, 8))
+
+    df_sorted = comparison_df.sort_values("delta_pct", ascending=True)
+
+    colors = []
+    for _, row in df_sorted.iterrows():
+        if row.get("is_regression", False):
+            colors.append("crimson")
+        elif row.get("is_improvement", False):
+            colors.append("seagreen")
+        else:
+            colors.append("steelblue")
+
+    ax.barh(df_sorted["test"], df_sorted["delta_pct"], color=colors, alpha=0.8)
+
+    ax.set_xlabel("Performance Change (%)")
+    ax.set_title("Performance Comparison (negative = faster)")
+    ax.axvline(x=0, color="black", linewidth=0.5)
+    ax.grid(True, axis="x", alpha=0.3)
+
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close()
+
+    print(f"  Saved comparison waterfall: {output_path}")
+
+
 # =============================================================================
 # GPU Plots
 # =============================================================================

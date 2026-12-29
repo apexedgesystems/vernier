@@ -37,9 +37,7 @@ pub struct GpuTopology {
     pub pci_bus_id: String,
     pub numa_node: Option<i32>,
     pub cpu_affinity_raw: Option<String>, // "0-15,128-143" style from nvidia-smi topo -m
-    pub recommended_cpu_list: Option<String>,
-    /// `numa_node` or `cpu_affinity`, None without a list (`placement`).
-    pub recommended_cpu_source: Option<&'static str>,
+    pub recommended_cpu_list: Option<String>, // the node's CPUs, or the affinity on no node
     pub peers: Vec<PeerLink>,
 }
 
@@ -98,8 +96,8 @@ pub fn discover() -> TopologyReport {
                 .as_ref()
                 .map(|m| (m.cpu_affinity_for(idx), m.peers_for(idx)))
                 .unwrap_or((None, Vec::new()));
-            let (numa_node, cpus) = placement(Path::new("/sys"), bus, affinity.as_deref());
-            let (recommended_cpu_list, recommended_cpu_source) = cpus.unzip();
+            let (numa_node, recommended_cpu_list) =
+                placement(Path::new("/sys"), bus, affinity.as_deref());
             GpuTopology {
                 gpu_index: idx,
                 gpu_name: nvidia_smi_name(idx).unwrap_or_else(|| "?".into()),
@@ -107,7 +105,6 @@ pub fn discover() -> TopologyReport {
                 numa_node,
                 cpu_affinity_raw: affinity,
                 recommended_cpu_list,
-                recommended_cpu_source,
                 peers,
             }
         })
@@ -184,12 +181,15 @@ pub fn print_results(report: &TopologyReport) {
     println!();
 }
 
-/// Machine-readable JSON output.
+/// Machine-readable JSON output: the report, and with each GPU's CPU list
+/// where that comes from, as `recommended_cpu_source`.
 pub fn print_results_json(report: &TopologyReport) {
-    match serde_json::to_string_pretty(report) {
-        Ok(s) => println!("{s}"),
-        Err(e) => lossy_eprintln!("(failed to serialize topology: {e})"),
+    let mut json = serde_json::json!(report);
+    for (gpu, row) in report.gpus.iter().enumerate() {
+        json["gpus"][gpu]["recommended_cpu_source"] =
+            cpu_source(row.numa_node, row.recommended_cpu_list.as_deref()).into();
     }
+    println!("{json:#}");
 }
 
 /* ----------------------------- Discovery helpers ----------------------------- */
@@ -313,23 +313,27 @@ pub(super) fn parse_topo_matrix(text: &str) -> Option<TopoMatrix> {
 }
 
 /// The NUMA node @p sysfs gives the GPU nvidia-smi calls @p bus_id, and the
-/// CPUs recommended for it with their source: the node's or, on no node (-1,
-/// as on a host of one node), @p affinity, the matrix's cell for the GPU,
-/// when that is a CPU list.
-fn placement(
-    sysfs: &Path,
-    bus_id: &str,
-    affinity: Option<&str>,
-) -> (Option<i32>, Option<(String, &'static str)>) {
+/// CPUs recommended for it: the node's or, on no node (-1, as on a host of
+/// one node), @p affinity, the matrix's cell for the GPU, when that is a CPU
+/// list.
+fn placement(sysfs: &Path, bus_id: &str, affinity: Option<&str>) -> (Option<i32>, Option<String>) {
     let node = read_numa_node(sysfs, bus_id);
     let cpus = match node {
         Some(-1) => affinity
             .filter(|cell| is_cpu_list(cell))
-            .map(|cell| (cell.to_string(), "cpu_affinity")),
-        Some(node) => read_cpu_list(sysfs, node).map(|list| (list, "numa_node")),
+            .map(str::to_string),
+        Some(node) => read_cpu_list(sysfs, node),
         None => None,
     };
     (node, cpus)
+}
+
+/// Where `placement` took @p list from, None without a list.
+fn cpu_source(node: Option<i32>, list: Option<&str>) -> Option<&'static str> {
+    list.map(|_| match node {
+        Some(-1) => "cpu_affinity",
+        _ => "numa_node",
+    })
 }
 
 fn read_numa_node(sysfs: &Path, bus_id: &str) -> Option<i32> {
@@ -436,10 +440,9 @@ mod tests {
             ("00000000:02:00.0", "0-63", None, None),
             ("N/A", "0-63", None, None),
         ] {
-            let (found, recommended) = placement(sysfs.path(), bus_id, Some(affinity));
-            let recommended = recommended
-                .as_ref()
-                .map(|(list, from)| (list.as_str(), *from));
+            let (found, list) = placement(sysfs.path(), bus_id, Some(affinity));
+            let list = list.as_deref();
+            let recommended = list.zip(cpu_source(found, list));
             assert_eq!((found, recommended), (node, cpus), "{bus_id} {affinity}");
         }
     }

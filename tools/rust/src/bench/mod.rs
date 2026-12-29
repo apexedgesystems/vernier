@@ -1,4 +1,4 @@
-//! Benchmark analysis: CSV loading, comparison, and reporting.
+//! Benchmark analysis: CSV loading, statistics, comparison, and reporting.
 //!
 //! This module provides the non-plotting analysis functionality for the Vernier
 //! benchmarking framework, backing the `bench` subcommands: summary, compare,
@@ -460,16 +460,19 @@ pub mod nsight_report;
 mod owned_run;
 pub mod report;
 pub mod runner;
+pub mod stats;
 pub mod validate;
 pub mod workflow;
 
 /* ----------------------------- Re-exports ----------------------------- */
 
-pub use compare::{compare_runs, CompareError, CompareResult, Comparison};
-pub use csv_loader::{load_csv_strict, BenchRow, Need};
+pub use compare::{compare_runs, has_regressions, CompareError, CompareResult, Comparison};
+pub use csv_loader::{load_csv, load_csv_strict, BenchRow, Need};
 pub use flamegraph::generate_flamegraph;
 pub use report::{print_comparison_table, print_summary_table, to_json, to_markdown};
 pub use runner::run_benchmark;
+pub use stats::{median, percentile};
+pub use validate::run_checks;
 
 /* ----------------------------- Tests ----------------------------- */
 

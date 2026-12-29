@@ -10,12 +10,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **Breaking:** `bench gpu-monitor` records `null` for a reading nvidia-smi
-  cannot give, and `diff` shows it as `unreadable`. Read a device's fields in
-  the JSON, `index` and `name` apart, as a value or `null`; earlier snapshots
-  still load. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
-- **Breaking:** The Rust tools have no `cuda` feature, and build no CUDA
-  bindings where `nvcc` is on PATH. Drop `--features cuda` from a cargo command
-  that passes it. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+  cannot give, and `diff` shows it as `unreadable`. Read a device's fields,
+  `index` and `name` apart, as a value or `null` in the JSON and as an `Option`
+  in the Rust crate's `DeviceState`; earlier snapshots still load.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
   headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
@@ -59,6 +57,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   median whose two middle values lie either side of zero only within 1/256 of
   their magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- The Rust tools build no CUDA bindings where `nvcc` is on PATH, and their
+  `cuda` feature selects nothing.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))

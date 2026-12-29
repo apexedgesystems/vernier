@@ -375,6 +375,13 @@ pub fn compare_runs(
     })
 }
 
+/// Returns true if any result is labelled as a regression.
+pub fn has_regressions(results: &[CompareResult]) -> bool {
+    results
+        .iter()
+        .any(|r| r.classification == Classification::Regression)
+}
+
 /* ----------------------------- Tests ----------------------------- */
 
 #[cfg(test)]
@@ -872,5 +879,21 @@ mod tests {
         let comparison = compare_runs(&base, &cand, 5.0).expect("comparable");
         let names: Vec<&str> = comparison.results.iter().map(|r| r.test.as_str()).collect();
         assert_eq!(names, ["Test.A", "Test.B", "Test.C"]);
+    }
+
+    /// @test has_regressions follows the labels.
+    #[test]
+    fn has_regressions_follows_the_labels() {
+        let base = vec![make_row("Test.A", 0.05, 0.02)];
+        let slower = vec![make_row("Test.A", 0.10, 0.02)];
+        let same = vec![make_row("Test.A", 0.05, 0.02)];
+
+        let regressed = compare_runs(&base, &slower, 5.0).expect("comparable");
+        assert!(has_regressions(&regressed.results));
+        assert_eq!(regressed.regression_count(), 1);
+
+        let neutral = compare_runs(&base, &same, 5.0).expect("comparable");
+        assert!(!has_regressions(&neutral.results));
+        assert_eq!(neutral.regression_count(), 0);
     }
 }

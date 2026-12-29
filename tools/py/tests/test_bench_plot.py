@@ -797,6 +797,16 @@ def test_latency_whiskers_reach_wall_min_and_wall_max(tmp_path, drawn):
     assert (min(whiskers), box.min(), box.max(), max(whiskers)) == (0.1, 2.0, 2.2, 9.0)
 
 
+def test_the_waterfall_draws_the_tests_in_the_order_of_their_delta(tmp_path, drawn):
+    """plot_comparison_waterfall, which a script calls and no command does,
+    draws one bar per test, the most negative delta first."""
+    df = pd.DataFrame({"test": ["Slower", "Faster"], "delta_pct": [12.0, -8.0]})
+    bench_plot.plot_comparison_waterfall(df, tmp_path / "waterfall.png")
+    axes = drawn["waterfall.png"]
+    assert [bar.get_width() for bar in axes.patches] == [-8.0, 12.0]
+    assert [label.get_text() for label in axes.get_yticklabels()] == ["Faster", "Slower"]
+
+
 @pytest.mark.parametrize("command", ["plot", "report"])
 def test_the_gpu_plots_draw_the_rows_that_name_a_gpu_model(
     tmp_path, monkeypatch, csv_file, drawn, command
