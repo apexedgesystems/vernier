@@ -489,17 +489,11 @@ Two things check what this page shows, and both fail loudly:
   ctest --test-dir build -L demo
   ```
 
-  On this rig the label selects 170 tests, and its summary line reads:
-
-  ```
-  100% tests passed, 0 tests failed out of 170
-  ```
-
-  Four of them skip, each saying why: the two jemalloc checks, because the
-  jemalloc loaded is built without profiling; the RAPL check, which needs an
-  Intel CPU; and the Compute Sanitizer helper's run under the tool, which is
-  not on `PATH`. How many tests the label selects depends on the build: one
-  with the GPU demos adds the GPU examples' tests.
+  On this rig every test of the label passes, or skips saying why. These skip:
+  the jemalloc checks, because the jemalloc loaded is built without
+  profiling; the RAPL check, which needs an Intel CPU; and the Compute
+  Sanitizer helper's run under the tool, which is not on `PATH`. A build with
+  the GPU demos adds the GPU examples' tests.
 
   The check lives in the example's tests, not in the demo, because a counting
   `operator new` and heaptrack each disturb the other. The counter hands

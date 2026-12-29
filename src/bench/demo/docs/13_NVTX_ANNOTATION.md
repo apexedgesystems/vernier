@@ -561,8 +561,8 @@ ctest --test-dir build -L nsight
 ```
 
 On this rig, with `TMPDIR` set to a folder of your own
-(`TMPDIR=$(mktemp -d) ctest --test-dir build -L nsight`), it selects 34 tests,
-and all 34 pass: the check, the nine cases of `TestBenchNsightRange`, and 24
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L nsight`), every test of the
+label passes: the check, the cases of `TestBenchNsightRange`, and the
 entries for `NsysCsvTest`, `NsysReportTest`, `NvtxTraceTest` and
 `NsysCaptureTest`. Without that `TMPDIR`, while `/tmp/nvidia` is root's, the
 check skips instead ([If It Does Not Match](#if-it-does-not-match)).

@@ -709,13 +709,13 @@ join example's other tests, so an ordinary test run includes them:
 ctest --test-dir build -L demo
 ```
 
-On this rig the label selects 170 tests, and none fails. The three counting
-tests pass. Four others skip, each saying why: the two jemalloc tests, because
+On this rig every test of the label passes, or skips saying why. The counting
+tests pass. These skip: the jemalloc tests, because
 the system's jemalloc is built without profiling; RAPL's energy test, because
 RAPL reads Intel's energy registers; and a test that runs a probe under
 compute-sanitizer, which this rig does not have.
 
-To run only the three counting tests, pin them to one core, so that a hybrid
+To run only the counting tests, pin them to one core, so that a hybrid
 processor keeps them on the kind of core whose counter they read:
 
 ```bash
@@ -728,7 +728,7 @@ default seccomp profile, `perf_event_paranoid` above 2, a processor without
 the event), or where it was not on the PMU for the calls it should have
 counted (a hybrid processor counts an event on one kind of core only, so an
 unpinned run that lands on the other kind reads nothing; a PMU with more
-events open than counters takes turns), the three counting tests skip and
+events open than counters takes turns), the counting tests skip and
 say why, and CTest reports them as skipped, not passed. Only the counter's
 own state makes them skip: a counter that ran and counted no mispredictions
 on random input fails the two filter tests, as a lost branch should. Each
@@ -738,7 +738,7 @@ with that share.
 
 The demo's timing tests are not registered: what they measure belongs to the
 machine they run on. Run the page's commands and the counting tests on the
-rig; a machine that cannot count reports the three counting tests skipped.
+rig; a machine that cannot count reports the counting tests skipped.
 
 ## See Also
 

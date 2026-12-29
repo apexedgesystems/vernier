@@ -598,7 +598,7 @@ noisiest measurement on this page.
 
 - **`ncu` has no permission for the counters.** Run Step 3's ncu command as
   your user, without `sudo env PATH="$PATH"`, and ncu refuses the counters at
-  the first launch; the three tests pass untimed, and ncu writes no report
+  the first launch; the tests pass untimed, and ncu writes no report
   and exits 1. Its output, with the lines before the first test, the CUPTI
   and NVML notices, the other two tests and the end-of-run table cut, and the
   checkout's absolute path written `...`:
@@ -779,9 +779,9 @@ Three things check what this page shows, and all fail loudly:
   sudo chown -R "$(id -u):$(id -g)" build
   ```
 
-  Run so on this rig, ctest selects thirteen tests, the check and the twelve
+  Run so on this rig, ctest selects the check and the tests
   that hold its reading of ncu's CSV and its verdict to logs ncu printed, and
-  all thirteen pass; the check's line in `LastTest.log` gives each launch's
+  all pass; the check's line in `LastTest.log` gives each launch's
   loads, wavefronts and conflicts.
 
   A run that fails keeps the check's temporary directory,
@@ -814,9 +814,9 @@ ctest --test-dir build -L demo
 ```
 
 Run so on this rig as your user, with `TMPDIR` set to a folder of your own
-(`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), it selects 186 tests:
-181 pass and 5 skip. The five skips are this page's check (ncu's refusal,
-above); the two jemalloc checks, because the jemalloc this rig preloads is
+(`TMPDIR=$(mktemp -d) ctest --test-dir build -L demo`), every test of the label
+passes, or skips saying why. These skip: this page's check (ncu's refusal,
+above); the jemalloc checks, because the jemalloc this rig preloads is
 built without profiling; the bpftrace write count, because this rig's kernel
 has no `syscalls:sys_enter_write` tracepoint; and the RAPL energy check, which
 reads Intel's energy registers. Run without that `TMPDIR` while `/tmp/nvidia`
