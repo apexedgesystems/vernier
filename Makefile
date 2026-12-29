@@ -167,7 +167,6 @@ help:
 	@printf '  %-28s %s\n' "make verify" \
 	  "Run a pull request's CI lanes locally, no GPU (pre-PR gate)"
 	@printf '  %-28s %s\n' "make coverage" "Generate code coverage report"
-	@printf '  %-28s %s\n' "make static" "Run static analysis (scan-build)"
 	@printf '  %-28s %s\n' "make asan" "AddressSanitizer: unit selection in build/asan (CPU)"
 	@printf '  %-28s %s\n' "make asan-component" \
 	  "AddressSanitizer: component selection (CPU, nightly)"
@@ -191,7 +190,6 @@ help:
 	@printf '  %-28s %s\n' "make compose-testp" "Run the unit tests (parallel) via dev-cuda"
 	@printf '  %-28s %s\n' "make compose-coverage" "Coverage report via dev-cuda"
 	@printf '  %-28s %s\n' "make compose-format" "Format code via dev-cuda"
-	@printf '  %-28s %s\n' "make compose-static" "Static analysis via dev-cuda"
 	@printf '  %-28s %s\n' "make compose-asan" "AddressSanitizer via dev"
 	@printf '  %-28s %s\n' "make compose-tsan" "ThreadSanitizer via dev"
 	@printf '  %-28s %s\n' "make compose-ubsan" "UBSanitizer via dev"

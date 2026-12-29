@@ -419,6 +419,11 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   the Rust CI job and `make verify` run it after the Rust tests.
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
 
+### Removed
+
+- `make static` and `make compose-static`, which failed in vernier's images.
+  (pull request pending)
+
 ### Fixed
 
 - **Breaking:** The benchmark's numeric flags exit 2 on a value that is not a

@@ -56,9 +56,6 @@ compose-format:
 compose-format-check:
 	$(call _compose_run,format-check,dev-cuda,format-check)
 
-compose-static:
-	$(call _compose_run,static analysis,dev-cuda,static)
-
 # ------------------------------------------------------------------------------
 # Sanitizers (dev: their trees build without the GPU)
 # ------------------------------------------------------------------------------
@@ -132,7 +129,7 @@ compose-riscv-release:
 
 .PHONY: compose-debug compose-release compose-docs
 .PHONY: compose-test compose-testp compose-coverage
-.PHONY: compose-format compose-format-check compose-static
+.PHONY: compose-format compose-format-check
 .PHONY: compose-asan compose-tsan compose-ubsan
 .PHONY: compose-tools compose-tools-cpp compose-tools-py compose-tools-rust
 .PHONY: compose-install compose-install-jetson compose-install-rpi compose-install-riscv
