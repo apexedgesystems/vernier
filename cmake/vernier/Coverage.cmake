@@ -20,10 +20,10 @@ set(VERNIER_COVERAGE_OUTPUT_DIR
     CACHE PATH "Coverage report output directory"
 )
 
-# Left out: fetched and generated files in the build tree, other projects' code
-# in a third_party/ folder, and the test folders.
+# Other projects' code is left out: what GoogleTest's fetch brings and what a
+# third_party/ folder carries.
 set(VERNIER_COVERAGE_IGNORE_REGEX
-    "${CMAKE_BINARY_DIR}/.*|.*/third_party/.*|.*/[udp]tst/.*|/usr/local/.*"
+    ".*/build/_deps/.*|.*/third_party/.*|.*_uTest.*|.*_dTest.*|.*_pTest.*|/usr/local/.*"
     CACHE STRING "Regex for files to ignore in coverage reports"
 )
 
@@ -146,10 +146,17 @@ endfunction ()
 # ------------------------------------------------------------------------------
 # Internal: coverage-report target
 #
-# One report over every mapped program and shared library, as an inline function
-# is in the coverage map of the programs that call it only; a static library's
-# code is in its programs. Writes html/, summary.txt and lcov.info, from every
-# profile in the build tree (make coverage removes the old ones first).
+# One report over the C and C++ code of every mapped program and library, from
+# every profile in the build tree (make coverage removes the old ones first):
+# html/, summary.txt and lcov.info. It leaves out the build tree and the test
+# folders beside what VERNIER_COVERAGE_IGNORE_REGEX names, and holds nothing
+# that nvcc compiles. Code that only a child process runs reads as never run
+# when the child ends through _exit() or a signal: it writes no profile.
+#
+# llvm-cov reads one object, a relocatable link of the mapped targets' own. A
+# program that includes an inline function without calling it holds an empty map
+# of it, which gives way to a caller's map within one object only: over several,
+# llvm-cov warns of mismatched data and can report code that ran as never run.
 # ------------------------------------------------------------------------------
 function (_vernier_coverage_finalize)
   get_property(_mappings GLOBAL PROPERTY VERNIER_COVERAGE_MAPPINGS)
@@ -163,25 +170,27 @@ function (_vernier_coverage_finalize)
   set(_objects "")
   foreach (_target IN LISTS _targets)
     get_target_property(_type ${_target} TYPE)
-    if (_type MATCHES "^(EXECUTABLE|SHARED_LIBRARY)$")
-      list(APPEND _objects "-object=$<TARGET_FILE:${_target}>")
+    if (NOT _type STREQUAL "INTERFACE_LIBRARY")
+      list(APPEND _objects "$<TARGET_OBJECTS:${_target}>")
     endif ()
   endforeach ()
 
   set(_out "${VERNIER_COVERAGE_OUTPUT_DIR}")
+  set(_map "${_out}/coverage.o")
   set(_profile "${_out}/merged.profdata")
-  set(_input ${_objects} "-instr-profile=${_profile}"
-             "-ignore-filename-regex=${VERNIER_COVERAGE_IGNORE_REGEX}"
-  )
+  set(_ignored "${VERNIER_COVERAGE_IGNORE_REGEX}|${CMAKE_BINARY_DIR}/.*|.*/[udp]tst/.*")
+  set(_input "${_map}" "-instr-profile=${_profile}" "-ignore-filename-regex=${_ignored}")
   add_custom_target(
     coverage-report
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_out}"
+    COMMAND "${CMAKE_LINKER}" -r --strip-debug -z muldefs -o "${_map}" ${_objects}
     COMMAND find "${CMAKE_BINARY_DIR}" -name "*.profraw" -exec "${VERNIER_LLVM_PROFDATA}" merge
             -sparse -o "${_profile}" {} +
     COMMAND "${VERNIER_LLVM_COV}" show ${_input} -format=html "-output-dir=${_out}/html"
     COMMAND "${VERNIER_LLVM_COV}" report ${_input} > "${_out}/summary.txt"
     COMMAND "${VERNIER_LLVM_COV}" export ${_input} -format=lcov > "${_out}/lcov.info"
     COMMENT "[Coverage] Writing ${_out}/html/index.html, summary.txt and lcov.info"
-    VERBATIM
+    VERBATIM COMMAND_EXPAND_LISTS
   )
+  add_dependencies(coverage-report ${_targets})
 endfunction ()

@@ -454,10 +454,11 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
-- `make coverage` writes one report on all the code the tests cover, from its
-  own run alone, whatever `GTEST_FILTER` is set to, and fails when a test fails.
-  Read it in the build folder's `coverage/`, not in a folder per library below
-  that; after a failed test, `make -i coverage` still writes it.
+- `make coverage` writes one report on the host C++ code of its test programs
+  and their libraries, test sources aside, from its own run alone, whatever
+  `GTEST_FILTER` is set to, and fails when a test fails. Read it in the build
+  folder's `coverage/`, not in a folder per library below that; after a failed
+  test, `make -i coverage` still writes it.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `FetchContent` of vernier leaves the fetching project's libraries, compiler
   launchers and `docs` target alone. A project whose own libraries were shared
