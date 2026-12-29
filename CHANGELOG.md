@@ -54,16 +54,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `make format-check` also reads the workflows, the compose files and
   `CMakePresets.json`, and fails on a dependency tag that can move, such as
-  `v1` or `1.x`. (pull request pending)
+  `v1` or `1.x`. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make debug`, and every other preset build, sets `VERNIER_BUILD_GPU=ON` and
   `ENABLE_COVERAGE=OFF`, whatever its folder was last configured with. To build
   without the GPU, pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
-  (pull request pending)
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `BenchmarkCPU_PTEST` has one cache case,
   `CacheSweep.LoadCostRisesWithEachLevel`, in place of `CacheEffects.*`,
   `CacheHierarchy.*`, `Sizes/PayloadScaling.*`, `MemoryBandwidth.SequentialRead`
   and `MemoryBandwidth.StridedRead`, and no `BranchPrediction.*` cases.
-  Re-record a baseline that holds a removed row. (pull request pending)
+  Re-record a baseline that holds a removed row.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))
@@ -432,13 +433,14 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **Breaking:** The `PC_SCOPE` variable of `make format` and
   `make format-check`, which run over the files git tracks. Add a new file to
   git to have it checked, and for part of the tree run
-  `pre-commit run --hook-stage manual --files <files>`. (pull request pending)
+  `pre-commit run --hook-stage manual --files <files>`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - **Breaking:** The `CUDA_KEEP_INTERMEDIATES` option; GPU builds keep no nvcc
   intermediates. To keep them, configure with
   `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
-  (pull request pending)
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make static` and `make compose-static`, which failed in vernier's images.
-  (pull request pending)
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 
 ### Fixed
 
@@ -451,19 +453,21 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - `make coverage` writes one report on all the code the tests cover, from its
   own run alone, and fails when a test fails. Read it in the build folder's
   `coverage/`, not in a folder per library below that; after a failed test,
-  `make -i coverage` still writes it. (pull request pending)
+  `make -i coverage` still writes it.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `FetchContent` of vernier leaves the fetching project's libraries, compiler
   launchers and `docs` target alone. A project whose own libraries were shared
   only through vernier sets `BUILD_SHARED_LIBS=ON` itself.
-  (pull request pending)
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `find_package(vernier)` of a package built with the CUDA toolkit takes NVML
   from the consumer's toolkit instead of a path of the build machine. Without a
   toolkit it stops and asks for `CUDAToolkit_ROOT`; use a package built without
-  CUDA there. (pull request pending)
+  CUDA there. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make docker-lint` and `make docker-validate` fail on a hadolint error.
-  (pull request pending)
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `bench init` writes a `.bench.yaml` whose commented `gtest_filter` example
-  names cases `BenchmarkCPU_PTEST` has. (pull request pending)
+  names cases `BenchmarkCPU_PTEST` has.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `MultiGpuMetrics::p2pEnabled` is true only when, after `withP2PAccess()`, a
   pair of the measured devices has peer access, and the console's
   `P2P enabled:` line then reads `yes`, otherwise `no`.
