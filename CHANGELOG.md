@@ -421,6 +421,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Removed
 
+- **Breaking:** The `PC_SCOPE` variable of `make format` and
+  `make format-check`, which run over the files git tracks. Add a new file to
+  git to have it checked, and for part of the tree run
+  `pre-commit run --hook-stage manual --files <files>`. (pull request pending)
 - `make static` and `make compose-static`, which failed in vernier's images.
   (pull request pending)
 
@@ -907,8 +911,7 @@ heaptrack` passed. It reports
   `make format-check` and `make verify` failed until the directory was
   deleted, and black and isort rewrote the environment's Python files in
   place while reporting "Passed" (pre-commit detects changes through git,
-  which ignores the environment). A `.venv` is now skipped at any depth, also
-  in a scan narrowed with `PC_SCOPE`.
+  which ignores the environment). A `.venv` is now skipped at any depth.
 - **A release cannot publish with an asset missing** -- the v1.0.3 release
   carries six assets and no Python wheel: the wheel was built under the Python
   tools' own version, the upload list named it by the project version, and an
