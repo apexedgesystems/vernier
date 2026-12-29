@@ -36,7 +36,7 @@ use anstream::println;
 
 use super::workflow::canonical_backend;
 use super::{
-    find_in_path, lookup_in_path, BenchmarkExit, Error, InPath, PrivateDir, ProfileFailure,
+    cannot, find_in_path, lookup_in_path, BenchmarkExit, Error, InPath, PrivateDir, ProfileFailure,
     SanitizerFailure,
 };
 
@@ -2164,12 +2164,7 @@ fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
     let export = dir.join("profile.sqlite");
     for (index, report) in super::nsight_report::NSYS_SUMMARIES.into_iter().enumerate() {
         let out_path = dir.join(format!("{report}.txt"));
-        let cannot_write = |e: std::io::Error| {
-            Error::Io(std::io::Error::new(
-                e.kind(),
-                format!("cannot write {}: {e}", out_path.display()),
-            ))
-        };
+        let cannot_write = |e| Error::Io(cannot("write", &out_path, e));
         fs::File::create(&out_path).map_err(cannot_write)?;
         let mut command = Command::new("nsys");
         if index == 0 {

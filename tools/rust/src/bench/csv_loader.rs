@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
 
-use super::Error;
+use super::{cannot, Error};
 
 /* ----------------------------- BenchRow ----------------------------- */
 
@@ -367,8 +367,7 @@ pub fn load_csv(path: &Path) -> Result<Vec<BenchRow>, Error> {
 /// it. A line, in a message, is counted as an editor counts it: each CRLF,
 /// lone CR or LF ends one, and blank lines count.
 pub fn load_csv_strict(path: &Path, needs: &[(&str, Need)]) -> Result<Vec<BenchRow>, Error> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| Error::InvalidArgs(format!("cannot read {}: {e}", path.display())))?;
+    let bytes = std::fs::read(path).map_err(|e| csv::Error::from(cannot("read", path, e)))?;
     // Before any field is read: a byte that is not UTF-8 is named by its line.
     if let Err(e) = std::str::from_utf8(&bytes) {
         return Err(Error::Parse(format!(
@@ -521,6 +520,7 @@ mod tests {
     fn missing_file_is_named() {
         let err = load_csv(Path::new("/nonexistent/typo.csv")).unwrap_err();
         assert!(err.to_string().contains("/nonexistent/typo.csv"), "{err}");
+        assert!(matches!(err, Error::Csv(_)), "{err:?}");
     }
 
     /// @test Missing required column returns an error.

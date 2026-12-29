@@ -21,7 +21,7 @@ use anstream::println;
 use serde::{Deserialize, Serialize};
 
 use super::gpu_lock::failure;
-use super::Error;
+use super::{cannot, Error};
 
 /// The throttle reasons a diff leaves out, an idle GPU (0x1) and a display's
 /// clock request (0x100): neither says that the GPU was held back.
@@ -102,18 +102,16 @@ pub fn take_snapshot() -> Result<GpuSnapshot, Error> {
 
 /// The answer of @p program, nvidia-smi in a run, to one query.
 fn answer_of(program: &str, args: &[&str]) -> Result<String, Error> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|e| Error::ToolNotFound(format!("{program} could not be started: {e}")))?;
+    let output = Command::new(program).args(args).output().map_err(|e| {
+        std::io::Error::new(e.kind(), format!("{program} could not be started: {e}"))
+    })?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if output.status.success() {
         return Ok(stdout);
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let said = failure(&stdout, &stderr, output.status);
-    let failed = format!("{program} failed: {said}");
-    Err(Error::Io(std::io::Error::other(failed)))
+    Err(Error::ToolNotFound(format!("{program} failed: {said}")))
 }
 
 /// A snapshot from the answers of @p smi, nvidia-smi in a run.
@@ -198,8 +196,7 @@ fn reading(cell: &str) -> Option<String> {
 
 /// Load a snapshot from a JSON file.
 pub fn load_snapshot(path: &Path) -> Result<GpuSnapshot, Error> {
-    let contents = std::fs::read_to_string(path)
-        .map_err(|e| Error::InvalidArgs(format!("cannot read {}: {e}", path.display())))?;
+    let contents = std::fs::read_to_string(path).map_err(|e| cannot("read", path, e))?;
     serde_json::from_str(&contents)
         .map_err(|e| Error::Parse(format!("invalid snapshot JSON in {}: {e}", path.display())))
 }
@@ -207,8 +204,8 @@ pub fn load_snapshot(path: &Path) -> Result<GpuSnapshot, Error> {
 /// Save a snapshot to a JSON file.
 pub fn save_snapshot(snapshot: &GpuSnapshot, path: &Path) -> Result<(), Error> {
     let json = serde_json::to_string_pretty(snapshot).map_err(|e| Error::Parse(e.to_string()))?;
-    std::fs::write(path, json)
-        .map_err(|e| Error::InvalidArgs(format!("cannot write {}: {e}", path.display())))
+    std::fs::write(path, json).map_err(|e| cannot("write", path, e))?;
+    Ok(())
 }
 
 /// Compare two snapshots and return per-field diffs.
@@ -632,23 +629,23 @@ mod tests {
     }
 
     /// @test A file that is not there, is no snapshot or cannot be written is
-    /// an error naming it.
+    /// an error naming it, of the kind it always was.
     #[test]
     fn a_file_that_does_not_load_or_save_is_named() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("after.json");
-        let named = || {
-            let err = load_snapshot(&path).expect_err("no snapshot").to_string();
-            assert!(err.contains(path.to_str().expect("UTF-8")), "{err}");
-        };
-        named();
+        let load = || load_snapshot(&path).expect_err("no snapshot");
+        let missing = load();
         std::fs::write(&path, "test,wallMedian\n").expect("write");
-        named();
+        let other = load();
         let unwritten = save_snapshot(&make_snapshot(vec![]), &path.join("a.json")).unwrap_err();
-        assert!(
-            unwritten.to_string().contains("after.json/a.json"),
-            "{unwritten}"
-        );
+        assert!(matches!(missing, Error::Io(_)), "{missing:?}");
+        assert!(matches!(other, Error::Parse(_)), "{other:?}");
+        assert!(matches!(unwritten, Error::Io(_)), "{unwritten:?}");
+        for err in [missing, other, unwritten] {
+            let err = err.to_string();
+            assert!(err.contains(path.to_str().expect("UTF-8")), "{err}");
+        }
     }
 
     /// The main query's fields, in the order the snapshot reads them.
@@ -755,10 +752,13 @@ mod tests {
     /// what it said where it ran and failed.
     #[test]
     fn a_query_without_an_answer_says_why() {
-        let said = |program, args: &[&str]| answer_of(program, args).unwrap_err().to_string();
-        let absent = said("/nonexistent/nvidia-smi", &[]);
+        let absent = answer_of("/nonexistent/nvidia-smi", &[]).unwrap_err();
+        assert!(matches!(absent, Error::Io(_)), "{absent:?}");
+        let absent = absent.to_string();
         assert!(absent.contains("/nonexistent/nvidia-smi"), "{absent}");
-        let failed = said("sh", &["-c", "echo no driver; exit 9"]);
+        let failed = answer_of("sh", &["-c", "echo no driver; exit 9"]).unwrap_err();
+        assert!(matches!(failed, Error::ToolNotFound(_)), "{failed:?}");
+        let failed = failed.to_string();
         assert!(failed.ends_with("sh failed: no driver"), "{failed}");
     }
 

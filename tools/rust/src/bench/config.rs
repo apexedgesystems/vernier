@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 
 use anstream::println;
 
-use super::Error;
+use super::{cannot, Error};
 
 /* ----------------------------- Config ----------------------------- */
 
@@ -184,8 +184,8 @@ pub fn write_template(path: &Path, overwrite: bool) -> Result<(), Error> {
             path.display()
         )));
     }
-    fs::write(path, DEFAULT_TEMPLATE)
-        .map_err(|e| Error::InvalidArgs(format!("cannot write {}: {e}", path.display())))
+    fs::write(path, DEFAULT_TEMPLATE).map_err(|e| cannot("write", path, e))?;
+    Ok(())
 }
 
 /* ----------------------------- Parsing ----------------------------- */
@@ -1230,5 +1230,6 @@ mod tests {
             unwritten.to_string().contains(".bench.yaml/a.yaml"),
             "{unwritten}"
         );
+        assert!(matches!(unwritten, Error::Io(_)), "{unwritten:?}");
     }
 }
