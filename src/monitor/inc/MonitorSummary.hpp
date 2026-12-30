@@ -40,13 +40,15 @@ namespace monitor {
  * within 1/128 of it when a and b do not lie either side of zero, and when
  * they do, within that absolute bound only, however near zero the exact
  * median is. A subnormal value, below about 2.2e-308, can be off by twice as
- * much. The count, the sum, the maximum and the breaches stay exact.
+ * much. The count, the sum, the minimum, the maximum and the breaches stay
+ * exact.
  */
 struct ScopeStats {
   std::string label; ///< "tag/id", a backslash in the tag as `\\` and a colon after a colon as `\:`
   std::string scope; ///< scope name
   SampleKind kind{SampleKind::SCOPE};
   std::uint64_t count{0};
+  double minVal{1e18};
   double maxVal{0.0};
   double sum{0.0};
   std::uint64_t breaches{0};
@@ -70,10 +72,10 @@ struct ScopeStats {
    * @note NOT RT-safe: Heap allocation via vector push_back.
    */
   void record(double v, bool breach) {
-    // The first value sets the maximum, so a gauge whose readings are all
-    // negative keeps its own.
-    if (count == 0 || v > maxVal)
-      maxVal = v;
+    // The first value sets both, so a gauge whose readings are all negative
+    // keeps its own maximum. A NaN gives way to any other value.
+    minVal = count == 0 ? v : std::fmin(minVal, v);
+    maxVal = count == 0 ? v : std::fmax(maxVal, v);
     count++;
     sum += v;
     if (breach)

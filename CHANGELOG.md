@@ -44,13 +44,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a monitor, so the file holds one run's records. Give each run its own path
   (`VERNIER_MONITOR_FILE` or `filePath`) to keep earlier runs' records.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
-- **Breaking:** The monitor summary's `ScopeStats` drops `minVal`, and keeps a
-  row's values exactly up to 4096 (`values`) and as a histogram past them
-  (`buckets`), so the row's memory stops growing. Code that read `minVal`
-  keeps the minimum itself; past 4096 values `values` is empty, and `p99()`
-  and `median()` are within 1/128 of the exact values of normal size, but a
-  median whose two middle values lie either side of zero only within 1/256 of
-  their magnitudes added.
+- **Breaking:** The monitor summary's `ScopeStats` keeps a row's values exactly
+  up to 4096 (`values`) and as a histogram past them (`buckets`), so the row's
+  memory stops growing. Past 4096 values `values` is empty, and `p99()` and
+  `median()` are within 1/128 of the exact values of normal size, but a median
+  whose two middle values lie either side of zero only within 1/256 of their
+  magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - `make format-check` also reads the workflows, the compose files and
   `CMakePresets.json`, and fails on a dependency tag that can move, such as
@@ -451,6 +450,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `ScopeStats::minVal` is the least value of a monitor row whose values are all
+  above 1e18, instead of 1e18.
 - The `iwyu-local` pre-commit hook names, through clang-tidy, the includes each
   C++ source lacks or does not use, and fails without that tool or a debug
   build. It runs only on request:
