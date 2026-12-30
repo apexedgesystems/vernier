@@ -422,7 +422,10 @@ valgrind's callgrind runs the process, and valgrind does not run this one`,
   (`--gtest_filter=CallgrindProfiler.JoinV0`), 21,348,746 instructions for its
   ten measured calls, and 10,671 fewer with `--profile-test-timeout 0`: the
   watchdog's arming falls inside the window, most of it the dynamic linker
-  binding the functions it calls for the first time.
+  binding the functions it calls for the first time. In a library built without
+  valgrind's client requests `callgrind_control` does the switching: the profile
+  then holds the windows alone only with that command on `PATH`, valgrind's
+  gdbserver on (no `--vgdb=no`) and `--instr-atstart=no`.
 
 - **Functions named `???` and no source lines.** The binary has no line tables:
   it was stripped, or the example was built without its `-g`.
@@ -505,7 +508,10 @@ the join functions and the allocator.
   its hint: in `CallgrindWindowHintTest`, run the way the hint says, the
   profile holds the measured calls and none of the work before or after them,
   also with valgrind's gdbserver off, without `--instr-atstart=no` and with no
-  `callgrind_control` on `PATH` (three tests of their own); in
+  `callgrind_control` on `PATH` (three tests of their own, which skip where the
+  library has no client requests); in two tests of a probe without the requests
+  it holds the same under the hint's command, and the work before the first
+  window too without that command's `--instr-atstart=no`; in
   `CallgrindWindowRunnerTest`, wrapped the way `bench run` wraps a benchmark
   (the test sets up that wrap itself; it does not run the CLI), it holds the
   whole process; and in `CallgrindWindowAnalyzeTest`, under that wrap with

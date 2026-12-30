@@ -86,8 +86,9 @@ option(VERNIER_USE_CUPTI "Collect CUPTI kernel records in GPU builds when the to
 # Off builds the GPU harness without NVML, so it samples no GPU clock, power or
 # temperature. A system without NVML builds the same way.
 option(VERNIER_USE_NVML "Sample GPU clocks, power and temperature through NVML when found" ON)
-# Without valgrind's client requests callgrind_control switches callgrind's
-# measured window, and helgrind reports contentionRun's start gate.
+# Without valgrind's client requests, a callgrind wrap started by hand holds the
+# measured windows alone only with --instr-atstart=no, callgrind_control and
+# valgrind's gdbserver, and helgrind can report contentionRun's start gate.
 set(VERNIER_USE_VALGRIND_REQUESTS
     AUTO
     CACHE STRING

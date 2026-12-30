@@ -52,6 +52,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   median whose two middle values lie either side of zero only within 1/256 of
   their magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- Building vernier from source, also through `FetchContent`, compiles in
+  valgrind's client requests for `callgrind` and `helgrind` when valgrind's
+  headers are installed and work for the target; otherwise the library is built
+  without them, and configure says why. `-DVERNIER_USE_VALGRIND_REQUESTS=ON`
+  requires them, `OFF` leaves them out.
+  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - `make format-check` also reads the workflows, the compose files and
   `CMakePresets.json`, and fails on a dependency tag that can move, such as
   `v1` or `1.x`. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
@@ -65,12 +71,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and `MemoryBandwidth.StridedRead`, and no `BranchPrediction.*` cases.
   Re-record a baseline that holds a removed row.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- Building vernier from source, also through `FetchContent`, compiles in
-  valgrind's client requests for `callgrind` and `helgrind` when valgrind's
-  headers are installed and work for the target; otherwise the library is built
-  without them, and configure says why. `-DVERNIER_USE_VALGRIND_REQUESTS=ON`
-  requires them, `OFF` leaves them out.
-  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))
@@ -729,7 +729,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flags, which helgrind reported as data races whenever it checked a contention
   test. libbench asks helgrind to leave them unchecked, so a race-free test
   reports nothing; with a libbench built without valgrind's client requests
-  helgrind still reports them.
+  helgrind can still report them.
 - **bpftrace waits for its tracers to attach and traces threaded tests to their
   end** -- a run waits before its measured repeats, the doctor before it passes
   a script, and `wakeup_latency.bt` counts wakeups completed on another CPU.
@@ -1299,9 +1299,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   ([#77](https://github.com/apexedgesystems/vernier/pull/77),
   [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - A callgrind wrap started by hand records only the measured windows, with or
-  without `--instr-atstart=no` or valgrind's gdbserver, also with a libbench
-  built where valgrind is not installed, as the release packages are.
-  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+  without `--instr-atstart=no` or valgrind's gdbserver, when libbench was built
+  with valgrind's client requests, as the release packages are.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#87](https://github.com/apexedgesystems/vernier/pull/87))
 - A measured window that throws ends the bpftrace, off-CPU, perf and callgrind
   collections at once instead of leaving them running, and publishes nothing:
   perf sets its output aside as `stat.aborted.txt` or `<name>.aborted.data`.

@@ -312,10 +312,12 @@ See [tools/README.md](tools/README.md) for full CLI documentation.
 - CUDA toolkit 12+ (GPU benchmarking, NVTX ranges with CMake 3.25+, CUPTI,
   Compute Sanitizer)
 - gperftools (`gperf` backend)
-- valgrind (`callgrind` / `massif` / `memcheck` / `helgrind` backends). Where its
+- valgrind (`callgrind` / `massif` / `memcheck` / `helgrind` backends). Without
+  it `bench doctor` fails those rows and says how to install it. Where its
   headers work for the target (3.25 or newer for RISC-V), the library is built
   with valgrind's client requests; where not, configure says so, and the doctor
-  says what `callgrind` and `helgrind` lose.
+  warns what `callgrind` and `helgrind` lose until the headers are installed
+  and the library is rebuilt.
   `-DVERNIER_USE_VALGRIND_REQUESTS=ON` requires them, `OFF` leaves them out
 - bpftrace (`bpftrace` and `offcpu` backends; needs root + tracefs)
 - heaptrack (`heaptrack` backend -- heap allocations and their call stacks)
