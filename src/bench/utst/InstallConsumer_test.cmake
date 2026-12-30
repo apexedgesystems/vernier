@@ -13,8 +13,9 @@
 # 1. GTest is built from its source and installed to a prefix of its own: the
 #    package finds GTest, so a consumer has one installed.
 # 2. This tree is configured with a CMAKE_INSTALL_INCLUDEDIR other than the
-#    default, bench and monitor are built and installed to a stage prefix, and
-#    the prefix is then moved, so no path recorded at install time is left.
+#    default and the VERNIER_USE_VALGRIND_REQUESTS given, which its cache must
+#    hold. bench and monitor are built and installed to a stage prefix, and the
+#    prefix is then moved, so no path recorded at install time is left.
 # 3. The installed include directory holds each bench and monitor header once,
 #    at the path it has in the source tree, under the vernier root.
 # 4. The consumer project finds vernier through CMAKE_PREFIX_PATH and GTest
@@ -142,6 +143,14 @@ run_step(
   ${_valgrind_requests}
   -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${GTEST_SOURCE_DIR}
 )
+file(STRINGS "${WORK_DIR}/vernier-build/CMakeCache.txt" _found
+     REGEX "^VERNIER_USE_VALGRIND_REQUESTS:"
+)
+if (NOT _found MATCHES "=${VERNIER_USE_VALGRIND_REQUESTS}$")
+  message(FATAL_ERROR "InstallConsumer: vernier was configured with '${_found}', not the "
+                      "${VERNIER_USE_VALGRIND_REQUESTS} given\nwork directory kept: ${WORK_DIR}"
+  )
+endif ()
 run_step(
   vernier_build
   "${CMAKE_COMMAND}"

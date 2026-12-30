@@ -16,6 +16,14 @@ include(FetchContent)
 fetchcontent_declare(vernier SOURCE_DIR "${VERNIER_SOURCE_DIR}")
 fetchcontent_makeavailable(vernier)
 
+# The test passes on whether its own tree makes valgrind's client requests, ON or
+# OFF. The default, AUTO, would decide that here.
+if (NOT VERNIER_USE_VALGRIND_REQUESTS MATCHES "^(ON|OFF)$")
+  message(SEND_ERROR "vernier was configured with VERNIER_USE_VALGRIND_REQUESTS="
+                     "${VERNIER_USE_VALGRIND_REQUESTS}, not the ON or OFF this test passes"
+  )
+endif ()
+
 add_library(after ../InstallConsumer/BenchConsumer.cpp)
 add_custom_target(
   docs

@@ -20,7 +20,7 @@
 # Tests:
 #   InstallConsumerTest
 #   FetchConsumerTest
-#   InstallConsumerGpu*  (8 steps, with bench_cuda; a device to run on)
+#   InstallConsumerGpu*  (9 steps, with bench_cuda; a device to run on)
 # ==============================================================================
 
 # Nothing built by a cross toolchain can run here, and a platform without POSIX
@@ -40,7 +40,8 @@ endif ()
 set(_install_consumer_jobs 4)
 
 # The nested builds of this tree make valgrind's client requests when it does,
-# from the headers it found, and look for none themselves.
+# from the headers it found, and look for none themselves: each test fails when
+# its build was left at the default, AUTO.
 set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=OFF)
 if (BENCH_HAS_VALGRIND_REQUESTS)
   set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=ON
@@ -77,7 +78,7 @@ add_test(
 set_tests_properties(FetchConsumerTest PROPERTIES LABELS "benchmarking;component" TIMEOUT 120)
 
 # ------------------------------------------------------------------------------
-# GPU Consumer Tests (8, with bench_cuda)
+# GPU Consumer Tests (9, with bench_cuda)
 # ------------------------------------------------------------------------------
 # One step each, ordered by fixtures:
 #   Clean       empty the work directory
@@ -85,6 +86,8 @@ set_tests_properties(FetchConsumerTest PROPERTIES LABELS "benchmarking;component
 #   Package     this tree built with the GPU (bench, monitor, bench_cuda) and
 #               installed; ctest --build-and-test configures and builds it,
 #               and its test command is the install
+#   Settings    that tree was configured with the choice passed to it about
+#               valgrind's client requests
 #   Export      the installed targets name no NVML library of this host, and
 #               CUDA::nvtx3 only if the consumer has it
 #   Build       InstallConsumer/ configured against the install with
@@ -142,6 +145,9 @@ if (TARGET bench_cuda)
       -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${googletest_SOURCE_DIR} --test-command
       "${CMAKE_COMMAND}" --install "${_gpu_dir}/vernier-build" --prefix "${_gpu_dir}/prefix"
   )
+  add_test(NAME InstallConsumerGpuSettings COMMAND "${CMAKE_COMMAND}" -N -L
+                                                   "${_gpu_dir}/vernier-build"
+  )
   add_test(NAME InstallConsumerGpuExport
            COMMAND "${CMAKE_COMMAND}" -E cat
                    "${_gpu_dir}/prefix/${CMAKE_INSTALL_LIBDIR}/cmake/vernier/vernierTargets.cmake"
@@ -166,6 +172,11 @@ if (TARGET bench_cuda)
                                          install_consumer_gpu_package
   )
   set_tests_properties(
+    InstallConsumerGpuSettings
+    PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_package"
+               PASS_REGULAR_EXPRESSION "VERNIER_USE_VALGRIND_REQUESTS:STRING=(ON|OFF)"
+  )
+  set_tests_properties(
     InstallConsumerGpuExport
     PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_package"
                FAIL_REGULAR_EXPRESSION "libnvidia-ml;[^:]CUDA::nvtx3"
@@ -182,7 +193,7 @@ if (TARGET bench_cuda)
   )
 
   set(_gpu_steps InstallConsumerGpuClean InstallConsumerGpuGTest InstallConsumerGpuPackage
-                 InstallConsumerGpuExport InstallConsumerGpuBuild
+                 InstallConsumerGpuSettings InstallConsumerGpuExport InstallConsumerGpuBuild
   )
   foreach (_style short qualified)
     add_test(NAME InstallConsumerGpuRun_${_style}
