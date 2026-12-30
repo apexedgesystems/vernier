@@ -8,9 +8,11 @@ files: |
     mk/|
     docs/|
     docker/|
-    scripts/|
+    docker-compose[^/]*\.yml|
     tools/|
+    \.github/|
     (CMakeLists\.txt|
+     CMakePresets\.json|
      ExternalDependencies\.cmake|
      Makefile|
      README\.md|
@@ -200,10 +202,3 @@ repos:
         entry: shfmt -w
         language: system
         types_or: [shell]
-
-      - id: iwyu-local
-        name: include-what-you-use (local)
-        language: system
-        files: \.(cc|cpp|cxx|h|hh|hpp|hxx|tpp)$
-        pass_filenames: false
-        entry: bash -lc 'command -v iwyu_tool.py >/dev/null 2>&1 || { echo "iwyu_tool.py not found, skipping"; exit 0; }; iwyu_tool.py -p "${BUILD_DIR:-build}" --max-threads=0 --quiet'

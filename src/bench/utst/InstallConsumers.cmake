@@ -14,9 +14,13 @@
 # Where this tree builds bench_cuda, the package's GPU half is tested too, in
 # steps that CTest runs in order through fixtures (GPU Consumer Tests, below).
 #
+# A project that builds vernier from its sources instead is configured by
+# FetchConsumerTest (FetchConsumer/CMakeLists.txt says what it checks).
+#
 # Tests:
 #   InstallConsumerTest
-#   InstallConsumerGpu*  (7 steps, with bench_cuda; a device to run on)
+#   FetchConsumerTest
+#   InstallConsumerGpu*  (8 steps, with bench_cuda; a device to run on)
 # ==============================================================================
 
 # Nothing built by a cross toolchain can run here, and a platform without POSIX
@@ -27,7 +31,7 @@ if (CMAKE_CROSSCOMPILING OR NOT TARGET bench)
 endif ()
 
 # ------------------------------------------------------------------------------
-# Tests (1)
+# Tests (2)
 # ------------------------------------------------------------------------------
 # The nested builds run this many jobs; PROCESSORS reserves them from ctest's
 # parallel slots.
@@ -60,8 +64,19 @@ set_tests_properties(
                                  ${_install_consumer_jobs} TIMEOUT 600
 )
 
+add_test(
+  NAME FetchConsumerTest
+  COMMAND
+    "${CMAKE_COMMAND}" --fresh -S "${CMAKE_CURRENT_LIST_DIR}/FetchConsumer" -B
+    "${CMAKE_CURRENT_BINARY_DIR}/fetch_consumer" -G "${CMAKE_GENERATOR}"
+    -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+    -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} -DVERNIER_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+    -DVERNIER_BUILD_GPU=OFF -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${googletest_SOURCE_DIR}
+)
+set_tests_properties(FetchConsumerTest PROPERTIES LABELS "benchmarking;component" TIMEOUT 120)
+
 # ------------------------------------------------------------------------------
-# GPU Consumer Tests (7, with bench_cuda)
+# GPU Consumer Tests (8, with bench_cuda)
 # ------------------------------------------------------------------------------
 # One step each, ordered by fixtures:
 #   Clean       empty the work directory
@@ -69,6 +84,8 @@ set_tests_properties(
 #   Package     this tree built with the GPU (bench, monitor, bench_cuda) and
 #               installed; ctest --build-and-test configures and builds it,
 #               and its test command is the install
+#   Export      the installed targets name no NVML library of this host, and
+#               CUDA::nvtx3 only if the consumer has it
 #   Build       InstallConsumer/ configured against the install with
 #               VERNIER_CONSUMER_GPU, and its two GPU benchmarks built
 #   Run_<style> the benchmark run on the device with --csv: its first case
@@ -124,6 +141,10 @@ if (TARGET bench_cuda)
       -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${googletest_SOURCE_DIR} --test-command
       "${CMAKE_COMMAND}" --install "${_gpu_dir}/vernier-build" --prefix "${_gpu_dir}/prefix"
   )
+  add_test(NAME InstallConsumerGpuExport
+           COMMAND "${CMAKE_COMMAND}" -E cat
+                   "${_gpu_dir}/prefix/${CMAKE_INSTALL_LIBDIR}/cmake/vernier/vernierTargets.cmake"
+  )
   add_test(
     NAME InstallConsumerGpuBuild
     COMMAND
@@ -144,6 +165,11 @@ if (TARGET bench_cuda)
                                          install_consumer_gpu_package
   )
   set_tests_properties(
+    InstallConsumerGpuExport
+    PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_package"
+               FAIL_REGULAR_EXPRESSION "libnvidia-ml;[^:]CUDA::nvtx3"
+  )
+  set_tests_properties(
     InstallConsumerGpuBuild
     PROPERTIES FIXTURES_REQUIRED
                "install_consumer_gpu;install_consumer_gpu_gtest;install_consumer_gpu_package"
@@ -155,7 +181,7 @@ if (TARGET bench_cuda)
   )
 
   set(_gpu_steps InstallConsumerGpuClean InstallConsumerGpuGTest InstallConsumerGpuPackage
-                 InstallConsumerGpuBuild
+                 InstallConsumerGpuExport InstallConsumerGpuBuild
   )
   foreach (_style short qualified)
     add_test(NAME InstallConsumerGpuRun_${_style}

@@ -24,7 +24,7 @@
 //!   repeats: 10
 //!   target_time: 100ms                   # bench run's --target-time
 //!   profile_output_dir: bench-out        # relative to this file's folder
-//!   gtest_filter: "-*Large*:*PayloadScaling*"
+//!   gtest_filter: "-*Contention*:*ThreadScaling*"
 //!   bin_roots: ["build/*"]               # workflow::BinSearch; a relative
 //!                                        # root is relative to this file's folder
 //!   bin_subdirs: ["bin/ptests", "bin/tests"]  # below each root
@@ -97,7 +97,7 @@ profile_output_dir: bench-out
 
 # Default --gtest_filter, given unless a --gtest_filter= follows `--`.
 # Everything after its first minus excludes: skips noisy or blocking tests.
-# gtest_filter: \"-*Large*:*PayloadScaling*\"
+# gtest_filter: \"-*Contention*:*ThreadScaling*\"
 
 # Where the binary lookup walks when you pass `bench run Foo` (short name).
 # Override only when the build layout differs from CMake's default. A
@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(cfg.target_time.as_deref(), Some("100ms"));
         assert_eq!(
             cfg.gtest_filter.as_deref(),
-            Some("-*Large*:*PayloadScaling*")
+            Some("-*Contention*:*ThreadScaling*")
         );
         assert_eq!(cfg.bin_roots, vec!["build/*"]);
         assert_eq!(

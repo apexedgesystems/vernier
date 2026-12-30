@@ -7,11 +7,14 @@
 # scratch.
 #
 # Triggers:
-#   - Push to main when docker/ changes  (path filter = free git diff check)
+#   - Push to main when an image input changes (path filter = free git diff check)
 #   - Manual dispatch with optional force_rebuild flag
 #
-# Selectivity:
+# Selectivity, over every commit of the push (github.event.before..HEAD; a run
+# with no usable previous head compares the last commit):
 #   - base.Dockerfile changed         -> rebuild everything (base is parent)
+#   - a compose file or .dockerignore -> rebuild everything (every image's build
+#     changed                            arguments and build context)
 #   - dev/cpu.Dockerfile changed      -> rebuild cpu + cpu-dependents (rpi, riscv64)
 #   - dev/cuda.Dockerfile changed     -> rebuild cuda + jetson
 #   - dev/<x>.Dockerfile changed      -> rebuild only that image
@@ -47,6 +50,11 @@ on:
       - tools/py/poetry.lock
       - tools/py/pyproject.toml
       - ExternalDependencies.cmake
+      # The compose files hold every image's build arguments, and .dockerignore
+      # decides what each build context holds.
+      - docker-compose.yml
+      - docker-compose.ci-cache.yml
+      - .dockerignore
   workflow_dispatch:
     inputs:
       force_rebuild:
@@ -72,10 +80,11 @@ jobs:
       COMPOSE: docker compose -f docker-compose.yml -f docker-compose.ci-cache.yml
 
     steps:
+      # The whole history, so the push's previous head is there to compare.
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Prepare environment
         run: |
@@ -96,8 +105,19 @@ jobs:
       - name: Detect changed Dockerfiles
         run: |
           FORCE="${{ github.event.inputs.force_rebuild }}"
-          DIFF=$(git diff --name-only HEAD~1 HEAD -- docker/ tools/rust/Cargo.lock tools/rust/Cargo.toml tools/py/poetry.lock tools/py/pyproject.toml ExternalDependencies.cmake 2>/dev/null || echo "docker/base.Dockerfile")
-          echo "Changed docker files: $DIFF"
+          # Every commit of the push, as ci.yml compares it. A run with no
+          # usable previous head (a manual run, a new branch, a history that
+          # no longer holds it) compares the last commit; a diff that fails
+          # rebuilds everything.
+          BEFORE="${{ github.event.before }}"
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+               && git rev-parse -q --verify "$BEFORE^{commit}" >/dev/null; then
+            RANGE="$BEFORE..HEAD"
+          else
+            RANGE="HEAD~1..HEAD"
+          fi
+          DIFF=$(git diff --name-only "$RANGE" -- docker/ tools/rust/Cargo.lock tools/rust/Cargo.toml tools/py/poetry.lock tools/py/pyproject.toml ExternalDependencies.cmake docker-compose.yml docker-compose.ci-cache.yml .dockerignore 2>/dev/null || echo "docker/base.Dockerfile")
+          echo "Changed image inputs ($RANGE): $DIFF"
 
           changed() { echo "$DIFF" | grep -qF "$1" && echo "true" || echo "false"; }
 
@@ -107,8 +127,10 @@ jobs:
           # script (docker/scripts/), so a change to any must rebuild base (which
           # cascades to all) -- otherwise a stale cache or stale script survives.
           # The bake script is a COPY input with no edge in this name-matched
-          # graph, so it is mapped onto base explicitly here.
-          if echo "$DIFF" | grep -qE 'tools/rust/Cargo\.|tools/py/(poetry\.lock|pyproject\.toml)|ExternalDependencies\.cmake|docker/scripts/'; then
+          # graph, so it is mapped onto base explicitly here. The compose files
+          # (every image's build arguments) and .dockerignore (every build
+          # context) feed every image, so they rebuild base and everything too.
+          if echo "$DIFF" | grep -qE 'tools/rust/Cargo\.|tools/py/(poetry\.lock|pyproject\.toml)|ExternalDependencies\.cmake|docker/scripts/|docker-compose(\.ci-cache)?\.yml|\.dockerignore'; then
             BASE=true
           fi
           CPU=$(changed    "dev/cpu.Dockerfile")

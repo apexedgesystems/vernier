@@ -49,7 +49,6 @@ TEST_SLOWEST ?= 10
 
 # Python tools directory
 PY_TOOLS_DIR := tools/py
-PY_LIB_DIR   := $(BUILD_DIR)/lib/python
 
 # Rust tools: the cargo target folder test-rust and lint-rust share, so the
 # lint reuses what the tests built

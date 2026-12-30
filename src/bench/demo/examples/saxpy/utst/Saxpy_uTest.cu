@@ -4,7 +4,8 @@
  *
  * The three versions are only comparable as timings if they compute the same
  * thing, so this holds all of them to the CPU result at sizes that are not
- * multiples of a block: one element, a prime, and either side of 256.
+ * multiples of a block (one element, a prime, and either side of 256) and on
+ * empty input.
  *
  * The GPU versions need a device and skip without one; the CPU loop's own
  * check runs anywhere the target is built.
@@ -108,10 +109,10 @@ TEST_P(SaxpyCpuLoop, ComputesSaxpy) {
   }
 }
 
-/** @brief Lengths either side of a block, a prime, and one element. */
+/** @brief No element, one element, lengths either side of a block, and a prime. */
 const auto LENGTHS =
-    ::testing::Values(std::size_t{1}, std::size_t{7}, std::size_t{255}, std::size_t{256},
-                      std::size_t{257}, std::size_t{1000}, std::size_t{100003});
+    ::testing::Values(std::size_t{0}, std::size_t{1}, std::size_t{7}, std::size_t{255},
+                      std::size_t{256}, std::size_t{257}, std::size_t{1000}, std::size_t{100003});
 
 INSTANTIATE_TEST_SUITE_P(Lengths, SaxpyVersions, LENGTHS);
 INSTANTIATE_TEST_SUITE_P(Lengths, SaxpyCpuLoop, LENGTHS);

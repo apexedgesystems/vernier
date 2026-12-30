@@ -94,9 +94,14 @@ function (vernier_coverage_init)
 
     target_compile_options(
       vernier_coverage_flags
-      INTERFACE $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>: -fprofile-instr-generate
-                -fcoverage-mapping> $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C>>:
-                -fprofile-instr-generate -fcoverage-mapping>
+      INTERFACE $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:
+                -fprofile-instr-generate
+                -fcoverage-mapping
+                -fprofile-update=atomic>
+                $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C>>:
+                -fprofile-instr-generate
+                -fcoverage-mapping
+                -fprofile-update=atomic>
     )
 
     # Link options conditional on Clang linker (CUDA links with GCC)
@@ -137,174 +142,53 @@ function (vernier_coverage_register _test _lib)
 endfunction ()
 
 # ------------------------------------------------------------------------------
-# Internal: Generate coverage targets
+# Internal: coverage-report target
+#
+# One report over the C and C++ code of every mapped program and library, from
+# every profile in the build tree (make coverage removes the old ones first):
+# html/, summary.txt and lcov.info. It leaves out the build tree and the test
+# folders beside what VERNIER_COVERAGE_IGNORE_REGEX names, and holds nothing
+# that nvcc compiles. Code that only a child process runs reads as never run
+# when the child ends through _exit() or a signal: it writes no profile.
+#
+# llvm-cov reads one object, a relocatable link of the mapped targets' own. A
+# program that includes an inline function without calling it holds an empty map
+# of it, which gives way to a caller's map within one object only: over several,
+# llvm-cov warns of mismatched data and can report code that ran as never run.
 # ------------------------------------------------------------------------------
 function (_vernier_coverage_finalize)
-  if (NOT ENABLE_COVERAGE)
-    return()
-  endif ()
-
   get_property(_mappings GLOBAL PROPERTY VERNIER_COVERAGE_MAPPINGS)
   if (NOT _mappings)
     message(STATUS "[Coverage] No mappings registered (use COVERAGE_FOR in vernier_add_gtest)")
     return()
   endif ()
 
-  list(LENGTH _mappings _count)
-  message(STATUS "[Coverage] Generating targets for ${_count} mapping(s)")
+  string(REPLACE ":" ";" _targets "${_mappings}")
+  list(REMOVE_DUPLICATES _targets)
+  set(_objects "")
+  foreach (_target IN LISTS _targets)
+    get_target_property(_type ${_target} TYPE)
+    if (NOT _type STREQUAL "INTERFACE_LIBRARY")
+      list(APPEND _objects "$<TARGET_OBJECTS:${_target}>")
+    endif ()
+  endforeach ()
 
-  file(MAKE_DIRECTORY "${VERNIER_COVERAGE_OUTPUT_DIR}")
-
-  # Write manifest
-  set(_manifest "${VERNIER_COVERAGE_OUTPUT_DIR}/manifest.cmake")
-  _vernier_coverage_write_manifest("${_manifest}" "${_mappings}")
-
-  # Write generator script
-  set(_generator "${VERNIER_COVERAGE_OUTPUT_DIR}/generate_report.cmake")
-  _vernier_coverage_write_generator("${_generator}")
-
-  # Target: coverage-report
+  set(_out "${VERNIER_COVERAGE_OUTPUT_DIR}")
+  set(_map "${_out}/coverage.o")
+  set(_profile "${_out}/merged.profdata")
+  set(_ignored "${VERNIER_COVERAGE_IGNORE_REGEX}|${CMAKE_BINARY_DIR}/.*|.*/[udp]tst/.*")
+  set(_input "${_map}" "-instr-profile=${_profile}" "-ignore-filename-regex=${_ignored}")
   add_custom_target(
     coverage-report
-    COMMAND ${CMAKE_COMMAND} -DMANIFEST=${_manifest} -P "${_generator}"
-    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-    COMMENT "[Coverage] Generating reports..."
-    VERBATIM
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${_out}"
+    COMMAND "${CMAKE_LINKER}" -r --strip-debug -z muldefs -o "${_map}" ${_objects}
+    COMMAND find "${CMAKE_BINARY_DIR}" -name "*.profraw" -exec "${VERNIER_LLVM_PROFDATA}" merge
+            -sparse -o "${_profile}" {} +
+    COMMAND "${VERNIER_LLVM_COV}" show ${_input} -format=html "-output-dir=${_out}/html"
+    COMMAND "${VERNIER_LLVM_COV}" report ${_input} > "${_out}/summary.txt"
+    COMMAND "${VERNIER_LLVM_COV}" export ${_input} -format=lcov > "${_out}/lcov.info"
+    COMMENT "[Coverage] Writing ${_out}/html/index.html, summary.txt and lcov.info"
+    VERBATIM COMMAND_EXPAND_LISTS
   )
-
-  # Target: coverage-clean
-  add_custom_target(
-    coverage-clean
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${VERNIER_COVERAGE_OUTPUT_DIR}"
-    COMMAND find "${CMAKE_BINARY_DIR}" -name "*.profraw" -delete 2>/dev/null || true
-    COMMENT "[Coverage] Cleaning artifacts..."
-    VERBATIM
-  )
-endfunction ()
-
-# ------------------------------------------------------------------------------
-# Internal: Write manifest
-# ------------------------------------------------------------------------------
-function (_vernier_coverage_write_manifest _file _mappings)
-  set(_content "# Coverage manifest (auto-generated)\n")
-  string(APPEND _content "set(COVERAGE_MAPPINGS\n")
-  foreach (_m IN LISTS _mappings)
-    string(APPEND _content "  \"${_m}\"\n")
-  endforeach ()
-  string(APPEND _content ")\n")
-  string(APPEND _content "set(LLVM_PROFDATA \"${VERNIER_LLVM_PROFDATA}\")\n")
-  string(APPEND _content "set(LLVM_COV \"${VERNIER_LLVM_COV}\")\n")
-  string(APPEND _content "set(OUTPUT_DIR \"${VERNIER_COVERAGE_OUTPUT_DIR}\")\n")
-  string(APPEND _content "set(IGNORE_REGEX \"${VERNIER_COVERAGE_IGNORE_REGEX}\")\n")
-  string(APPEND _content "set(BUILD_DIR \"${CMAKE_BINARY_DIR}\")\n")
-  string(APPEND _content "set(LIB_DIR \"${CMAKE_LIBRARY_OUTPUT_DIRECTORY}\")\n")
-  # Each test program where it is built: bin/tests, or bin/dtests for a
-  # component test program.
-  foreach (_m IN LISTS _mappings)
-    string(REGEX REPLACE ":.*" "" _test "${_m}")
-    string(APPEND _content "set(TEST_FILE_${_test} \"$<TARGET_FILE:${_test}>\")\n")
-  endforeach ()
-  file(
-    GENERATE
-    OUTPUT "${_file}"
-    CONTENT "${_content}"
-  )
-endfunction ()
-
-# ------------------------------------------------------------------------------
-# Internal: Write report generator script
-# ------------------------------------------------------------------------------
-function (_vernier_coverage_write_generator _file)
-  set(_script
-      [=[
-# Coverage report generator (auto-generated)
-cmake_minimum_required(VERSION 3.20)
-
-if (NOT DEFINED MANIFEST)
-  message(FATAL_ERROR "MANIFEST not defined")
-endif ()
-include("${MANIFEST}")
-
-# Find .profraw files
-file(GLOB_RECURSE _profraw "${BUILD_DIR}/*.profraw")
-list(LENGTH _profraw _count)
-
-if (_count EQUAL 0)
-  message(FATAL_ERROR "[Coverage] No .profraw files found. Run tests first.")
-endif ()
-
-message(STATUS "[Coverage] Found ${_count} .profraw file(s)")
-
-# Merge into single profdata
-set(_profdata "${OUTPUT_DIR}/merged.profdata")
-execute_process(
-  COMMAND "${LLVM_PROFDATA}" merge -sparse ${_profraw} -o "${_profdata}"
-  RESULT_VARIABLE _rc
-)
-if (NOT _rc EQUAL 0)
-  message(FATAL_ERROR "[Coverage] profdata merge failed")
-endif ()
-
-message(STATUS "[Coverage] Merged: ${_profdata}")
-
-# Generate per-module reports
-foreach (_mapping IN LISTS COVERAGE_MAPPINGS)
-  string(REPLACE ":" ";" _parts "${_mapping}")
-  list(GET _parts 0 _test)
-  list(GET _parts 1 _lib)
-
-  set(_test_exe "${TEST_FILE_${_test}}")
-  set(_lib_so "${LIB_DIR}/lib${_lib}.so")
-
-  if (NOT EXISTS "${_test_exe}")
-    message(WARNING "[Coverage] Test not found: ${_test_exe}")
-    continue()
-  endif ()
-
-  if (NOT EXISTS "${_lib_so}")
-    message(WARNING "[Coverage] Library not found: ${_lib_so}")
-    continue()
-  endif ()
-
-  set(_out "${OUTPUT_DIR}/${_lib}")
-  file(MAKE_DIRECTORY "${_out}/html")
-
-  # HTML report
-  execute_process(
-    COMMAND "${LLVM_COV}" show "${_test_exe}"
-      "-instr-profile=${_profdata}"
-      "-format=html"
-      "-output-dir=${_out}/html"
-      "-ignore-filename-regex=${IGNORE_REGEX}"
-      "-object=${_lib_so}"
-    OUTPUT_QUIET ERROR_QUIET
-  )
-
-  # Text summary
-  execute_process(
-    COMMAND "${LLVM_COV}" report "${_test_exe}"
-      "-instr-profile=${_profdata}"
-      "-ignore-filename-regex=${IGNORE_REGEX}"
-      "-object=${_lib_so}"
-    OUTPUT_FILE "${_out}/summary.txt"
-  )
-
-  # LCOV for CI
-  execute_process(
-    COMMAND "${LLVM_COV}" export "${_test_exe}"
-      "-instr-profile=${_profdata}"
-      "-ignore-filename-regex=${IGNORE_REGEX}"
-      "-object=${_lib_so}"
-      "-format=lcov"
-    OUTPUT_FILE "${_out}/lcov.info"
-    ERROR_QUIET
-  )
-
-  message(STATUS "[Coverage] Generated: ${_out}/html/index.html")
-endforeach ()
-
-message(STATUS "[Coverage] Reports: ${OUTPUT_DIR}")
-]=]
-  )
-  file(WRITE "${_file}" "${_script}")
+  add_dependencies(coverage-report ${_targets})
 endfunction ()

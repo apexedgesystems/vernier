@@ -71,7 +71,9 @@ vernier_add_gtest(
 # its worker aborts under valgrind before its tests start: the negative
 # control. Both carry the build's sanitizer setting, on which the check skips,
 # since a sanitizer's instrumentation would be counted too. Both tests run
-# valgrind: component tests.
+# valgrind: component tests. The check waits for its counting runs without a
+# bound (CallgrindRuns.hpp), so a hung valgrind ends at each test's TIMEOUT of
+# 300 s, far above the few seconds a run takes, not at CTest's 1500 s default.
 # ------------------------------------------------------------------------------
 
 set(JOIN_COUNT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/JoinInstructionCounts.cpp")
@@ -113,7 +115,7 @@ if (TARGET JoinInstructionCounts)
   # into a skip.
   set_tests_properties(
     CallgrindDemoInstructionCountsTest
-    PROPERTIES LABELS "callgrind;demo;component" SKIP_REGULAR_EXPRESSION
+    PROPERTIES LABELS "callgrind;demo;component" TIMEOUT 300 SKIP_REGULAR_EXPRESSION
                "\\[  SKIPPED \\] JoinInstructionCounts\\.UnderCallgrind"
   )
 endif ()
@@ -150,6 +152,8 @@ if (TARGET JoinInstructionCountsStartupFault)
     PROPERTIES
       LABELS
       "callgrind;component"
+      TIMEOUT
+      300
       PASS_REGULAR_EXPRESSION
       "counting worker did not start under callgrind.*StartupFaultUnderValgrind: aborting before the tests start, as intended.*\\[  FAILED  \\] JoinInstructionCounts\\.UnderCallgrind"
       SKIP_REGULAR_EXPRESSION

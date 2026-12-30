@@ -63,7 +63,12 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall> $<$<COMPILE_LANGUAGE:CXX>:-
 # ------------------------------------------------------------------------------
 # Shared libraries
 # ------------------------------------------------------------------------------
-option(BUILD_SHARED_LIBS "Build shared libraries" ON)
+# A project that fetches vernier keeps its own setting for its libraries.
+if (PROJECT_IS_TOP_LEVEL)
+  option(BUILD_SHARED_LIBS "Build shared libraries" ON)
+elseif (NOT DEFINED BUILD_SHARED_LIBS)
+  set(BUILD_SHARED_LIBS ON)
+endif ()
 
 # ------------------------------------------------------------------------------
 # Feature toggles
@@ -125,15 +130,7 @@ if (VERNIER_BUILD_GPU)
     set(CMAKE_CUDA_STANDARD 20)
     set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
-    option(CUDA_KEEP_INTERMEDIATES "Keep NVCC intermediate files" ON)
-    set(_nvcc_keep "")
-    if (CUDA_KEEP_INTERMEDIATES)
-      set(NVCC_TMP_DIR "${CMAKE_BINARY_DIR}/nvcc")
-      file(MAKE_DIRECTORY "${NVCC_TMP_DIR}")
-      set(_nvcc_keep "--keep --keep-dir=${NVCC_TMP_DIR}")
-    endif ()
-
-    set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr ${_nvcc_keep}")
+    set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
     set(CMAKE_CUDA_FLAGS_DEBUG "${CMAKE_CUDA_FLAGS_DEBUG} -G")
     set(CMAKE_CUDA_FLAGS_RELWITHDEBINFO "${CMAKE_CUDA_FLAGS_RELWITHDEBINFO} -lineinfo -DNDEBUG")
     set(CMAKE_CUDA_FLAGS_RELEASE "${CMAKE_CUDA_FLAGS_RELEASE} --use_fast_math -DNDEBUG")

@@ -52,6 +52,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   median whose two middle values lie either side of zero only within 1/256 of
   their magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `make format-check` also reads the workflows, the compose files and
+  `CMakePresets.json`, and fails on a dependency tag that can move, such as
+  `v1` or `1.x`. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `make debug`, and every other preset build, sets `VERNIER_BUILD_GPU=ON` and
+  `ENABLE_COVERAGE=OFF`, whatever its folder was last configured with. To build
+  without the GPU, pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `BenchmarkCPU_PTEST` has one cache case,
+  `CacheSweep.LoadCostRisesWithEachLevel`, in place of `CacheEffects.*`,
+  `CacheHierarchy.*`, `Sizes/PayloadScaling.*`, `MemoryBandwidth.SequentialRead`
+  and `MemoryBandwidth.StridedRead`, and no `BranchPrediction.*` cases.
+  Re-record a baseline that holds a removed row.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - Building vernier from source, also through `FetchContent`, compiles in
   valgrind's client requests for `callgrind` and `helgrind` when valgrind's
   headers are installed and work for the target; otherwise the library is built
@@ -421,6 +434,25 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   the Rust CI job and `make verify` run it after the Rust tests.
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
 
+### Removed
+
+- **Breaking:** The `PC_SCOPE` variable of `make format` and
+  `make format-check`, which run over the files git tracks. Add a new file to
+  git to have it checked, and for part of the tree run
+  `pre-commit run --hook-stage manual --files <files>`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- **Breaking:** The `CUDA_KEEP_INTERMEDIATES` option; GPU builds keep no nvcc
+  intermediates. To keep them, configure with
+  `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- **Breaking:** `make clean-upx`. `make clean` removes the UPX copies with the
+  rest of each build; to remove them alone, run
+  `find build -name '*.upx' -delete`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- **Breaking:** `make static` and `make compose-static` are removed. Drop
+  those calls or run scan-build around a build.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+
 ### Fixed
 
 - **Breaking:** The benchmark's numeric flags exit 2 on a value that is not a
@@ -429,6 +461,26 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `make coverage` writes one report on the host C++ code of its test programs
+  and their libraries, test sources aside, from its own run alone, whatever
+  `GTEST_FILTER` is set to, and fails when a test fails. Read it in the build
+  folder's `coverage/`, not in a folder per library below that; after a failed
+  test, `make -i coverage` still writes it.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `FetchContent` of vernier leaves the fetching project's libraries, compiler
+  launchers and `docs` target alone. A project whose own libraries were shared
+  only through vernier sets `BUILD_SHARED_LIBS=ON` itself.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `find_package(vernier)` of a package built with the CUDA toolkit takes NVML
+  from the consumer's toolkit instead of a path of the build machine, and does
+  not need its `CUDA::nvtx3` target, which CMake defines from 3.25. Without a
+  toolkit it stops and asks for `CUDAToolkit_ROOT`; use a package built without
+  CUDA there. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `make docker-lint` and `make docker-validate` fail on a hadolint error.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `bench init` writes a `.bench.yaml` whose commented `gtest_filter` example
+  names cases `BenchmarkCPU_PTEST` has.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `MultiGpuMetrics::p2pEnabled` is true only when, after `withP2PAccess()`, a
   pair of the measured devices has peer access, and the console's
   `P2P enabled:` line then reads `yes`, otherwise `no`.
@@ -850,8 +902,7 @@ heaptrack` passed. It reports
   `make format-check` and `make verify` failed until the directory was
   deleted, and black and isort rewrote the environment's Python files in
   place while reporting "Passed" (pre-commit detects changes through git,
-  which ignores the environment). A `.venv` is now skipped at any depth, also
-  in a scan narrowed with `PC_SCOPE`.
+  which ignores the environment). A `.venv` is now skipped at any depth.
 - **A release cannot publish with an asset missing** -- the v1.0.3 release
   carries six assets and no Python wheel: the wheel was built under the Python
   tools' own version, the upload list named it by the project version, and an

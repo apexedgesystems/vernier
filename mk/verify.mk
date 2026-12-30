@@ -15,7 +15,8 @@
 #           file holds a program (tools/build/README.md, "The Make rule").
 #   C++     make debug, testp, test-heap in dev: the debug tree builds with the
 #           GPU off and its unit tests pass, and the allocator-dependent unit
-#           cases pass with tcmalloc linked.
+#           cases pass with tcmalloc linked. The presets name the GPU on, so
+#           the next make debug on a GPU host registers its tests again.
 #   Tools   make tools-check in dev: the debug build made every CLI tool.
 #   ASan    make asan in dev: the unit selection passes under AddressSanitizer
 #           with no report.
@@ -84,7 +85,8 @@ verify:
 	$(call log,verify,C++ lane: debug build + testp + test-heap [dev with GPU off])
 	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev \
 	  make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF -DVERNIER_USE_VALGRIND_REQUESTS=ON"
-	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make testp
+	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev \
+	  make testp CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"
 	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev \
 	  make test-heap CMAKE_EXTRA_ARGS="-DVERNIER_USE_VALGRIND_REQUESTS=ON"
 	$(call log,verify,Rust lane: tests and clippy [ci-build])
