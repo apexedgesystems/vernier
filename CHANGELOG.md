@@ -51,6 +51,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   whose two middle values lie either side of zero only within 1/256 of their
   magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** `CUDA_KEEP_INTERMEDIATES` is off by default and keeps nvcc's
+  intermediate files in each target's object folder, because in one folder for
+  the whole build a compile could take another's files and give a wrong object.
+  To keep them, configure with `-DCUDA_KEEP_INTERMEDIATES=ON`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make format` and `make format-check` run over the files git tracks. For files
   not added to git, name their folder: `make format PC_SCOPE=<folder>`.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
@@ -428,13 +433,6 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - `make lint-rust` runs clippy over the Rust tools, every warning an error;
   the Rust CI job and `make verify` run it after the Rust tests.
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
-
-### Removed
-
-- **Breaking:** The `CUDA_KEEP_INTERMEDIATES` option; GPU builds keep no nvcc
-  intermediates. To keep them, configure with
-  `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 
 ### Fixed
 

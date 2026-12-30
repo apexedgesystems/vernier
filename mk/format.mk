@@ -16,8 +16,7 @@ FORMAT_MK_GUARD := 1
 # Folders or files to run over: make format PC_SCOPE="src/monitor tools"
 PC_SCOPE ?=
 
-# Usage: $(call _pre_commit,extra-args). A name in PC_SCOPE that no file git
-# tracks or would add is under is an error.
+# Usage: $(call _pre_commit,extra-args). Fails on a PC_SCOPE name without files.
 _pre_commit = $(if $(PC_SCOPE),git ls-files -z -co --exclude-standard --error-unmatch -- \
   $(PC_SCOPE) | xargs -0 -r pre-commit run $(1) --files,pre-commit run $(1) --all-files)
 
