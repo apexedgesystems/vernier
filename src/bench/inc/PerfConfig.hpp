@@ -542,6 +542,7 @@ struct ReadinessRow {
  *  - Split DWARF: whether that debug info is in .dwo files
  *
  * The two rows on debug info say "not verified" where the file cannot tell.
+ * Defined in libbench: a program that calls it directly links vernier::bench.
  *
  * @note NOT RT-safe (file I/O).
  */
