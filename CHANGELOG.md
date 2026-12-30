@@ -440,6 +440,16 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- The replay metric list (`ReplayMetrics`, `--profile-args replay`) asks ncu for
+  `smsp__thread_inst_executed_per_inst_executed.pct`,
+  `smsp__inst_executed_pipe_alu.avg.pct_of_peak_sustained_elapsed` and
+  `smsp__inst_executed_pipe_fma.avg.pct_of_peak_sustained_elapsed` in place of
+  `smsp__average_warps_issue_stalled_per_issue_active.pct`,
+  `smsp__inst_executed_pipe_alu_pred_on.avg.pct_of_peak_sustained_elapsed` and
+  `smsp__inst_executed_pipe_fma_type_fp32.avg.pct_of_peak_sustained_elapsed`,
+  which ncu leaves out of its report without an error. Use the new names in a
+  metric list of your own.
+  ([#73](https://github.com/apexedgesystems/vernier/pull/73))
 - `ScopeStats::minVal` is the least value of a monitor row whose values are all
   above 1e18, instead of 1e18.
 - The `iwyu-local` pre-commit hook names, through clang-tidy, the includes each
