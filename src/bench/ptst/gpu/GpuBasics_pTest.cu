@@ -11,6 +11,7 @@
  *  - Host-to-device and device-to-host transfers
  *  - CPU baseline comparison and speedup calculation (GpuSpeedup)
  *  - Basic occupancy tracking
+ *  - Leaving the occupancy estimate or the copies' rate out of a row
  *
  * Expected behavior:
  *  - GPU kernels execute correctly
@@ -209,6 +210,75 @@ PERF_GPU_TEST(GpuBasics, OccupancyTracking) {
       << "Occupancy too low for simple kernel: " << occ.achievedOccupancy;
 
   // Cleanup
+  cudaFree(d_x);
+  cudaFree(d_y);
+}
+
+/**
+ * @brief A row without its occupancy estimate, and one without its copies' rate
+ *
+ * PerfGpuConfig::captureOccupancy and captureMemoryBandwidth each leave one
+ * cell of a row empty when they are off; the copies are counted and timed
+ * either way. The saxpy is measured with both on, then with each off:
+ *   @code{.sh}
+ *   ./build/native-linux-release/bin/ptests/BenchmarkGPU_PTEST \
+ *       --gtest_filter=GpuBasics.CaptureSwitches --csv switches.csv
+ *   @endcode
+ *
+ * @test CaptureSwitches
+ *
+ * Validates:
+ *  - Each measurement counts the same copied bytes and times its copies
+ *  - The occupancy estimate is there except with captureOccupancy off
+ */
+PERF_GPU_TEST(GpuBasics, CaptureSwitches) {
+  const int N = 256 * 1024;
+  const size_t SIZE = N * sizeof(float);
+  std::vector<float> h_x(N, 2.0f);
+  std::vector<float> h_y(N, 1.0f);
+  float* d_x = nullptr;
+  float* d_y = nullptr;
+  ASSERT_EQ(cudaMalloc(&d_x, SIZE), cudaSuccess);
+  ASSERT_EQ(cudaMalloc(&d_y, SIZE), cudaSuccess);
+  const dim3 block(256);
+  const dim3 grid((N + block.x - 1) / block.x);
+
+  // No flag sets the two switches. A case copies the process's GPU settings
+  // when it is built: they change before that, and the run's own go back after.
+  const ub::PerfGpuConfig RUN = ub::detail::getGlobalGpuConfig();
+  const auto MEASURE = [&](const ub::PerfGpuConfig& settings, const char* label) {
+    ub::detail::setGlobalGpuConfig(settings);
+    UB_PERF_GPU_GUARD(perf);
+    ub::detail::setGlobalGpuConfig(RUN);
+
+    const auto LAUNCH = [&](cudaStream_t s) {
+      saxpyKernel<<<grid, block, 0, s>>>(2.5f, d_x, d_y, N);
+    };
+    perf.cudaWarmup(LAUNCH);
+    const auto RESULT = perf.cudaKernel(LAUNCH, label)
+                            .withHostToDevice(h_x.data(), d_x, SIZE)
+                            .withHostToDevice(h_y.data(), d_y, SIZE)
+                            .withDeviceToHost(d_y, h_y.data(), SIZE)
+                            .withLaunchConfig(grid, block)
+                            .measure();
+
+    const auto& COPIES = RESULT.stats.transfers;
+    EXPECT_EQ(COPIES.h2dBytes, 2 * SIZE) << label;
+    EXPECT_EQ(COPIES.d2hBytes, SIZE) << label;
+    EXPECT_GT(RESULT.transferTimeUs, 0.0) << label;
+    EXPECT_EQ(RESULT.stats.occupancy.achievedOccupancy > 0.0, settings.captureOccupancy) << label;
+    std::printf("[GpuBasics.CaptureSwitches] %s: %zu bytes copied in %.1f us\n", label,
+                COPIES.h2dBytes + COPIES.d2hBytes, RESULT.transferTimeUs);
+  };
+
+  MEASURE(RUN, "both");
+  ub::PerfGpuConfig noOccupancy = RUN;
+  noOccupancy.captureOccupancy = false;
+  MEASURE(noOccupancy, "no_occupancy");
+  ub::PerfGpuConfig noCopyRate = RUN;
+  noCopyRate.captureMemoryBandwidth = false;
+  MEASURE(noCopyRate, "no_copy_rate");
+
   cudaFree(d_x);
   cudaFree(d_y);
 }

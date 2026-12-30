@@ -890,7 +890,9 @@ them ([Understanding GPU Metrics](GPU_GUIDE.md#understanding-gpu-metrics)),
 and [walkthrough 19](../demo/docs/19_CUPTI_KERNEL_METRICS.md) reads them in
 a run. Under Nsight Compute (ncu) a GPU row also leaves `kernelTimeUs`,
 `transferTimeUs`, `speedupVsCpu`, `memBandwidthGBs`, `multiGpuEfficiency` and
-`p2pBandwidthGBs` empty ([Base Columns](#base-columns)).
+`p2pBandwidthGBs` empty ([Base Columns](#base-columns)). A case built with
+`PerfGpuConfig::captureOccupancy` or `captureMemoryBandwidth` off leaves
+`occupancy` or `memBandwidthGBs` empty.
 
 | Column              | Type   | Description                                                                                                                     |
 | ------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------- |
