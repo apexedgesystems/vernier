@@ -425,8 +425,8 @@ average over its 14 launches, with the other sections and rows cut:
     Block Limit Warps                     block    6.00    6.00    6.00
     Theoretical Active Warps per SM        warp   48.00   48.00   48.00
     Theoretical Occupancy                     %  100.00  100.00  100.00
-    Achieved Occupancy                        %   76.53   78.56   77.16
-    Achieved Active Warps Per SM           warp   36.74   37.71   37.04
+    Achieved Occupancy                        %   76.52   79.06   77.82
+    Achieved Active Warps Per SM           warp   36.73   37.95   37.36
     ------------------------------- ----------- ------- ------- -------
 
   unnamed>::saxpyKernel(float, const float *, float *, unsigned long) (1048576, 1, 1)x(1, 1, 1), Device 0, CC 11.0, Invocations 14
@@ -454,8 +454,8 @@ average over its 14 launches, with the other sections and rows cut:
     Block Limit Warps                     block   48.00   48.00   48.00
     Theoretical Active Warps per SM        warp   24.00   24.00   24.00
     Theoretical Occupancy                     %   50.00   50.00   50.00
-    Achieved Occupancy                        %   28.54   29.93   29.16
-    Achieved Active Warps Per SM           warp   13.70   14.37   14.00
+    Achieved Occupancy                        %   28.58   29.48   29.04
+    Achieved Active Warps Per SM           warp   13.72   14.15   13.94
     ------------------------------- ----------- ------- ------- -------
 ```
 
@@ -498,8 +498,8 @@ What it says:
   is 31/32).
 - **Occupancy.** An SM here holds at most 24 blocks (`Block Limit SM`) and 48
   warps. One-warp blocks fill 24 of the 48 warp slots: theoretical occupancy
-  50%, and 28.54% to 29.93% achieved. Blocks of 256 threads are eight warps,
-  six blocks fill all 48 slots: 100% theoretical, 76.53% to 78.56% achieved.
+  50%, and 28.58% to 29.48% achieved. Blocks of 256 threads are eight warps,
+  six blocks fill all 48 slots: 100% theoretical, 76.52% to 79.06% achieved.
   The harness's `occupancy` column in Step 1 is the theoretical figure (0.5
   and 1.0); the achieved figure is `ncu`'s measurement.
 
@@ -630,11 +630,11 @@ the occupancy rows of the two shapes:
 ```
 source,report,file,kernel,instances,time_total_ns,time_avg_ns,time_pct,average,block_size,cc,device,grid_size,host_name,invocations,maximum,metric_name,metric_unit,minimum,process_id,process_name,section_name
 ...
-ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,100.00,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,100.00,Theoretical Occupancy,%,100.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
-ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,77.16,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,78.56,Achieved Occupancy,%,76.53,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,100.00,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,100.00,Theoretical Occupancy,%,100.00,23043,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,77.82,"(256, 1, 1)",11.0,0,"(4096, 1, 1)",127.0.0.1,14,79.06,Achieved Occupancy,%,76.52,23043,BenchDemo_Gpu_02_NsightProfiler,Occupancy
 ...
-ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,50.00,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,50.00,Theoretical Occupancy,%,50.00,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
-ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,29.16,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,29.93,Achieved Occupancy,%,28.54,634735,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,50.00,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,50.00,Theoretical Occupancy,%,50.00,23043,BenchDemo_Gpu_02_NsightProfiler,Occupancy
+ncu,per_kernel,bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep,"unnamed>::saxpyKernel(float, const float *, float *, unsigned long)",,,,,29.04,"(1, 1, 1)",11.0,0,"(1048576, 1, 1)",127.0.0.1,14,29.48,Achieved Occupancy,%,28.58,23043,BenchDemo_Gpu_02_NsightProfiler,Occupancy
 ...
 ```
 
@@ -654,7 +654,7 @@ the same missing column.
 | `G1`'s CUDA calls                             | two `cudaMalloc`, two `cudaHostAlloc`, one stream once; three `cudaMemcpyAsync`, one launch, one wait a call   | the same                                                                                     |
 | launch shapes (Nsight Compute)                | `(1048576, 1, 1)x(1, 1, 1)` and `(4096, 1, 1)x(256, 1, 1)`                                                     | the same                                                                                     |
 | theoretical occupancy (ncu; the CSV's column) | 50% and 100% (0.5 and 1.0)                                                                                     | depends on the GPU's limits                                                                  |
-| achieved occupancy (ncu)                      | 28.54% to 29.93% and 76.53% to 78.56% over 14 launches each                                                    | depends on the GPU                                                                           |
+| achieved occupancy (ncu)                      | 28.58% to 29.48% and 76.52% to 79.06% over 14 launches each                                                    | depends on the GPU                                                                           |
 | kernel alone, one thread vs 256 per block     | 142.0x; 137.9x to 143.2x over six runs, clocks locked; 138.0x to 138.8x over four, clocks left to the governor | one thread per block stays far slower: the demo fails unless it is more than 30 times slower |
 | `G0` vs `G1` end to end                       | 5.4x; 5.3x to 5.4x over six runs, clocks locked (below)                                                        | depends on what the copies cost there                                                        |
 | absolute times                                | 3,432 / 630 / 2,992 / 20.6 us                                                                                  | will differ                                                                                  |
