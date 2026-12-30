@@ -9,6 +9,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** Building vernier from source, also through `FetchContent`, stops
+  at configure without valgrind's headers. Install the `valgrind` package, or
+  pass `-DVERNIER_USE_VALGRIND_REQUESTS=OFF`, which builds the library without
+  its in-process callgrind and helgrind requests.
+  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
   headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
@@ -52,9 +57,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   median whose two middle values lie either side of zero only within 1/256 of
   their magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
-- Building vernier from source needs valgrind's headers (`apt install valgrind`);
-  `-DVERNIER_USE_VALGRIND_REQUESTS=OFF` builds it without them.
-  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))
