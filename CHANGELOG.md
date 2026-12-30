@@ -54,6 +54,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - Building vernier from source needs valgrind's headers (`apt install valgrind`);
   `-DVERNIER_USE_VALGRIND_REQUESTS=OFF` builds it without them.
+  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))
