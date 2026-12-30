@@ -130,19 +130,23 @@ if (VERNIER_LINK_TCMALLOC)
   endif ()
 endif ()
 
-# valgrind's client requests (VERNIER_USE_VALGRIND_REQUESTS) need its headers.
-# Off defines NVALGRIND, valgrind's own macro for compiling them out, for this
-# directory: the tests build as the library does, and no consumer inherits it.
+# valgrind's client requests (VERNIER_USE_VALGRIND_REQUESTS) need three of its
+# headers, from one directory. Off defines NVALGRIND, valgrind's own macro for
+# compiling them out, for this directory: the tests build as the library does,
+# and no consumer inherits it.
 if (VERNIER_USE_VALGRIND_REQUESTS)
   find_path(VALGRIND_INCLUDE_DIR valgrind/callgrind.h)
-  if (NOT VALGRIND_INCLUDE_DIR)
-    message(
-      FATAL_ERROR
-        "VERNIER_USE_VALGRIND_REQUESTS=ON but valgrind/callgrind.h was not found: install "
-        "valgrind (apt install valgrind), or configure with -DVERNIER_USE_VALGRIND_REQUESTS=OFF "
-        "to build without valgrind's client requests"
-    )
-  endif ()
+  foreach (_header valgrind.h callgrind.h helgrind.h)
+    if (NOT EXISTS "${VALGRIND_INCLUDE_DIR}/valgrind/${_header}")
+      message(
+        FATAL_ERROR
+          "VERNIER_USE_VALGRIND_REQUESTS=ON but valgrind/${_header} was not found "
+          "(VALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR}): install valgrind (apt install "
+          "valgrind), or configure with -DVERNIER_USE_VALGRIND_REQUESTS=OFF to build without "
+          "valgrind's client requests"
+      )
+    endif ()
+  endforeach ()
   target_include_directories(${LIB_NAME} PRIVATE "${VALGRIND_INCLUDE_DIR}")
 else ()
   add_compile_definitions(NVALGRIND)
