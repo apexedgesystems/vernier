@@ -840,6 +840,15 @@ if (cfg.quickMode) {
 std::printf("Running with %d cycles\n", cfg.cycles);
 ```
 
+`perf.config()` gives a test its case's settings. `console`, `nonBlocking` and
+`minLevel` are there for the benchmark alone: Vernier records them in the CSV
+and gives them no meaning of its own. `CoreFeatures.LoggerSettings`
+([`CoreFeatures_pTest.cpp`](../ptst/cpu/CoreFeatures_pTest.cpp)) measures a
+small logger that follows them: given
+`--console --nonblocking --min-level WARNING`, a call logs three lines instead
+of four and keeps them in memory instead of writing each, and the run prints
+the last call's.
+
 ### Command-Line Flag Reference
 
 **Core flags:**

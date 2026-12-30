@@ -4,11 +4,13 @@
 # The rows a benchmark publishes for its completed measurements, checked end to
 # end through a fixture benchmark with its own PERF_MAIN whose tests measure in
 # each shape that decides how rows are named. The checks run the fixture as a
-# child; its own Rows.* cases are never registered. Both are component tests:
-# a benchmark run end to end, and the CLI's suite built and run by cargo.
+# child; its own Rows.* cases are never registered. The sample whose logger
+# follows the logging flags (../../ptst) is run the same way. All are component
+# tests: benchmarks run end to end, and the CLI's suite built and run by cargo.
 #
 # Targets: MeasurementRowsProbe (fixture), TestMeasurementRows
-# Tests:   MeasurementRows.Publication, MeasurementRows.CliAgreement
+# Tests:   MeasurementRows.Publication, MeasurementRows.LoggerSettings,
+#          MeasurementRows.CliAgreement
 # ==============================================================================
 
 include(vernier/All)
@@ -36,10 +38,11 @@ if (NOT TARGET MeasurementRowsProbe)
 endif ()
 
 # ------------------------------------------------------------------------------
-# Publication (1 test)
+# Publication and Logger Settings (2 tests)
 # ------------------------------------------------------------------------------
 # Runs the fixture and checks its CSV, end-of-run table and footer against the
-# measurements it reports; needs no CLI tool.
+# measurements it reports, and the sample CoreFeatures.LoggerSettings with and
+# without its flags; needs no CLI tool.
 # ------------------------------------------------------------------------------
 
 vernier_add_gtest(
@@ -55,8 +58,9 @@ vernier_add_gtest(
 )
 target_compile_definitions(
   TestMeasurementRows PRIVATE MEASUREMENT_ROWS_PROBE="$<TARGET_FILE:MeasurementRowsProbe>"
+                              LOGGER_SAMPLE="$<TARGET_FILE:BenchmarkCPU_PTEST>"
 )
-add_dependencies(TestMeasurementRows MeasurementRowsProbe)
+add_dependencies(TestMeasurementRows MeasurementRowsProbe BenchmarkCPU_PTEST)
 
 # ------------------------------------------------------------------------------
 # CLI Agreement (1 test, where the CLI tools are built)

@@ -1,7 +1,8 @@
 /**
  * @file MeasurementRows_uTest.cpp
  * @brief The measurement-rows fixture run as a child: its CSV, end-of-run
- *        table and footer checked against the measurements it reports.
+ *        table and footer checked against the measurements it reports. And the
+ *        sample whose logger follows the logging flags, run the same way.
  *
  * Notes:
  *  - The fixture (MEASUREMENT_ROWS_PROBE) prints "[rows-probe] median=<m>
@@ -28,6 +29,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -36,9 +38,14 @@
 #ifndef MEASUREMENT_ROWS_PROBE
 #error "MEASUREMENT_ROWS_PROBE must name the measurement-rows fixture"
 #endif
+#ifndef LOGGER_SAMPLE
+#error "LOGGER_SAMPLE must name the program that holds CoreFeatures.LoggerSettings"
+#endif
 
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
+using ::testing::HasSubstr;
+using ::testing::Not;
 
 namespace fs = std::filesystem;
 
@@ -84,6 +91,22 @@ constexpr const char* SEPARATE_CASE_SIZES[] = {"64", "256", "1024"};
 
 namespace {
 
+/// A private directory for one test's runs; empty when it cannot be made.
+fs::path makeRunsDir() {
+  std::string name = (fs::temp_directory_path() / "vernier-measurement-rows-XXXXXX").string();
+  return ::mkdtemp(name.data()) == nullptr ? fs::path{} : fs::path{name};
+}
+
+/// Removes @p dir when the test passed; keeps it and prints its path otherwise.
+void endRuns(const fs::path& dir) {
+  if (::testing::Test::HasFailure()) {
+    std::printf("the runs are kept in %s\n", dir.c_str());
+    return;
+  }
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
 /// What one run of the fixture left: its exit status (-1 when it did not
 /// exit) and its two streams.
 struct FixtureRun {
@@ -107,10 +130,11 @@ std::string shellWord(const std::string& text) {
   return word + "'";
 }
 
-/// Runs the fixture with @p args; its streams stay in @p dir.
+/// Runs the fixture, or @p program, with @p args; its streams stay in @p dir.
 FixtureRun runFixture(const fs::path& dir, const std::string& name,
-                      const std::vector<std::string>& args) {
-  std::string command = shellWord(MEASUREMENT_ROWS_PROBE);
+                      const std::vector<std::string>& args,
+                      const char* program = MEASUREMENT_ROWS_PROBE) {
+  std::string command = shellWord(program);
   for (const std::string& arg : args) {
     command += " " + shellWord(arg);
   }
@@ -245,10 +269,8 @@ std::vector<std::vector<std::string>> matches(const std::string& text, const cha
 
 /** @test Publishes a row per completed measurement, with its own values, as the table names it */
 TEST(MeasurementRows, Publication) {
-  std::string dirTemplate =
-      (fs::temp_directory_path() / "vernier-measurement-rows-XXXXXX").string();
-  ASSERT_NE(::mkdtemp(dirTemplate.data()), nullptr) << "cannot create a temporary directory";
-  const fs::path dir = dirTemplate;
+  const fs::path dir = makeRunsDir();
+  ASSERT_FALSE(dir.empty()) << "cannot create a temporary directory";
   std::vector<std::string> names;
   std::set<std::string> tests;
   for (const ExpectedRow& row : EXPECTED_ROWS) {
@@ -327,10 +349,45 @@ TEST(MeasurementRows, Publication) {
     EXPECT_EQ(cellOf(targetRows[i], "cycles"), calibrations[i][0]) << names[i];
   }
 
-  if (HasFailure()) {
-    std::printf("the fixture's runs are kept in %s\n", dir.c_str());
-    return;
-  }
-  std::error_code ec;
-  fs::remove_all(dir, ec);
+  endRuns(dir);
+}
+
+/**
+ * @test The sample's logger follows --console, --nonblocking and --min-level,
+ *       and its row records them; without the first two it writes every line
+ *       in the call and prints none, and --min-level takes any word
+ */
+TEST(MeasurementRows, LoggerSettings) {
+  const fs::path dir = makeRunsDir();
+  ASSERT_FALSE(dir.empty()) << "cannot create a temporary directory";
+  // What a run with these flags printed, and its row's three cells.
+  const auto RUN = [&dir](const std::string& name, const std::vector<std::string>& flags) {
+    const fs::path CSV = dir / (name + ".csv");
+    std::vector<std::string> args =
+        withCommon({"--gtest_filter=CoreFeatures.LoggerSettings", "--csv", CSV.string()});
+    args.insert(args.end(), flags.begin(), flags.end());
+    const FixtureRun DONE = runFixture(dir, name, args, LOGGER_SAMPLE);
+    EXPECT_EQ(DONE.status, 0) << DONE.err;
+    const std::vector<Row> ROWS = readRows(CSV);
+    EXPECT_EQ(ROWS.size(), 1U);
+    const Row ROW = ROWS.empty() ? Row{} : ROWS.front();
+    return std::pair{DONE.out, cellOf(ROW, "console") + "," + cellOf(ROW, "nonBlocking") + "," +
+                                   cellOf(ROW, "minLevel")};
+  };
+
+  const auto [SET, SET_CELLS] =
+      RUN("set", {"--console", "--nonblocking", "--min-level", "WARNING"});
+  EXPECT_THAT(SET, HasSubstr("WARNING: the queue is half full\n"
+                             "ERROR: the queue is half full\n"
+                             "FATAL: the queue is half full\n"
+                             "[CoreFeatures.LoggerSettings] 3 lines a call, 0 written before"));
+  EXPECT_THAT(SET, Not(HasSubstr("INFO: ")));
+  EXPECT_EQ(SET_CELLS, "1,1,WARNING");
+
+  const auto [UNSET, UNSET_CELLS] = RUN("unset", {"--min-level", "LOUD"});
+  EXPECT_THAT(UNSET, HasSubstr("[CoreFeatures.LoggerSettings] 5 lines a call, 5 written before"));
+  EXPECT_THAT(UNSET, Not(HasSubstr("the queue is half full")));
+  EXPECT_EQ(UNSET_CELLS, "0,0,LOUD");
+
+  endRuns(dir);
 }
