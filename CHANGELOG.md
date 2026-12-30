@@ -443,9 +443,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   rest of each build; to remove them alone, run
   `find build -name '*.upx' -delete`.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- **Breaking:** `make static` and `make compose-static`. They failed in
-  vernier's images; `make static` ran on a host with `scan-build` on PATH.
-  Remove the calls, or run scan-build yourself around a build.
+- **Breaking:** `make static` and `make compose-static` are removed. Drop
+  those calls or run scan-build around a build.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 
 ### Fixed
