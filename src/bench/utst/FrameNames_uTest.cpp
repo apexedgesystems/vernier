@@ -27,6 +27,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -464,6 +465,32 @@ TEST(FrameNamesTest, ImageOfAnotherKindOrCutHoldsWhatLiesWithinIt) {
               s[3].sh_offset = h.e_shoff + 1;
             }).buildId,
             "");
+}
+
+/**
+ * @test Units say whether .dwo files hold their debug info: a DWARF 5 one by
+ * its type, wherever it stands; older ones by the image's .debug_addr, unless
+ * a DWARF 5 unit may be the one that uses it. A unit cut short, or of a format
+ * not known, says nothing.
+ */
+TEST(FrameNamesTest, UnitsSayWhetherTheirDebugInfoIsSplit) {
+  const auto unit = [](std::uint16_t version, char type) {
+    const std::uint32_t LENGTH = 8;
+    std::string bytes(sizeof(LENGTH) + LENGTH, type);
+    std::memcpy(bytes.data(), &LENGTH, sizeof(LENGTH));
+    std::memcpy(bytes.data() + sizeof(LENGTH), &version, sizeof(version));
+    return bytes;
+  };
+  const std::string WHOLE = unit(5, 1);
+  const std::string SKELETON = unit(5, 4);
+  const std::string OLDER = unit(4, 4); // no type there: the byte is another field's
+  EXPECT_EQ(fn::splitUnits(WHOLE + WHOLE, true), false);
+  EXPECT_EQ(fn::splitUnits(WHOLE + SKELETON, true), true);
+  EXPECT_EQ(fn::splitUnits(OLDER + WHOLE, false), false);
+  EXPECT_EQ(fn::splitUnits(OLDER + OLDER, true), true);
+  EXPECT_EQ(fn::splitUnits(OLDER + WHOLE, true), std::nullopt);
+  EXPECT_EQ(fn::splitUnits(WHOLE + WHOLE.substr(0, 11), true), std::nullopt);
+  EXPECT_EQ(fn::splitUnits(unit(6, 1), true), std::nullopt);
 }
 
 /* ----------------------------- The off-CPU dump ----------------------------- */

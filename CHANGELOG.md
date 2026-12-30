@@ -432,9 +432,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `--min-level` takes any text.
   ([#86](https://github.com/apexedgesystems/vernier/pull/86))
 - `bench doctor` and `--profile-check` report debug info and split DWARF as the
-  benchmark binary has them, and frame pointers as not verified, instead of
-  the same rows for every build. A Release build's "Debug info" row now reads
-  FAIL.
+  benchmark binary has them, or as not verified where it does not show them,
+  and frame pointers as not verified, instead of the same rows for every build.
   ([#86](https://github.com/apexedgesystems/vernier/pull/86))
 - `MultiGpuMetrics::p2pEnabled` is true only when, after `withP2PAccess()`, a
   pair of the measured devices has peer access, and the console's

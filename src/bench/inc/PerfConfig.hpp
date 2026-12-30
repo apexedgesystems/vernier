@@ -9,12 +9,9 @@
 #include <cmath>    // std::isfinite
 #include <cstdio>   // std::fprintf
 #include <cstdlib>  // std::strtod, std::exit
-#include <cstring>  // std::strstr
 #include <filesystem>
-#include <fstream> // profile-check file reads
-#include <limits>  // std::numeric_limits
+#include <limits> // std::numeric_limits
 #include <optional>
-#include <sstream>      // profile-check reads the program file whole
 #include <system_error> // std::errc
 #include <string>
 #include <string_view>
@@ -526,20 +523,6 @@ inline void parsePerfFlags(PerfConfig& cfg, int* argc, char** argv) {
 
 /* ----------------------------- Profile Check ----------------------------- */
 
-/**
- * @brief Validate the current binary's profiling readiness.
- *
- * Checks:
- *  - Frame pointers: not verified, the row names the build flag
- *  - Debug info (a .debug_info section)
- *  - ASLR status (/proc/sys/kernel/randomize_va_space)
- *  - gperftools linkage (libprofiler)
- *  - Split DWARF (.dwo files)
- *
- * Prints a diagnostic report to stdout and exits.
- *
- * @note NOT RT-safe (file I/O, console I/O).
- */
 /** @brief One readiness-check result; status: 0=ok, 1=warn, 2=fail. */
 struct ReadinessRow {
   int status;
@@ -547,90 +530,21 @@ struct ReadinessRow {
   std::string detail;
 };
 
-/** @brief Run the five binary readiness checks and return their rows.
- *  Shared by the text and JSON renderers so the checks cannot drift. */
-inline std::vector<ReadinessRow> collectReadinessChecks() {
-  std::vector<ReadinessRow> rows;
-  auto pass = [&](const char* label, std::string detail) {
-    rows.push_back(ReadinessRow{0, label, std::move(detail)});
-  };
-  auto warn = [&](const char* label, std::string detail) {
-    rows.push_back(ReadinessRow{1, label, std::move(detail)});
-  };
-  auto fail = [&](const char* label, std::string detail) {
-    rows.push_back(ReadinessRow{2, label, std::move(detail)});
-  };
-
-  // 1. Frame pointers: how the benchmark was compiled leaves nothing to read.
-  warn("Frame pointers", "not verified; build with -fno-omit-frame-pointer");
-
-  // 2. Debug info, and 5. split DWARF: the section and the .dwo files that the
-  // program file names. A name is put together at run time: with the whole name
-  // in this code, every program file would hold it.
-  std::ifstream exe("/proc/self/exe", std::ios::binary);
-  std::ostringstream content;
-  content << exe.rdbuf();
-  const std::string PROGRAM = content.str();
-  const auto HOLDS = [&](const char* name) {
-    return PROGRAM.find(std::string(".") + name) != std::string::npos;
-  };
-  if (PROGRAM.empty()) {
-    warn("Debug info", "cannot read /proc/self/exe");
-  } else if (HOLDS("debug_info")) {
-    pass("Debug info", "present in the binary");
-  } else {
-    fail("Debug info", "not found; rebuild with -g");
-  }
-
-  // 3. ASLR status
-  {
-    std::ifstream aslr("/proc/sys/kernel/randomize_va_space");
-    if (aslr) {
-      int val = -1;
-      aslr >> val;
-      if (val == 0) {
-        pass("ASLR", "disabled (randomize_va_space=0)");
-      } else {
-        warn("ASLR", "enabled; use 'setarch $(uname -m) -R' for consistent profiles");
-      }
-    } else {
-      warn("ASLR", "cannot read /proc/sys/kernel/randomize_va_space");
-    }
-  }
-
-  // 4. gperftools linkage via /proc/self/maps
-  {
-    std::ifstream maps("/proc/self/maps");
-    if (maps) {
-      std::string line;
-      bool found = false;
-      while (std::getline(maps, line)) {
-        if (line.find("libprofiler") != std::string::npos) {
-          found = true;
-          break;
-        }
-      }
-      if (found) {
-        pass("gperftools", "libprofiler linked");
-      } else {
-        fail("gperftools", "libprofiler not linked; link with -lprofiler");
-      }
-    } else {
-      warn("gperftools", "cannot read /proc/self/maps");
-    }
-  }
-
-  // 5. Split DWARF
-  if (PROGRAM.empty()) {
-    warn("Split DWARF", "cannot read /proc/self/exe");
-  } else if (HOLDS("dwo")) {
-    warn("Split DWARF", "detected; rebuild without -gsplit-dwarf for profiling");
-  } else {
-    pass("Split DWARF", "not detected");
-  }
-
-  return rows;
-}
+/**
+ * @brief Run the five binary readiness checks and return their rows, shared by
+ *        the text and JSON renderers so the checks cannot drift.
+ *
+ *  - Frame pointers: not verified, the row names the build flag
+ *  - Debug info: in the sections of the program's file
+ *  - ASLR status (/proc/sys/kernel/randomize_va_space)
+ *  - gperftools linkage (libprofiler)
+ *  - Split DWARF: whether that debug info is in .dwo files
+ *
+ * The two rows on debug info say "not verified" where the file cannot tell.
+ *
+ * @note NOT RT-safe (file I/O).
+ */
+std::vector<ReadinessRow> collectReadinessChecks();
 
 inline void runProfileCheck() { runProfileCheck(PerfConfig{}); }
 

@@ -523,23 +523,27 @@ if (TARGET TestBench AND TARGET WatchdogHelper)
 endif ()
 
 # ------------------------------------------------------------------------------
-# Doctor Rows (2 tests)
+# Doctor Rows (7 tests)
 # ------------------------------------------------------------------------------
-# DoctorRows.cpp prints the doctor's rows on its own build (0 OK, 1 WARN,
-# 2 FAIL): built with split debug info, and optimized without any and without
-# frame pointers, each program must get the rows that are true of it.
+# DoctorRows.cpp prints the doctor's rows on its own file (0 OK, 1 WARN,
+# 2 FAIL), and text that names debug info. Its builds with split debug info,
+# with whole debug info, and optimized without any and without frame pointers,
+# and four changed copies of them, must each get the rows that are true of the
+# file's sections, whatever its text names.
 # ------------------------------------------------------------------------------
 
-foreach (_build IN ITEMS DebugInfo Stripped)
+foreach (_build IN ITEMS DebugInfo Plain Stripped)
   vernier_add_test_program(
     TARGET DoctorRows${_build} SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/DoctorRows.cpp" LINK bench
   )
-  add_test(NAME DoctorRows.${_build} COMMAND DoctorRows${_build})
-  set_tests_properties(DoctorRows.${_build} PROPERTIES LABELS "benchmarking;unit")
 endforeach ()
 target_compile_options(
   DoctorRowsDebugInfo
   PRIVATE -g -gsplit-dwarf
+)
+target_compile_options(
+  DoctorRowsPlain
+  PRIVATE -g -gno-split-dwarf
 )
 target_compile_options(
   DoctorRowsStripped
@@ -548,16 +552,50 @@ target_compile_options(
 target_link_options(
   DoctorRowsStripped PRIVATE -s
 )
-set_tests_properties(
-  DoctorRows.DebugInfo
-  PROPERTIES PASS_REGULAR_EXPRESSION
-             "1 Frame pointers: not verified.*0 Debug info: present.*1 Split DWARF: detected"
+
+set(_doctor_rows "$<TARGET_FILE_DIR:DoctorRowsStripped>/DoctorRows")
+add_custom_command(
+  TARGET DoctorRowsPlain
+  POST_BUILD
+  COMMAND "${CMAKE_OBJCOPY}" --compress-debug-sections=zlib "$<TARGET_FILE:DoctorRowsPlain>"
+          "${_doctor_rows}Compressed"
+  COMMAND "${CMAKE_OBJCOPY}" --rename-section .debug_info=.zdebug_info
+          "$<TARGET_FILE:DoctorRowsPlain>" "${_doctor_rows}GnuCompressed"
+  VERBATIM
 )
-set_tests_properties(
-  DoctorRows.Stripped
-  PROPERTIES PASS_REGULAR_EXPRESSION
-             "1 Frame pointers: not verified.*2 Debug info: not found.*0 Split DWARF: not detected"
+add_custom_command(
+  TARGET DoctorRowsStripped
+  POST_BUILD
+  COMMAND "${CMAKE_OBJCOPY}" "--add-gnu-debuglink=${CMAKE_CURRENT_SOURCE_DIR}/DoctorRows.cpp"
+          "$<TARGET_FILE:DoctorRowsStripped>" "${_doctor_rows}Separate"
+  COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:DoctorRowsStripped>" "${_doctor_rows}Cut"
+  COMMAND truncate -s -1 "${_doctor_rows}Cut" # its section headers end past it
+  VERBATIM
 )
+
+function (_doctor_rows_test build debug_info split_dwarf)
+  add_test(NAME DoctorRows.${build} COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
+                                            "${_doctor_rows}${build}"
+  )
+  set_tests_properties(
+    DoctorRows.${build} PROPERTIES LABELS "benchmarking;unit" PASS_REGULAR_EXPRESSION
+                                   "1 Frame pointers: not verified.*${debug_info}.*${split_dwarf}"
+  )
+endfunction ()
+
+_doctor_rows_test(DebugInfo "0 Debug info: present in the binary\n" "1 Split DWARF: detected")
+_doctor_rows_test(Plain "0 Debug info: present in the binary\n" "0 Split DWARF: not detected")
+_doctor_rows_test(
+  Compressed "0 Debug info: present in the binary, compressed" "1 Split DWARF: not verified"
+)
+_doctor_rows_test(
+  GnuCompressed "0 Debug info: present in the binary, compressed" "1 Split DWARF: not verified"
+)
+_doctor_rows_test(Stripped "2 Debug info: not found" "0 Split DWARF: not detected")
+_doctor_rows_test(
+  Separate "1 Debug info: not in the binary, .*: DoctorRows.cpp" "1 Split DWARF: not verified"
+)
+_doctor_rows_test(Cut "1 Debug info: not verified" "1 Split DWARF: not verified")
 
 # ------------------------------------------------------------------------------
 # Startup-Fault Fixture
