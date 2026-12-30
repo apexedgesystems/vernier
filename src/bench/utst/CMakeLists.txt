@@ -526,10 +526,13 @@ endif ()
 # Doctor Rows (7 tests)
 # ------------------------------------------------------------------------------
 # DoctorRows.cpp prints the doctor's rows on its own file (0 OK, 1 WARN,
-# 2 FAIL), and text that names debug info. Its builds with split debug info,
-# with whole debug info, and optimized without any and without frame pointers,
-# and four changed copies of them, must each get the rows that are true of the
-# file's sections, whatever its text names.
+# 2 FAIL), and text that names debug info. Each program must get the rows its
+# sections call for, whatever its text names. Three are builds: DebugInfo with
+# split debug info, Plain with whole debug info, and Stripped, optimized
+# without any and without frame pointers. Four are changed copies: Compressed
+# is Plain with its debug sections compressed; ZdebugName is Plain with
+# .debug_info renamed as GNU compression names it, its bytes not compressed;
+# Separate is Stripped with a debug link; and Cut is Stripped cut short.
 # ------------------------------------------------------------------------------
 
 foreach (_build IN ITEMS DebugInfo Plain Stripped)
@@ -560,7 +563,7 @@ add_custom_command(
   COMMAND "${CMAKE_OBJCOPY}" --compress-debug-sections=zlib "$<TARGET_FILE:DoctorRowsPlain>"
           "${_doctor_rows}Compressed"
   COMMAND "${CMAKE_OBJCOPY}" --rename-section .debug_info=.zdebug_info
-          "$<TARGET_FILE:DoctorRowsPlain>" "${_doctor_rows}GnuCompressed"
+          "$<TARGET_FILE:DoctorRowsPlain>" "${_doctor_rows}ZdebugName"
   VERBATIM
 )
 add_custom_command(
@@ -591,7 +594,7 @@ _doctor_rows_test(
   Compressed "0 Debug info: present in the binary, compressed" "1 Split DWARF: not verified"
 )
 _doctor_rows_test(
-  GnuCompressed "0 Debug info: present in the binary, compressed" "1 Split DWARF: not verified"
+  ZdebugName "0 Debug info: present in the binary, compressed" "1 Split DWARF: not verified"
 )
 _doctor_rows_test(Stripped "2 Debug info: not found" "0 Split DWARF: not detected")
 _doctor_rows_test(
