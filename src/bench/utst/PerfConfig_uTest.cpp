@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <clocale>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -506,6 +507,47 @@ TEST(PerfConfigTest, NoProfileLeavesItUnset) {
   ArgvBuilder thirty{"prog", "--profile-test-timeout", "30"};
   parsePerfFlags(given, thirty.argc(), thirty.argv());
   EXPECT_EQ(given.profileTestTimeoutSecs, 30);
+}
+
+/* ----------------------------- The Doctor's JSON ----------------------------- */
+
+/**
+ * @test The JSON text of a string keeps ASCII and well-formed UTF-8 and holds
+ * U+FFFD, escaped, for each byte that is part of no well-formed sequence
+ */
+TEST(PerfConfigJsonTest, TextIsUtf8WhateverTheBytes) {
+  using vernier::bench::detail::jsonEscape;
+  EXPECT_EQ(jsonEscape("a \"b\" \\ \n\t\x01~\x7f"), "a \\\"b\\\" \\\\ \\n\\t\\u0001~\x7f");
+  // The first and the last of two, three and four bytes, and those beside the surrogates.
+  const std::string WELL_FORMED = "\u0080\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff";
+  EXPECT_EQ(jsonEscape(WELL_FORMED), WELL_FORMED);
+  // Cut short; no lead byte; overlong; surrogates; above U+10FFFF; no such lead byte.
+  for (const std::string STRAY : {"\xe9", "\xe2\x82", "\xf0\x9f\x98", "\x82\x80", "\xc1\xbf",
+                                  "\xe0\x9f\xbf", "\xf0\x8f\xbf\xbf", "\xed\xa0\x80",
+                                  "\xed\xbf\xbf", "\xf4\x90\x80\x80", "\xf8\x90\x80\x80"}) {
+    std::string marks;
+    for (std::size_t i = 0; i < STRAY.size(); ++i) {
+      marks += "\\ufffd";
+    }
+    // Before ASCII, before a well-formed sequence and at the end of the string.
+    EXPECT_EQ(jsonEscape(STRAY + "b" + STRAY + "\u00e9" + STRAY),
+              marks + "b" + marks + "\u00e9" + marks);
+  }
+}
+
+/** @test With --profile-args that are not UTF-8 the document still is, and marks the byte */
+TEST(PerfConfigJsonTest, DocumentIsUtf8WhateverTheArguments) {
+  const ScopedEnv NO_TOOLS("PATH", "/nonexistent");
+  PerfConfig cfg;
+  ArgvBuilder args{"prog", "--profile", "perf", "--profile-args", "caf\xe9"};
+  parsePerfFlags(cfg, args.argc(), args.argv());
+  testing::internal::CaptureStdout();
+  vernier::bench::runProfileCheckJson(cfg);
+  const std::string JSON = testing::internal::GetCapturedStdout();
+  EXPECT_NE(JSON.find(R"("profileArgs": "caf\ufffd")"), std::string::npos) << JSON;
+  std::setlocale(LC_CTYPE, "C.UTF-8");
+  EXPECT_NE(std::mbstowcs(nullptr, JSON.c_str(), 0), static_cast<std::size_t>(-1)) << "not UTF-8";
+  std::setlocale(LC_CTYPE, "C");
 }
 
 /* ----------------------------- Profile Frequency ----------------------------- */

@@ -597,11 +597,34 @@ inline void runProfileCheck(const PerfConfig& cfg) {
 }
 
 namespace detail {
-/** @brief Minimal JSON string escaping (quotes, backslashes, control chars). */
+/** @brief Minimal JSON string escaping (quotes, backslashes, control chars).
+ *  The document is UTF-8 and @p in can hold any bytes (an argument, a tool's
+ *  message): one that is part of no well-formed sequence is U+FFFD, escaped. */
 inline std::string jsonEscape(const std::string& in) {
   std::string out;
   out.reserve(in.size() + 8);
-  for (const char C : in) {
+  for (std::size_t at = 0; at < in.size(); ++at) {
+    const char C = in[at];
+    const unsigned LEAD = static_cast<unsigned char>(C);
+    if (LEAD >= 0x80) {
+      // The lead byte gives a sequence's size; each byte after it holds six more bits.
+      const std::size_t SIZE = LEAD < 0xE0 ? 2 : (LEAD < 0xF0 ? 3 : 4);
+      char32_t point = LEAD & (0x7FU >> SIZE);
+      std::size_t read = 1;
+      for (; read < SIZE && at + read < in.size() && (in[at + read] & 0xC0) == 0x80; ++read) {
+        point = (point << 6U) | (in[at + read] & 0x3FU);
+      }
+      // Below the least of its size is an overlong form; D800 to DFFF are surrogates.
+      const char32_t LEAST = SIZE == 2 ? 0x80 : (SIZE == 3 ? 0x800 : 0x10000);
+      if (LEAD >= 0xC0 && LEAD < 0xF8 && read == SIZE && point >= LEAST && point <= 0x10FFFF &&
+          (point < 0xD800 || point > 0xDFFF)) {
+        out.append(in, at, SIZE);
+        at += SIZE - 1;
+      } else {
+        out += "\\ufffd";
+      }
+      continue;
+    }
     switch (C) {
     case '"':
       out += "\\\"";
