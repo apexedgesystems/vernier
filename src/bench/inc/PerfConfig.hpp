@@ -546,6 +546,11 @@ struct ReadinessRow {
  */
 std::vector<ReadinessRow> collectReadinessChecks();
 
+/**
+ * @brief Print these rows, a summary and each backend's doctor row to stdout.
+ *
+ * @note NOT RT-safe (file I/O, console I/O).
+ */
 inline void runProfileCheck() { runProfileCheck(PerfConfig{}); }
 
 /** @brief runProfileCheck() plus the doctor's row for the request @p cfg states. */
