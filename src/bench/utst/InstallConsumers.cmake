@@ -35,6 +35,13 @@ endif ()
 
 set(_install_consumer_jobs 4)
 
+# The nested builds of this tree make valgrind's client requests when it does,
+# from the headers it found.
+set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=${VERNIER_USE_VALGRIND_REQUESTS})
+if (VERNIER_USE_VALGRIND_REQUESTS)
+  list(APPEND _valgrind_requests -DVALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR})
+endif ()
+
 add_test(
   NAME InstallConsumerTest
   COMMAND
@@ -43,7 +50,7 @@ add_test(
     -DCONSUMER_DIR=${CMAKE_CURRENT_LIST_DIR}/InstallConsumer
     -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/install_consumer "-DGENERATOR=${CMAKE_GENERATOR}"
     -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DC_COMPILER=${CMAKE_C_COMPILER}
-    -DCXX_COMPILER=${CMAKE_CXX_COMPILER} -DJOBS=${_install_consumer_jobs} -P
+    -DCXX_COMPILER=${CMAKE_CXX_COMPILER} -DJOBS=${_install_consumer_jobs} ${_valgrind_requests} -P
     "${CMAKE_CURRENT_LIST_DIR}/InstallConsumer_test.cmake"
 )
 set_tests_properties(
@@ -111,7 +118,7 @@ if (TARGET bench_cuda)
       ${_gpu_generator} --build-target bench --build-target monitor --build-target bench_cuda
       --build-options -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
       -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} ${_gpu_cuda} ${_gpu_pool} -DVERNIER_BUILD_GPU=ON
-      -DVERNIER_BUILD_TOOLS=OFF -DPROJECT_BUILD_DOCS=OFF
+      -DVERNIER_BUILD_TOOLS=OFF -DPROJECT_BUILD_DOCS=OFF ${_valgrind_requests}
       -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${googletest_SOURCE_DIR} --test-command
       "${CMAKE_COMMAND}" --install "${_gpu_dir}/vernier-build" --prefix "${_gpu_dir}/prefix"
   )

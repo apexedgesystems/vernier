@@ -6,6 +6,8 @@
 #                 -DCONSUMER_DIR=<consumer project> -DWORK_DIR=<dir>
 #                 -DGENERATOR=<name> [-DMAKE_PROGRAM=<path>]
 #                 -DC_COMPILER=<path> -DCXX_COMPILER=<path> -DJOBS=<n>
+#                 -DVERNIER_USE_VALGRIND_REQUESTS=<ON|OFF>
+#                 [-DVALGRIND_INCLUDE_DIR=<dir>]
 #                 -P InstallConsumer_test.cmake
 #
 # 1. GTest is built from its source and installed to a prefix of its own: the
@@ -46,6 +48,7 @@ foreach (
   C_COMPILER
   CXX_COMPILER
   JOBS
+  VERNIER_USE_VALGRIND_REQUESTS
 )
   if (NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
     message(FATAL_ERROR "InstallConsumer_test.cmake: -D${_var}=... is required")
@@ -70,6 +73,12 @@ if (DEFINED MAKE_PROGRAM AND NOT MAKE_PROGRAM STREQUAL "")
   list(APPEND _toolchain -DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM})
 endif ()
 set(_toolchain_c ${_toolchain} -DCMAKE_C_COMPILER=${C_COMPILER})
+
+# Its choice about valgrind's client requests goes to vernier's build alone.
+set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=${VERNIER_USE_VALGRIND_REQUESTS})
+if (VALGRIND_INCLUDE_DIR)
+  list(APPEND _valgrind_requests -DVALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR})
+endif ()
 
 set(_clean_env --unset=CPATH --unset=C_INCLUDE_PATH --unset=CPLUS_INCLUDE_PATH --unset=LIBRARY_PATH
                --unset=LD_LIBRARY_PATH
@@ -130,6 +139,7 @@ run_step(
   -DVERNIER_BUILD_GPU=OFF
   -DVERNIER_BUILD_TOOLS=OFF
   -DPROJECT_BUILD_DOCS=OFF
+  ${_valgrind_requests}
   -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${GTEST_SOURCE_DIR}
 )
 run_step(
