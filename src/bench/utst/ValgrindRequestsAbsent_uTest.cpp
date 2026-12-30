@@ -5,9 +5,9 @@
  *        claim a window it cannot switch.
  *
  * Compiles the real CallgrindRequests.cpp and HelgrindRequests.cpp into this
- * test with NVALGRIND (this target's definition), which is what a build
- * configured with -DVERNIER_USE_VALGRIND_REQUESTS=OFF compiles. libbench's
- * calls reach this program's definitions before its own.
+ * test without VERNIER_VALGRIND_REQUESTS, as a build configured with
+ * -DVERNIER_USE_VALGRIND_REQUESTS=OFF does. libbench's calls reach this
+ * program's definitions before its own.
  */
 
 #include "src/bench/inc/ProfilerCallgrind.hpp"

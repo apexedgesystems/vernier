@@ -728,7 +728,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   gate that releases a contention test's threads together spins on two atomic
   flags, which helgrind reported as data races whenever it checked a contention
   test. libbench asks helgrind to leave them unchecked, so a race-free test
-  reports nothing; a libbench built with `NVALGRIND` still reports them.
+  reports nothing; with a libbench built without valgrind's client requests
+  helgrind still reports them.
 - **bpftrace waits for its tracers to attach and traces threaded tests to their
   end** -- a run waits before its measured repeats, the doctor before it passes
   a script, and `wakeup_latency.bt` counts wakeups completed on another CPU.
@@ -773,9 +774,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   measured window and off after it, in a container too, so the profile holds
   the measured window and none of the test's work around it.
   `bench run --profile callgrind` still records the whole process. A libbench
-  built with `NVALGRIND` switches it with `callgrind_control`; without that on
-  PATH, its hint leaves out `--instr-atstart=no` and says the profile covers
-  the whole process.
+  built without valgrind's client requests switches it with
+  `callgrind_control`; without that on PATH, its hint leaves out
+  `--instr-atstart=no` and says the profile covers the whole process.
 - **`vernier::monitor` keeps the samples that are still queued at `stop()`** --
   the drain thread's loop condition popped a sample once the running flag had
   cleared and then dropped it: the body popped again and processed only what it

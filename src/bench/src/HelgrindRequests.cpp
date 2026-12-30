@@ -6,9 +6,9 @@
 
 #include "src/bench/inc/HelgrindRequests.hpp"
 
-// A build without the requests (VERNIER_USE_VALGRIND_REQUESTS) defines NVALGRIND:
-// no request, and no header needed.
-#if !defined(NVALGRIND)
+// A build without the requests (VERNIER_USE_VALGRIND_REQUESTS) leaves
+// VERNIER_VALGRIND_REQUESTS undefined: no request, and no header needed.
+#if defined(VERNIER_VALGRIND_REQUESTS)
 #include <valgrind/helgrind.h>
 #endif
 
@@ -18,7 +18,7 @@ namespace helgrind {
 
 /* ----------------------------- API ----------------------------- */
 
-#if defined(NVALGRIND)
+#if !defined(VERNIER_VALGRIND_REQUESTS) || defined(NVALGRIND)
 
 bool requestsBuiltIn() noexcept { return false; }
 

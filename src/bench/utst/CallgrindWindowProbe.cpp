@@ -108,7 +108,7 @@ PERF_TEST(CallgrindWindow, Phases) {
   sink = workAfterWindow(sink);
 }
 
-/** @brief Whether libbench has callgrind's client requests: only NVALGRIND compiles them out. */
+/** @brief Whether libbench was built with callgrind's client requests. */
 TEST(CallgrindWindow, ClientRequests) {
   std::printf("callgrind client requests: %s\n",
               vernier::bench::callgrind::requestsBuiltIn() ? "built in" : "compiled out");

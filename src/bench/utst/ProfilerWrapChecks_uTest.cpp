@@ -603,22 +603,18 @@ TEST(ValgrindAnalysis, CallgrindManualWrapCannotAnnotate) {
 /* ----------------------------- Callgrind's Window ----------------------------- */
 
 /**
- * @test libbench has callgrind's client requests unless it was built with
- * NVALGRIND (VERNIER_USE_VALGRIND_REQUESTS), which leaves the window to
+ * @test libbench has callgrind's client requests where configure selected them
+ * (VERNIER_USE_VALGRIND_REQUESTS); without them the window is left to
  * callgrind_control.
  */
-TEST(CallgrindWindowCheck, RequestsBuiltInUnlessBuiltWithNvalgrind) {
-#if defined(NVALGRIND)
-  EXPECT_FALSE(vernier::bench::callgrind::requestsBuiltIn());
-#else
-  EXPECT_TRUE(vernier::bench::callgrind::requestsBuiltIn());
-#endif
+TEST(CallgrindWindowCheck, RequestsBuiltInWhereSelected) {
+  EXPECT_EQ(vernier::bench::callgrind::requestsBuiltIn(), BENCH_HAS_VALGRIND_REQUESTS != 0);
 }
 
 /**
  * @test A wrap started by hand with callgrind_control on PATH switches the
  * window: ready with callgrind's client requests; a caveat naming valgrind's
- * gdbserver in a build with NVALGRIND, which switches with callgrind_control.
+ * gdbserver in a build without them, which switches with callgrind_control.
  */
 TEST(CallgrindWindowCheck, ManualWrapWithControlToggles) {
   FakeToolDir dir;
@@ -640,7 +636,7 @@ TEST(CallgrindWindowCheck, ManualWrapWithControlToggles) {
 
 /**
  * @test Without callgrind_control a wrap started by hand still has its window
- * switched with callgrind's client requests; in a build with NVALGRIND it
+ * switched with callgrind's client requests; in a build without them it
  * cannot be: a caveat, and no toggling.
  */
 TEST(CallgrindWindowCheck, ManualWrapWithoutControlSwitchesWithRequests) {
@@ -675,7 +671,7 @@ TEST(CallgrindWindowCheck, BenchRunsWrapIsLeftAlone) {
 /**
  * @test The printed wrap opens the window with --instr-atstart=no only when it
  * can be switched: always with callgrind's client requests, and in a build
- * with NVALGRIND when callgrind_control is on PATH.
+ * without them when callgrind_control is on PATH.
  */
 TEST(CallgrindWindowCheck, WrapCommandOpensTheWindowWhenItCan) {
   FakeToolDir dir;

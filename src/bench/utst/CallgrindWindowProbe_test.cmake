@@ -10,10 +10,9 @@
 # the probe was compiled. READER is ValgrindReaderAssertionCli, which reads
 # valgrind's text for an assertion of its reader before the probe started,
 # with the evidence every check asks of it (ValgrindReaderAssertion.hpp).
-# libbench switches the window with callgrind's client requests, which every
-# build has unless it was built with NVALGRIND; the probe's ClientRequests
-# test prints which, and the three cases that need the requests skip without
-# them.
+# libbench switches the window with callgrind's client requests where it was
+# built with them; the probe's ClientRequests test prints which, and the three
+# cases that need the requests skip without them.
 #
 # hint:   run the probe without valgrind, then under the valgrind command the
 #         callgrind backend printed, and expect the profile to hold the
@@ -39,12 +38,12 @@
 # Prints "SKIPPED: <reason>", the tests' skip expression, in five cases only,
 # each with valgrind's own words where it has them: the probe is built with the
 # address sanitizer (PROBE_SANITIZER=asan); valgrind is not installed; the
-# case needs the client requests and the probe says libbench has none (built
-# with NVALGRIND); valgrind stopped reading debug information before the probe
-# ran (its reader gave up, or failed an assertion before the probe started, as
-# READER reads it); or valgrind ran the probe without reading its symbols, so
-# the profile names none of the probe's functions and valgrind warned about the
-# probe's debug information. Anything else that keeps the
+# case needs the client requests and the probe says libbench has none; valgrind
+# stopped reading debug information before the probe ran (its reader gave up,
+# or failed an assertion before the probe started, as READER reads it); or
+# valgrind ran the probe without reading its symbols, so the profile names none
+# of the probe's functions and valgrind warned about the probe's debug
+# information. Anything else that keeps the
 # probe's tests from starting under valgrind fails with the run's output: a
 # failed launch, a signal, an early exit, no output. So does a profile that
 # names none of the probe's functions without that warning, and a profile
@@ -80,8 +79,8 @@ if (NOT _valgrind)
   return()
 endif ()
 
-# A libbench built with NVALGRIND has no client requests and switches the
-# window with callgrind_control, which needs valgrind's gdbserver, the wrap's
+# A libbench built without the client requests switches the window with
+# callgrind_control, which needs valgrind's gdbserver, the wrap's
 # --instr-atstart=no and itself on PATH: the backend says so as a caveat. The
 # probe prints which libbench it runs with.
 if (CASE MATCHES "^hint(vgdboff|instratstart|nocontrol)$")
@@ -91,8 +90,8 @@ if (CASE MATCHES "^hint(vgdboff|instratstart|nocontrol)$")
     ERROR_VARIABLE _requests
   )
   if (_requests MATCHES "callgrind client requests: compiled out")
-    message(STATUS "SKIPPED: this libbench was built with NVALGRIND, so it has no callgrind "
-                   "client requests and switches the window with callgrind_control"
+    message(STATUS "SKIPPED: this libbench was built without callgrind's client requests and "
+                   "switches the window with callgrind_control"
     )
     return()
   elseif (NOT _requests MATCHES "callgrind client requests: built in")

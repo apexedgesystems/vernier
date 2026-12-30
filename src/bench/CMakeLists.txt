@@ -132,11 +132,13 @@ endif ()
 
 # valgrind's client requests, as VERNIER_USE_VALGRIND_REQUESTS asks for them.
 # They need three of valgrind's headers, from one directory, that make a request
-# for the target. BENCH_HAS_VALGRIND_REQUESTS says whether this build has them;
-# each configure finds it again, as headers come and go. NVALGRIND, valgrind's
-# own macro, compiles them out: valgrind.h defines it for a platform it lacks,
-# and a build without them for this directory, so the tests build as the library
-# does and no consumer inherits it.
+# for the target. BENCH_HAS_VALGRIND_REQUESTS says whether this build selects
+# them; each configure finds it again, as headers come and go. The library's two
+# request sources make them where VERNIER_VALGRIND_REQUESTS is defined, and need
+# no header where it is not. NVALGRIND, valgrind's own macro, compiles them out
+# all the same: valgrind.h defines it for a platform it lacks, and the flags may.
+# So may a project that fetches vernier, which only the two sources see: under ON
+# they stop the build, under AUTO they are built without the requests and say so.
 set(BENCH_HAS_VALGRIND_REQUESTS FALSE)
 if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   find_path(VALGRIND_INCLUDE_DIR valgrind/callgrind.h NO_CACHE)
@@ -151,13 +153,8 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
     endif ()
   endforeach ()
   if (NOT _why)
-    # The check has the compile flags, but not what this directory takes from a
-    # project that fetches vernier.
-    get_directory_property(_definitions COMPILE_DEFINITIONS)
-    get_directory_property(_options COMPILE_OPTIONS)
-    if ("${_definitions};${_options}" MATCHES "NVALGRIND")
-      set(CMAKE_REQUIRED_DEFINITIONS -DNVALGRIND)
-    endif ()
+    # With the build type's flags, as the library is compiled.
+    set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
     set(CMAKE_REQUIRED_INCLUDES "${VALGRIND_INCLUDE_DIR}")
     include(CheckCXXSourceCompiles)
     unset(VALGRIND_REQUEST_COMPILES CACHE)
@@ -171,8 +168,8 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
        int main() { CALLGRIND_ZERO_STATS; }"
       VALGRIND_REQUEST_COMPILES
     )
-    unset(CMAKE_REQUIRED_DEFINITIONS)
     unset(CMAKE_REQUIRED_INCLUDES)
+    unset(CMAKE_TRY_COMPILE_CONFIGURATION)
     if (NOT VALGRIND_REQUEST_COMPILES)
       string(APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} make no request for this target: "
              "NVALGRIND compiles it out, or it does not compile. Leave NVALGRIND undefined, "
@@ -184,6 +181,10 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
     message(STATUS "valgrind headers found: ${VALGRIND_INCLUDE_DIR}")
     set(BENCH_HAS_VALGRIND_REQUESTS TRUE)
     target_include_directories(${LIB_NAME} PRIVATE "${VALGRIND_INCLUDE_DIR}")
+    target_compile_definitions(${LIB_NAME} PRIVATE VERNIER_VALGRIND_REQUESTS)
+    if (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
+      target_compile_definitions(${LIB_NAME} PRIVATE VERNIER_VALGRIND_REQUESTS_REQUIRED)
+    endif ()
   elseif (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
     message(FATAL_ERROR "VERNIER_USE_VALGRIND_REQUESTS=ON, but ${_why}, or set the option to AUTO "
                         "to build without valgrind's client requests."
@@ -191,9 +192,6 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   else ()
     message(STATUS "Building without valgrind's client requests: ${_why} to have them.")
   endif ()
-endif ()
-if (NOT BENCH_HAS_VALGRIND_REQUESTS)
-  add_compile_definitions(NVALGRIND)
 endif ()
 
 # What was built in, PUBLIC: the backend's source and every consumer of the

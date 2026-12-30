@@ -617,13 +617,12 @@ are the ones to carry elsewhere.
 - **The locked version reports races in `contentionRun`.** Races reported in
   `vernier::bench::PerfCase::contentionRun` and in the thread function it
   starts, between thread #1 and the workers, are Vernier's start gate,
-  unmarked: Vernier's library was built without valgrind's client requests
-  (`NVALGRIND`), and makes none to leave the gate's flags unchecked; the
-  doctor's `helgrind` row says so. Rebuild Vernier with
-  `-DVERNIER_USE_VALGRIND_REQUESTS=ON`, which needs valgrind's headers; how the
-  benchmark itself is built does not matter.
+  unmarked: Vernier's library was built without valgrind's client requests, and
+  makes none to leave the gate's flags unchecked; the doctor's `helgrind` row
+  says so. Rebuild Vernier with `-DVERNIER_USE_VALGRIND_REQUESTS=ON`, which
+  needs valgrind's headers; how the benchmark itself is built does not matter.
   `Helgrind.LockedTotalReportsNothing` skips with such a library, with
-  `this libbench was built with NVALGRIND, so contentionRun's start gate is not marked for helgrind and is reported`.
+  `this libbench was built without valgrind's client requests, so contentionRun's start gate is not marked for helgrind and is reported`.
 
 - **`Helgrind.FindsTheRace` reports `SKIPPED`, quoting valgrind.** valgrind
   could not read the demo binary: it gave up reading its debug information

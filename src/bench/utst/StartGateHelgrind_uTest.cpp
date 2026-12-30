@@ -18,9 +18,9 @@
  *    reader gave up, or an assertion in that reader stopped it before the
  *    program started, each read as every valgrind check reads it
  *    (ValgrindReaderAssertion.hpp); the locked run also skips where libbench
- *    says it does not mark the gate (built with NVALGRIND), which only such a
- *    build may say. Any other way of not reaching a probe fails, with what the
- *    run printed.
+ *    says it does not mark the gate (built without valgrind's client
+ *    requests), which only such a build may say. Any other way of not reaching
+ *    a probe fails, with what the run printed.
  *  - Tests are independent of execution order.
  */
 
@@ -276,15 +276,11 @@ bool reportsWorkerRace(const std::string& log) {
 /* ----------------------------- API Tests ----------------------------- */
 
 /**
- * @test libbench marks the gate unless it was built with NVALGRIND
- * (VERNIER_USE_VALGRIND_REQUESTS)
+ * @test libbench marks the gate where configure selected valgrind's client
+ * requests (VERNIER_USE_VALGRIND_REQUESTS)
  */
-TEST(StartGateHelgrindTest, MarkedUnlessBuiltWithNvalgrind) {
-#if defined(NVALGRIND)
-  EXPECT_FALSE(vernier::bench::helgrind::requestsBuiltIn());
-#else
-  EXPECT_TRUE(vernier::bench::helgrind::requestsBuiltIn());
-#endif
+TEST(StartGateHelgrindTest, MarkedWhereSelected) {
+  EXPECT_EQ(vernier::bench::helgrind::requestsBuiltIn(), BENCH_HAS_VALGRIND_REQUESTS != 0);
 }
 
 namespace {
@@ -426,8 +422,8 @@ TEST(StartGateHelgrindTest, GateReportsNothing) {
   }
   // Whether the gate marks its flags is libbench's build-time choice, so ask it
   if (!vernier::bench::helgrind::requestsBuiltIn()) {
-    GTEST_SKIP() << "this libbench was built with NVALGRIND, so StartGate does not mark its "
-                    "flags for helgrind";
+    GTEST_SKIP() << "this libbench was built without valgrind's client requests, so StartGate "
+                    "does not mark its flags for helgrind";
   }
   const ScratchDir SCRATCH;
   ASSERT_FALSE(SCRATCH.path().empty()) << "could not create a scratch directory";

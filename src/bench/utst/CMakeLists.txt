@@ -205,9 +205,11 @@ target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 # Host Tests without valgrind's Client Requests (1)
 # ------------------------------------------------------------------------------
 # libbench's two request sources, compiled into the test as a build with
-# VERNIER_USE_VALGRIND_REQUESTS off compiles them (NVALGRIND, no valgrind
-# header). libbench's calls reach the program's definitions before its own, so
-# its callgrind and helgrind backends decide here as they do in such a build.
+# VERNIER_USE_VALGRIND_REQUESTS off compiles them: no VERNIER_VALGRIND_REQUESTS,
+# no valgrind header. libbench's calls reach the program's definitions before
+# its own, so its callgrind and helgrind backends decide here as they do in such
+# a build. Two tests of the programs that take libbench's own hold it to what
+# configure selected.
 # ------------------------------------------------------------------------------
 
 vernier_add_gtest(
@@ -223,7 +225,11 @@ vernier_add_gtest(
   LABELS
   benchmarking
 )
-target_compile_definitions(TestBenchValgrindRequestsAbsent PRIVATE NVALGRIND)
+set_source_files_properties(
+  "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerWrapChecks_uTest.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/StartGateHelgrind_uTest.cpp"
+  PROPERTIES COMPILE_DEFINITIONS BENCH_HAS_VALGRIND_REQUESTS=$<BOOL:${BENCH_HAS_VALGRIND_REQUESTS}>
+)
 
 # ------------------------------------------------------------------------------
 # GPU Tests (4 files)
@@ -577,7 +583,7 @@ target_include_directories(StartupFaultUnderValgrind PRIVATE "${PROJECT_SOURCE_D
 # valgrind, where valgrind cannot read the probe and says so, and in a build
 # with the address sanitizer, which the driver learns from the build's
 # SANITIZER setting. The three that need callgrind's client requests also skip
-# where the probe says libbench was built with NVALGRIND.
+# where the probe says libbench was built without them.
 # ------------------------------------------------------------------------------
 
 set(_probe_sanitizer "")
@@ -763,15 +769,15 @@ endif ()
 # Start Gate Under Helgrind (1 program)
 # ------------------------------------------------------------------------------
 # contentionRun's start gate spins on two atomic flags, which helgrind cannot
-# see as synchronisation; the gate marks them unchecked in every libbench but
-# one built with NVALGRIND. The program runs itself under helgrind on two probe
+# see as synchronisation; the gate marks them unchecked in a libbench built with
+# valgrind's client requests. The program runs itself under helgrind on two probe
 # cases: workers that add under a mutex must report no error, workers that add
 # without one must still report their race. It learns a build it cannot run
 # under valgrind from the build's SANITIZER setting. The racy probe skips
 # itself outside valgrind, so it is a worker source, compiled in and not
 # registered. The two helgrind runs and the locked probe they run are
-# component tests; the check that libbench marks the gate unless built with
-# NVALGRIND runs no tool and is a unit test.
+# component tests; the check that libbench marks the gate where configure
+# selected the requests runs no tool and is a unit test.
 # ------------------------------------------------------------------------------
 
 vernier_add_gtest(
