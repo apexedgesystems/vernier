@@ -2,10 +2,9 @@
 # Unit Tests: demo_example_saxpy
 #
 # Tests:
-#   TestDemoSaxpyOwnership  - each failure path of the GPU versions releases
-#                             what it had acquired, on any machine
-#   TestDemoSaxpyDriving    - what each GPU version acquires, copies and
-#                             launches per call, on any machine
+#   TestDemoSaxpyDriving    - on any machine: what each GPU version acquires,
+#                             copies, launches and waits on per call, and that
+#                             each failure path releases what it had acquired
 #   TestDemoSaxpy           - every version answers what the CPU loop answers,
 #                             the GPU versions on a device; built only with
 #                             the library
@@ -14,33 +13,22 @@
 include(vernier/All)
 
 # ------------------------------------------------------------------------------
-# Host Tests on the Stand-in Runtime (2)
+# Host Tests on the Stand-in Runtime (1)
 # ------------------------------------------------------------------------------
 # The real SaxpyGpu.cpp built against a tracked stand-in for the CUDA runtime
-# (fake_cuda), so every configuration, CPU-only included, checks it: the facts
-# a profiler reads off the GPU versions. Each is a program of its own: it
-# defines the same functions as the real saxpy library.
+# (fake_cuda) and a recording stand-in for the launch (SaxpyLaunchRecorder.cpp),
+# so every configuration, CPU-only included, checks it: the facts a profiler
+# reads off the GPU versions, and what each failure path releases. The program
+# defines the same functions as the real saxpy library, so it links none.
 # ------------------------------------------------------------------------------
-
-vernier_add_gtest(
-  TARGET
-  TestDemoSaxpyOwnership
-  SOURCES
-  "${CMAKE_CURRENT_SOURCE_DIR}/SaxpyOwnership_uTest.cpp"
-  "${SRC_DIR}/SaxpyGpu.cpp"
-  LABELS
-  demo
-)
-target_include_directories(
-  TestDemoSaxpyOwnership BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_cuda"
-                                        "${PROJECT_SOURCE_DIR}"
-)
 
 vernier_add_gtest(
   TARGET
   TestDemoSaxpyDriving
   SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/SaxpyDriving_uTest.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/SaxpyOwnership_uTest.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/SaxpyLaunchRecorder.cpp"
   "${SRC_DIR}/SaxpyGpu.cpp"
   LABELS
   demo

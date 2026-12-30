@@ -9,13 +9,6 @@
 include(vernier/All)
 
 # ------------------------------------------------------------------------------
-# Demo Helpers
-# ------------------------------------------------------------------------------
-
-add_library(demo_helpers INTERFACE)
-target_include_directories(demo_helpers INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
-
-# ------------------------------------------------------------------------------
 # Shared Examples
 # ------------------------------------------------------------------------------
 # The code the walkthroughs measure, with its tests. A demo links the example
@@ -47,15 +40,7 @@ set(CPU_DEMOS
 )
 
 foreach (DEMO ${CPU_DEMOS})
-  vernier_add_ptest(
-    TARGET
-    BenchDemo_${DEMO}
-    SOURCES
-    cpu/${DEMO}_Demo.cpp
-    LINK
-    bench
-    demo_helpers
-  )
+  vernier_add_ptest(TARGET BenchDemo_${DEMO} SOURCES cpu/${DEMO}_Demo.cpp LINK bench)
 endforeach ()
 
 # ------------------------------------------------------------------------------
@@ -99,7 +84,6 @@ if (TARGET bench_cuda)
       LINK
       bench
       bench_cuda
-      demo_helpers
     )
   endforeach ()
 

@@ -9,6 +9,8 @@
       "generator": "Ninja",
       "cacheVariables": {
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "ENABLE_COVERAGE": "OFF",
+        "VERNIER_BUILD_GPU": "ON",
         "VERNIER_BUILD_TOOLS": "ON"
       }
     },
@@ -124,21 +126,45 @@
   ],
 
   "buildPresets": [
-    { "name": "native-linux-debug",    "configurePreset": "native-linux-debug" },
-    { "name": "native-linux-profile",  "configurePreset": "native-linux-profile" },
-    { "name": "native-linux-release",  "configurePreset": "native-linux-release" },
-    { "name": "jetson-aarch64-debug",  "configurePreset": "jetson-aarch64-debug" },
-    { "name": "jetson-aarch64-release", "configurePreset": "jetson-aarch64-release" },
-    { "name": "rpi-aarch64-debug",     "configurePreset": "rpi-aarch64-debug" },
-    { "name": "rpi-aarch64-release",   "configurePreset": "rpi-aarch64-release" },
-    { "name": "riscv64-linux-debug",   "configurePreset": "riscv64-linux-debug" },
-    { "name": "riscv64-linux-release", "configurePreset": "riscv64-linux-release" }
+    { "name": "native-linux-debug", "configurePreset": "native-linux-debug" },
+    {
+      "name": "native-linux-profile",
+      "configurePreset": "native-linux-profile"
+    },
+    {
+      "name": "native-linux-release",
+      "configurePreset": "native-linux-release"
+    },
+    {
+      "name": "jetson-aarch64-debug",
+      "configurePreset": "jetson-aarch64-debug"
+    },
+    {
+      "name": "jetson-aarch64-release",
+      "configurePreset": "jetson-aarch64-release"
+    },
+    { "name": "rpi-aarch64-debug", "configurePreset": "rpi-aarch64-debug" },
+    { "name": "rpi-aarch64-release", "configurePreset": "rpi-aarch64-release" },
+    { "name": "riscv64-linux-debug", "configurePreset": "riscv64-linux-debug" },
+    {
+      "name": "riscv64-linux-release",
+      "configurePreset": "riscv64-linux-release"
+    }
   ],
 
   "testPresets": [
-    { "name": "native-linux-debug",    "configurePreset": "native-linux-debug" },
-    { "name": "native-linux-release",  "configurePreset": "native-linux-release" },
-    { "name": "jetson-aarch64-debug",  "configurePreset": "jetson-aarch64-debug" },
-    { "name": "jetson-aarch64-release", "configurePreset": "jetson-aarch64-release" }
+    { "name": "native-linux-debug", "configurePreset": "native-linux-debug" },
+    {
+      "name": "native-linux-release",
+      "configurePreset": "native-linux-release"
+    },
+    {
+      "name": "jetson-aarch64-debug",
+      "configurePreset": "jetson-aarch64-debug"
+    },
+    {
+      "name": "jetson-aarch64-release",
+      "configurePreset": "jetson-aarch64-release"
+    }
   ]
 }
