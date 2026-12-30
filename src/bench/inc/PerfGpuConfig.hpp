@@ -66,12 +66,27 @@ struct PerfGpuConfig {
   /// (PerfGpuCase::cudaKernel() says what is not).
   bool useHighPriorityStream = true;
 
-  // ---- Carried, compared by nothing ----
-  /// Set by --min-speedup and carried in the configuration; nothing in
-  /// Vernier compares a result with it.
+  // ---- Limits a run can ask for ----
+  /// The least speedup that passes under checkSpeedup: a ratio, the CPU
+  /// baseline's time per call over the measurement's round trip (the row's
+  /// speedupVsCpu).
   double minSpeedupVsCpu = 1.0;
-  /// No option sets it, and nothing in Vernier reads it.
+  /// The most transfer overhead that passes under checkTransferOverhead: a
+  /// percentage, the declared copies' part of the copies and one launch
+  /// (MemoryTransferProfile::transferOverheadPct()).
   double maxTransferOverhead = 50.0;
+
+  /// Requests for the two limits: --min-speedup and --max-transfer-overhead
+  /// set one with its value, and a caller that sets one makes the same
+  /// request. Without them the limits are compared with nothing. Each GPU
+  /// measurement made with one set is compared once its row is published. One
+  /// that does not meet the limit fails its test: measure() throws, naming the
+  /// measured value and the limit. One with nothing to compare (no CPU
+  /// baseline, no declared copy, or no times, under Nsight Compute) fails the
+  /// request: the run says what is missing, the test goes on, and a run whose
+  /// tests pass exits with status 4 (ProfilerRegistry::finishRun()).
+  bool checkSpeedup = false;
+  bool checkTransferOverhead = false;
 
   /**
    * @brief GPU settings derived from @p base: the warmup count, and the
@@ -158,6 +173,17 @@ inline void parseGpuFlags(PerfGpuConfig& cfg, int* argc, char** argv) {
         detail::refuseFlagValue(a, RAW, "a number of 0 or more (digits with an optional fraction)");
       }
       cfg.minSpeedupVsCpu = *SPEEDUP;
+      cfg.checkSpeedup = true;
+      ++i;
+    } else if (a == "--max-transfer-overhead") {
+      const char* RAW = NEED_ARG("--max-transfer-overhead", i);
+      const std::optional<double> PERCENT = parseDecimal(RAW);
+      if (!PERCENT || *PERCENT > 100.0) {
+        detail::refuseFlagValue(a, RAW,
+                                "a percentage from 0 to 100 (digits with an optional fraction)");
+      }
+      cfg.maxTransferOverhead = *PERCENT;
+      cfg.checkTransferOverhead = true;
       ++i;
     } else if (a == "--capture-um") {
       // Asks for unified-memory counters (see captureUnifiedMemory)

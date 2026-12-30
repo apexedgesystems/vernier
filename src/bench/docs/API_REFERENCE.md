@@ -91,7 +91,8 @@ PERF_MAIN()                              // Main function with CSV export
 `PERF_MAIN()` and `PERF_GPU_MAIN()` return the tests' status, or 4
 (`BENCH_PROFILE_FAILED_EXIT_CODE`) when the tests passed and the requested
 `--profile` failed (or, in a GPU benchmark, `--capture-um` asked for
-unified-memory counters that CUPTI could not record), after a report of each
+unified-memory counters that CUPTI could not record, or `--min-speedup` or
+`--max-transfer-overhead` had nothing to compare), after a report of each
 failure. A benchmark with its own
 `main()` gets the same status from `ProfilerRegistry::finishRun()`; the
 [advanced guide](ADVANCED_GUIDE.md#perf_main-macro) shows the call.
@@ -1018,13 +1019,14 @@ a run whose tests pass exits with status 4. See the GPU guide's
 
 ### GPU-Specific Flags
 
-| Flag                  | Type   | Default  | Description                                                                                                                                            |
-| --------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--gpu-device N`      | int    | 0        | CUDA device ID                                                                                                                                         |
-| `--gpu-warmup N`      | int    | 10       | GPU warmup iterations                                                                                                                                  |
-| `--gpu-memory MODE`   | string | explicit | Memory strategy for the tests that read it (`gpuConfig().memStrategy`): explicit\|unified\|pinned\|mapped; any other value stops the run with status 2 |
-| `--min-speedup FLOAT` | double | 1.0      | Stored in `gpuConfig().minSpeedupVsCpu`; nothing in Vernier compares a result with it                                                                  |
-| `--capture-um`        | bool   | false    | Unified-memory counters, where CUPTI records them                                                                                                      |
+| Flag                          | Type   | Default  | Description                                                                                                                                                              |
+| ----------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--gpu-device N`              | int    | 0        | CUDA device ID                                                                                                                                                           |
+| `--gpu-warmup N`              | int    | 10       | GPU warmup iterations                                                                                                                                                    |
+| `--gpu-memory MODE`           | string | explicit | Memory strategy for the tests that read it (`gpuConfig().memStrategy`): explicit\|unified\|pinned\|mapped; any other value stops the run with status 2                   |
+| `--min-speedup FLOAT`         | double | 1.0      | The least `speedupVsCpu` that passes, a ratio; compared only when given ([Requiring a Speedup](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead))                 |
+| `--max-transfer-overhead PCT` | double | 50       | The most transfer overhead that passes, in percent from 0 to 100; compared only when given ([the same section](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead)) |
+| `--capture-um`                | bool   | false    | Unified-memory counters, where CUPTI records them                                                                                                                        |
 
 ### GoogleTest Integration
 

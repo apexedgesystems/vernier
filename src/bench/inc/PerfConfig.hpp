@@ -200,8 +200,9 @@ inline bool isUnclaimedOption(std::string_view arg) {
   if (arg.substr(0, 8) == "--gtest_" || arg == "--help") {
     return false;
   }
-  constexpr std::string_view GPU_PARSER_OPTIONS[] = {"--gpu-warmup", "--gpu-device", "--gpu-memory",
-                                                     "--min-speedup", "--capture-um"};
+  constexpr std::string_view GPU_PARSER_OPTIONS[] = {
+      "--gpu-warmup", "--gpu-device", "--gpu-memory", "--min-speedup", "--max-transfer-overhead",
+      "--capture-um"};
   for (const std::string_view OPTION : GPU_PARSER_OPTIONS) {
     if (arg == OPTION) {
       return false;

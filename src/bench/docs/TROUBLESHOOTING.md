@@ -408,8 +408,10 @@ is given `--capture-um` where CUPTI cannot record the unified-memory counters
 session; `VERNIER_DISABLE_CUPTI=1`; a build without CUPTI), a measurement's
 records are incomplete or a multi-GPU measurement's counters' window could not
 make the caller's device current again
-([GPU guide](GPU_GUIDE.md#unified-memory-counters)), and the tests passed; when
-tests fail, their status stands. The report then reads
+([GPU guide](GPU_GUIDE.md#unified-memory-counters)), or when a measurement has
+nothing to compare with `--min-speedup` or `--max-transfer-overhead`
+([GPU guide](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead)), and the
+tests passed; when tests fail, their status stands. The report then reads
 `[profile] a profile failed` and lists what failed. A benchmark with its own
 `main()` returns this status from `ProfilerRegistry::finishRun()`, called after
 `RUN_ALL_TESTS()` as in [the advanced guide](ADVANCED_GUIDE.md#perf_main-macro).

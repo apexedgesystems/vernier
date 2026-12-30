@@ -11,6 +11,7 @@
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerReadiness.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/src/GpuLimits.hpp"
 #include "src/bench/src/NvmlTelemetry.hpp"
 
 #include <cuda_runtime.h>
@@ -1002,6 +1003,7 @@ public:
     }
     current.restore();
 
+    requireLimits(result);
     return result;
   }
 
@@ -1213,6 +1215,7 @@ public:
       afterHook_(*owner_, stats);
     }
 
+    requireLimits(result.perDevice.front());
     return result;
   }
 
@@ -1438,6 +1441,32 @@ private:
                    "[gpu] %s declares a launch configuration no launch can have (grid %u x %u x "
                    "%u, block %u x %u x %u), so its occupancy stays empty.\n",
                    testName_.c_str(), grid.x, grid.y, grid.z, block.x, block.y, block.z);
+    }
+  }
+
+  /**
+   * @brief Holds @p result, whose figures the published row carries, against
+   *        the limits the run asked for (gpu_limits::compare()). A request
+   *        with nothing to compare is reported as failed
+   *        (ProfilerRegistry::reportFailure()); then a limit not met throws
+   *        std::runtime_error, naming the test.
+   */
+  void requireLimits(const PerfGpuResult& result) const {
+    std::string unmet;
+    for (const gpu_limits::Verdict& limit :
+         gpu_limits::compare(gpuCfg_, result.speedupVsCpu, result.stats.transfers,
+                             result.kernelTimeUs, !profiledByNcu())) {
+      if (!limit.missing.empty()) {
+        ProfilerRegistry::instance().reportFailure(
+            limit.request, testName_,
+            readinessResult(ReadinessCause::MISSING, limit.missing, limit.remedy));
+      }
+      if (!limit.unmet.empty()) {
+        unmet += (unmet.empty() ? ": " : "; ") + limit.unmet;
+      }
+    }
+    if (!unmet.empty()) {
+      throw std::runtime_error(testName_ + unmet);
     }
   }
 

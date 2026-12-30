@@ -2391,6 +2391,135 @@ TEST_F(PerfGpuHarnessTest, TheSelectedStrategyReachesTheCase) {
   }
 }
 
+/* ----------------------------- Limits a Run Asks For ----------------------------- */
+
+namespace {
+
+/** @brief The requests the run recorded as failed, one a line: the name, the test, why. */
+std::string failedRequests() {
+  std::string lines;
+  for (const ub::ProfileFailure& failure : ub::ProfilerRegistry::instance().failures()) {
+    lines += failure.backend + " (" + failure.test + "): " + failure.result.report.message + "\n";
+  }
+  return lines;
+}
+
+/** @brief What a measurement of @p builder throws, or "nothing". */
+template <typename Builder> std::string thrownBy(Builder&& builder) {
+  try {
+    static_cast<void>(builder.measure());
+  } catch (const std::runtime_error& e) {
+    return e.what();
+  }
+  return "nothing";
+}
+
+} // namespace
+
+/**
+ * @test A limit is compared when the run asks for it, at its default value
+ *       too, and not otherwise. A round trip that loses to its CPU baseline
+ *       and whose copies dwarf its kernel passes without a request, and under
+ *       limits it meets; under one it does not meet measure() throws, naming
+ *       the test, the row's figure and the limit, with the row published, the
+ *       after hook run and no request failed
+ */
+TEST_F(PerfGpuHarnessTest, ALimitIsComparedWhenTheRunAsksForIt) {
+  const CopyBuffers COPIES(std::size_t{8} << 20, std::size_t{8} << 20);
+  ASSERT_TRUE(COPIES.ok()) << "pinned or device allocation failed";
+  const auto OVERHEAD = [](const ub::PerfRow& row) {
+    const double COPIES_US = row.transferTimeUs.value_or(0.0);
+    return 100.0 * COPIES_US / (COPIES_US + row.kernelTimeUs.value_or(0.0));
+  };
+  // What a measurement under these flags threw, and its row.
+  const auto MEASURED = [&](const std::vector<std::string>& flags) {
+    const ScopedGpuConfig GPU(parsedGpuFlags(flags));
+    ub::PerfGpuCase perf{uniqueSuite("GpuLimit") + ".Copies", cfg_};
+    float sum = 0.0F;
+    static_cast<void>(perf.cpuBaseline([&sum] { sum += 1.0F; }));
+    static_cast<void>(lastRow());
+    int hooks = 0;
+    perf.setAfterMeasureHook([&hooks](const ub::PerfGpuCase&, const ub::GpuStats&) { ++hooks; });
+    perf.cudaWarmup(shortSpin);
+    const std::string THROWN =
+        thrownBy(perf.cudaKernel(shortSpin, "copies")
+                     .withHostToDevice(COPIES.hostIn, COPIES.deviceIn, COPIES.h2dBytes)
+                     .withDeviceToHost(COPIES.deviceOut, COPIES.hostOut, COPIES.d2hBytes));
+    const ub::PerfRow ROW = lastRow();
+    EXPECT_LT(ROW.speedupVsCpu.value_or(1.0), 1.0);
+    EXPECT_GT(OVERHEAD(ROW), 50.0);
+    EXPECT_EQ(hooks, 1);
+    EXPECT_EQ(failedRequests(), "");
+    return std::pair{THROWN, ROW};
+  };
+
+  EXPECT_EQ(MEASURED({}).first, "nothing");
+  EXPECT_EQ(MEASURED({"--min-speedup", "0", "--max-transfer-overhead", "100"}).first, "nothing");
+  const auto [SLOW, SLOW_ROW] = MEASURED({"--min-speedup", "1.0"});
+  EXPECT_EQ(SLOW, SLOW_ROW.testName + ": speedup " +
+                      csvNumber(SLOW_ROW.speedupVsCpu.value_or(-1.0)) +
+                      "x is below the limit of 1x (--min-speedup)");
+  const auto [COPYING, COPYING_ROW] = MEASURED({"--max-transfer-overhead", "50"});
+  EXPECT_EQ(COPYING, COPYING_ROW.testName + ": transfer overhead " +
+                         csvNumber(OVERHEAD(COPYING_ROW)) +
+                         "% is above the limit of 50% (--max-transfer-overhead)");
+}
+
+/**
+ * @test A multi-GPU measurement is held to the speedup in its row, and has no
+ *       copies for the overhead
+ */
+TEST_F(PerfGpuHarnessTest, AMultiGpuMeasurementIsHeldToItsRowsSpeedup) {
+  const ScopedGpuConfig GPU(
+      parsedGpuFlags({"--min-speedup", "1000000000", "--max-transfer-overhead", "50"}));
+  const std::string SUITE = uniqueSuite("GpuMultiLimit");
+  static_cast<void>(recordBaseline(SUITE, "CpuBaseline", 1));
+  const SaxpyFixtureData DATA;
+  const ub::PerfGpuCase::KernelFn LAUNCH = DATA.launch();
+  ub::PerfGpuCase perf{SUITE + ".MultiGpu", cfg_};
+  const std::string THROWN =
+      thrownBy(perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }));
+  EXPECT_EQ(THROWN, SUITE + ".MultiGpu: speedup " +
+                        csvNumber(lastRow().speedupVsCpu.value_or(-1.0)) +
+                        "x is below the limit of 1e+09x (--min-speedup)");
+  EXPECT_EQ(failedRequests(), "max-transfer-overhead (" + SUITE +
+                                  ".MultiGpu): missing: a declared copy, so its transfer overhead "
+                                  "was not checked\n");
+}
+
+/**
+ * @test A request with nothing to compare fails the run, not the test: without
+ *       a CPU baseline or a declared copy, and under Nsight Compute, which
+ *       times nothing, measure() throws nothing, each request is recorded with
+ *       what is missing, and the run ends with status 4 when its tests passed
+ */
+TEST_F(PerfGpuHarnessTest, ALimitWithNothingToCompareFailsTheRun) {
+  const YieldEnvCleared CLEARED;
+  SaxpyFixtureData data;
+  const ScopedGpuConfig GPU(
+      parsedGpuFlags({"--min-speedup", "1.0", "--max-transfer-overhead", "50"}));
+  const std::string BARE = uniqueSuite("GpuLimitBare") + ".Kernel";
+  ub::PerfGpuCase bare{BARE, cfg_};
+  EXPECT_EQ(thrownBy(bare.cudaKernel(data.launch(), "bare")), "nothing");
+  EXPECT_EQ(failedRequests(),
+            "min-speedup (" + BARE +
+                "): missing: a CPU baseline, so its speedup was not checked\n"
+                "max-transfer-overhead (" +
+                BARE + "): missing: a declared copy, so its transfer overhead was not checked\n");
+  EXPECT_EQ(ub::ProfilerRegistry::instance().finishRun(cfg_, /*testStatus=*/0, 1), 4);
+  ub::ProfilerRegistry::instance().resetFailures();
+
+  const std::string SUITE = uniqueSuite("GpuLimitUnderNcu");
+  static_cast<void>(recordBaseline(SUITE, "CpuBaseline", 1));
+  const ScopedEnv NCU("VERNIER_EXTERNAL_WRAP", "ncu");
+  static_cast<void>(measureUnderSession(cfg_, SUITE, data));
+  const std::string UNTIMED = " (" + SUITE + ".Kernel): missing: a time (Nsight Compute profiles " +
+                              "this process), so its ";
+  EXPECT_EQ(failedRequests(), "min-speedup" + UNTIMED + "speedup was not checked\n" +
+                                  "max-transfer-overhead" + UNTIMED +
+                                  "transfer overhead was not checked\n");
+}
+
 /* ----------------------------- Where CUPTI Records ----------------------------- */
 
 namespace {

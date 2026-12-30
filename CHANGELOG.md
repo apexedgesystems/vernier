@@ -9,8 +9,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
-  headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- **Breaking:** `BENCH_ABI_VERSION` is 10. Rebuild benchmarks against these
+  headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82),
+  [#86](https://github.com/apexedgesystems/vernier/pull/86))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
   takes `PERF_BPF_FMT` only as `text` or `json`, in any case, or empty for
   `text`. Pass `--profile-output-dir <dir>` instead of `PERF_BPF_OUT`, and set
@@ -311,8 +312,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag, or a binary built before a flag existed, otherwise ran on defaults
   without saying so. `--gtest_*`, `--help` and the GPU harness options
   (`--gpu-warmup`, `--gpu-device`, `--gpu-memory`, `--min-speedup`,
-  `--capture-um`) are exempt. Consumers that pass their own long options
-  through `PERF_MAIN` will see one line per option.
+  `--max-transfer-overhead`, `--capture-um`) are exempt. Consumers that pass
+  their own long options through `PERF_MAIN` will see one line per option.
 - **`bench compare` labels a test by the change in its reported median** --
   a test is labelled `REGRESSION` when the candidate's median is more than
   `--threshold` percent above the baseline's, `IMPROVEMENT` when it is more
@@ -455,6 +456,12 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `--min-speedup` fails a GPU test whose speedup over its CPU baseline is below
+  the value, instead of doing nothing, and the new `--max-transfer-overhead` one
+  whose copies take more than that percentage of the copies and one launch. A
+  run given either exits with status 4 when its tests pass and a measurement
+  has no CPU baseline, or no declared copies, to compare.
+  ([#86](https://github.com/apexedgesystems/vernier/pull/86))
 - `make coverage` writes one report on the host C++ code of its test programs
   and their libraries, test sources aside, from its own run alone, whatever
   `GTEST_FILTER` is set to, and fails when a test fails. Read it in the build
@@ -568,8 +575,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   the page's rig, and the text follows those runs, with no dates of its
   making.
   ([#72](https://github.com/apexedgesystems/vernier/pull/72))
-- **`--min-speedup` is documented as stored and compared by nothing**, and
-  the monitor guide shows the summary table the monitor prints.
+- **The monitor guide shows the summary table the monitor prints.**
   ([#72](https://github.com/apexedgesystems/vernier/pull/72))
 - **RAPL checks register access and reports failed captures, retaining energy
   in per-case reports** -- its performance sample attaches the profiler.
@@ -663,9 +669,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `bench summary`, `bench compare` and `bench doctor` say so, and `--analyze`
   is refused under ncu. **Action needed:** measure performance in a run
   without ncu, and rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 9).
+  (`BENCH_ABI_VERSION` is 10).
   ([#73](https://github.com/apexedgesystems/vernier/pull/73),
-  [#82](https://github.com/apexedgesystems/vernier/pull/82))
+  [#82](https://github.com/apexedgesystems/vernier/pull/82),
+  [#86](https://github.com/apexedgesystems/vernier/pull/86))
 - The CSV tools keep test names as written: `bench summary` and
   `bench compare` name the line a refused row starts on, as an editor counts
   lines, and print a name of any length, `bench compare --markdown` keeps each
@@ -1229,9 +1236,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   and a test that measures once keeps its name. **Migration:** re-record a
   baseline taken from a test that measured more than once, since
   `bench compare --fail-on-regression` reports its single old row missing, and
-  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 9).
+  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 10).
   ([#58](https://github.com/apexedgesystems/vernier/pull/58),
-  [#82](https://github.com/apexedgesystems/vernier/pull/82))
+  [#82](https://github.com/apexedgesystems/vernier/pull/82),
+  [#86](https://github.com/apexedgesystems/vernier/pull/86))
 - **The end-of-run table counts rows and tests apart** -- when a test published
   more than one row the footer reads like
   `17 rows from 8 tests | 15 stable | 2 unstable`, the stable and unstable
@@ -1328,9 +1336,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   missing. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - A benchmark compiled without gperftools' headers lays out `GperfProfiler` as
   libbench does. **Action needed:** rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 9).
+  (`BENCH_ABI_VERSION` is 10).
   ([#77](https://github.com/apexedgesystems/vernier/pull/77),
-  [#82](https://github.com/apexedgesystems/vernier/pull/82))
+  [#82](https://github.com/apexedgesystems/vernier/pull/82),
+  [#86](https://github.com/apexedgesystems/vernier/pull/86))
 - Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose
   benchmark failed or crashed, with the benchmark's exit status, instead of
   reporting the run as a capture.

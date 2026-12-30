@@ -81,7 +81,8 @@ namespace bench {
 /// (the replay metric list is one constant, REPLAY_METRICS).
 /// 8: GperfProfiler's members, the same whatever headers a benchmark sees.
 /// 9: BpftracePlan without outputDir; OffCpuPlan's PID namespace reader.
-inline constexpr std::uint32_t BENCH_ABI_VERSION = 9;
+/// 10: PerfGpuConfig::checkSpeedup and checkTransferOverhead.
+inline constexpr std::uint32_t BENCH_ABI_VERSION = 10;
 
 /// Exit status of a process ended by a failed check.
 inline constexpr int BENCH_ABI_MISMATCH_EXIT_CODE = 3;

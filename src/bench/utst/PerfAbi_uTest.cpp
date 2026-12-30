@@ -110,8 +110,8 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // none a member of these structs, whose layout is version 2's.
 // JemallocProfiler's size is pinned with theirs.
 // Version 5 appended two members to UnifiedMemoryProfile, which GpuStats
-// carries in the results libbench_cuda hands back (pinned below); PerfConfig,
-// Stats and PerfGpuConfig keep version 2's layout.
+// carries in the results libbench_cuda hands back (pinned below); PerfConfig
+// and Stats keep version 2's layout, as PerfGpuConfig did up to version 9.
 // Version 6 changed RAPLProfiler's members. No table here describes those
 // profilers' members; RAPLProfiler's size is pinned with the structs' sizes.
 // Version 7 appended PerfRow::timed and PerfSummaryEntry::timed, the rows the
@@ -121,7 +121,8 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // benchmark is compiled with; its size is pinned with the others.
 // Version 9 dropped BpftracePlan::outputDir and gave OffCpuPlan a reader of
 // the PID namespace; both plans' sizes are pinned with the others.
-static_assert(BENCH_ABI_VERSION == 9,
+// Version 10 appended two members to PerfGpuConfig (pinned below).
+static_assert(BENCH_ABI_VERSION == 10,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");
 
@@ -195,7 +196,7 @@ TEST(PerfConfigLayoutTest, NewMembersAreAppended) {
 TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(PerfConfig), 240U);
   EXPECT_EQ(sizeof(Stats), 80U);
-  EXPECT_EQ(sizeof(PerfGpuConfig), 40U);
+  EXPECT_EQ(sizeof(PerfGpuConfig), 48U);
   EXPECT_EQ(sizeof(UnifiedMemoryProfile), 56U);
   // A benchmark can construct a JemallocProfiler itself: it sizes the object
   // from its own header and libbench's constructor builds it there, so its
@@ -294,7 +295,7 @@ TEST(PerfGpuConfigLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
   const PerfGpuConfig GPU;
   const auto& [gpuWarmup, memStrategy, captureOccupancy, captureClockSpeeds, captureMemoryBandwidth,
                captureUnifiedMemory, deviceId, useHighPriorityStream, minSpeedupVsCpu,
-               maxTransferOverhead] = GPU;
+               maxTransferOverhead, checkSpeedup, checkTransferOverhead] = GPU;
   EXPECT_EQ(static_cast<const void*>(&gpuWarmup), &GPU.gpuWarmup);
   EXPECT_EQ(static_cast<const void*>(&memStrategy), &GPU.memStrategy);
   EXPECT_EQ(static_cast<const void*>(&captureOccupancy), &GPU.captureOccupancy);
@@ -305,9 +306,11 @@ TEST(PerfGpuConfigLayoutTest, HasExactlyTheMembersOfThisAbiVersion) {
   EXPECT_EQ(static_cast<const void*>(&useHighPriorityStream), &GPU.useHighPriorityStream);
   EXPECT_EQ(static_cast<const void*>(&minSpeedupVsCpu), &GPU.minSpeedupVsCpu);
   EXPECT_EQ(static_cast<const void*>(&maxTransferOverhead), &GPU.maxTransferOverhead);
+  EXPECT_EQ(static_cast<const void*>(&checkSpeedup), &GPU.checkSpeedup);
+  EXPECT_EQ(static_cast<const void*>(&checkTransferOverhead), &GPU.checkTransferOverhead);
 }
 
-/** @test PerfGpuConfig members keep their order and types */
+/** @test PerfGpuConfig members keep their order and types; version 10's requests are appended */
 TEST(PerfGpuConfigLayoutTest, MembersStayInOrder) {
   const Member PINNED[] = {
       VERNIER_PINNED_MEMBER(PerfGpuConfig, gpuWarmup, int),
@@ -320,6 +323,8 @@ TEST(PerfGpuConfigLayoutTest, MembersStayInOrder) {
       VERNIER_PINNED_MEMBER(PerfGpuConfig, useHighPriorityStream, bool),
       VERNIER_PINNED_MEMBER(PerfGpuConfig, minSpeedupVsCpu, double),
       VERNIER_PINNED_MEMBER(PerfGpuConfig, maxTransferOverhead, double),
+      VERNIER_PINNED_MEMBER(PerfGpuConfig, checkSpeedup, bool),
+      VERNIER_PINNED_MEMBER(PerfGpuConfig, checkTransferOverhead, bool),
   };
   expectContiguousFromZero(PINNED);
 }
