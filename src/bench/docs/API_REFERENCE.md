@@ -992,12 +992,12 @@ a run whose tests pass exits with status 4. See the GPU guide's
 
 ### Output Flags
 
-| Flag              | Type   | Default  | Description                                                                                         |
-| ----------------- | ------ | -------- | --------------------------------------------------------------------------------------------------- |
-| `--csv PATH`      | string | -        | CSV output path ([CSV Schema](#csv-schema))                                                         |
-| `--console`       | bool   | false    | For the benchmark to read (`config().console`), and recorded in the CSV; Vernier does not act on it |
-| `--nonblocking`   | bool   | false    | As `--console` (`config().nonBlocking`)                                                             |
-| `--min-level STR` | string | `"INFO"` | As `--console` (`config().minLevel`); any text                                                      |
+| Flag              | Type   | Default  | Description                                                                                              |
+| ----------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------- |
+| `--csv PATH`      | string | -        | CSV output path ([CSV Schema](#csv-schema))                                                              |
+| `--console`       | bool   | false    | For the benchmark to read (`perf.config().console`), and recorded in the CSV; Vernier does not act on it |
+| `--nonblocking`   | bool   | false    | As `--console` (`perf.config().nonBlocking`)                                                             |
+| `--min-level STR` | string | `"INFO"` | As `--console` (`perf.config().minLevel`); any text                                                      |
 
 ### Profiling Flags
 
