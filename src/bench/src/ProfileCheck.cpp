@@ -63,9 +63,9 @@ DebugRows debugRowsOf(std::string_view image) {
                               "detected; rebuild without -gsplit-dwarf for profiling")
                   : debugRows(0, "present in the binary", 0, "not detected");
   }
-  if (const Section* const LINK = named(".gnu_debuglink")) {
-    const std::string NAME{LINK->bytes.substr(0, LINK->bytes.find('\0'))};
-    return debugRows(1, "not in the binary, which names a separate file: " + NAME, 1,
+  // The separate file's name is not in the row: it is any bytes, and the JSON document is UTF-8.
+  if (named(".gnu_debuglink") != nullptr) {
+    return debugRows(1, "not in the binary, which names a separate debug file", 1,
                      "not verified; the debug info is not in the binary");
   }
   return debugRows(2, "not found; rebuild with -g", 0, "not detected");

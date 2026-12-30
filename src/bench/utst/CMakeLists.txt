@@ -566,7 +566,9 @@ add_custom_command(
 add_custom_command(
   TARGET DoctorRowsStripped
   POST_BUILD
-  COMMAND "${CMAKE_OBJCOPY}" "--add-gnu-debuglink=${CMAKE_CURRENT_SOURCE_DIR}/DoctorRows.cpp"
+  # A debug link: a file's name, here one that is not UTF-8, NULs to a multiple of 4, a CRC.
+  COMMAND printf "caf\\351.debug\\0\\0CRC4" > DoctorRows.debuglink
+  COMMAND "${CMAKE_OBJCOPY}" --add-section .gnu_debuglink=DoctorRows.debuglink
           "$<TARGET_FILE:DoctorRowsStripped>" "${_doctor_rows}Separate"
   COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:DoctorRowsStripped>" "${_doctor_rows}Cut"
   COMMAND truncate -s -1 "${_doctor_rows}Cut" # its section headers end past it
@@ -593,7 +595,8 @@ _doctor_rows_test(
 )
 _doctor_rows_test(Stripped "2 Debug info: not found" "0 Split DWARF: not detected")
 _doctor_rows_test(
-  Separate "1 Debug info: not in the binary, .*: DoctorRows.cpp" "1 Split DWARF: not verified"
+  Separate "1 Debug info: not in the binary, which names a separate debug file\n"
+  "1 Split DWARF: not verified"
 )
 _doctor_rows_test(Cut "1 Debug info: not verified" "1 Split DWARF: not verified")
 
