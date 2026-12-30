@@ -7,15 +7,17 @@
  * Only for host tests: it lets the real SaxpyGpu.cpp, and demo 02's guard
  * timing (gpu/02_NsightProfiler_Timing.cpp), be built and run on a machine
  * without CUDA. Every acquisition (device memory, pinned memory, a stream, an
- * event) is host memory recorded in a live set and removed on release, and any
- * one acquisition, copy or launch check can be made to fail. Nothing here
- * models what the GPU computes; an event pair reports a set elapsed time.
+ * event) is host memory recorded in a live set and removed on release; every
+ * copy and stream wait is logged with its stream, in order; and any one
+ * acquisition, copy or launch check can be made to fail. Nothing here models
+ * what the GPU computes; an event pair reports a set elapsed time.
  */
 
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <vector>
 
 /* ----------------------------- Types ----------------------------- */
 
@@ -33,6 +35,16 @@ constexpr unsigned cudaHostAllocDefault = 0;
 
 namespace fake_cuda {
 
+/** @brief One copy or stream wait, as the runtime was asked to make it. */
+struct StreamCall {
+  enum class Kind { COPY, ASYNC_COPY, SYNCHRONIZE };
+
+  Kind kind;           ///< cudaMemcpy, cudaMemcpyAsync or cudaStreamSynchronize
+  cudaStream_t stream; ///< The call's stream; null for cudaMemcpy, which takes none
+
+  bool operator==(const StreamCall&) const = default;
+};
+
 /** @brief What the fake has handed out, and which call is to fail. */
 struct State {
   int acquisitions = 0;             ///< Acquisitions attempted so far (1-based count)
@@ -45,7 +57,9 @@ struct State {
   /// Called with the acquisition count after each acquisition completes
   /// (null: none); a test can act at that exact point.
   void (*afterAcquisition)(int) = nullptr;
-  std::set<void*> live; ///< Acquired and not yet released
+  std::set<void*> live;                ///< Acquired and not yet released
+  std::vector<cudaStream_t> streams;   ///< Every stream created, in order
+  std::vector<StreamCall> streamCalls; ///< Every copy attempted and stream waited on, in order
 };
 
 /** @brief The one fake runtime state of the process. */
@@ -85,9 +99,11 @@ inline cudaError_t release(void* p) {
   return cudaSuccess;
 }
 
-/** @brief Copy unless this is the copy to fail. */
-inline cudaError_t copy(void* dst, const void* src, std::size_t bytes) {
+/** @brief Log the copy, then copy unless this is the copy to fail. */
+inline cudaError_t copy(void* dst, const void* src, std::size_t bytes, StreamCall::Kind kind,
+                        cudaStream_t stream) {
   State& s = state();
+  s.streamCalls.push_back(StreamCall{kind, stream});
   if (++s.copies == s.failCopy) {
     return cudaErrorInjected;
   }
@@ -105,17 +121,23 @@ template <class T> cudaError_t cudaMalloc(T** ptr, std::size_t bytes) {
 template <class T> cudaError_t cudaHostAlloc(T** ptr, std::size_t bytes, unsigned /*flags*/) {
   return fake_cuda::acquire(reinterpret_cast<void**>(ptr), bytes);
 }
-inline cudaError_t cudaStreamCreate(cudaStream_t* stream) { return fake_cuda::acquire(stream, 1); }
+inline cudaError_t cudaStreamCreate(cudaStream_t* stream) {
+  const cudaError_t ERR = fake_cuda::acquire(stream, 1);
+  if (ERR == cudaSuccess) {
+    fake_cuda::state().streams.push_back(*stream);
+  }
+  return ERR;
+}
 inline cudaError_t cudaFree(void* p) { return fake_cuda::release(p); }
 inline cudaError_t cudaFreeHost(void* p) { return fake_cuda::release(p); }
 inline cudaError_t cudaStreamDestroy(cudaStream_t stream) { return fake_cuda::release(stream); }
 
 inline cudaError_t cudaMemcpy(void* dst, const void* src, std::size_t bytes, cudaMemcpyKind) {
-  return fake_cuda::copy(dst, src, bytes);
+  return fake_cuda::copy(dst, src, bytes, fake_cuda::StreamCall::Kind::COPY, nullptr);
 }
 inline cudaError_t cudaMemcpyAsync(void* dst, const void* src, std::size_t bytes, cudaMemcpyKind,
-                                   cudaStream_t) {
-  return fake_cuda::copy(dst, src, bytes);
+                                   cudaStream_t stream) {
+  return fake_cuda::copy(dst, src, bytes, fake_cuda::StreamCall::Kind::ASYNC_COPY, stream);
 }
 inline cudaError_t cudaGetLastError() {
   fake_cuda::State& s = fake_cuda::state();
@@ -125,7 +147,11 @@ inline cudaError_t cudaGetLastError() {
   }
   return cudaSuccess;
 }
-inline cudaError_t cudaStreamSynchronize(cudaStream_t) { return cudaSuccess; }
+inline cudaError_t cudaStreamSynchronize(cudaStream_t stream) {
+  fake_cuda::state().streamCalls.push_back(
+      fake_cuda::StreamCall{fake_cuda::StreamCall::Kind::SYNCHRONIZE, stream});
+  return cudaSuccess;
+}
 inline cudaError_t cudaEventCreate(cudaEvent_t* event) { return fake_cuda::acquire(event, 1); }
 inline cudaError_t cudaEventDestroy(cudaEvent_t event) { return fake_cuda::release(event); }
 inline cudaError_t cudaEventRecord(cudaEvent_t, cudaStream_t = nullptr) {

@@ -34,7 +34,8 @@ void saxpyCpu(float a, const std::vector<float>& x, std::vector<float>& y);
  * @brief The naive port: everything per call.
  *
  * Allocates device memory, copies x and y from pageable host memory, launches
- * with one thread per block, copies y back and frees, on every call.
+ * with one thread per block, copies y back and frees, on every call. Empty
+ * vectors return at once, with nothing allocated, copied or launched.
  *
  * @param a Scalar multiplier.
  * @param x Input vector.
@@ -68,6 +69,9 @@ public:
 
   /**
    * @brief Compute a*x + y into @p y through the preallocated buffers.
+   *
+   * Built for no elements, it returns at once, with nothing copied or launched.
+   *
    * @param a Scalar multiplier.
    * @param x Input vector of the size given to the constructor.
    * @param y Vector read and overwritten with a*x + y.

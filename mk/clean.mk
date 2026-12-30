@@ -1,8 +1,8 @@
 # ==============================================================================
 # mk/clean.mk - Artifact cleanup
 #
-# Provides targets for cleaning build artifacts, UPX outputs, documentation,
-# and coverage data across all build directories.
+# Provides targets for cleaning build artifacts, documentation, and coverage
+# data across all build directories.
 # ==============================================================================
 
 ifndef CLEAN_MK_GUARD
@@ -31,13 +31,6 @@ clean-ninja:
 	  printf '  -> build/ not found; skipping\n'; \
 	fi
 
-# Remove UPX-compressed outputs across all builds
-clean-upx:
-	$(call log,clean,Removing UPX artifacts)
-	@if [ -d build ]; then \
-	  find build -type f \( -name '*.upx' -o -name '*.so.upx' \) -delete 2>/dev/null || true; \
-	fi
-
 # Remove generated docs across all builds
 clean-docs:
 	$(call log,clean,Removing generated documentation)
@@ -63,7 +56,8 @@ clean-py-build:
 	$(call log,clean,Removing Python build artifacts)
 	@if [ -d build ]; then \
 	  find build -mindepth 1 -maxdepth 1 -type d -exec sh -c \
-	    'rm -rf "{}/lib/python" "{}/bin/tools/py" "{}/wheels" 2>/dev/null || true' \; ; \
+	    'rm -rf "{}/lib/python" "{}/bin/tools/py" "{}/vernier-wheels" 2>/dev/null || true' \
+	    \; ; \
 	fi
 
 # Clean all Python artifacts
@@ -96,7 +90,7 @@ clean-rust: clean-rust-build clean-rust-local
 # ------------------------------------------------------------------------------
 
 # Main clean target
-clean: clean-ninja clean-upx clean-docs clean-py clean-rust coverage-clean
+clean: clean-ninja clean-docs clean-py clean-rust coverage-clean
 	$(call log,clean,Done)
 
 # Deep clean - remove entire build directory
@@ -108,7 +102,7 @@ distclean: clean-py-src clean-rust-local
 # Phony Declarations
 # ------------------------------------------------------------------------------
 
-.PHONY: clean clean-ninja clean-upx clean-docs distclean
+.PHONY: clean clean-ninja clean-docs distclean
 .PHONY: clean-py clean-py-src clean-py-build
 .PHONY: clean-rust clean-rust-build clean-rust-local
 

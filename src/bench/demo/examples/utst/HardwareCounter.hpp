@@ -32,8 +32,10 @@
  * MIN_RUN_FRACTION of the time is refused, with the reason.
  */
 
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include <array>
 #include <initializer_list>
@@ -46,9 +48,6 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-#include <cerrno>
-#include <cstring>
-
 #include <fstream>
 #include <sstream>
 #endif
@@ -60,21 +59,17 @@ namespace test {
 
 /* ----------------------------- HardwareEvent ----------------------------- */
 
-/// The generic hardware events perf names cpu-cycles, instructions,
-/// branch-misses and cache-misses.
-enum class HardwareEvent : std::uint8_t { CPU_CYCLES, INSTRUCTIONS, BRANCH_MISSES, CACHE_MISSES };
+/// The generic hardware events perf names instructions and branch-misses: the
+/// two the examples' tests read.
+enum class HardwareEvent : std::uint8_t { INSTRUCTIONS, BRANCH_MISSES };
 
 /// perf's name for @p event, as perf stat prints it.
 inline const char* toString(HardwareEvent event) noexcept {
   switch (event) {
-  case HardwareEvent::CPU_CYCLES:
-    return "cpu-cycles";
   case HardwareEvent::INSTRUCTIONS:
     return "instructions";
   case HardwareEvent::BRANCH_MISSES:
     return "branch-misses";
-  case HardwareEvent::CACHE_MISSES:
-    return "cache-misses";
   }
   return "unknown";
 }
@@ -95,6 +90,7 @@ struct Reading {
   double value = 0.0;       ///< The count (per call from perCall()), scaled by enabled/running
   double runFraction = 0.0; ///< Time running over time enabled: 1 throughout, 0 never on the PMU
   std::uint64_t raw = 0;    ///< The count as read, unscaled
+  int readError = 0;        ///< Why reading the counter failed: its errno (0: it was read)
 
   /** @return True when the counter ran at least MIN_RUN_FRACTION of the time. */
   [[nodiscard]] bool counted() const noexcept { return runFraction >= MIN_RUN_FRACTION; }
@@ -109,6 +105,9 @@ struct Reading {
    *        is a result, for the test's assertions to judge.
    */
   [[nodiscard]] std::string whyNotCounted(bool zeroIsImpossible) const {
+    if (readError != 0) {
+      return std::string("reading the counter failed: ") + std::strerror(readError);
+    }
     if (!counted()) {
       return "the counter was on the PMU for " +
              std::to_string(static_cast<int>(runFraction * 100.0)) +
@@ -206,7 +205,8 @@ public:
   /**
    * @brief The event's count over one run of @p op, with the share of the
    *        thread's time the counter was on the PMU for.
-   * @return A reading; empty (never counted) when the counter is not open.
+   * @return A reading; empty (never counted) when the counter is not open,
+   *         and empty with readError set when reading it failed.
    */
   template <typename Op> Reading count(Op&& op) {
     Reading reading;
@@ -220,11 +220,12 @@ public:
     std::array<std::uint64_t, 3> before{};
     std::array<std::uint64_t, 3> after{};
     ::ioctl(fd_, PERF_EVENT_IOC_RESET, 0);
-    const bool READ_BEFORE = readCounter(before);
+    const int READ_BEFORE = readCounter(before);
     ::ioctl(fd_, PERF_EVENT_IOC_ENABLE, 0);
     op();
     ::ioctl(fd_, PERF_EVENT_IOC_DISABLE, 0);
-    if (!READ_BEFORE || !readCounter(after)) {
+    reading.readError = READ_BEFORE != 0 ? READ_BEFORE : readCounter(after);
+    if (reading.readError != 0) {
       return reading;
     }
     const std::uint64_t ENABLED = after[1] - before[1];
@@ -258,15 +259,17 @@ public:
   }
 
 private:
-  /// The count, the time enabled and the time running, in that order.
-  bool readCounter(std::array<std::uint64_t, 3>& out) const noexcept {
 #ifdef __linux__
-    return ::read(fd_, out.data(), sizeof(out)) == static_cast<ssize_t>(sizeof(out));
-#else
-    (void)out;
-    return false;
-#endif
+  /// Read the count, the time enabled and the time running, in that order.
+  /// @return 0, or why the read failed: its errno, or EIO for a short read.
+  int readCounter(std::array<std::uint64_t, 3>& out) const noexcept {
+    const ssize_t GOT = ::read(fd_, out.data(), sizeof(out));
+    if (GOT == static_cast<ssize_t>(sizeof(out))) {
+      return 0;
+    }
+    return GOT < 0 ? errno : EIO;
   }
+#endif
 
   int fd_ = -1;
   std::string failure_;
@@ -281,17 +284,11 @@ inline HardwareCounter::HardwareCounter(HardwareEvent event) {
   attr.type = PERF_TYPE_HARDWARE;
   attr.size = sizeof(attr);
   switch (event) {
-  case HardwareEvent::CPU_CYCLES:
-    attr.config = PERF_COUNT_HW_CPU_CYCLES;
-    break;
   case HardwareEvent::INSTRUCTIONS:
     attr.config = PERF_COUNT_HW_INSTRUCTIONS;
     break;
   case HardwareEvent::BRANCH_MISSES:
     attr.config = PERF_COUNT_HW_BRANCH_MISSES;
-    break;
-  case HardwareEvent::CACHE_MISSES:
-    attr.config = PERF_COUNT_HW_CACHE_MISSES;
     break;
   }
   attr.disabled = 1;

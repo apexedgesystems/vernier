@@ -680,7 +680,7 @@ the default test filter: `run` passes it unless a `--gtest_filter=` follows
 or typed, takes precedence over `GTEST_FILTER` in the environment, which
 GoogleTest reads only when no `--gtest_filter` is given: to filter with
 `GTEST_FILTER`, remove the key. In a filter, everything after the first `-`
-excludes: `-*Large*:*PayloadScaling*` runs every test but those two kinds.
+excludes: `-*Contention*:*ThreadScaling*` runs every test but those two kinds.
 
 A relative path in the file, `profile_output_dir` or a `bin_roots` entry, is
 read from the folder of the `.bench.yaml` that names it, wherever the command
