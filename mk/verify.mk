@@ -42,6 +42,10 @@
 #   - The image leaves (the CUDA, cross and toolchain images): CI's
 #     image-graph job.
 #
+# Every lane that builds the library requires valgrind's client requests
+# (VERNIER_USE_VALGRIND_REQUESTS=ON), as CI's do: an image without valgrind's
+# headers stops at configure instead of building the library without them.
+#
 # Images: the prelude builds the base and dev tiers here, against registry
 # cache as CI does, and pulls the published lean build tiers
 # (vernier.build.cpu, vernier.build.cuda); the lanes then run the same Make
@@ -79,9 +83,10 @@ verify:
 	@$(_CI_COMPOSE) run --rm -T dev make format-check
 	$(call log,verify,C++ lane: debug build + testp + test-heap [dev with GPU off])
 	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev \
-	  make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"
+	  make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF -DVERNIER_USE_VALGRIND_REQUESTS=ON"
 	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make testp
-	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make test-heap
+	@$(_CI_COMPOSE) run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev \
+	  make test-heap CMAKE_EXTRA_ARGS="-DVERNIER_USE_VALGRIND_REQUESTS=ON"
 	$(call log,verify,Rust lane: tests and clippy [ci-build])
 	@$(_CI_COMPOSE) run --rm -T ci-build make test-rust
 	@$(_CI_COMPOSE) run --rm -T ci-build make lint-rust
@@ -90,10 +95,12 @@ verify:
 	$(call log,verify,Tools lane: the debug build made every CLI tool [dev])
 	@$(_CI_COMPOSE) run --rm -T dev make tools-check
 	$(call log,verify,ASan lane: the unit selection in build/asan [dev])
-	@$(_CI_COMPOSE) run --rm -T dev make asan
+	@$(_CI_COMPOSE) run --rm -T dev \
+	  make asan CMAKE_EXTRA_ARGS="-DVERNIER_USE_VALGRIND_REQUESTS=ON"
 	$(call log,verify,CUDA lane: every CUDA target and the device-free unit cases \
 	  [ci-build-cuda])
-	@$(_CI_COMPOSE) run --rm -T ci-build-cuda make cuda-check
+	@$(_CI_COMPOSE) run --rm -T ci-build-cuda \
+	  make cuda-check CMAKE_EXTRA_ARGS="-DVERNIER_USE_VALGRIND_REQUESTS=ON"
 	$(call log,verify,Every pull-request lane green locally)
 
 # ------------------------------------------------------------------------------
