@@ -36,10 +36,12 @@ endif ()
 set(_install_consumer_jobs 4)
 
 # The nested builds of this tree make valgrind's client requests when it does,
-# from the headers it found.
-set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=${VERNIER_USE_VALGRIND_REQUESTS})
-if (VERNIER_USE_VALGRIND_REQUESTS)
-  list(APPEND _valgrind_requests -DVALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR})
+# from the headers it found, and look for none themselves.
+set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=OFF)
+if (BENCH_HAS_VALGRIND_REQUESTS)
+  set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=ON
+                         -DVALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR}
+  )
 endif ()
 
 add_test(

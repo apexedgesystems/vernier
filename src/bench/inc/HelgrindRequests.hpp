@@ -8,10 +8,9 @@
  * cannot see as synchronisation, so it asks helgrind to leave those flags
  * unchecked while the gate exists. libbench makes the requests, from valgrind's
  * helgrind.h: whether they are made is decided once, when libbench is built
- * (they are, unless NVALGRIND is defined, as VERNIER_USE_VALGRIND_REQUESTS off
- * defines it), and is the same for every benchmark that loads it, whatever that
- * benchmark's own build has. No valgrind macro reaches a benchmark through this
- * header.
+ * (VERNIER_USE_VALGRIND_REQUESTS; a build without them defines NVALGRIND), and
+ * is the same for every benchmark that loads it, whatever that benchmark's own
+ * build has. No valgrind macro reaches a benchmark through this header.
  */
 
 #include <cstddef>

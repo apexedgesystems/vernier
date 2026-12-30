@@ -604,7 +604,7 @@ TEST(ValgrindAnalysis, CallgrindManualWrapCannotAnnotate) {
 
 /**
  * @test libbench has callgrind's client requests unless it was built with
- * NVALGRIND (VERNIER_USE_VALGRIND_REQUESTS off), which leaves the window to
+ * NVALGRIND (VERNIER_USE_VALGRIND_REQUESTS), which leaves the window to
  * callgrind_control.
  */
 TEST(CallgrindWindowCheck, RequestsBuiltInUnlessBuiltWithNvalgrind) {

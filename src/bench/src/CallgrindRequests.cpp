@@ -8,14 +8,10 @@
 
 #include <atomic>
 
-// VERNIER_USE_VALGRIND_REQUESTS off defines NVALGRIND: no request, and no header
-// needed. valgrind.h also defines it, on a platform it does not support; that
-// must not pass for a build with the requests.
+// A build without the requests (VERNIER_USE_VALGRIND_REQUESTS) defines NVALGRIND:
+// no request, and no header needed.
 #if !defined(NVALGRIND)
 #include <valgrind/callgrind.h>
-#if defined(NVALGRIND)
-#error "valgrind's headers lack this platform: use newer ones or VERNIER_USE_VALGRIND_REQUESTS=OFF"
-#endif
 #endif
 
 namespace vernier {

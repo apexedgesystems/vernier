@@ -192,7 +192,7 @@ struct ValgrindPlan final : ReadinessPlan {
  *
  * At the doctor's scopes callgrind and helgrind are a CAVEAT, saying what is
  * lost, where the tool starts and this libbench was built without valgrind's
- * client requests (VERNIER_USE_VALGRIND_REQUESTS off).
+ * client requests (VERNIER_USE_VALGRIND_REQUESTS).
  */
 [[nodiscard]] ReadinessResult decideCollection(const std::string& backend, const ValgrindMode& mode,
                                                const ReadinessRequest& request,

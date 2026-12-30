@@ -130,25 +130,69 @@ if (VERNIER_LINK_TCMALLOC)
   endif ()
 endif ()
 
-# valgrind's client requests (VERNIER_USE_VALGRIND_REQUESTS) need three of its
-# headers, from one directory. Off defines NVALGRIND, valgrind's own macro for
-# compiling them out, for this directory: the tests build as the library does,
-# and no consumer inherits it.
-if (VERNIER_USE_VALGRIND_REQUESTS)
-  find_path(VALGRIND_INCLUDE_DIR valgrind/callgrind.h)
-  foreach (_header valgrind.h callgrind.h helgrind.h)
+# valgrind's client requests, as VERNIER_USE_VALGRIND_REQUESTS asks for them.
+# They need three of valgrind's headers, from one directory, that make a request
+# for the target. BENCH_HAS_VALGRIND_REQUESTS says whether this build has them;
+# each configure finds it again, as headers come and go. NVALGRIND, valgrind's
+# own macro, compiles them out: valgrind.h defines it for a platform it lacks,
+# and a build without them for this directory, so the tests build as the library
+# does and no consumer inherits it.
+set(BENCH_HAS_VALGRIND_REQUESTS FALSE)
+if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
+  find_path(VALGRIND_INCLUDE_DIR valgrind/callgrind.h NO_CACHE)
+  set(_why "")
+  foreach (_header callgrind.h valgrind.h helgrind.h)
     if (NOT EXISTS "${VALGRIND_INCLUDE_DIR}/valgrind/${_header}")
-      message(
-        FATAL_ERROR
-          "VERNIER_USE_VALGRIND_REQUESTS=ON but valgrind/${_header} was not found "
-          "(VALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR}): install valgrind (apt install "
-          "valgrind), or configure with -DVERNIER_USE_VALGRIND_REQUESTS=OFF to build without "
-          "valgrind's client requests"
+      string(APPEND _why "valgrind/${_header} was not found "
+             "(VALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR}). Install valgrind "
+             "(apt install valgrind)"
       )
+      break()
     endif ()
   endforeach ()
-  target_include_directories(${LIB_NAME} PRIVATE "${VALGRIND_INCLUDE_DIR}")
-else ()
+  if (NOT _why)
+    # The check has the compile flags, but not what this directory takes from a
+    # project that fetches vernier.
+    get_directory_property(_definitions COMPILE_DEFINITIONS)
+    get_directory_property(_options COMPILE_OPTIONS)
+    if ("${_definitions};${_options}" MATCHES "NVALGRIND")
+      set(CMAKE_REQUIRED_DEFINITIONS -DNVALGRIND)
+    endif ()
+    set(CMAKE_REQUIRED_INCLUDES "${VALGRIND_INCLUDE_DIR}")
+    include(CheckCXXSourceCompiles)
+    unset(VALGRIND_REQUEST_COMPILES CACHE)
+    check_cxx_source_compiles(
+      "#include <valgrind/callgrind.h>
+       #include <valgrind/helgrind.h>
+       #include <valgrind/valgrind.h>
+       #ifdef NVALGRIND
+       #error NVALGRIND compiles the requests out
+       #endif
+       int main() { CALLGRIND_ZERO_STATS; }"
+      VALGRIND_REQUEST_COMPILES
+    )
+    unset(CMAKE_REQUIRED_DEFINITIONS)
+    unset(CMAKE_REQUIRED_INCLUDES)
+    if (NOT VALGRIND_REQUEST_COMPILES)
+      string(APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} make no request for this target: "
+             "NVALGRIND compiles it out, or it does not compile. Leave NVALGRIND undefined, "
+             "or install a valgrind that supports the platform (3.25 or newer for RISC-V)"
+      )
+    endif ()
+  endif ()
+  if (NOT _why)
+    message(STATUS "valgrind headers found: ${VALGRIND_INCLUDE_DIR}")
+    set(BENCH_HAS_VALGRIND_REQUESTS TRUE)
+    target_include_directories(${LIB_NAME} PRIVATE "${VALGRIND_INCLUDE_DIR}")
+  elseif (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
+    message(FATAL_ERROR "VERNIER_USE_VALGRIND_REQUESTS=ON, but ${_why}, or set the option to AUTO "
+                        "to build without valgrind's client requests."
+    )
+  else ()
+    message(STATUS "Building without valgrind's client requests: ${_why} to have them.")
+  endif ()
+endif ()
+if (NOT BENCH_HAS_VALGRIND_REQUESTS)
   add_compile_definitions(NVALGRIND)
 endif ()
 

@@ -277,7 +277,7 @@ bool reportsWorkerRace(const std::string& log) {
 
 /**
  * @test libbench marks the gate unless it was built with NVALGRIND
- * (VERNIER_USE_VALGRIND_REQUESTS off)
+ * (VERNIER_USE_VALGRIND_REQUESTS)
  */
 TEST(StartGateHelgrindTest, MarkedUnlessBuiltWithNvalgrind) {
 #if defined(NVALGRIND)

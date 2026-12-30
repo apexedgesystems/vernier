@@ -15,7 +15,7 @@ namespace bench {
 namespace callgrind {
 
 /// Whether this build compiled the requests in: it did unless NVALGRIND was
-/// defined, as VERNIER_USE_VALGRIND_REQUESTS off defines it.
+/// defined, as a build without them defines it (VERNIER_USE_VALGRIND_REQUESTS).
 [[nodiscard]] bool requestsBuiltIn() noexcept;
 
 /// The first call in a process drops what callgrind has counted so far
