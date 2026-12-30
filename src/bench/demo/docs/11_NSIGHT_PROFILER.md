@@ -347,25 +347,26 @@ NVML line and the second test's lines up to its result left out), with the
 checkout's and the run's absolute folders written `...`:
 
 ```
-Running: ncu -o bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile -f --target-processes all ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --cycles 3 --repeats 1 --profile ncu --gtest_filter=NsightProfiler.Kernel*
+Running: ncu -o bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile -f --target-processes all ./build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler --cycles 3 --repeats 1 --profile ncu '--gtest_filter=NsightProfiler.Kernel*'
 ...
 [ RUN      ] NsightProfiler.KernelOneThreadPerBlock
-==PROF== Connected to process 634735 (.../build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler)
+==PROF== Connected to process 23043 (.../build/bin/ptests/BenchDemo_Gpu_02_NsightProfiler)
 
 [WARN] Profiler 'ncu': unverified: ncu started this process and writes its report when the process exits; whether it captured the benchmark's GPU work is not checked from inside the process
 
 [nsight] this process runs under ncu, which writes the report when the process exits.
 ==WARNING== Unable to access the following 8 metrics: mcc__cycles_active.avg, mcc__cycles_active.max, mcc__cycles_active.min, mcc__cycles_active.sum, mcc__cycles_elapsed.avg, mcc__cycles_elapsed.max, mcc__cycles_elapsed.min, mcc__cycles_elapsed.sum.
-...
+
+
 ==PROF== Profiling "saxpyKernel" - 0: 0%....50%....100% - 10 passes
 ...
 [gpu] in-process CUPTI collection disabled for this run (external Nsight session or VERNIER_DISABLE_CUPTI); CUPTI CSV columns will be empty.
 ...
 [bench] Nsight Compute (ncu) profiles this process, and its instrumentation adds to what host timers and CUDA events measure, so no measurement is timed: every row's wallMedian, wallP10, wallP90, wallP99, wallP999, wallMin, wallMax, wallMean, wallStddev, wallCV, callsPerSecond and stable cells stay empty, and so do a GPU row's kernelTimeUs, transferTimeUs, speedupVsCpu, memBandwidthGBs, multiGpuEfficiency and p2pBandwidthGBs. ncu's own measurements are in its report.
 [NsightProfiler.KernelOneThreadPerBlock]  not timed: Nsight Compute (ncu) profiles this process
-[       OK ] NsightProfiler.KernelOneThreadPerBlock (17726 ms)
+[       OK ] NsightProfiler.KernelOneThreadPerBlock (17764 ms)
 ...
-[       OK ] NsightProfiler.Kernel256ThreadsPerBlock (12311 ms)
+[       OK ] NsightProfiler.Kernel256ThreadsPerBlock (12291 ms)
 ...
 =========================================================================================
 Test                                      Median (us)     CV%     Calls/s  Status
@@ -374,9 +375,9 @@ NsightProfiler.KernelOneThreadPerBlock              -       -           -  NOT T
 NsightProfiler.Kernel256ThreadsPerBlock             -       -           -  NOT TIMED
 -----------------------------------------------------------------------------------------
 2 tests | 0 stable | 0 unstable | 2 not timed
-==PROF== Disconnected from process 634735
+==PROF== Disconnected from process 23043
 ==PROF== Report: .../bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep
-[bench] ncu wrote bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep (1509353 bytes)
+[bench] ncu wrote bench-out/BenchDemo_Gpu_02_NsightProfiler.ncu/kernel_profile.ncu-rep (1508302 bytes)
 ```
 
 The `[WARN]` line is Step 2's readiness report, here for `ncu`, which started
