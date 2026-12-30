@@ -55,12 +55,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   intermediate files in each target's object folder, because in one folder for
   the whole build a compile could take another's files and give a wrong object.
   To keep them, configure with `-DCUDA_KEEP_INTERMEDIATES=ON`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `BenchDemo_04_CacheFriendly` sums 400,000 particles instead of 50,000 and
   prints no bandwidth estimate. Re-record a baseline that holds its rows.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make format` and `make format-check` run over the files git tracks. For files
   not added to git, name their folder: `make format PC_SCOPE=<folder>`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make format-check` also reads the workflows, the compose files and
   `CMakePresets.json`, and fails on a dependency tag that can move, such as
   `v1` or `1.x`. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
@@ -452,13 +455,16 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   ([#73](https://github.com/apexedgesystems/vernier/pull/73))
 - `ScopeStats::minVal` is the least value of a monitor row whose values are all
   above 1e18, instead of 1e18.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The `iwyu-local` pre-commit hook names, through clang-tidy, the includes each
   C++ source lacks or does not use, and fails without that tool or a debug
   build. It runs only on request:
   `pre-commit run iwyu-local --hook-stage manual --all-files`.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make static` and `make compose-static` analyze each C and C++ source they
   build with Clang's scan-build, in `build/static`, and fail on a finding or
   when scan-build is not installed.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make coverage` writes one report on the host C++ code of its test programs
   and their libraries, test sources aside, from its own run alone, whatever
   `GTEST_FILTER` is set to, and fails when a test fails. Read it in the build
