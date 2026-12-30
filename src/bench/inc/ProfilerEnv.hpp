@@ -206,8 +206,8 @@ inline bool isRunningUnderComputeSanitizer() {
   }
   std::string maps;
   char buf[4096];
-  while (const std::size_t GOT = std::fread(buf, 1, sizeof(buf), fp)) {
-    maps.append(buf, GOT);
+  while (std::feof(fp) == 0 && std::ferror(fp) == 0) {
+    maps.append(buf, std::fread(buf, 1, sizeof(buf), fp));
   }
   std::fclose(fp);
   return mapsShowComputeSanitizer(maps);

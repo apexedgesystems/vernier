@@ -29,7 +29,7 @@ namespace memcheck_demo {
  *        past its end, and read back from there.
  * @return The joined string, identical to joinV1's for the same arguments.
  * @note NOT RT-safe: allocates. Not memory-safe either: one invalid write and
- *       one invalid read per call, which memcheck reports.
+ *       one invalid read per call with parts to join, which memcheck reports.
  */
 [[nodiscard, gnu::noinline]] std::string joinOffByOne(const std::vector<std::string>& parts,
                                                       char sep);

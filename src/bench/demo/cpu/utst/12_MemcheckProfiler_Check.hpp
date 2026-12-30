@@ -682,11 +682,11 @@ struct WriteFrames {
  * or elsewhere (IN_FUNCTION), in the first of the access's frames that names
  * it there (accessFrames): the frames of code inlined at the instruction come
  * first. Any line, because the address valgrind gives a write can be the
- * instruction before the store: in clang 21's Release build valgrind 3.22
- * followed the loop's exit jump into the store and reported the jump, the
- * loop's comparison inlined at line 27, while the compiler credits the store
- * to line 32. The allocation is looked for at @p allocationLine alone: its
- * frame is a return address, the call's, which valgrind takes as it is.
+ * instruction before the store: where the loop's exit jumps to the store,
+ * valgrind 3.22 can report the jump, the loop's comparison inlined at line 27,
+ * while the compiler credits the store to line 32. The allocation is looked
+ * for at @p allocationLine alone: its frame is a return address, the call's,
+ * which valgrind takes as it is.
  */
 inline WriteFrames readWriteFrames(const ReportedError& error, const std::string& function,
                                    const std::string& file, LineRange lines, std::size_t writeLine,

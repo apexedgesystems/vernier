@@ -454,7 +454,7 @@ int readKeeperReport(int fd) {
  */
 int becomeStream(int fd, int stream) {
   if (fd != stream) {
-    for (int tries = INTERRUPTED_TRIES; ::dup2(fd, stream) != stream;) {
+    for (int tries = INTERRUPTED_TRIES; ::dup2(fd, stream) == -1;) {
       if (errno != EINTR || --tries == 0) {
         return errno;
       }
@@ -659,7 +659,7 @@ void endFailedStart(pid_t child, bool reported) {
   LeaderState state = reported ? reapWithin(child, status) : childState(child, status);
   if (state == LeaderState::RUNNING) {
     (void)::kill(child, SIGKILL);
-    state = reapWithin(child, status);
+    (void)reapWithin(child, status);
   } else if (state == LeaderState::ENDED || (!reported && state == LeaderState::UNKNOWN)) {
     (void)reapWithin(child, status);
   }
