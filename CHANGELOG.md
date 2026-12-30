@@ -51,6 +51,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   whose two middle values lie either side of zero only within 1/256 of their
   magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `make format` and `make format-check` run over the files git tracks. For files
+  not added to git, name their folder: `make format PC_SCOPE=<folder>`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make format-check` also reads the workflows, the compose files and
   `CMakePresets.json`, and fails on a dependency tag that can move, such as
   `v1` or `1.x`. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
@@ -428,18 +431,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Removed
 
-- **Breaking:** The `PC_SCOPE` variable of `make format` and
-  `make format-check`, which run over the files git tracks. Add a new file to
-  git to have it checked, and for part of the tree run
-  `pre-commit run --files <files>`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - **Breaking:** The `CUDA_KEEP_INTERMEDIATES` option; GPU builds keep no nvcc
   intermediates. To keep them, configure with
   `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- **Breaking:** `make clean-upx`. `make clean` removes the UPX copies with the
-  rest of each build; to remove them alone, run
-  `find build -name '*.upx' -delete`.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 
 ### Fixed

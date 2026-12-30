@@ -2,11 +2,24 @@
 # mk/format.mk - Code formatting and linting
 #
 # Runs the hooks of .pre-commit-config.yaml, those of its manual stage aside,
-# over every file git tracks. A new file is checked once it is added to git.
+# over every file git tracks, or over the part of the tree PC_SCOPE names, its
+# new files included.
 # ==============================================================================
 
 ifndef FORMAT_MK_GUARD
 FORMAT_MK_GUARD := 1
+
+# ------------------------------------------------------------------------------
+# Configuration
+# ------------------------------------------------------------------------------
+
+# Folders or files to run over: make format PC_SCOPE="src/monitor tools"
+PC_SCOPE ?=
+
+# Usage: $(call _pre_commit,extra-args). A name in PC_SCOPE that no file git
+# tracks or would add is under is an error.
+_pre_commit = $(if $(PC_SCOPE),git ls-files -z -co --exclude-standard --error-unmatch -- \
+  $(PC_SCOPE) | xargs -0 -r pre-commit run $(1) --files,pre-commit run $(1) --all-files)
 
 # ------------------------------------------------------------------------------
 # Targets
@@ -15,13 +28,13 @@ FORMAT_MK_GUARD := 1
 # Auto-fix formatting issues
 format:
 	$(call log,format,Running formatters with auto-fix)
-	@pre-commit run --all-files
+	@$(call _pre_commit,)
 
 # The same hooks; fails with the diff when a fixer changes a file git tracks
 # (the change stays) or a linter finds a fault
 format-check:
 	$(call log,format,Running formatters; a change to a tracked file fails)
-	@pre-commit run --all-files --show-diff-on-failure
+	@$(call _pre_commit,--show-diff-on-failure)
 
 # ------------------------------------------------------------------------------
 # Phony Declarations

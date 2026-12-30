@@ -218,6 +218,7 @@ help:
 	@printf '\n'
 	@printf '%s\n' "Cleanup:"
 	@printf '  %-28s %s\n' "make clean" "Clean build artifacts"
+	@printf '  %-28s %s\n' "make clean-upx" "Remove the UPX-compressed copies alone"
 	@printf '  %-28s %s\n' "make distclean" "Remove build/ entirely"
 	@printf '  %-28s %s\n' "make docker-clean" "Clean Docker dangling images"
 	@printf '  %-28s %s\n' "make docker-prune" "Remove all vernier.* images"
@@ -235,6 +236,7 @@ help:
 	@printf '  %-28s %s\n' "CMAKE_EXTRA_ARGS=\"...\"" "Pass extra CMake arguments"
 	@printf '  %-28s %s\n' "BUILD_DIR=path" "Override build directory"
 	@printf '  %-28s %s\n' "PRE_COMMIT_INSTALL=yes" "Install pre-commit hooks during prep"
+	@printf '  %-28s %s\n' "PC_SCOPE=\"...\"" "Paths for make format, their new files included"
 
 # ==============================================================================
 # Prep
