@@ -3043,7 +3043,8 @@ TEST_F(PerfGpuHarnessTest, ACaptureToggleOffEmptiesItsCellAlone) {
     for (const auto& [COLUMN, VALUE] : ON) {
       EXPECT_EQ(OFF.at(COLUMN).empty(), VALUE.empty() || COLUMN == CELL) << COLUMN;
     }
-    EXPECT_EQ(OFF.at("h2dBytes") + OFF.at("d2hBytes"), ON.at("h2dBytes") + ON.at("d2hBytes"));
+    EXPECT_EQ(OFF.at("h2dBytes"), ON.at("h2dBytes"));
+    EXPECT_EQ(OFF.at("d2hBytes"), ON.at("d2hBytes"));
     EXPECT_GT(std::stod(OFF.at("transferTimeUs")), 0.0);
   }
 
