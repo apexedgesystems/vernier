@@ -569,7 +569,7 @@ add_library(
 target_include_directories(StartupFaultUnderValgrind PRIVATE "${PROJECT_SOURCE_DIR}")
 
 # ------------------------------------------------------------------------------
-# Callgrind Window Probe (6 tests)
+# Callgrind Window Probe (8 tests)
 # ------------------------------------------------------------------------------
 # A benchmark with work before, inside and after its measured windows, one of
 # which ends by an exception, run under valgrind by
@@ -583,7 +583,10 @@ target_include_directories(StartupFaultUnderValgrind PRIVATE "${PROJECT_SOURCE_D
 # valgrind, where valgrind cannot read the probe and says so, and in a build
 # with the address sanitizer, which the driver learns from the build's
 # SANITIZER setting. The three that need callgrind's client requests also skip
-# where the probe says libbench was built without them.
+# where the probe says libbench was built without them. The two NoRequests tests
+# run a probe without them, built as TestBenchValgrindRequestsAbsent is:
+# callgrind_control switches its windows, and without --instr-atstart=no the
+# work before the first is recorded too.
 # ------------------------------------------------------------------------------
 
 set(_probe_sanitizer "")
@@ -600,14 +603,27 @@ vernier_add_gtest(
   bench
   NO_REGISTER
 )
+vernier_add_gtest(
+  TARGET
+  CallgrindWindowProbeNoRequests
+  SOURCES
+  "${CMAKE_CURRENT_LIST_DIR}/CallgrindWindowProbe.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/CallgrindRequests.cpp"
+  LINK
+  bench
+  NO_REGISTER
+)
 
 if (TARGET CallgrindWindowProbe)
-  foreach (_case Hint HintVgdbOff HintInstrAtStart HintNoControl Runner Analyze)
+  set(_cases Hint HintVgdbOff HintInstrAtStart HintNoControl Runner Analyze)
+  list(APPEND _cases NoRequestsHint NoRequestsHintInstrAtStart)
+  foreach (_case IN LISTS _cases)
     string(TOLOWER "${_case}" _mode)
+    string(REGEX MATCH "^NoRequests" _probe "${_case}")
     add_test(
       NAME CallgrindWindow${_case}Test
       COMMAND
-        "${CMAKE_COMMAND}" -DPROBE=$<TARGET_FILE:CallgrindWindowProbe>
+        "${CMAKE_COMMAND}" -DPROBE=$<TARGET_FILE:CallgrindWindowProbe${_probe}>
         -DREADER=$<TARGET_FILE:ValgrindReaderAssertionCli> -DCASE=${_mode}
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/callgrind_window_${_mode}
         -DPROBE_SANITIZER=${_probe_sanitizer} -P

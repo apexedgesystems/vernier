@@ -25,6 +25,11 @@
 #         the same profile.
 # hintnocontrol: the hint case with no callgrind_control on PATH (PATH holds
 #         valgrind's own programs alone): the same profile.
+# norequestshint, norequestshintinstratstart: the hint and hintinstratstart
+#         cases of a probe that has no client requests, whose window
+#         callgrind_control switches: the same profile, but without
+#         --instr-atstart=no also the work before the first window, which
+#         nothing drops.
 # runner: run the probe the way `bench run --profile callgrind` does: the whole
 #         process under callgrind, with VERNIER_EXTERNAL_WRAP and
 #         VERNIER_EXTERNAL_WRAP_DIR set as tools/rust/src/bench/runner.rs sets
@@ -108,7 +113,7 @@ file(MAKE_DIRECTORY "${WORK_DIR}")
 # -E env reports a child's signal as exit status 1 and a line of its own.)
 set(_clean_env -u VERNIER_EXTERNAL_WRAP -u VERNIER_EXTERNAL_WRAP_DIR)
 
-if (CASE MATCHES "^hint")
+if (CASE MATCHES "hint")
   # The plain run prints the command on one line of its readiness report,
   # taken here from "valgrind" up to "<this-binary>":
   #   Wrap it: valgrind --tool=callgrind ... --callgrind-out-file=<file> <this-binary> [...]
@@ -129,7 +134,7 @@ if (CASE MATCHES "^hint")
   set(_env ${_clean_env})
   if (CASE STREQUAL "hintvgdboff")
     list(APPEND _env VALGRIND_OPTS=--vgdb=no)
-  elseif (CASE STREQUAL "hintinstratstart")
+  elseif (CASE MATCHES "hintinstratstart$")
     list(FIND _wrap --instr-atstart=no _at)
     if (_at EQUAL -1)
       message(FATAL_ERROR "the printed command has no --instr-atstart=no to leave out: ${_wrap}")
@@ -147,13 +152,17 @@ if (CASE MATCHES "^hint")
       file(CREATE_LINK "${_file}" "${WORK_DIR}/valgrind-only/${_name}" SYMBOLIC)
     endforeach ()
     list(APPEND _env "PATH=${WORK_DIR}/valgrind-only")
-  elseif (NOT CASE STREQUAL "hint")
+  elseif (NOT CASE MATCHES "^(norequests)?hint$")
     message(FATAL_ERROR "CASE must be hint, hintvgdboff, hintinstratstart, hintnocontrol, "
-                        "runner or analyze"
+                        "norequestshint, norequestshintinstratstart, runner or analyze"
     )
   endif ()
   set(_present workInsideWindow)
   set(_absent workBeforeWindow workBetweenWindows workAfterWindow)
+  if (CASE STREQUAL "norequestshintinstratstart")
+    list(APPEND _present workBeforeWindow)
+    list(REMOVE_ITEM _absent workBeforeWindow)
+  endif ()
 elseif (CASE STREQUAL "runner" OR CASE STREQUAL "analyze")
   set(_wrap_dir "${WORK_DIR}/wrap")
   file(MAKE_DIRECTORY "${_wrap_dir}")
@@ -176,8 +185,8 @@ elseif (CASE STREQUAL "runner" OR CASE STREQUAL "analyze")
     list(APPEND _probe_args --profile-analyze)
   endif ()
 else ()
-  message(FATAL_ERROR "CASE must be hint, hintvgdboff, hintinstratstart, hintnocontrol, runner "
-                      "or analyze"
+  message(FATAL_ERROR "CASE must be hint, hintvgdboff, hintinstratstart, hintnocontrol, "
+                      "norequestshint, norequestshintinstratstart, runner or analyze"
   )
 endif ()
 

@@ -618,9 +618,10 @@ are the ones to carry elsewhere.
   `vernier::bench::PerfCase::contentionRun` and in the thread function it
   starts, between thread #1 and the workers, are Vernier's start gate,
   unmarked: Vernier's library was built without valgrind's client requests, and
-  makes none to leave the gate's flags unchecked; the doctor's `helgrind` row
-  says so. Rebuild Vernier with `-DVERNIER_USE_VALGRIND_REQUESTS=ON`, which
-  needs valgrind's headers; how the benchmark itself is built does not matter.
+  makes none to leave the gate's flags unchecked; the run's
+  `[WARN] Profiler 'helgrind'` line and the doctor's `helgrind` row say so.
+  Rebuild Vernier with `-DVERNIER_USE_VALGRIND_REQUESTS=ON`, which needs
+  valgrind's headers; how the benchmark itself is built does not matter.
   `Helgrind.LockedTotalReportsNothing` skips with such a library, with
   `this libbench was built without valgrind's client requests, so contentionRun's start gate is not marked for helgrind and is reported`.
 

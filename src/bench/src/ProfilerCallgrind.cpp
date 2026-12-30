@@ -77,19 +77,20 @@ ReadinessResult decideCallgrind(const ReadinessRequest& request, const Readiness
               ? readinessResult(
                     ReadinessCause::CAVEAT,
                     "valgrind's callgrind runs this process, and this libbench has no callgrind "
-                    "client requests: callgrind_control switches "
-                    "the measured window through valgrind's gdbserver, so a wrap started with "
-                    "--vgdb=no records nothing, and each switch runs callgrind_control",
-                    "Keep valgrind's gdbserver on (no --vgdb=no), rebuild libbench with "
-                    "-DVERNIER_USE_VALGRIND_REQUESTS=ON, or run it with bench run --profile "
-                    "callgrind, which records the whole process.")
+                    "client requests: callgrind_control, run for each switch, turns the measured "
+                    "window on and off through valgrind's gdbserver. The profile holds the windows "
+                    "alone only if that reaches this process and the wrap has --instr-atstart=no. "
+                    "Without the option it also holds what ran before the first window; with "
+                    "nothing switched, as under --vgdb=no, it holds what the wrap records",
+                    "Start the wrap with --instr-atstart=no and valgrind's gdbserver on (no "
+                    "--vgdb=no), rebuild libbench with -DVERNIER_USE_VALGRIND_REQUESTS=ON, or run "
+                    "it with bench run --profile callgrind, which records the whole process.")
               : readinessResult(
                     ReadinessCause::CAVEAT,
                     "valgrind's callgrind runs this process, but this libbench has no callgrind "
-                    "client requests and callgrind_control is not "
-                    "on PATH: the measured window cannot be switched on and off, so the profile "
-                    "holds what the wrap records (nothing, for a wrap started with "
-                    "--instr-atstart=no)",
+                    "client requests and callgrind_control is not on PATH: the measured window "
+                    "cannot be switched on and off, so the profile holds what the wrap records "
+                    "(nothing, for a wrap started with --instr-atstart=no)",
                     "Put valgrind's callgrind_control on PATH, rebuild libbench with "
                     "-DVERNIER_USE_VALGRIND_REQUESTS=ON, or run it with bench run --profile "
                     "callgrind, which records the whole process.");

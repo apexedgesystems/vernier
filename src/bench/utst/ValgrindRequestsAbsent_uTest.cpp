@@ -1,8 +1,8 @@
 /**
  * @file ValgrindRequestsAbsent_uTest.cpp
  * @brief The callgrind and helgrind backends in a build without valgrind's
- *        client requests: the doctor says what is lost, and callgrind does not
- *        claim a window it cannot switch.
+ *        client requests: the doctor and a run say what is lost, and callgrind
+ *        does not claim a window it cannot switch.
  *
  * Compiles the real CallgrindRequests.cpp and HelgrindRequests.cpp into this
  * test without VERNIER_VALGRIND_REQUESTS, as a build configured with
@@ -19,12 +19,14 @@
 #include <memory>
 #include <string>
 
+using vernier::bench::LaunchContext;
 using vernier::bench::ReadinessCause;
 using vernier::bench::ReadinessRequest;
 using vernier::bench::ReadinessResult;
 using vernier::bench::ReadinessScope;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::valgrind_tool::ValgrindIdentity;
+using vernier::bench::valgrind_tool::ValgrindMode;
 using vernier::bench::valgrind_tool::ValgrindPlan;
 
 /** @test The callgrind and helgrind rows warn, naming what is lost and the option; not drd's */
@@ -49,19 +51,59 @@ TEST(ValgrindRequestsAbsent, DoctorSaysWhatIsLost) {
             ReadinessCause::READY);
 }
 
-/** @test A window neither the process nor callgrind_control can switch is a caveat, not claimed */
-TEST(ValgrindRequestsAbsent, CallgrindClaimsNoWindow) {
+/** @test Under either wrap a helgrind run says what is lost and still checks; drd loses nothing */
+TEST(ValgrindRequestsAbsent, HelgrindRunSaysWhatIsLost) {
   const FakeToolDir DIR;
   ASSERT_TRUE(DIR.ok());
+  ReadinessRequest request;
+  request.scope = ReadinessScope::RUNTIME;
+  for (const char* TOOL : {"helgrind", "drd"}) {
+    ValgrindMode mode;
+    mode.tool = TOOL;
+    ValgrindIdentity identity;
+    identity.underValgrind = true;
+    identity.executables = {TOOL};
+    for (const LaunchContext LAUNCH : {LaunchContext::IN_PROCESS, LaunchContext::RUNNER_WRAPPED}) {
+      request.launch = LAUNCH;
+      const ReadinessResult RESULT = vernier::bench::valgrind_tool::decideCollection(
+          "helgrind", mode, request, DIR.context(), "", &identity);
+      const bool LOST = mode.tool == "helgrind";
+      EXPECT_EQ(RESULT.cause, LOST ? ReadinessCause::CAVEAT : ReadinessCause::READY);
+      EXPECT_EQ(RESULT.report.message.find("start gate as data races") != std::string::npos, LOST);
+      EXPECT_EQ(RESULT.report.hint.find("VERNIER_USE_VALGRIND_REQUESTS") != std::string::npos,
+                LOST);
+      const auto PLAN = vernier::bench::valgrind_tool::readyPlan(RESULT);
+      ASSERT_NE(PLAN, nullptr);
+      EXPECT_EQ(PLAN->launch == LaunchContext::RUNNER_WRAPPED,
+                LAUNCH == LaunchContext::RUNNER_WRAPPED);
+    }
+  }
+}
+
+/**
+ * @test A window neither the process nor callgrind_control can switch is a caveat, not claimed;
+ * with callgrind_control it is switched, and the caveat says what else the window needs
+ */
+TEST(ValgrindRequestsAbsent, CallgrindClaimsNoWindow) {
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
   ReadinessRequest request;
   request.scope = ReadinessScope::RUNTIME;
   ValgrindIdentity identity;
   identity.underValgrind = true;
   identity.executables = {"callgrind"};
-  const ReadinessResult RESULT =
-      vernier::bench::checkCallgrindRequestWithIdentity(request, DIR.context(), identity);
-  EXPECT_EQ(RESULT.cause, ReadinessCause::CAVEAT) << RESULT.report.message;
-  const auto PLAN = std::dynamic_pointer_cast<const ValgrindPlan>(RESULT.plan);
-  ASSERT_NE(PLAN, nullptr);
-  EXPECT_FALSE(PLAN->canToggle);
+  for (const bool CONTROL : {false, true}) {
+    if (CONTROL) {
+      dir.install("fake_helper.sh", "callgrind_control");
+    }
+    const ReadinessResult RESULT =
+        vernier::bench::checkCallgrindRequestWithIdentity(request, dir.context(), identity);
+    EXPECT_EQ(RESULT.cause, ReadinessCause::CAVEAT) << RESULT.report.message;
+    EXPECT_NE(RESULT.report.message.find("--instr-atstart=no"), std::string::npos);
+    EXPECT_EQ(RESULT.report.message.find("before the first window") != std::string::npos, CONTROL)
+        << RESULT.report.message;
+    const auto PLAN = std::dynamic_pointer_cast<const ValgrindPlan>(RESULT.plan);
+    ASSERT_NE(PLAN, nullptr);
+    EXPECT_EQ(PLAN->canToggle, CONTROL);
+  }
 }
