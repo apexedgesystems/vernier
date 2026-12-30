@@ -78,14 +78,11 @@ cmake --build --preset native-linux-release
 ./build/native-linux-release/bin/ptests/BenchmarkCPU_PTEST --csv results.csv
 ```
 
-Configure needs valgrind's headers (`apt install valgrind`), or
-`-DVERNIER_USE_VALGRIND_REQUESTS=OFF` to build without them
-([Requirements](#6-requirements)). The presets compile with `clang-21`; for
-GCC, add `-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++` to the configure
-line. The build also produces the CLI tools when `cargo` is on `PATH`, and the
-Python tools when `poetry` and `pip` are;
-`source build/native-linux-release/.env` puts them on `PATH`. The Docker and
-host routes share
+The presets compile with `clang-21`; for GCC, add
+`-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++` to the configure line. The
+build also produces the CLI tools when `cargo` is on `PATH`, and the Python
+tools when `poetry` and `pip` are; `source build/native-linux-release/.env`
+puts them on `PATH`. The Docker and host routes share
 `build/native-linux-release`, and CMake refuses a tree configured on the other
 side, so remove the directory when switching between them.
 
@@ -303,10 +300,6 @@ See [tools/README.md](tools/README.md) for full CLI documentation.
   when the toolchain supports it (Clang 21 / GCC 13+)
 - CMake 3.24+
 - GoogleTest (auto-fetched via CMake FetchContent)
-- valgrind's headers (the `valgrind` package, 3.25 or newer for RISC-V), to
-  build the library; `-DVERNIER_USE_VALGRIND_REQUESTS=OFF` builds it without
-  valgrind's client requests, and the doctor then says what `callgrind` and
-  `helgrind` lose
 - Linux
 
 **Optional:**
@@ -314,7 +307,11 @@ See [tools/README.md](tools/README.md) for full CLI documentation.
 - CUDA toolkit 12+ (GPU benchmarking, NVTX ranges with CMake 3.25+, CUPTI,
   Compute Sanitizer)
 - gperftools (`gperf` backend)
-- valgrind (`callgrind` / `massif` / `memcheck` / `helgrind` backends)
+- valgrind (`callgrind` / `massif` / `memcheck` / `helgrind` backends). Where its
+  headers work for the target (3.25 or newer for RISC-V), the library is built
+  with valgrind's client requests; where not, configure says so, and the doctor
+  says what `callgrind` and `helgrind` lose.
+  `-DVERNIER_USE_VALGRIND_REQUESTS=ON` requires them, `OFF` leaves them out
 - bpftrace (`bpftrace` and `offcpu` backends; needs root + tracefs)
 - heaptrack (`heaptrack` backend -- heap allocations and their call stacks)
 - a jemalloc built with profiling (`--enable-prof`), for the `jemalloc` backend,

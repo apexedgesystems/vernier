@@ -56,8 +56,7 @@ done; a baseline CSV saved by an earlier job may come from another machine.
 - CMake 3.24 or newer, a C++20 compiler, git, and a Rust toolchain: the script
   builds vernier's `bench` CLI (`-DVERNIER_BUILD_TOOLS=ON`) to compare the runs.
   Ubuntu 24.04's packaged `cargo` (1.75) cannot read the CLI's `Cargo.lock`; a
-  toolchain from rustup can. The gate runs nothing under valgrind, so the script
-  builds without its headers (`-DVERNIER_USE_VALGRIND_REQUESTS=OFF`)
+  toolchain from rustup can
 - The base commit in the clone: `actions/checkout` fetches one commit unless
   told otherwise, new GitLab projects fetch 20, and new Azure pipelines may
   fetch one, so each example below asks for the full history
@@ -121,8 +120,7 @@ fi
 
 # Candidate build: this checkout, with vernier's CLI tools for the comparison
 stage="the candidate build"
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVERNIER_BUILD_TOOLS=ON \
-  -DVERNIER_USE_VALGRIND_REQUESTS=OFF
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVERNIER_BUILD_TOOLS=ON
 cmake --build build --parallel "$(nproc)"
 bench=build/bin/tools/rust/bench
 
@@ -142,8 +140,7 @@ work=$(mktemp -d)
 git worktree add --quiet --detach "$work/src" "$base_rev"
 built=0
 {
-  cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
-    -DVERNIER_USE_VALGRIND_REQUESTS=OFF &&
+  cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release &&
     cmake --build "$work/build" --parallel "$(nproc)" --target "$target"
 } >"$out/baseline-build.log" 2>&1 || built=$?
 if [ "$built" -ne 0 ]; then

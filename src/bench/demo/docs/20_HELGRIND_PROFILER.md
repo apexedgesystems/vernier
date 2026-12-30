@@ -497,8 +497,8 @@ it asks Vernier's library to have helgrind leave those two flags unchecked.
 The library makes the request whatever the benchmark's own build has. The
 marking covers only those two flags: a race between the workers of a contention
 test is reported ([What Keeps This Page True](#what-keeps-this-page-true)). A
-library built with `-DVERNIER_USE_VALGRIND_REQUESTS=OFF` makes no request, and
-the same run then reports the gate's flags as races in `contentionRun`
+library built without valgrind's client requests makes none, and the same run
+then reports the gate's flags as races in `contentionRun`
 ([If It Does Not Match](#if-it-does-not-match)).
 
 ## Failing a Job on a Race
@@ -617,11 +617,11 @@ are the ones to carry elsewhere.
 - **The locked version reports races in `contentionRun`.** Races reported in
   `vernier::bench::PerfCase::contentionRun` and in the thread function it
   starts, between thread #1 and the workers, are Vernier's start gate,
-  unmarked: Vernier's library was built with
-  `-DVERNIER_USE_VALGRIND_REQUESTS=OFF`, which defines `NVALGRIND`, and makes
-  no request to leave the gate's flags unchecked; the doctor's `helgrind` row
-  says so. Rebuild Vernier with the option on; how the benchmark itself is
-  built does not matter.
+  unmarked: Vernier's library was built without valgrind's client requests
+  (`NVALGRIND`), and makes none to leave the gate's flags unchecked; the
+  doctor's `helgrind` row says so. Rebuild Vernier with
+  `-DVERNIER_USE_VALGRIND_REQUESTS=ON`, which needs valgrind's headers; how the
+  benchmark itself is built does not matter.
   `Helgrind.LockedTotalReportsNothing` skips with such a library, with
   `this libbench was built with NVALGRIND, so contentionRun's start gate is not marked for helgrind and is reported`.
 
