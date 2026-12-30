@@ -209,10 +209,10 @@ inline std::vector<Section> sectionsOf(std::string_view image) {
 /**
  * @brief Whether the units of @p info, a .debug_info section's bytes, leave
  * their debug info in .dwo files; nothing when one does not hold the header of
- * its kind, when its kind is not known, or when they do not say. A DWARF 5
- * unit's type says it. An older unit has no type, but only a split one uses
- * .debug_addr: @p debugAddr, that the image holds one, says it, unless a
- * DWARF 5 unit, split or not, may be the one that uses it.
+ * its kind or its kind is not known, whatever the others say, or when they do
+ * not say. A DWARF 5 unit's type says it. An older unit has no type, but only
+ * a split one uses .debug_addr: @p debugAddr, that the image holds one, says
+ * it, unless a DWARF 5 unit, split or not, may be the one that uses it.
  */
 inline std::optional<bool> splitUnits(std::string_view info, bool debugAddr) {
   constexpr std::uint8_t SKELETON = 4; // DW_UT_skeleton
@@ -220,6 +220,7 @@ inline std::optional<bool> splitUnits(std::string_view info, bool debugAddr) {
   // 2 (type), 3 (partial) and 4 (skeleton), and of a DWARF 2 to 4 unit.
   constexpr std::array<std::size_t, SKELETON> HEADERS{8, 20, 8, 16};
   constexpr std::size_t OLDER_HEADER = 7;
+  bool skeleton = false;
   bool older = false;
   bool newer = false;
   for (std::uint64_t at = 0; at < info.size();) {
@@ -233,14 +234,12 @@ inline std::optional<bool> splitUnits(std::string_view info, bool debugAddr) {
         UNIT.size() < (version == 5 ? HEADERS[type - 1] : OLDER_HEADER)) {
       return std::nullopt;
     }
-    if (version == 5 && type == SKELETON) {
-      return true;
-    }
+    skeleton = skeleton || (version == 5 && type == SKELETON);
     (version == 5 ? newer : older) = true;
     at += 4 + std::uint64_t{length};
   }
-  if (!older || !debugAddr) {
-    return false;
+  if (skeleton || !older || !debugAddr) {
+    return skeleton;
   }
   return newer ? std::nullopt : std::optional<bool>{true};
 }
