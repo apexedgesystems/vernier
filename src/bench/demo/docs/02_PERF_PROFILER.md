@@ -747,6 +747,8 @@ rig; a machine that cannot count reports the counting tests skipped.
   example, measured and compared
 - [Walkthrough 03: gperftools](03_GPERF_PROFILER.md) -- which function has
   the time, by sampling
+- [Walkthrough 04: cache-friendly data layout](04_CACHE_FRIENDLY.md) -- a third
+  kind of slowness, waiting for memory, read from the same counters
 - [Walkthrough 07: Callgrind](07_CALLGRIND_PROFILER.md) -- exact instruction
   counts, line by line, without hardware counters
 - [CPU guide: CPU profiling with perf](../../docs/CPU_GUIDE.md#cpu-profiling-with-perf)

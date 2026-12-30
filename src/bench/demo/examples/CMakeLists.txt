@@ -19,9 +19,9 @@
 #
 # Test support:
 #   utst/HardwareCounter.hpp - one hardware event counted around a call, for
-#                              the join and filter tests that read the
-#                              counters; no demo includes it. utst/ holds its
-#                              own unit tests (TestDemoHardwareCounter).
+#                              the tests of join, filter and demo 04 that read
+#                              the counters; no demo includes it. utst/ holds
+#                              its own unit tests (TestDemoHardwareCounter).
 # ==============================================================================
 
 include(vernier/All)

@@ -56,6 +56,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the whole build a compile could take another's files and give a wrong object.
   To keep them, configure with `-DCUDA_KEEP_INTERMEDIATES=ON`.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `BenchDemo_04_CacheFriendly` sums 400,000 particles instead of 50,000 and
+  prints no bandwidth estimate. Re-record a baseline that holds its rows.
 - `make format` and `make format-check` run over the files git tracks. For files
   not added to git, name their folder: `make format PC_SCOPE=<folder>`.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
@@ -197,10 +199,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   into demo 02 as the filter example, and its standalone executable,
   `BenchDemo_05_BranchOptimization`, is removed. Demo 02's cases are renamed,
   so its CSVs need fresh baselines, and demo 05's CSVs have no successor.
-- **Demo 04 (cache-friendly layout) removed** -- `BenchDemo_04_CacheFriendly`
-  and its walkthrough, `src/bench/demo/docs/04_CACHE_FRIENDLY.md`, are gone,
-  and the particle workloads only it used (`ParticleAoS`, `ParticleSoA` and
-  their helpers) leave `helpers/DemoWorkloads.hpp`. Its CSVs have no successor.
 - **Demo 12 (memcheck) measures the shared `join` example and carries a bug
   for memcheck to find** -- `BenchDemo_12_MemcheckProfiler` measures `joinV0`
   and `joinV1`, one version per test, instead of a workload written for the
