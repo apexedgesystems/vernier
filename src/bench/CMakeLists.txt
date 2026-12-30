@@ -131,7 +131,7 @@ if (VERNIER_LINK_TCMALLOC)
 endif ()
 
 # valgrind's client requests, as VERNIER_USE_VALGRIND_REQUESTS asks for them.
-# They need three of valgrind's headers, from one directory, that make a request
+# They need three of valgrind's headers, from one directory, that make all five
 # for the target. BENCH_HAS_VALGRIND_REQUESTS says whether this build selects
 # them; each configure finds it again, as headers come and go. The library's two
 # request sources make them where VERNIER_VALGRIND_REQUESTS is defined, and need
@@ -153,7 +153,8 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
     endif ()
   endforeach ()
   if (NOT _why)
-    # With the build type's flags, as the library is compiled.
+    # The five requests of CallgrindRequests.cpp and HelgrindRequests.cpp, with
+    # the build type's flags, as the library is compiled.
     set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
     set(CMAKE_REQUIRED_INCLUDES "${VALGRIND_INCLUDE_DIR}")
     include(CheckCXXSourceCompiles)
@@ -165,15 +166,23 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
        #ifdef NVALGRIND
        #error NVALGRIND compiles the requests out
        #endif
-       int main() { CALLGRIND_ZERO_STATS; }"
+       int main() {
+         int flag = 0;
+         CALLGRIND_ZERO_STATS;
+         CALLGRIND_START_INSTRUMENTATION;
+         CALLGRIND_STOP_INSTRUMENTATION;
+         VALGRIND_HG_DISABLE_CHECKING(&flag, sizeof flag);
+         VALGRIND_HG_ENABLE_CHECKING(&flag, sizeof flag);
+       }"
       VALGRIND_REQUEST_COMPILES
     )
     unset(CMAKE_REQUIRED_INCLUDES)
     unset(CMAKE_TRY_COMPILE_CONFIGURATION)
     if (NOT VALGRIND_REQUEST_COMPILES)
-      string(APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} make no request for this target: "
-             "NVALGRIND compiles it out, or it does not compile. Leave NVALGRIND undefined, "
-             "or install a valgrind that supports the platform (3.25 or newer for RISC-V)"
+      string(
+        APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} do not make libbench's requests "
+        "for this target: one does not compile, or NVALGRIND compiles them out. Leave it "
+        "undefined, or install a valgrind that supports the platform (3.25 or newer for RISC-V)"
       )
     endif ()
   endif ()
