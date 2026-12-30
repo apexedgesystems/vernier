@@ -35,7 +35,17 @@ def test_every_tag_refused_is_named_before_the_check_fails(run_script, tmp_path)
     assert (done.returncode, done.stdout) == (1, b"".join(names))
 
 
-def test_a_tag_is_the_word_after_git_tag_on_a_line_of_its_own(run_script, tmp_path):
+def test_a_tag_is_read_however_its_declaration_is_laid_out(run_script, tmp_path):
+    path = tmp_path / "ExternalDependencies.cmake"
+    on_one_line = "FetchContent_Declare(dep GIT_REPOSITORY dep.git GIT_TAG %s)\n"
+    on_the_next_line = "FetchContent_Declare(dep GIT_TAG\n  %s\n)\n"
+    layouts = on_one_line + on_the_next_line
+    path.write_text(layouts % ("v1", "main") + layouts % ("v1.2.3", "v1.2.3"))
+    done = run_script("check-pinned-deps", path)
+    assert (done.returncode, done.stdout) == (1, refused(path, "v1") + refused(path, "main"))
+
+
+def test_a_comment_or_a_longer_word_holds_no_tag(run_script, tmp_path):
     path = tmp_path / "ExternalDependencies.cmake"
     commented = DECLARATION % "v1.16.0  # the release the build is tested with"
     path.write_text("# GIT_TAG main\n" + commented + "set(NOT_A_GIT_TAG main)\n")

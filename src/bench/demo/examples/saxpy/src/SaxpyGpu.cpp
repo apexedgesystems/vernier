@@ -90,6 +90,9 @@ private:
 
 void saxpyG0(float a, const std::vector<float>& x, std::vector<float>& y) {
   const std::size_t N = x.size();
+  if (N == 0) {
+    return; // nothing to compute, and the runtime refuses a launch of zero blocks
+  }
   const std::size_t BYTES = N * sizeof(float);
 
   const DeviceBuffer D_X(BYTES, "cudaMalloc x"); // every call
@@ -131,6 +134,9 @@ SaxpyG1::~SaxpyG1() = default;
 
 void SaxpyG1::apply(float a, const std::vector<float>& x, std::vector<float>& y) {
   Impl& s = *impl_;
+  if (s.n == 0) {
+    return; // nothing to copy or compute, and no launch of zero blocks
+  }
   const std::size_t BYTES = s.n * sizeof(float);
   std::memcpy(s.hX.get(), x.data(), BYTES);
   std::memcpy(s.hY.get(), y.data(), BYTES);

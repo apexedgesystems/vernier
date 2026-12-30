@@ -231,9 +231,11 @@ docker-disk-usage:
 # Validation
 # ------------------------------------------------------------------------------
 
+# One hadolint run over every Dockerfile: its status is the target's, so an
+# error-level finding (.hadolint.yaml's failure threshold) fails the target.
 docker-lint:
 	$(call log,docker,Running hadolint on all Dockerfiles)
-	@find docker -name "*.Dockerfile" -exec hadolint {} \;
+	@find docker -name "*.Dockerfile" -exec hadolint {} +
 
 docker-validate: docker-lint
 	$(call log,docker,Validating docker compose configuration)

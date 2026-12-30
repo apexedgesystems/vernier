@@ -129,10 +129,10 @@ TEST(HardwareCounterTest, RefusalNamesTheSettingOnlyAboveTwo) {
  * number) names no cause.
  */
 TEST(HardwareCounterTest, RefusalWithNoLevelReadNamesNoCause) {
-  EXPECT_EQ(openFailure(HardwareEvent::CPU_CYCLES, EPERM, ""),
-            "perf_event_open for cpu-cycles: Operation not permitted");
-  EXPECT_EQ(openFailure(HardwareEvent::CPU_CYCLES, EACCES, "unset\n"),
-            "perf_event_open for cpu-cycles: Permission denied");
+  EXPECT_EQ(openFailure(HardwareEvent::INSTRUCTIONS, EPERM, ""),
+            "perf_event_open for instructions: Operation not permitted");
+  EXPECT_EQ(openFailure(HardwareEvent::INSTRUCTIONS, EACCES, "unset\n"),
+            "perf_event_open for instructions: Permission denied");
 }
 
 /**
@@ -145,8 +145,8 @@ TEST(HardwareCounterTest, MissingEventIsThePmusAndOtherErrorsStandAlone) {
               std::string("perf_event_open for branch-misses: ") + std::strerror(ERR) +
                   " (this processor's PMU has no such event)");
   }
-  EXPECT_EQ(openFailure(HardwareEvent::CACHE_MISSES, EINVAL, "4\n"),
-            "perf_event_open for cache-misses: Invalid argument");
+  EXPECT_EQ(openFailure(HardwareEvent::BRANCH_MISSES, EINVAL, "4\n"),
+            "perf_event_open for branch-misses: Invalid argument");
 }
 
 /* ----------------------------- HardwareCounter ----------------------------- */

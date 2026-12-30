@@ -1,11 +1,12 @@
 # ==============================================================================
 # CI -- Build, test, and lint on push/PR to main
 #
-# A detect job classifies the diff and scopes the gate: docs-only pushes skip CI
-# entirely (paths-ignore), tool-only changes skip the C++ build, and the image
-# rebuild runs only when an image input (Dockerfile, compose, baked dependency
-# manifest) changed. Jobs otherwise run on the registry :latest images -- the
-# pull is seconds and nothing is rebuilt.
+# A detect job classifies the diff and scopes the gate: a pull request runs the
+# test jobs of the areas it changes, a documents-only one the format job alone
+# (its merge starts no run, paths-ignore), and the image rebuild runs only when
+# an image input (Dockerfile, compose, baked dependency manifest) changed. Jobs
+# otherwise run on the registry :latest images -- the pull is seconds and
+# nothing is rebuilt.
 #
 # When images are rebuilt, the build goes through the registry-cache overlay
 # (docker-compose.ci-cache.yml): pushed images embed inline layer cache, so only
@@ -27,11 +28,6 @@ on:
       - "LICENSE"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "CHANGELOG.md"
-      - "LICENSE"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -85,6 +81,8 @@ jobs:
           cuda_image=false
           for f in $files; do
             case "$f" in
+              # Documents: the format job reads them, and no test does.
+              *.md|LICENSE) : ;;
               # Baked dependency manifests: the gate images bake these, so the
               # image must rebuild or the offline build runs against stale caches.
               tools/rust/Cargo.lock|tools/rust/Cargo.toml) rust=true; docker=true ;;
@@ -98,7 +96,7 @@ jobs:
               src/*|CMakeLists.txt|cmake/*|CMakePresets.json) cpp=true ;;
               # Gate-image inputs (the images the jobs below run in)
               docker/base.Dockerfile|docker/dev/cpu.Dockerfile) docker=true ;;
-              docker-compose.yml|docker-compose.ci-cache.yml) docker=true ;;
+              docker-compose.yml|docker-compose.ci-cache.yml|.dockerignore) docker=true ;;
               docker/scripts/*) docker=true ;;
               # Platform leaves: built by the image-graph check, not the test jobs.
               # builder/* and final.Dockerfile are release-time (they embed a full

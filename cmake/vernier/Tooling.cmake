@@ -8,8 +8,9 @@ include_guard(GLOBAL)
 # Doxygen Documentation
 # ==============================================================================
 
-# Global docs target (individual *_docs targets register as dependencies)
-if (PROJECT_BUILD_DOCS AND NOT TARGET docs)
+# Global docs target (individual *_docs targets register as dependencies); a
+# project that fetches vernier keeps the name for its own
+if (PROJECT_BUILD_DOCS AND PROJECT_IS_TOP_LEVEL)
   add_custom_target(docs COMMENT "Building all documentation")
 endif ()
 
