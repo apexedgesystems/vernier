@@ -7,15 +7,16 @@
 #                 -DGENERATOR=<name> [-DMAKE_PROGRAM=<path>]
 #                 -DC_COMPILER=<path> -DCXX_COMPILER=<path> -DJOBS=<n>
 #                 -DVERNIER_USE_VALGRIND_REQUESTS=<ON|OFF>
-#                 [-DVALGRIND_INCLUDE_DIR=<dir>]
+#                 [-DVALGRIND_INCLUDE_DIR=<dir>] -DOUTER_REQUESTS=<ON|OFF>
 #                 -P InstallConsumer_test.cmake
 #
 # 1. GTest is built from its source and installed to a prefix of its own: the
 #    package finds GTest, so a consumer has one installed.
 # 2. This tree is configured with a CMAKE_INSTALL_INCLUDEDIR other than the
-#    default and the VERNIER_USE_VALGRIND_REQUESTS given, which its cache must
-#    hold. bench and monitor are built and installed to a stage prefix, and the
-#    prefix is then moved, so no path recorded at install time is left.
+#    default and the VERNIER_USE_VALGRIND_REQUESTS given. Its cache must hold
+#    OUTER_REQUESTS: whether the build under test makes valgrind's client
+#    requests. bench and monitor are built and installed to a stage prefix, and
+#    the prefix is then moved, so no path recorded at install time is left.
 # 3. The installed include directory holds each bench and monitor header once,
 #    at the path it has in the source tree, under the vernier root.
 # 4. The consumer project finds vernier through CMAKE_PREFIX_PATH and GTest
@@ -50,6 +51,7 @@ foreach (
   CXX_COMPILER
   JOBS
   VERNIER_USE_VALGRIND_REQUESTS
+  OUTER_REQUESTS
 )
   if (NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
     message(FATAL_ERROR "InstallConsumer_test.cmake: -D${_var}=... is required")
@@ -146,9 +148,9 @@ run_step(
 file(STRINGS "${WORK_DIR}/vernier-build/CMakeCache.txt" _found
      REGEX "^VERNIER_USE_VALGRIND_REQUESTS:"
 )
-if (NOT _found MATCHES "=${VERNIER_USE_VALGRIND_REQUESTS}$")
-  message(FATAL_ERROR "InstallConsumer: vernier was configured with '${_found}', not the "
-                      "${VERNIER_USE_VALGRIND_REQUESTS} given\nwork directory kept: ${WORK_DIR}"
+if (NOT _found MATCHES "=${OUTER_REQUESTS}$")
+  message(FATAL_ERROR "InstallConsumer: vernier was configured with '${_found}', not the build "
+                      "under test's ${OUTER_REQUESTS}\nwork directory kept: ${WORK_DIR}"
   )
 endif ()
 run_step(

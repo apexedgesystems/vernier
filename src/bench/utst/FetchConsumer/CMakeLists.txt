@@ -16,11 +16,11 @@ include(FetchContent)
 fetchcontent_declare(vernier SOURCE_DIR "${VERNIER_SOURCE_DIR}")
 fetchcontent_makeavailable(vernier)
 
-# The test passes on whether its own tree makes valgrind's client requests, ON or
-# OFF. The default, AUTO, would decide that here.
-if (NOT VERNIER_USE_VALGRIND_REQUESTS MATCHES "^(ON|OFF)$")
+# OUTER_REQUESTS says whether the tree under test makes valgrind's client
+# requests. The default, AUTO, would decide that here.
+if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL OUTER_REQUESTS)
   message(SEND_ERROR "vernier was configured with VERNIER_USE_VALGRIND_REQUESTS="
-                     "${VERNIER_USE_VALGRIND_REQUESTS}, not the ON or OFF this test passes"
+                     "${VERNIER_USE_VALGRIND_REQUESTS}, not the tree under test's ${OUTER_REQUESTS}"
   )
 endif ()
 

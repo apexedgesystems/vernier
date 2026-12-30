@@ -40,10 +40,12 @@ endif ()
 set(_install_consumer_jobs 4)
 
 # The nested builds of this tree make valgrind's client requests when it does,
-# from the headers it found, and look for none themselves: each test fails when
-# its build was left at the default, AUTO.
+# from the headers it found, and look for none themselves. Each test is also
+# told whether it does, and fails when its build was configured otherwise.
+set(_outer_requests OFF)
 set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=OFF)
 if (BENCH_HAS_VALGRIND_REQUESTS)
+  set(_outer_requests ON)
   set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=ON
                          -DVALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR}
   )
@@ -57,8 +59,8 @@ add_test(
     -DCONSUMER_DIR=${CMAKE_CURRENT_LIST_DIR}/InstallConsumer
     -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/install_consumer "-DGENERATOR=${CMAKE_GENERATOR}"
     -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DC_COMPILER=${CMAKE_C_COMPILER}
-    -DCXX_COMPILER=${CMAKE_CXX_COMPILER} -DJOBS=${_install_consumer_jobs} ${_valgrind_requests} -P
-    "${CMAKE_CURRENT_LIST_DIR}/InstallConsumer_test.cmake"
+    -DCXX_COMPILER=${CMAKE_CXX_COMPILER} -DJOBS=${_install_consumer_jobs} ${_valgrind_requests}
+    -DOUTER_REQUESTS=${_outer_requests} -P "${CMAKE_CURRENT_LIST_DIR}/InstallConsumer_test.cmake"
 )
 set_tests_properties(
   InstallConsumerTest PROPERTIES LABELS "benchmarking;install;component" PROCESSORS
@@ -73,7 +75,7 @@ add_test(
     -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
     -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} -DVERNIER_SOURCE_DIR=${PROJECT_SOURCE_DIR}
     -DVERNIER_BUILD_GPU=OFF -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${googletest_SOURCE_DIR}
-    ${_valgrind_requests}
+    ${_valgrind_requests} -DOUTER_REQUESTS=${_outer_requests}
 )
 set_tests_properties(FetchConsumerTest PROPERTIES LABELS "benchmarking;component" TIMEOUT 120)
 
@@ -86,8 +88,8 @@ set_tests_properties(FetchConsumerTest PROPERTIES LABELS "benchmarking;component
 #   Package     this tree built with the GPU (bench, monitor, bench_cuda) and
 #               installed; ctest --build-and-test configures and builds it,
 #               and its test command is the install
-#   Settings    that tree was configured with the choice passed to it about
-#               valgrind's client requests
+#   Settings    that tree was configured to make valgrind's client requests
+#               when this one does
 #   Export      the installed targets name no NVML library of this host, and
 #               CUDA::nvtx3 only if the consumer has it
 #   Build       InstallConsumer/ configured against the install with
@@ -174,7 +176,7 @@ if (TARGET bench_cuda)
   set_tests_properties(
     InstallConsumerGpuSettings
     PROPERTIES FIXTURES_REQUIRED "install_consumer_gpu;install_consumer_gpu_package"
-               PASS_REGULAR_EXPRESSION "VERNIER_USE_VALGRIND_REQUESTS:STRING=(ON|OFF)"
+               PASS_REGULAR_EXPRESSION "VERNIER_USE_VALGRIND_REQUESTS:STRING=${_outer_requests}"
   )
   set_tests_properties(
     InstallConsumerGpuExport
