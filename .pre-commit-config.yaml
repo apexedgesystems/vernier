@@ -205,3 +205,18 @@ repos:
         entry: shfmt -w
         language: system
         types_or: [shell]
+
+      # Reports the includes each C++ source of a debug build lacks or does not
+      # use. It takes minutes, so nothing runs it but a request for it:
+      # pre-commit run iwyu-local --hook-stage manual --all-files
+      - id: iwyu-local
+        name: include-what-you-use (local)
+        entry: >-
+          bash -c 'tree="${BUILD_DIR:-build/native-linux-debug}";
+          [ -f "$tree/compile_commands.json" ] || { echo "no compile_commands.json in $tree: run make debug" >&2; exit 1; };
+          exec run-clang-tidy-21 -quiet -p "$tree" -checks="-*,misc-include-cleaner" -warnings-as-errors="*"
+          "/src/(bench|monitor)/.*[.]cpp$"'
+        language: system
+        stages: [manual]
+        files: \.(cc|cpp|cxx|h|hh|hpp|hxx|tpp)$
+        pass_filenames: false

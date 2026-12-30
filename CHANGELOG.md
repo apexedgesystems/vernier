@@ -433,7 +433,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - **Breaking:** The `PC_SCOPE` variable of `make format` and
   `make format-check`, which run over the files git tracks. Add a new file to
   git to have it checked, and for part of the tree run
-  `pre-commit run --hook-stage manual --files <files>`.
+  `pre-commit run --files <files>`.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - **Breaking:** The `CUDA_KEEP_INTERMEDIATES` option; GPU builds keep no nvcc
   intermediates. To keep them, configure with
@@ -452,6 +452,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- The `iwyu-local` pre-commit hook names, through clang-tidy, the includes each
+  C++ source lacks or does not use, and fails without that tool or a debug
+  build. It runs only on request:
+  `pre-commit run iwyu-local --hook-stage manual --all-files`.
 - `make static` and `make compose-static` analyze each C and C++ source they
   build with Clang's scan-build, in `build/static`, and fail on a finding or
   when scan-build is not installed.
