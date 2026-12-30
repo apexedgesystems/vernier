@@ -60,10 +60,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   without the GPU, pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `BenchmarkCPU_PTEST` has one cache case,
-  `CacheSweep.LoadCostRisesWithEachLevel`, in place of `CacheEffects.*`,
-  `CacheHierarchy.*`, `Sizes/PayloadScaling.*`, `MemoryBandwidth.SequentialRead`
-  and `MemoryBandwidth.StridedRead`, and no `BranchPrediction.*` cases.
-  Re-record a baseline that holds a removed row.
+  `CacheSweep.LoadCostRisesWithEachLevel`, in place of `CacheEffects.*` and
+  `CacheHierarchy.*`, and no `BranchPrediction.*` cases. Re-record a baseline
+  that holds a removed row.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.

@@ -55,6 +55,23 @@ inline std::uint64_t sumBytes(const std::uint8_t* data, std::size_t len) {
 }
 
 /**
+ * @brief Sum of one byte in each stride
+ *
+ * @param data Pointer to byte array
+ * @param len Length of array
+ * @param stride Distance from one byte read to the next
+ * @return Sum of the bytes read
+ */
+inline std::uint64_t sumBytesStrided(const std::uint8_t* data, std::size_t len,
+                                     std::size_t stride) {
+  std::uint64_t sum = 0;
+  for (std::size_t i = 0; i < len; i += stride) {
+    sum += data[i];
+  }
+  return sum;
+}
+
+/**
  * @brief Make a buffer and the writes to it observable
  *
  * Publishes the pointer through a volatile object and reads one byte back
