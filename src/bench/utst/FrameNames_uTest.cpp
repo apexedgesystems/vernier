@@ -470,27 +470,35 @@ TEST(FrameNamesTest, ImageOfAnotherKindOrCutHoldsWhatLiesWithinIt) {
 /**
  * @test Units say whether .dwo files hold their debug info: a DWARF 5 one by
  * its type, wherever it stands; older ones by the image's .debug_addr, unless
- * a DWARF 5 unit may be the one that uses it. A unit cut short, or of a format
- * not known, says nothing.
+ * a DWARF 5 unit may be the one that uses it. A unit cut short, without the
+ * whole header of its kind, or of a kind not known, says nothing.
  */
 TEST(FrameNamesTest, UnitsSayWhetherTheirDebugInfoIsSplit) {
-  const auto unit = [](std::uint16_t version, char type) {
-    const std::uint32_t LENGTH = 8;
-    std::string bytes(sizeof(LENGTH) + LENGTH, type);
-    std::memcpy(bytes.data(), &LENGTH, sizeof(LENGTH));
-    std::memcpy(bytes.data() + sizeof(LENGTH), &version, sizeof(version));
+  const auto unit = [](std::uint16_t version, char type, std::uint32_t length) {
+    std::string bytes(sizeof(length) + length, type);
+    std::memcpy(bytes.data(), &length, sizeof(length));
+    std::memcpy(bytes.data() + sizeof(length), &version, sizeof(version));
     return bytes;
   };
-  const std::string WHOLE = unit(5, 1);
-  const std::string SKELETON = unit(5, 4);
-  const std::string OLDER = unit(4, 4); // no type there: the byte is another field's
+  // Each as long as its header: DWARF 5 compile and skeleton units, and a DWARF 4 one.
+  const std::string WHOLE = unit(5, 1, 8);
+  const std::string SKELETON = unit(5, 4, 16);
+  const std::string OLDER = unit(4, 4, 7); // no type there: the byte is another field's
   EXPECT_EQ(fn::splitUnits(WHOLE + WHOLE, true), false);
   EXPECT_EQ(fn::splitUnits(WHOLE + SKELETON, true), true);
   EXPECT_EQ(fn::splitUnits(OLDER + WHOLE, false), false);
   EXPECT_EQ(fn::splitUnits(OLDER + OLDER, true), true);
   EXPECT_EQ(fn::splitUnits(OLDER + WHOLE, true), std::nullopt);
+  EXPECT_EQ(fn::splitUnits(unit(5, 2, 20) + unit(5, 3, 8), true), false);
   EXPECT_EQ(fn::splitUnits(WHOLE + WHOLE.substr(0, 11), true), std::nullopt);
-  EXPECT_EQ(fn::splitUnits(unit(6, 1), true), std::nullopt);
+  for (const std::string& SHORT : {unit(5, 4, 3), unit(5, 4, 8), unit(5, 4, 15), unit(5, 1, 7),
+                                   unit(5, 2, 19), unit(5, 3, 7), unit(4, 4, 6)}) {
+    EXPECT_EQ(fn::splitUnits(SHORT + WHOLE, false), std::nullopt) << testing::PrintToString(SHORT);
+  }
+  for (const std::string& OTHER :
+       {unit(1, 1, 20), unit(6, 1, 20), unit(5, 0, 20), unit(5, 5, 20)}) {
+    EXPECT_EQ(fn::splitUnits(OTHER, false), std::nullopt) << testing::PrintToString(OTHER);
+  }
 }
 
 /* ----------------------------- The off-CPU dump ----------------------------- */
