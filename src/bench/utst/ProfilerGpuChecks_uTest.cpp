@@ -57,6 +57,7 @@ using vernier::bench::ReadinessResult;
 using vernier::bench::ReadinessScope;
 using vernier::bench::ReadinessStage;
 using vernier::bench::replayMetricList;
+using vernier::bench::ReplayMetrics;
 using vernier::bench::test::FakeToolDir;
 using vernier::bench::test::ScopedEnv;
 using vernier::bench::test::sharedTableRows;
@@ -153,6 +154,34 @@ TEST(NsightModes, SelectionsNameWhatNcuCollects) {
   EXPECT_EQ(selection.mode, NsightMode::Systems);
   EXPECT_TRUE(selection.ncuOptions().empty());
   EXPECT_EQ(selection.describe(), "");
+}
+
+/** @test ReplayMetrics gives the whole list by default, and each switch alone its own metrics. */
+TEST(NsightModes, ReplayMetricsSwitchesChooseTheirPartOfTheList) {
+  EXPECT_EQ(ReplayMetrics{}.toNcuMetricString(), replayMetricList());
+  const ReplayMetrics NONE{false, false, false, false, false, false};
+  EXPECT_EQ(NONE.toNcuMetricString(), "");
+  const auto ONLY = [&NONE](bool ReplayMetrics::* group) {
+    ReplayMetrics metrics = NONE;
+    metrics.*group = true;
+    return metrics.toNcuMetricString();
+  };
+  EXPECT_EQ(ONLY(&ReplayMetrics::collectOccupancy),
+            "sm__throughput.avg.pct_of_peak_sustained_elapsed,"
+            "sm__warps_active.avg.pct_of_peak_sustained_active");
+  EXPECT_EQ(ONLY(&ReplayMetrics::collectMemoryBandwidth),
+            "dram__throughput.avg.pct_of_peak_sustained_elapsed,"
+            "l1tex__throughput.avg.pct_of_peak_sustained_elapsed,"
+            "lts__throughput.avg.pct_of_peak_sustained_elapsed");
+  EXPECT_EQ(ONLY(&ReplayMetrics::collectWarpEfficiency),
+            "smsp__thread_inst_executed_per_inst_executed.pct");
+  EXPECT_EQ(ONLY(&ReplayMetrics::collectBranchEfficiency),
+            "smsp__sass_average_branch_targets_threads_uniform.pct");
+  EXPECT_EQ(ONLY(&ReplayMetrics::collectRegisterUsage), "launch__registers_per_thread");
+  EXPECT_EQ(ONLY(&ReplayMetrics::collectInstructionMix),
+            "smsp__inst_executed_pipe_alu.avg.pct_of_peak_sustained_elapsed,"
+            "smsp__inst_executed_pipe_fma.avg.pct_of_peak_sustained_elapsed,"
+            "smsp__inst_executed_pipe_lsu.avg.pct_of_peak_sustained_elapsed");
 }
 
 /**

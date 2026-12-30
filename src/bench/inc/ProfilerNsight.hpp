@@ -46,6 +46,8 @@
  */
 
 #include <array>
+#include <cstddef>
+#include <iterator>
 #include <memory>
 #include <string>
 
@@ -106,6 +108,36 @@ inline constexpr std::array<const char*, 11> REPLAY_METRICS = {
   }
   return out;
 }
+
+/**
+ * @brief REPLAY_METRICS by group, a switch each, for a caller that starts ncu
+ * itself and wants part of the list.
+ */
+struct ReplayMetrics {
+  bool collectOccupancy = true;        ///< SM throughput and active warps
+  bool collectMemoryBandwidth = true;  ///< DRAM, L1 and L2 throughput
+  bool collectWarpEfficiency = true;   ///< Warp execution efficiency
+  bool collectBranchEfficiency = true; ///< Branch efficiency
+  bool collectRegisterUsage = true;    ///< Registers per thread
+  bool collectInstructionMix = true;   ///< ALU, FMA and load/store pipes
+
+  /** @brief The groups switched on, as ncu's --metrics takes them. */
+  [[nodiscard]] std::string toNcuMetricString() const {
+    // One switch per name of REPLAY_METRICS, in its order
+    const bool WANTED[] = {collectOccupancy,        collectOccupancy,       collectMemoryBandwidth,
+                           collectMemoryBandwidth,  collectMemoryBandwidth, collectWarpEfficiency,
+                           collectBranchEfficiency, collectRegisterUsage,   collectInstructionMix,
+                           collectInstructionMix,   collectInstructionMix};
+    static_assert(std::size(WANTED) == REPLAY_METRICS.size());
+    std::string out;
+    for (std::size_t i = 0; i < REPLAY_METRICS.size(); ++i) {
+      if (WANTED[i]) {
+        out += (out.empty() ? "" : ",") + std::string(REPLAY_METRICS[i]);
+      }
+    }
+    return out;
+  }
+};
 
 /* ----------------------------- NsightProfiler ----------------------------- */
 
