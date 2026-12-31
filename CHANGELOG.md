@@ -9,6 +9,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `CUDA_KEEP_INTERMEDIATES` is off by default. To keep nvcc's
+  intermediate files, a folder per target and without ccache or sccache for
+  CUDA, configure with `-DCUDA_KEEP_INTERMEDIATES=ON`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - **Breaking:** `perf_watchdog::handler(int)` is gone, because the watchdog no
   longer uses the application's alarm. Leave a case's timeout to
   `--profile-test-timeout`, or to `arm()` and `disarm()`; where you install a
@@ -65,12 +70,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   magnitudes added. Fill a `ScopeStats` of your own through `record()` or by
   field name, and rebuild all code that shares the type.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81),
-  [#88](https://github.com/apexedgesystems/vernier/pull/88))
-- **Breaking:** `CUDA_KEEP_INTERMEDIATES` is off by default and keeps nvcc's
-  intermediate files in each target's object folder, because in one folder for
-  the whole build a compile could take another's files and give a wrong object.
-  To keep them, configure with `-DCUDA_KEEP_INTERMEDIATES=ON`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84),
   [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `BenchDemo_04_CacheFriendly` sums 400,000 particles instead of 50,000 and
   prints no bandwidth estimate. Re-record a baseline that holds its rows.
