@@ -59,6 +59,9 @@ Single binary with 15 subcommands for benchmarking analysis, profiling
 orchestration, profiler report extraction, GPU environment management, and
 project setup.
 
+Its text reports are coloured on a terminal only, and not there when
+`NO_COLOR` is set; `CLICOLOR_FORCE=1` keeps the colours in a pipe.
+
 ### summary - Display Results
 
 Pretty-print a benchmark CSV with sorting and filtering.
@@ -310,7 +313,7 @@ one, is requested. Without the flag `bench run` sets nothing, and a
 `CPUPROFILE_FREQUENCY` it inherited reaches the binary as it is.
 
 Arguments after `--` reach the binary as they are, except the request's own
-fields: `--profile`, `--profile-args`, `--profile-frequency` and
+fields: `--csv`, `--profile`, `--profile-args`, `--profile-frequency` and
 `--profile-output-dir` (or the binary's `--artifact-root`) given there are the
 request `bench run` routes, as if given to it, and reach the binary once. A
 field given twice with different values, to `bench run` and after `--`, is
@@ -354,6 +357,8 @@ after a benchmark that exited 0 fails as a failed collection, each with
 heaptrack's trace kept. After the benchmark exits 0, the file must exist and
 hold something: the run prints `[bench] <tool> wrote <file> (<n> bytes)`, and
 otherwise fails with `completion: <file> was not written` (or `is empty`).
+After one that fails, as when one of its tests does, the file is named, not
+analysed: `[bench] <tool>'s output is kept: <file> (<n> bytes)`.
 When the run under ncu named metrics (a replay, or `--metrics`), `bench run`
 then reads the report back with ncu's per-kernel summary in ncu's own units,
 `ncu --import <report> --csv --print-summary per-kernel` (the summary
@@ -453,6 +458,12 @@ Status 4 means the tests passed and the `--profile` request failed: the
 benchmark's own `[profile]` report, printed just above, lists each failure. A
 benchmark run directly exits with that status itself (see the exit status 4
 entry in [Troubleshooting](../src/bench/docs/TROUBLESHOOTING.md)).
+
+When a signal ends `bench run`, Linux sends a SIGTERM to the process it
+started. That ends the benchmark, unless it ignores or blocks SIGTERM, by itself
+or as it was started, or has file capabilities (`setcap`), for which Linux sends
+none. Under a tool that starts the benchmark itself (heaptrack, nsys, ncu,
+compute-sanitizer) the tool gets the signal, and the benchmark may run on.
 
 ### doctor - Backend Environment Check
 
@@ -725,6 +736,16 @@ bench gpu-topo
 bench gpu-topo --json
 ```
 
+A GPU's NUMA node is read from sysfs, `/sys/bus/pci/devices/<device>/numa_node`,
+the device named as sysfs names it (`0000:3b:00.0` for nvidia-smi's
+`00000000:3B:00.0`), and the recommended CPUs are that node's
+(`/sys/devices/system/node/node<N>/cpulist`). Where the GPU has no NUMA node
+(-1, as on a host of one node), the recommended CPUs are the CPU Affinity
+`nvidia-smi topo -m` gives it, when that cell is a CPU list. `--json` names
+which in `recommended_cpu_source`: `numa_node` or `cpu_affinity`, and null
+where there is no recommendation. Where it finds no GPU the command prints the
+report with the reason and exits 1.
+
 ### Registered Profiler Backends
 
 `--profile X` dispatches to whichever backend self-registered under name `X`.
@@ -794,7 +815,8 @@ bench gpu-env --json
 | ---------------- | -------- | ------------------------------------------------ |
 | nvidia-smi       | FAIL     | Binary exists and runs                           |
 | NVIDIA driver    | FAIL     | Driver version query                             |
-| CUDA toolkit     | WARN     | nvcc version, falls back to driver-reported CUDA |
+| CUDA toolkit     | FAIL     | nvcc, or a CUDA version from the driver (WARN)   |
+| nsys trace       | WARN     | nvcc's CUDA version newer than the driver's      |
 | GPU devices      | FAIL     | Device enumeration with name, memory, SM version |
 | Persistence mode | WARN     | Cold-start overhead if disabled                  |
 | GPU clocks       | WARN     | Current vs max, lock recommendation              |
@@ -804,6 +826,12 @@ bench gpu-env --json
 | Nsight Systems   | WARN     | nsys version for timeline profiling              |
 | Nsight Compute   | WARN     | ncu version for kernel-level profiling           |
 | P2P topology     | INFO     | NVLink / PCIe topology (multi-GPU only)          |
+
+The command exits 1 where a check says FAIL. The nsys trace row compares two
+versions and tries no trace: the
+[GPU guide](../src/bench/docs/GPU_GUIDE.md#gpu-side-backends) says what decides
+whether nsys can trace a benchmark. The P2P row names the link that
+`nvidia-smi topo -m` shows, and does not check peer access.
 
 **Options:**
 
@@ -936,6 +964,16 @@ bench gpu-monitor diff before.json after.json --json
 **Snapshot fields per device:** temperature, power draw/limit, graphics/memory
 clocks, memory usage, GPU/memory utilization, throttle reasons, P-state.
 
+The readings, each number, `throttle_reasons` and `pstate`, are null in the
+JSON where nvidia-smi cannot read them (`[N/A]`, `[Not Supported]`, an empty
+cell, a number that is not finite), and a file that does not hold one reads it
+as null: a reader of snapshot files takes null for any of them. `index` and
+`name` identify the device and are required. `power_limit_w` is the limit in
+force (`power.limit`), or the default limit where nvidia-smi gives none in
+force. `throttle_reasons` is `clocks_event_reasons.active`, or
+`clocks_throttle_reasons.active` on a driver that does not know the first name.
+A row whose index is not a number is left out, and stderr names it.
+
 **Diff severity thresholds:**
 
 | Field               | Warning threshold | Meaning                       |
@@ -947,14 +985,25 @@ clocks, memory usage, GPU/memory utilization, throttle reasons, P-state.
 | memory_used_mib     | 100 MiB           | Other process grabbed GPU mem |
 | gpu_utilization_pct | 20%               | Background GPU load           |
 | pstate              | any change        | Performance state shifted     |
-| throttle_reasons    | any change        | Throttling started or stopped |
+| throttle_reasons    | any change (1)    | Throttling started or stopped |
+
+(1) A change in the GPU-idle (0x1) or display-clock (0x100) bit alone is no
+change: neither says that the GPU was held back from work.
+
+Where only one snapshot holds a reading of this table, `diff` reports that at
+info level and shows the other as `unreadable`; where neither holds it, `diff`
+reports nothing. The other readings, `power_limit_w` among them, are recorded
+and not compared. `diff` is advisory: it exits 0 whatever changed, warnings
+included.
 
 ---
 
 ## 3. bench-plot (Python)
 
 Visualization tool for generating charts, dashboards, and reports from benchmark CSVs.
-Requires `make tools-py`.
+Requires `make tools-py`. `dashboard`, and `scaling` given an `.html` output,
+draw with plotly, which `make tools-py` does not install; without it each
+draws with matplotlib instead, as its section says.
 
 A file is read as `bench summary` reads it, and refused for the same reasons,
 each command stopping with one line that names the file and the reason, exit
@@ -998,6 +1047,13 @@ bench-plot dashboard results.csv
 bench-plot dashboard results.csv --output perf_dashboard.html
 ```
 
+The page is drawn with plotly, one panel each for latency, throughput and
+jitter. plotly is not among bench-plot's dependencies: `make tools-py` does
+not install it, and `pip install plotly` does. Without it, `dashboard` writes
+the report's plots and files (as `report` does) into a folder named after
+the page, beside it (`perf_dashboard/` for `perf_dashboard.html`), says so,
+and exits 0.
+
 ### report - Analysis Report
 
 ```bash
@@ -1015,6 +1071,12 @@ bench-plot scaling 1kb.csv 64kb.csv 1mb.csv --output scaling.html
 Without plotly, an `.html` output (the default is `scaling_dashboard.html`) is
 drawn as a static `.png` of the same name, and the command says so, as
 `dashboard` falls back to the report's plots.
+
+Each row is placed at the payload size its test name ends with: digits, then
+`K`, `M` or `G` for KiB, MiB or GiB and an optional `B`, in any case
+(`Send1KB` is 1024 bytes). A name that ends in digits is read as a size, so
+`Hash.Sha256` is placed at 256 bytes; a row whose name ends in no size is
+placed at its `msgBytes`.
 
 ---
 
@@ -1149,7 +1211,6 @@ make tools-rust
 Produces a single `bench` binary in `<build dir>/bin/tools/rust/`
 (`build/native-linux-debug` unless `BUILD_DIR` says otherwise; see
 [Quick Start](#1-quick-start)).
-CUDA-related features are enabled automatically when `nvcc` is on PATH.
 
 **Requirements:** Rust toolchain (rustup)
 

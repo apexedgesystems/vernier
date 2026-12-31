@@ -271,7 +271,7 @@ fn seconds(bound: Duration) -> String {
 }
 
 /// What a failed call says: its stderr, else its stdout, else how it ended.
-fn failure(stdout: &str, stderr: &str, status: ExitStatus) -> String {
+pub(super) fn failure(stdout: &str, stderr: &str, status: ExitStatus) -> String {
     [stderr, stdout]
         .iter()
         .map(|text| text.trim())
@@ -630,42 +630,19 @@ fn shell_status(status: ExitStatus) -> u8 {
 mod tests {
     use super::*;
 
-    /// A lock request for GPU 0 at @p freq, with the default nvidia-smi.
-    fn lock(freq: Option<u32>) -> LockConfig {
-        LockConfig {
-            device: 0,
-            freq,
-            tool: Tool::default(),
-        }
-    }
-
     /// @test wrap_command rejects empty command list, before it locks.
     #[test]
     fn wrap_empty_command_errors() {
         let cfg = WrapConfig {
-            lock: lock(Some(1000)),
+            lock: LockConfig {
+                device: 0,
+                freq: Some(1000),
+                tool: Tool::default(),
+            },
             command: vec![],
         };
         let result = wrap_command(&cfg);
         assert!(result.is_err());
-    }
-
-    /// @test LockConfig with explicit freq stores it.
-    #[test]
-    fn lock_config_explicit_freq() {
-        let cfg = LockConfig {
-            device: 2,
-            ..lock(Some(1500))
-        };
-        assert_eq!(cfg.device, 2);
-        assert_eq!(cfg.freq, Some(1500));
-    }
-
-    /// @test LockConfig with None freq means "use max".
-    #[test]
-    fn lock_config_auto_freq() {
-        let cfg = lock(None);
-        assert!(cfg.freq.is_none());
     }
 
     /// @test The default tool is nvidia-smi on PATH, bounded at 30 s.
