@@ -11,8 +11,10 @@
 # valgrind's text for an assertion of its reader before the probe started,
 # with the evidence every check asks of it (ValgrindReaderAssertion.hpp).
 # libbench switches the window with callgrind's client requests where it was
-# built with them; the probe's ClientRequests test prints which, and the three
-# cases that need the requests skip without them.
+# built with them; the probe's ClientRequests test prints which, and the two
+# cases that need the requests skip without them. Where nothing can switch it,
+# as libbench has no requests and PATH no callgrind_control, a hint case expects
+# the fallback: the profile of the whole process, and a run that says why.
 #
 # hint:   run the probe without valgrind, then under the valgrind command the
 #         callgrind backend printed, and expect the profile to hold the
@@ -25,11 +27,11 @@
 #         the same profile.
 # hintnocontrol: the hint case with no callgrind_control on PATH (PATH holds
 #         valgrind's own programs alone): the same profile.
-# norequestshint, norequestshintinstratstart: the hint and hintinstratstart
+# norequestshint, norequestshintinstratstart, norequestshintnocontrol: those
 #         cases of a probe that has no client requests, whose window
 #         callgrind_control switches: the same profile, but without
 #         --instr-atstart=no also the work before the first window, which
-#         nothing drops.
+#         nothing drops, and without callgrind_control the fallback.
 # runner: run the probe the way `bench run --profile callgrind` does: the whole
 #         process under callgrind, with VERNIER_EXTERNAL_WRAP and
 #         VERNIER_EXTERNAL_WRAP_DIR set as tools/rust/src/bench/runner.rs sets
@@ -57,6 +59,10 @@
 # ==============================================================================
 
 cmake_minimum_required(VERSION 3.24)
+
+if (NOT CASE MATCHES "^((norequests)?hint(instratstart|nocontrol)?|hintvgdboff|runner|analyze)$")
+  message(FATAL_ERROR "CASE must be one of the cases described above, not '${CASE}'")
+endif ()
 
 set(_probe_args
     --profile
@@ -88,21 +94,24 @@ endif ()
 # callgrind_control, which needs valgrind's gdbserver, the wrap's
 # --instr-atstart=no and itself on PATH: the backend says so as a caveat. The
 # probe prints which libbench it runs with.
-if (CASE MATCHES "^hint(vgdboff|instratstart|nocontrol)$")
+if (CASE MATCHES "hint")
   execute_process(
     COMMAND "${PROBE}" --gtest_filter=CallgrindWindow.ClientRequests
     OUTPUT_VARIABLE _requests
     ERROR_VARIABLE _requests
   )
   if (_requests MATCHES "callgrind client requests: compiled out")
-    message(STATUS "SKIPPED: this libbench was built without callgrind's client requests and "
-                   "switches the window with callgrind_control"
-    )
-    return()
+    set(_no_requests TRUE)
   elseif (NOT _requests MATCHES "callgrind client requests: built in")
     message(FATAL_ERROR "the probe did not say whether libbench has callgrind's client "
                         "requests:\n${_requests}"
     )
+  endif ()
+  if (_no_requests AND CASE MATCHES "^hint(vgdboff|instratstart)$")
+    message(STATUS "SKIPPED: this libbench was built without callgrind's client requests and "
+                   "switches the window with callgrind_control"
+    )
+    return()
   endif ()
 endif ()
 
@@ -114,11 +123,29 @@ file(MAKE_DIRECTORY "${WORK_DIR}")
 set(_clean_env -u VERNIER_EXTERNAL_WRAP -u VERNIER_EXTERNAL_WRAP_DIR)
 
 if (CASE MATCHES "hint")
+  set(_env ${_clean_env})
+  find_program(_control callgrind_control)
+  if (CASE STREQUAL "hintvgdboff")
+    list(APPEND _env VALGRIND_OPTS=--vgdb=no)
+  elseif (CASE MATCHES "nocontrol$")
+    # valgrind and the files beside it named valgrind* (a distribution's
+    # valgrind may be a script that runs valgrind.bin beside it), and nothing
+    # else: callgrind_control is not among them.
+    get_filename_component(_valgrind_dir "${_valgrind}" DIRECTORY)
+    file(GLOB _valgrind_files "${_valgrind_dir}/valgrind*")
+    file(MAKE_DIRECTORY "${WORK_DIR}/valgrind-only")
+    foreach (_file IN LISTS _valgrind_files)
+      get_filename_component(_name "${_file}" NAME)
+      file(CREATE_LINK "${_file}" "${WORK_DIR}/valgrind-only/${_name}" SYMBOLIC)
+    endforeach ()
+    list(APPEND _env "PATH=${WORK_DIR}/valgrind-only")
+    set(_control "")
+  endif ()
   # The plain run prints the command on one line of its readiness report,
   # taken here from "valgrind" up to "<this-binary>":
   #   Wrap it: valgrind --tool=callgrind ... --callgrind-out-file=<file> <this-binary> [...]
   execute_process(
-    COMMAND env ${_clean_env} "${PROBE}" ${_probe_args}
+    COMMAND env ${_env} "${PROBE}" ${_probe_args}
     WORKING_DIRECTORY "${WORK_DIR}"
     OUTPUT_VARIABLE _plain
     ERROR_VARIABLE _plain
@@ -131,39 +158,24 @@ if (CASE MATCHES "hint")
   math(EXPR _length "${_to} - ${_from}")
   string(SUBSTRING "${_plain}" ${_from} ${_length} _hint)
   separate_arguments(_wrap UNIX_COMMAND "${_hint}")
-  set(_env ${_clean_env})
-  if (CASE STREQUAL "hintvgdboff")
-    list(APPEND _env VALGRIND_OPTS=--vgdb=no)
-  elseif (CASE MATCHES "hintinstratstart$")
+  set(_present workInsideWindow<1u> workInsideWindow<2u> workInsideWindow<3u>)
+  set(_absent workBeforeWindow workBetweenWindows workAfterWindow)
+  if (_no_requests AND NOT _control)
+    set(_fallback TRUE)
+    list(APPEND _present ${_absent})
+    set(_absent "")
+  elseif (CASE MATCHES "instratstart$")
     list(FIND _wrap --instr-atstart=no _at)
     if (_at EQUAL -1)
       message(FATAL_ERROR "the printed command has no --instr-atstart=no to leave out: ${_wrap}")
     endif ()
     list(REMOVE_ITEM _wrap --instr-atstart=no)
-  elseif (CASE STREQUAL "hintnocontrol")
-    # valgrind and the files beside it named valgrind* (a distribution's
-    # valgrind may be a script that runs valgrind.bin beside it), and nothing
-    # else: callgrind_control is not among them.
-    get_filename_component(_valgrind_dir "${_valgrind}" DIRECTORY)
-    file(GLOB _valgrind_files "${_valgrind_dir}/valgrind*")
-    file(MAKE_DIRECTORY "${WORK_DIR}/valgrind-only")
-    foreach (_file IN LISTS _valgrind_files)
-      get_filename_component(_name "${_file}" NAME)
-      file(CREATE_LINK "${_file}" "${WORK_DIR}/valgrind-only/${_name}" SYMBOLIC)
-    endforeach ()
-    list(APPEND _env "PATH=${WORK_DIR}/valgrind-only")
-  elseif (NOT CASE MATCHES "^(norequests)?hint$")
-    message(FATAL_ERROR "CASE must be hint, hintvgdboff, hintinstratstart, hintnocontrol, "
-                        "norequestshint, norequestshintinstratstart, runner or analyze"
-    )
+    if (_no_requests)
+      list(APPEND _present workBeforeWindow)
+      list(REMOVE_ITEM _absent workBeforeWindow)
+    endif ()
   endif ()
-  set(_present workInsideWindow)
-  set(_absent workBeforeWindow workBetweenWindows workAfterWindow)
-  if (CASE STREQUAL "norequestshintinstratstart")
-    list(APPEND _present workBeforeWindow)
-    list(REMOVE_ITEM _absent workBeforeWindow)
-  endif ()
-elseif (CASE STREQUAL "runner" OR CASE STREQUAL "analyze")
+else ()
   set(_wrap_dir "${WORK_DIR}/wrap")
   file(MAKE_DIRECTORY "${_wrap_dir}")
   set(_wrap valgrind --tool=callgrind --fair-sched=try
@@ -184,10 +196,6 @@ elseif (CASE STREQUAL "runner" OR CASE STREQUAL "analyze")
     list(APPEND _env "PATH=${WORK_DIR}/fakebin:$ENV{PATH}")
     list(APPEND _probe_args --profile-analyze)
   endif ()
-else ()
-  message(FATAL_ERROR "CASE must be hint, hintvgdboff, hintinstratstart, hintnocontrol, "
-                      "norequestshint, norequestshintinstratstart, runner or analyze"
-  )
 endif ()
 
 set(_profile "")
@@ -286,6 +294,9 @@ if (CASE STREQUAL "analyze" AND EXISTS "${WORK_DIR}/annotate.log")
   string(APPEND _problems " the benchmark ran callgrind_annotate before valgrind wrote the"
          " profile: ${_annotated};"
   )
+endif ()
+if (_fallback AND NOT _out MATCHES "callgrind_control is not on PATH")
+  string(APPEND _problems " the run does not say that callgrind_control is not on PATH;")
 endif ()
 if (NOT EXISTS "${_profile}")
   message(FATAL_ERROR "CallgrindWindowProbe (${CASE}): no profile at ${_profile};${_problems}")

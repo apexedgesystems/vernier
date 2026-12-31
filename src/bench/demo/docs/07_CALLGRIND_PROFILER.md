@@ -508,14 +508,15 @@ the join functions and the allocator.
   its hint: in `CallgrindWindowHintTest`, run the way the hint says, the
   profile holds the measured calls and none of the work before or after them,
   also with valgrind's gdbserver off, without `--instr-atstart=no` and with no
-  `callgrind_control` on `PATH` (three tests of their own, which skip where the
-  library has no client requests); in two tests of a probe without the requests
-  it holds the same under the hint's command, and the work before the first
-  window too without that command's `--instr-atstart=no`; in
-  `CallgrindWindowRunnerTest`, wrapped the way `bench run` wraps a benchmark
-  (the test sets up that wrap itself; it does not run the CLI), it holds the
-  whole process; and in `CallgrindWindowAnalyzeTest`, under that wrap with
-  `--profile-analyze`, the benchmark leaves the annotation to `bench run`.
+  `callgrind_control` on `PATH` (three tests of their own, the first two of
+  which skip where the library has no client requests); in three tests of a
+  probe without the requests it holds the same under the hint's command, the
+  work before the first window too without that command's `--instr-atstart=no`,
+  and with no `callgrind_control` on `PATH` the whole process, which the run
+  says; in `CallgrindWindowRunnerTest`, wrapped the way `bench run` wraps a
+  benchmark (the test sets up that wrap itself; it does not run the CLI), it
+  holds the whole process; and in `CallgrindWindowAnalyzeTest`, under that wrap
+  with `--profile-analyze`, the benchmark leaves the annotation to `bench run`.
   Where valgrind cannot read the probe or its symbols, and in an
   address-sanitizer build, they skip; `ctest -V` prints the reason, in
   valgrind's own words where it has them.

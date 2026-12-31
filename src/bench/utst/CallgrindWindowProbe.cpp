@@ -53,10 +53,11 @@ constexpr unsigned PHASE_STEPS = 20000;
   return x;
 }
 
-[[gnu::noinline]] unsigned workInsideWindow(unsigned seed) {
+/// One per window, so that a profile shows each window it holds.
+template <unsigned WINDOW> [[gnu::noinline]] unsigned workInsideWindow(unsigned seed) {
   volatile unsigned x = seed;
   for (unsigned i = 0; i < PHASE_STEPS; ++i) {
-    x = x * 5u + 7u;
+    x = x * 5u + WINDOW;
   }
   return x;
 }
@@ -93,18 +94,18 @@ PERF_TEST(CallgrindWindow, Phases) {
   PERF_GUARD(perf);
 
   volatile unsigned sink = workBeforeWindow(1u);
-  perf.throughputLoop([&] { sink = workInsideWindow(sink); }, "inside");
+  perf.throughputLoop([&] { sink = workInsideWindow<1>(sink); }, "inside");
   try {
     perf.measured(
         [&] {
-          sink = workInsideWindow(sink);
+          sink = workInsideWindow<2>(sink);
           throw WindowAborted{};
         },
         "aborted");
   } catch (const WindowAborted&) {
   }
   sink = workBetweenWindows(sink);
-  perf.throughputLoop([&] { sink = workInsideWindow(sink); }, "again");
+  perf.throughputLoop([&] { sink = workInsideWindow<3>(sink); }, "again");
   sink = workAfterWindow(sink);
 }
 

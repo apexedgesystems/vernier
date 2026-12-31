@@ -569,7 +569,7 @@ add_library(
 target_include_directories(StartupFaultUnderValgrind PRIVATE "${PROJECT_SOURCE_DIR}")
 
 # ------------------------------------------------------------------------------
-# Callgrind Window Probe (8 tests)
+# Callgrind Window Probe (9 tests)
 # ------------------------------------------------------------------------------
 # A benchmark with work before, inside and after its measured windows, one of
 # which ends by an exception, run under valgrind by
@@ -582,11 +582,12 @@ target_include_directories(StartupFaultUnderValgrind PRIVATE "${PROJECT_SOURCE_D
 # fixture with its own PERF_MAIN, run only by these tests; they skip without
 # valgrind, where valgrind cannot read the probe and says so, and in a build
 # with the address sanitizer, which the driver learns from the build's
-# SANITIZER setting. The three that need callgrind's client requests also skip
-# where the probe says libbench was built without them. The two NoRequests tests
-# run a probe without them, built as TestBenchValgrindRequestsAbsent is:
-# callgrind_control switches its windows, and without --instr-atstart=no the
-# work before the first is recorded too.
+# SANITIZER setting. The two that need callgrind's client requests also skip
+# where the probe says libbench was built without them. The three NoRequests
+# tests run a probe without them, built as TestBenchValgrindRequestsAbsent is:
+# callgrind_control switches its windows, without --instr-atstart=no the work
+# before the first is recorded too, and with no callgrind_control on PATH the
+# whole process, which the run says.
 # ------------------------------------------------------------------------------
 
 set(_probe_sanitizer "")
@@ -616,7 +617,7 @@ vernier_add_gtest(
 
 if (TARGET CallgrindWindowProbe)
   set(_cases Hint HintVgdbOff HintInstrAtStart HintNoControl Runner Analyze)
-  list(APPEND _cases NoRequestsHint NoRequestsHintInstrAtStart)
+  list(APPEND _cases NoRequestsHint NoRequestsHintInstrAtStart NoRequestsHintNoControl)
   foreach (_case IN LISTS _cases)
     string(TOLOWER "${_case}" _mode)
     string(REGEX MATCH "^NoRequests" _probe "${_case}")
