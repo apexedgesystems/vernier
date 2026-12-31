@@ -161,11 +161,16 @@ TEST(ScopeStatsTest, MinimumIsTheLeastValueWhereverItComes) {
   }
 }
 
-/** @test A NaN leaves the minimum and the maximum to the other values, first or among them */
+/**
+ * @test A NaN leaves the minimum and the maximum to the other values, first or
+ * among them, and is both only in a row without any
+ */
 TEST(ScopeStatsTest, NanBoundsNoOtherValue) {
   const double NOT_A_NUMBER = std::numeric_limits<double>::quiet_NaN();
   ScopeStats stats;
-  for (const double V : {NOT_A_NUMBER, -4.0, NOT_A_NUMBER, 6.0}) {
+  stats.record(NOT_A_NUMBER, false);
+  EXPECT_TRUE(std::isnan(stats.minVal) && std::isnan(stats.maxVal));
+  for (const double V : {-4.0, NOT_A_NUMBER, 6.0}) {
     stats.record(V, false);
   }
   EXPECT_EQ(stats.minVal, -4.0);

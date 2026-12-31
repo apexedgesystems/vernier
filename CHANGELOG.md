@@ -55,8 +55,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   memory stops growing. Past 4096 values `values` is empty, and `p99()` and
   `median()` are within 1/128 of the exact values of normal size, but a median
   whose two middle values lie either side of zero only within 1/256 of their
-  magnitudes added.
-  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+  magnitudes added. Fill a `ScopeStats` of your own through `record()` or by
+  field name, and rebuild all code that shares the type.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - **Breaking:** `CUDA_KEEP_INTERMEDIATES` is off by default and keeps nvcc's
   intermediate files in each target's object folder, because in one folder for
   the whole build a compile could take another's files and give a wrong object.

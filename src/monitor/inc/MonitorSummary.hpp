@@ -41,7 +41,8 @@ namespace monitor {
  * they do, within that absolute bound only, however near zero the exact
  * median is. A subnormal value, below about 2.2e-308, can be off by twice as
  * much. The count, the sum, the minimum, the maximum and the breaches stay
- * exact.
+ * exact. The minimum and the maximum leave a NaN out: either is one only where
+ * every value of the row is.
  */
 struct ScopeStats {
   std::string label; ///< "tag/id", a backslash in the tag as `\\` and a colon after a colon as `\:`
