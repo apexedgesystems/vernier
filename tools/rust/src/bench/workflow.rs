@@ -10,15 +10,16 @@
 //!   doctor              run --profile-check against a binary
 //!   profile-all         iterate a set of profilers, one run each
 //!   profile-summarize   walk an artifact directory and tabulate
-//!   resolve-binary      shared helper for the Run subcommand
 //!
-//! `resolve-binary` is the small helper that lets `bench run SLIP` find
-//! `build/native-linux-debug/bin/ptests/SLIP_PTEST` automatically, where
-//! `BinSearch` says to look. It also powers the profile-all entry point.
+//! `resolve_binary` lets `bench run SLIP` and `bench profile-all SLIP` find
+//! `build/native-linux-debug/bin/ptests/SLIP_PTEST`, where `BinSearch` says to
+//! look.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use anstream::println;
 
 use super::Error;
 

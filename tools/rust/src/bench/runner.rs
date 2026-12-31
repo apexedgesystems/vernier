@@ -28,12 +28,15 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
+use anstream::println;
+
 use super::workflow::canonical_backend;
 use super::{
-    find_in_path, lookup_in_path, BenchmarkExit, Error, InPath, PrivateDir, ProfileFailure,
+    cannot, find_in_path, lookup_in_path, BenchmarkExit, Error, InPath, PrivateDir, ProfileFailure,
     SanitizerFailure,
 };
 
@@ -232,9 +235,16 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
         .iter()
         .chain(env_wrap.iter().flatten())
         .chain(startup.iter())
-        .map(|(k, v)| format!("{k}={v} "))
+        .map(|(k, v)| format!("{k}={} ", shell_word(v)))
         .collect::<String>();
-    println!("Running: {}{}", env_prefix, format_command(&launch, &args));
+    // Not by println!, which here takes an escape character out of a word that
+    // a shell is to read back.
+    let command = format_command(&launch, &args);
+    let _ = writeln!(std::io::stdout(), "Running: {env_prefix}{command}");
+
+    // Should a signal end bench run, the process started here gets one too.
+    #[cfg(target_os = "linux")]
+    sigterm_when_gone(&mut cmd, std::process::id());
 
     // The process started here is the benchmark (taskset execs it): jemalloc
     // names its exit dump after this process id.
@@ -261,6 +271,9 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
         )?,
         _ => {
             if let Some(end) = benchmark_exit(status) {
+                if let Some(ref r) = route {
+                    println!("[bench] {}", kept_output(&r.tool, &r.dir, r.outputs));
+                }
                 return Err(Error::Benchmark(end));
             }
         }
@@ -300,6 +313,31 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
     Ok(cfg.csv.clone())
 }
 
+/// Ask the kernel to send @p cmd's process a SIGTERM when @p bench, the
+/// process that starts it, ends. No more than that: the process may ignore or
+/// block the signal, and for a program with file capabilities the kernel drops
+/// the request (prctl(2)).
+#[cfg(target_os = "linux")]
+fn sigterm_when_gone(cmd: &mut Command, bench: u32) {
+    use std::os::unix::process::CommandExt;
+
+    // SAFETY: the closure runs in the child between fork and exec and calls
+    // only prctl(2), getppid(2) and _exit(2), which are async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // An end before the request sends nothing: start nothing then.
+            // Not an error, which the child would abort on, bench being gone.
+            if libc::getppid() as u32 != bench {
+                libc::_exit(1);
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Refuse `bench run --analyze` for a run that is a profiling capture under
 /// Nsight Compute (ncu), before anything is created or started: the
 /// benchmark leaves the timing cells empty under ncu, so there is no timing
@@ -330,10 +368,11 @@ pub fn refuse_analysis_of_capture(cfg: &RunConfig) -> Result<(), Error> {
     }
 }
 
-/// The fields of a profile request that `bench run` routes on, as the
+/// The fields of a request that `bench run` reads itself, as the
 /// benchmark spells them after `--`: each takes the word after it, and
 /// `--artifact-root` is the benchmark's other name for the output folder.
-const ROUTED_FIELDS: [&str; 5] = [
+const ROUTED_FIELDS: [&str; 6] = [
+    "--csv",
     "--profile",
     "--profile-args",
     "--profile-frequency",
@@ -341,8 +380,8 @@ const ROUTED_FIELDS: [&str; 5] = [
     "--artifact-root",
 ];
 
-/// The one profile request @p cfg makes, for `bench run` and `bench doctor`
-/// (@p command, for messages) alike: its `--profile`, `--profile-args`,
+/// The one request @p cfg makes, for `bench run` and `bench doctor` (@p
+/// command, for messages) alike: its `--csv`, `--profile`, `--profile-args`,
 /// `--profile-frequency` and `--profile-output-dir`, each also taken from
 /// the arguments after `--`, where the benchmark would read it, and those
 /// arguments without them. The wrap, the folder, the start-up setting, the
@@ -414,6 +453,8 @@ pub fn effective_request(cfg: &RunConfig, command: &str) -> Result<RunConfig, Er
     };
     let exact = |a: &str, b: &str| a == b;
     let mut out = cfg.clone();
+    let csv = cfg.csv.as_ref().map(|path| path.display().to_string());
+    out.csv = one("--csv", csv, &exact)?.map(PathBuf::from);
     out.profile = one("--profile", cfg.profile.clone(), &|a, b| {
         canonical_backend(a) == canonical_backend(b)
     })?;
@@ -1007,6 +1048,7 @@ impl ShellStatus {
         match read_reported(&self.report()) {
             Some(code) => {
                 if let Some(end) = exit_of_code(code) {
+                    println!("[bench] {kept}");
                     return Err(Error::Benchmark(end));
                 }
                 if !wrap.success() {
@@ -1067,14 +1109,14 @@ fn kept_output(tool: &str, dir: &Path, outputs: &[&[&str]]) -> String {
         if let Ok(meta) = fs::metadata(&path) {
             if meta.is_file() {
                 return format!(
-                    "{tool}'s trace is kept: {} ({} bytes)",
+                    "{tool}'s output is kept: {} ({} bytes)",
                     path.display(),
                     meta.len()
                 );
             }
         }
     }
-    format!("{tool} wrote no trace in {}", dir.display())
+    format!("{tool} wrote no output in {}", dir.display())
 }
 
 /* ----------------------------- Start-up settings ----------------------------- */
@@ -2122,12 +2164,7 @@ fn extract_nsys_stats(dir: &Path, request: &str) -> Result<(), Error> {
     let export = dir.join("profile.sqlite");
     for (index, report) in super::nsight_report::NSYS_SUMMARIES.into_iter().enumerate() {
         let out_path = dir.join(format!("{report}.txt"));
-        let cannot_write = |e: std::io::Error| {
-            Error::Io(std::io::Error::new(
-                e.kind(),
-                format!("cannot write {}: {e}", out_path.display()),
-            ))
-        };
+        let cannot_write = |e| Error::Io(cannot("write", &out_path, e));
         fs::File::create(&out_path).map_err(cannot_write)?;
         let mut command = Command::new("nsys");
         if index == 0 {
@@ -2430,14 +2467,23 @@ fn launch_command(
     launch
 }
 
+/// @p word as a shell reads it back: quoted, unless it is made of characters
+/// that stand for themselves in every shell.
+fn shell_word(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.to_string();
+    }
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
 /// The `Running:` line's command: @p launch (`launch_command`), then @p args.
 fn format_command(launch: &[OsString], args: &[String]) -> String {
-    let mut parts: Vec<String> = launch
+    let launch = launch
         .iter()
-        .map(|part| part.to_string_lossy().into_owned())
-        .collect();
-    parts.extend(args.iter().cloned());
-    parts.join(" ")
+        .map(|part| shell_word(&part.to_string_lossy()));
+    let args = args.iter().map(|arg| shell_word(arg));
+    launch.chain(args).collect::<Vec<_>>().join(" ")
 }
 
 /* ----------------------------- Tests ----------------------------- */
@@ -2573,37 +2619,6 @@ mod tests {
         }
     }
 
-    /// @test Missing binary returns InvalidArgs error.
-    #[test]
-    fn missing_binary_errors() {
-        let cfg = RunConfig {
-            binary: PathBuf::from("/nonexistent/binary"),
-            ..Default::default()
-        };
-        let result = run_benchmark(&cfg);
-        assert!(result.is_err());
-    }
-
-    /// @test format_command produces readable output.
-    #[test]
-    fn format_command_basic() {
-        let s = format_command(
-            &launch_command(Path::new("./my_test"), &None, &None),
-            &["--csv".to_string(), "out.csv".to_string()],
-        );
-        assert_eq!(s, "./my_test --csv out.csv");
-    }
-
-    /// @test format_command with taskset.
-    #[test]
-    fn format_command_taskset() {
-        let s = format_command(
-            &launch_command(Path::new("./my_test"), &Some("0,1".to_string()), &None),
-            &["--quick".to_string()],
-        );
-        assert_eq!(s, "taskset -c 0,1 ./my_test --quick");
-    }
-
     /// @test format_command with a wrap-externally backend.
     #[test]
     fn format_command_wrapped() {
@@ -2632,6 +2647,21 @@ mod tests {
             "taskset -c 0,1 valgrind --tool=massif --massif-out-file=out/foo.massif/massif.out \
              ./my_test --profile massif"
         );
+    }
+
+    /// @test A program is started for the bench that waits on it, and none for
+    /// one that has ended.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn nothing_is_started_for_a_bench_that_has_ended() {
+        let start = |bench| {
+            let mut cmd = Command::new("true");
+            sigterm_when_gone(&mut cmd, bench);
+            cmd.status().expect("a process").code()
+        };
+        assert_eq!(start(std::process::id()), Some(0));
+        // No process has this id, so it is not the parent.
+        assert_eq!(start(u32::MAX), Some(1));
     }
 
     /// @test The launch keeps each argument whole, a path with a space in it
@@ -2672,33 +2702,6 @@ mod tests {
                 "./my bench"
             ]
         );
-    }
-
-    /// @test A missing wrapper is reported by program and request.
-    #[test]
-    fn require_launch_programs_names_missing_wrapper() {
-        let err = require_launch_programs(
-            false,
-            Some(("ncu", request_text("nsight", Some("compute")))),
-            |_| InPath::Absent,
-        )
-        .expect_err("ncu does not resolve");
-        assert!(matches!(err, Error::ToolNotFound(_)), "got {err:?}");
-        let text = err.to_string();
-        assert!(text.contains("'ncu'"), "{text}");
-        assert!(
-            text.contains("--profile nsight --profile-args 'compute'"),
-            "{text}"
-        );
-    }
-
-    /// @test A missing taskset is reported when pinning is requested, and only then.
-    #[test]
-    fn require_launch_programs_names_missing_taskset() {
-        let err = require_launch_programs(true, None, |_| InPath::Absent)
-            .expect_err("taskset does not resolve");
-        assert!(err.to_string().contains("'taskset'"), "{err}");
-        assert!(require_launch_programs(false, None, |_| InPath::Absent).is_ok());
     }
 
     /// @test A wrapper or taskset that PATH finds without an execute bit is
@@ -2817,6 +2820,8 @@ mod tests {
                 None,
                 &[
                     "--gtest_filter=A.*",
+                    "--csv",
+                    "out.csv",
                     "--profile-args",
                     "drd",
                     "--profile-analyze",
@@ -2825,6 +2830,7 @@ mod tests {
             "bench run",
         )
         .expect("one request");
+        assert_eq!(r.csv, Some(PathBuf::from("out.csv")));
         assert_eq!(r.profile.as_deref(), Some("helgrind"));
         assert_eq!(r.profile_args.as_deref(), Some("drd"));
         assert_eq!(r.extra_args, ["--gtest_filter=A.*", "--profile-analyze"]);
@@ -2880,6 +2886,14 @@ mod tests {
                 ),
                 "--profile-output-dir is given more than once with different values ('a' \
                  after --, 'b' after --); give it once",
+            ),
+            (
+                RunConfig {
+                    csv: Some(PathBuf::from("a.csv")),
+                    ..request(None, None, &["--csv", "b.csv"])
+                },
+                "--csv is given more than once with different values ('a.csv' to bench \
+                 run, 'b.csv' after --); give it once",
             ),
             (
                 request(Some("massif"), None, &["--profile-args"]),

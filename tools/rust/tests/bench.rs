@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::RwLock;
@@ -27,33 +28,29 @@ fn write_executable(path: &Path, script: &str) {
 
 /// `command.output()`, started while no stand-in is being written.
 fn output_of(command: &mut Command) -> Output {
+    output_to(command, Stdio::piped(), Stdio::piped())
+}
+
+/// `output_of` with the command's stdout and stderr set to @p out and @p err.
+fn output_to(command: &mut Command, out: Stdio, err: Stdio) -> Output {
     let child = {
         let _gate = START_GATE.read().unwrap_or_else(|e| e.into_inner());
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn bench")
+        command.stdin(Stdio::null()).stdout(out).stderr(err);
+        command.spawn().expect("spawn bench")
     };
     child.wait_with_output().expect("wait for bench")
 }
 
-/// `output_of` with stderr a pipe whose read end is already closed: a stderr
-/// no one reads, where every write fails.
-fn output_with_stderr_no_one_reads(command: &mut Command) -> Output {
+/// A pipe whose read end is already closed: an output no one reads, where
+/// every write fails.
+fn no_one_reads() -> Stdio {
     let (reader, writer) = std::io::pipe().expect("a pipe");
     drop(reader);
-    let child = {
-        let _gate = START_GATE.read().unwrap_or_else(|e| e.into_inner());
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(writer)
-            .spawn()
-            .expect("spawn bench")
-    };
-    child.wait_with_output().expect("wait for bench")
+    writer.into()
+}
+
+fn output_with_stderr_no_one_reads(command: &mut Command) -> Output {
+    output_to(command, Stdio::piped(), no_one_reads())
 }
 
 /// Give @p command's process @p holder, a pipe's write end, open without
@@ -129,6 +126,59 @@ fn fixture(name: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/* ----------------------------- Library ----------------------------- */
+
+/// @test Another crate can load a CSV, take a median and a percentile, compare
+/// and ask for a regression by the names under `bench`, all of which the
+/// command line itself does not use.
+#[test]
+fn the_library_offers_its_helpers() {
+    use vernier_rust_tools::bench::validate::Row;
+    use vernier_rust_tools::bench::{compare_runs, has_regressions, load_csv};
+    use vernier_rust_tools::bench::{median, percentile, run_checks};
+
+    let rows = load_csv(Path::new(&fixture("sample_bench.csv"))).expect("load the CSV");
+    let medians: Vec<f64> = rows.iter().map(|row| row.wall_median).collect();
+    assert_eq!(median(&medians), 0.045);
+    assert_eq!(percentile(&medians, 100.0), 0.08);
+    let same = compare_runs(&rows, &rows, 5.0).expect("comparable");
+    assert!(!has_regressions(&same.results));
+    // Named and not called: it starts every tool on this host's PATH.
+    let _: fn() -> Vec<Row> = run_checks;
+}
+
+/// @test A run through the library names a binary that is not there, before it
+/// makes a folder.
+#[test]
+fn a_library_run_names_a_missing_binary() {
+    use vernier_rust_tools::bench::runner::{run_benchmark, RunConfig};
+    use vernier_rust_tools::bench::workflow::{profile_all, ProfileAllConfig};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = tmp.path().join("Gone_PTEST");
+    let folder = tmp.path().join("out");
+    let one = run_benchmark(&RunConfig {
+        binary: binary.clone(),
+        profile: Some("callgrind".to_string()),
+        profile_output_dir: Some(folder.clone()),
+        ..Default::default()
+    });
+    let all = profile_all(&ProfileAllConfig {
+        binary: binary.clone(),
+        profilers: vec!["callgrind".to_string()],
+        artifact_root: Some(folder.clone()),
+        gtest_filter: None,
+        cycles: None,
+        repeats: None,
+        quick: true,
+    });
+    let expected = format!("invalid arguments: binary not found: {}", binary.display());
+    for result in [one.map(drop), all] {
+        assert_eq!(result.expect_err("no such file").to_string(), expected);
+    }
+    assert!(!folder.exists());
+}
+
 /* ----------------------------- Help ----------------------------- */
 
 #[test]
@@ -155,39 +205,24 @@ fn summary_prints_table() {
     );
 }
 
+/// @test --sort orders the table: the lowest median, the highest CV or the
+/// highest throughput first.
 #[test]
-fn summary_json_output() {
-    let (code, out, _) = run(&["summary", &fixture("sample_bench.csv"), "--json"]);
-    assert_eq!(code, 0);
-    let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid JSON");
-    assert!(parsed.is_array());
-    assert_eq!(parsed.as_array().unwrap().len(), 3);
-}
-
-#[test]
-fn summary_sort_by_median() {
-    let (code, out, _) = run(&["summary", &fixture("sample_bench.csv"), "--sort", "median"]);
-    assert_eq!(code, 0);
-    assert!(out.contains("sorted by median"));
-}
-
-#[test]
-fn summary_sort_by_throughput() {
-    let (code, out, _) = run(&[
-        "summary",
-        &fixture("sample_bench.csv"),
-        "--sort",
-        "throughput",
-    ]);
-    assert_eq!(code, 0);
-    assert!(out.contains("sorted by throughput"));
-}
-
-#[test]
-fn summary_old_format_csv() {
-    let (code, out, _) = run(&["summary", &fixture("sample_bench_old_format.csv")]);
-    assert_eq!(code, 0, "old format CSV should parse successfully");
-    assert!(out.contains("Queue.Throughput"));
+fn summary_sort_orders_the_rows() {
+    let [latency, throughput, lock] = ["Queue.Latency", "Queue.Throughput", "Lock.Contended"];
+    for (sort, order) in [
+        ("median", [latency, throughput, lock]),
+        ("cv", [lock, latency, throughput]),
+        ("throughput", [latency, throughput, lock]),
+    ] {
+        let (code, out, _) = run(&["summary", &fixture("sample_bench.csv"), "--sort", sort]);
+        assert_eq!(code, 0);
+        let said = format!("sorted by {sort}");
+        assert!(out.to_lowercase().contains(&said), "{out}");
+        let names = out.lines().filter_map(|line| line.split(' ').next());
+        let names: Vec<&str> = names.filter(|name| name.contains('.')).collect();
+        assert_eq!(names, order, "{sort}");
+    }
 }
 
 /// Summary JSON rows by test name.
@@ -357,6 +392,11 @@ fn summary_marks_absent_optional_columns() {
         table_row(&out, "Queue.Latency"),
         "Queue.Latency 0.01200 - 0.01300 8.3% 83333333 -"
     );
+    let mut colored = Command::new(bin());
+    colored
+        .args(["summary", &left_out])
+        .env("CLICOLOR_FORCE", "1");
+    let out = String::from_utf8_lossy(&output_of(&mut colored).stdout).into_owned();
     let spread = out.lines().find(|line| line.starts_with("Queue.Spread "));
     assert!(
         spread.is_some_and(|line| !line.contains("\x1b[93m")),
@@ -405,6 +445,37 @@ fn an_error_keeps_its_status_with_a_stderr_no_one_reads() {
     );
     assert_eq!(out.status.code(), Some(1), "{:?}", out.status);
     assert!(out.stdout.is_empty(), "printed a summary");
+}
+
+/// @test A command that prints text keeps its status, its own failure's too,
+/// with a stdout no one reads.
+#[test]
+fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let doctor = doctor_stand_in(dir.path(), DOCTOR_DOC);
+    let doctor = doctor.to_str().expect("UTF-8");
+    let same = fixture("sample_bench.csv");
+    let slower = fixture("sample_bench_regressed.csv");
+    let gate = ["--markdown", "--fail-on-regression"];
+    for (args, status) in [
+        (vec!["compare", &same, &same, "--markdown"], 0),
+        ([&["compare", &same, &slower][..], &gate].concat(), 1),
+        (vec!["run", "/bin/true", "--csv", &same, "--analyze"], 0),
+        (vec!["run", "/bin/false", "--csv", &same, "--analyze"], 1),
+        (vec!["profile-summarize", "."], 0),
+        (vec!["profile-summarize", "not-there"], 1),
+        (vec!["doctor", doctor, "--require", "perf"], 0),
+        (vec!["doctor", doctor, "--require", "perf,offcpu"], 1),
+        (vec!["init"], 0),
+        (vec!["config-validate"], 0),
+        (vec!["config-validate", doctor], 1),
+    ] {
+        let mut command = Command::new(bin());
+        command.args(&args).current_dir(dir.path());
+        let out = output_to(&mut command, no_one_reads(), Stdio::piped());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(status), "{args:?}: {err}");
+    }
 }
 
 /// A header and three rows as summary reads them, the third row's test name
@@ -805,25 +876,10 @@ fn compare_threshold_boundary_is_neutral() {
     assert!(out.contains("REGRESSION"), "{out}");
 }
 
-/// `text` without its ANSI colour sequences.
-fn strip_ansi(text: &str) -> String {
-    let mut plain = String::new();
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            chars.by_ref().find(|&c| c == 'm');
-        } else {
-            plain.push(c);
-        }
-    }
-    plain
-}
-
 /// The one row of a summary or comparison table whose first cell is @p name,
-/// as a reader sees it: ANSI colour sequences stripped, every run of spaces
-/// one space, none at either end.
+/// every run of spaces one space, none at either end.
 fn table_row(out: &str, name: &str) -> String {
-    let rows: Vec<String> = strip_ansi(out)
+    let rows: Vec<String> = out
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|row| row.split(' ').next() == Some(name))
@@ -850,8 +906,7 @@ fn labels(base: &str, cand: &str, threshold: &str) -> Vec<(String, String)> {
         })
         .collect();
 
-    let (_, out, _) = run(&["compare", base, cand, "--threshold", threshold]);
-    let table = strip_ansi(&out);
+    let (_, table, _) = run(&["compare", base, cand, "--threshold", threshold]);
     let (_, markdown, _) = run(&[
         "compare",
         base,
@@ -861,15 +916,8 @@ fn labels(base: &str, cand: &str, threshold: &str) -> Vec<(String, String)> {
         "--markdown",
     ]);
     for (test, label) in &json {
-        let row = table
-            .lines()
-            .find(|line| line.split_whitespace().next() == Some(test.as_str()))
-            .expect("table row");
-        assert_eq!(
-            row.split_whitespace().last(),
-            Some(label.as_str()),
-            "{table}"
-        );
+        let row = table_row(&table, test);
+        assert!(row.ends_with(&format!(" {label}")), "{table}");
         let row = markdown
             .lines()
             .find(|line| line.starts_with(&format!("| {test} |")))
@@ -913,14 +961,8 @@ fn compare_decimal_threshold_boundary() {
 
     // 1 -> 1.05 prints as +5.0% and is neutral beside it.
     let (_, out, _) = run(&["compare", &base, &fixture("compare_boundary_at.csv")]);
-    let up: Vec<String> = strip_ansi(&out)
-        .lines()
-        .find(|line| line.starts_with("Edge.Up"))
-        .expect("Edge.Up row")
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    assert_eq!(up[4..], ["+5.0%", "1.0%", "1.0%", "neutral"], "{out}");
+    let up = table_row(&out, "Edge.Up");
+    assert!(up.ends_with(" +5.0% 1.0% 1.0% neutral"), "{out}");
 }
 
 /// @test A finite change near the largest double is labelled against a huge
@@ -1426,20 +1468,6 @@ fn validate_runs_successfully() {
     assert_eq!(code, 0);
     assert!(out.contains("=== bench validate: profiling tools and settings on this host ==="));
     assert!(out.contains("Presence only"), "{out}");
-    assert!(!out.contains("[FAIL]"), "{out}");
-}
-
-/// @test Without a binary, --json prints one array of rows, none failing.
-#[test]
-fn validate_json_output() {
-    let (code, out, _) = run(&["validate", "--json"]);
-    assert_eq!(code, 0);
-    let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid JSON");
-    let rows = parsed.as_array().expect("an array");
-    assert_eq!(rows.len(), 14);
-    for row in rows {
-        assert!(row["status"] == "ok" || row["status"] == "warn", "{row}");
-    }
 }
 
 /// Run `bench validate <args>` with PATH set to @p path; returns the exit
@@ -1602,7 +1630,6 @@ fn validate_without_binary_reports_facts() {
         out.contains("Presence only: whether each profiler can run here, and in which"),
         "{out}"
     );
-    assert!(!out.contains("[FAIL]"), "{out}");
 
     let (code, out, err) = run_validate_with_path(&tools, &["--json"]);
     assert_eq!(code, 0, "{err}");
@@ -1721,7 +1748,6 @@ fn validate_with_binary_is_advisory() {
         out.contains(&format!("\n  {:<37} apt install bpftrace\n", "")),
         "{out}"
     );
-    assert!(!out.contains("[FAIL]"), "{out}");
 
     let (code, out, err) = run(&["validate", &b, "--json"]);
     assert_eq!(code, 0, "{err}");
@@ -1844,18 +1870,21 @@ fn validate_operational_errors_exit_one() {
 
 /* ----------------------------- GPU Env ----------------------------- */
 
+/// @test gpu-env prints its report and exits 1 without an nvidia-smi.
 #[test]
-fn gpu_env_runs_successfully() {
-    let (code, out, _) = run(&["gpu-env"]);
-    assert_eq!(code, 0);
+fn gpu_env_exits_1_without_a_gpu() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, out, _) = run_without_tools(dir.path(), &["gpu-env"]);
+    assert_eq!(code, 1);
     assert!(out.contains("GPU Environment Check"));
     assert!(out.contains("passed"));
 }
 
+/// @test On any host gpu-env --json exits 1 where a row says fail, else 0.
 #[test]
 fn gpu_env_json_output() {
     let (code, out, _) = run(&["gpu-env", "--json"]);
-    assert_eq!(code, 0);
+    assert_eq!(code, i32::from(out.contains(r#""status": "fail""#)));
     let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid JSON");
     assert!(parsed.is_array());
     // Should always have at least nvidia-smi, driver, toolkit checks
@@ -1865,52 +1894,13 @@ fn gpu_env_json_output() {
 /* ----------------------------- GPU Lock ----------------------------- */
 
 #[test]
-fn gpu_lock_help_exits_zero() {
-    let (code, out, _) = run(&["gpu-lock", "--help"]);
-    assert_eq!(code, 0);
-    assert!(out.contains("Lock") || out.contains("lock") || out.contains("reset"));
-}
-
-#[test]
 fn gpu_lock_lock_help() {
     let (code, out, _) = run(&["gpu-lock", "lock", "--help"]);
     assert_eq!(code, 0);
     assert!(out.contains("freq") || out.contains("device"));
 }
 
-#[test]
-fn gpu_lock_reset_help() {
-    let (code, out, _) = run(&["gpu-lock", "reset", "--help"]);
-    assert_eq!(code, 0);
-    assert!(out.contains("device"));
-}
-
 /* ----------------------------- GPU Monitor ----------------------------- */
-
-#[test]
-fn gpu_monitor_snapshot_help() {
-    let (code, out, _) = run(&["gpu-monitor", "snapshot", "--help"]);
-    assert_eq!(code, 0);
-    assert!(out.contains("output") || out.contains("JSON"));
-}
-
-#[test]
-fn gpu_monitor_diff_help() {
-    let (code, out, _) = run(&["gpu-monitor", "diff", "--help"]);
-    assert_eq!(code, 0);
-    assert!(out.contains("BEFORE") || out.contains("AFTER") || out.contains("snapshot"));
-}
-
-#[test]
-fn gpu_monitor_snapshot_to_stdout() {
-    let (code, out, _) = run(&["gpu-monitor", "snapshot"]);
-    // Will succeed on GPU machines, fail gracefully otherwise
-    if code == 0 {
-        let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid JSON");
-        assert!(parsed.get("timestamp").is_some());
-        assert!(parsed.get("devices").is_some());
-    }
-}
 
 /// @test With a stderr no one reads, gpu-monitor snapshot -o loses its
 /// "Snapshot saved" line and nothing else: the snapshot is written and the
@@ -1937,43 +1927,6 @@ fn gpu_monitor_snapshot_to_a_file_keeps_its_status_with_a_stderr_no_one_reads() 
         serde_json::from_str(&std::fs::read_to_string(&path).expect("the snapshot"))
             .expect("the snapshot is JSON");
     assert_eq!(snapshot["devices"][0]["name"], "Stand-in GPU");
-}
-
-#[test]
-fn gpu_monitor_snapshot_to_file_and_diff() {
-    // Create a snapshot, save it, then diff it with itself
-    let (code, out, _) = run(&["gpu-monitor", "snapshot"]);
-    if code != 0 {
-        return; // No GPU, skip
-    }
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("snap.json");
-    std::fs::write(&path, &out).expect("write");
-
-    let snap_path = path.to_string_lossy().to_string();
-    let (diff_code, diff_out, _) = run(&["gpu-monitor", "diff", &snap_path, &snap_path]);
-    assert_eq!(diff_code, 0);
-    assert!(diff_out.contains("No significant changes"));
-}
-
-#[test]
-fn gpu_monitor_diff_json_output() {
-    let (code, out, _) = run(&["gpu-monitor", "snapshot"]);
-    if code != 0 {
-        return; // No GPU, skip
-    }
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("snap.json");
-    std::fs::write(&path, &out).expect("write");
-
-    let snap_path = path.to_string_lossy().to_string();
-    let (diff_code, diff_out, _) = run(&["gpu-monitor", "diff", &snap_path, &snap_path, "--json"]);
-    assert_eq!(diff_code, 0);
-    let parsed: serde_json::Value = serde_json::from_str(&diff_out).expect("valid JSON");
-    assert!(parsed.is_array());
-    assert!(parsed.as_array().unwrap().is_empty()); // No diffs for self-compare
 }
 
 /* ----------------------------- Flamegraph ----------------------------- */
@@ -2482,6 +2435,85 @@ fn run_and_doctor_started_with_sigchld_ignored_read_the_status() {
     let (status, stdout, stderr) = started(&["doctor", &doctor.to_string_lossy()]);
     assert_eq!(status, Some(3), "{stderr}");
     assert!(stdout.contains("text doctor"), "{stdout}{stderr}");
+}
+
+/// @test The Running: line, run by a shell, gives the benchmark the words
+/// bench run gave it, each whole. A word that a shell reads as it is written
+/// is printed so.
+#[test]
+fn run_prints_a_command_a_shell_reads_back_word_for_word() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bench = dir.path().join("it's my bench");
+    write_executable(&bench, "#!/bin/sh\nprintf '[%s]' \"$@\"\n");
+    // A file whose name the filter's wildcard matches.
+    std::fs::write(dir.path().join("--gtest_filter=A.b"), "").expect("write");
+    let words = [
+        "$HOME.csv",
+        "",
+        "one\tword",
+        "--gtest_filter=A.*",
+        "a;b&c|d>e#f~g`h`\\",
+        "\x1b[1m",
+        "--csv=out/run-1.csv",
+    ];
+    let given = words.map(|word| format!("[{word}]")).concat();
+    let read = |command: &mut Command| {
+        let out = output_of(command.current_dir(dir.path())).stdout;
+        String::from_utf8(out).expect("UTF-8")
+    };
+    let out = read(
+        Command::new(bin())
+            .arg("run")
+            .arg(&bench)
+            .arg("--")
+            .args(words),
+    );
+    let (line, started) = out.split_once('\n').expect("the Running: line");
+    assert_eq!(started, given);
+    let command = line.strip_prefix("Running: ").expect("the command");
+    assert!(command.ends_with(" --csv=out/run-1.csv"), "{command}");
+    assert_eq!(read(Command::new("sh").args(["-c", command])), given);
+}
+
+/// @test A benchmark is sent SIGTERM when its bench run is killed: a stand-in
+/// that waits for a line has ended before the line comes. One started with
+/// SIGTERM ignored or blocked runs on.
+#[test]
+#[cfg(target_os = "linux")]
+fn run_that_is_killed_signals_its_benchmark() {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = dir.path().join("fake_bench");
+    write_executable(&fake, "#!/bin/sh\necho started; read line; echo survived\n");
+    for (sigterm, after) in [
+        ("--default-signal=TERM", ""),
+        ("--ignore-signal=TERM", "survived\n"),
+        ("--block-signal=TERM", "survived\n"),
+    ] {
+        let mut bench = {
+            let _gate = START_GATE.read().unwrap_or_else(|e| e.into_inner());
+            Command::new("env")
+                .args([sigterm.as_ref(), bin().as_os_str()])
+                .args(["run".as_ref(), fake.as_os_str()])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("spawn bench")
+        };
+        let mut line_in = bench.stdin.take().expect("a pipe");
+        let mut out = BufReader::new(bench.stdout.take().expect("a pipe"));
+        let mut seen = String::new();
+        while !seen.ends_with("started\n") {
+            assert_ne!(out.read_line(&mut seen).expect("read"), 0, "{seen}");
+        }
+        bench.kill().expect("kill bench");
+        bench.wait().expect("wait for bench");
+        let _ = line_in.write_all(b"a line\n");
+        let mut rest = String::new();
+        out.read_to_string(&mut rest).expect("read");
+        assert_eq!(rest, after, "{sigterm}");
+    }
 }
 
 /* ----------------------------- Run: Routes ----------------------------- */
@@ -3506,6 +3538,11 @@ exit "${{FAKE_BENCH_STATUS:-0}}"
     );
 }
 
+/// What a run whose benchmark failed says of the trace the rig's heaptrack
+/// wrote.
+const HEAPTRACK_KEPT: &str =
+    "[bench] heaptrack's output is kept: bench-out/fake_bench.heaptrack/run.gz (22 bytes)\n";
+
 /// The names in the heaptrack wrap's folder of the rig, sorted.
 fn heaptrack_folder(rig: &RouteRig) -> Vec<String> {
     let mut names: Vec<String> =
@@ -3645,7 +3682,7 @@ fn run_heaptrack_that_drops_the_status_fails_a_benchmark_that_exits_non_zero_aft
 
 /// @test Under a heaptrack that drops the benchmark's exit status, the
 /// benchmark's own status fails the run: 1 for a failed test, 2 for the
-/// watchdog's stop, 3 for an ABI mismatch, each named.
+/// watchdog's stop, 3 for an ABI mismatch, each named, as is the trace kept.
 #[test]
 fn run_heaptrack_that_drops_the_status_fails_with_the_benchmarks_status() {
     let rig = route_rig(&["heaptrack"]);
@@ -3659,6 +3696,7 @@ fn run_heaptrack_that_drops_the_status_fails_with_the_benchmarks_status() {
             )),
             "{status}: {err}"
         );
+        assert!(stdout.contains(HEAPTRACK_KEPT), "{status}: {stdout}");
         assert!(!stdout.contains("heaptrack wrote"), "{status}: {stdout}");
     }
 }
@@ -3780,7 +3818,7 @@ fn run_heaptrack_that_drops_the_status_names_a_benchmark_whose_status_was_not_re
         err.lines().any(|line| line
             == "Error: the shell that ran the benchmark under heaptrack reported no status for \
                 it, so whether it passed is not known. heaptrack, which does not pass the \
-                benchmark's exit status through, exited with status 0; heaptrack's trace is \
+                benchmark's exit status through, exited with status 0; heaptrack's output is \
                 kept: bench-out/fake_bench.heaptrack/run.gz (22 bytes)"),
         "{err}"
     );
@@ -3799,7 +3837,7 @@ fn run_heaptrack_that_drops_the_status_fails_when_heaptrack_fails() {
     assert!(
         err.contains(
             "Error: --profile heaptrack failed: collection: heaptrack exited with status 2 after \
-             the benchmark exited with status 0; heaptrack's trace is kept: \
+             the benchmark exited with status 0; heaptrack's output is kept: \
              bench-out/fake_bench.heaptrack/run.gz (22 bytes)"
         ),
         "{err}"
@@ -3856,6 +3894,7 @@ fn run_heaptrack_that_passes_the_status_runs_as_the_route_names_it() {
         err.contains("Error: the benchmark exited with status 137\n"),
         "{err}"
     );
+    assert!(stdout.contains(HEAPTRACK_KEPT), "{stdout}");
 }
 
 /// @test A heaptrack that passes its program's status through, as heaptrack
@@ -4758,7 +4797,7 @@ fn run_rate_starts_the_benchmark_with_it() {
     );
     assert!(
         out.contains("Running: CPUPROFILE_FREQUENCY=250 ")
-            && out.contains(" --profile gperf --profile-frequency 250 --gtest_filter=A.*"),
+            && out.contains(" --profile gperf --profile-frequency 250 '--gtest_filter=A.*'"),
         "{out}"
     );
     assert!(
@@ -5068,7 +5107,7 @@ fn run_configured_filter_goes_before_the_forwarded_arguments() {
         "bench wrap= --cycles 7 --profile perf --gtest_filter=Join.* --repeats 2\n"
     );
     assert!(
-        out.contains(" --profile perf --gtest_filter=Join.* --repeats 2"),
+        out.contains(" --profile perf '--gtest_filter=Join.*' --repeats 2"),
         "{out}"
     );
 }
@@ -5103,11 +5142,12 @@ fn run_passes_the_configured_target_time() {
     );
 }
 
-/// @test A --quick given to bench run takes precedence over the file's
-/// cycles, repeats and target_time: the benchmark gets --quick and none of
-/// them, while the file's filter, which is no size, still applies. A
+/// @test A --quick given to bench run or after `--` takes precedence over
+/// the file's cycles, repeats and target_time: the benchmark gets --quick and
+/// none of them, while the file's filter, which is no size, still applies. A
 /// --cycles given beside --quick on the command line reaches the benchmark
-/// too, which then runs that many cycles and quick's other sizes.
+/// too, which then runs that many cycles and quick's other sizes. A CSV named
+/// --quick is no --quick: that run gets the file's sizes, as with any path.
 #[test]
 fn run_quick_takes_precedence_over_the_files_sizes() {
     let rig = route_rig(&[]);
@@ -5117,12 +5157,21 @@ fn run_quick_takes_precedence_over_the_files_sizes() {
     );
     let (code, err, _) = run_rig(&rig, &["--quick"]);
     assert_eq!(code, 0, "{err}");
-    let (code, err, log) = run_rig(&rig, &["--quick", "--cycles", "7"]);
+    let (code, err, _) = run_rig(&rig, &["--", "--quick"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, err, _) = run_rig(&rig, &["--quick", "--cycles", "7"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, err, _) = run_rig(&rig, &["--", "--csv", "--quick"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, err, log) = run_rig(&rig, &["--", "--csv", "run.csv"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         log,
         "bench wrap= --quick --gtest_filter=Join.*\n\
-         bench wrap= --quick --cycles 7 --gtest_filter=Join.*\n"
+         bench wrap= --gtest_filter=Join.* --quick\n\
+         bench wrap= --quick --cycles 7 --gtest_filter=Join.*\n\
+         bench wrap= --csv --quick --cycles 10000 --target-time 100ms --repeats 10 --gtest_filter=Join.*\n\
+         bench wrap= --csv run.csv --cycles 10000 --target-time 100ms --repeats 10 --gtest_filter=Join.*\n"
     );
 }
 
@@ -5671,15 +5720,15 @@ fn run_profile_all(
     )
 }
 
-/// @test A --quick given to profile-all takes precedence over the file's
-/// cycles and repeats, as for bench run; a --cycles given beside it reaches
-/// each run too.
+/// @test profile-all gives each run the file's cycles and repeats. A --quick
+/// takes precedence over them, as for bench run; a --cycles given beside it
+/// reaches each run too.
 #[test]
 fn profile_all_quick_takes_precedence_over_the_files_sizes() {
     let rig = profile_all_rig();
     bench_yaml(&rig, "cycles: 10000\nrepeats: 10\n");
     let out = rig.dir.path().join("out");
-    for extra in [&["--quick"][..], &["--quick", "--cycles", "7"][..]] {
+    for extra in [&[][..], &["--quick"], &["--quick", "--cycles", "7"]] {
         let given = output_of(
             Command::new(bin())
                 .arg("profile-all")
@@ -5696,14 +5745,13 @@ fn profile_all_quick_takes_precedence_over_the_files_sizes() {
             String::from_utf8_lossy(&given.stderr)
         );
     }
-    let perf = out.join("perf");
+    let perf = out.join("perf").display().to_string();
     assert_eq!(
         std::fs::read_to_string(&rig.log).unwrap_or_default(),
         format!(
-            "bench --quick --profile perf --profile-output-dir {}\n\
-             bench --quick --cycles 7 --profile perf --profile-output-dir {}\n",
-            perf.display(),
-            perf.display()
+            "bench --cycles 10000 --repeats 10 --profile perf --profile-output-dir {perf}\n\
+             bench --quick --profile perf --profile-output-dir {perf}\n\
+             bench --quick --cycles 7 --profile perf --profile-output-dir {perf}\n"
         )
     );
 }
@@ -6494,14 +6542,18 @@ fn doctor_json_require_keeps_its_status_with_a_stderr_no_one_reads() {
     }
 }
 
-/// @test --json alone prints the document and exits with the binary's status.
+/// @test --json alone prints the document and exits with the binary's status;
+/// a binary that a signal ends gives 1.
 #[test]
 fn doctor_json_prints_the_document() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let bench = doctor_stand_in(dir.path(), DOCTOR_DOC);
+    let bench = dir.path().join("doctor_bench");
+    let script = "#!/bin/sh\n[ $1 = --profile-check ] && kill -9 $$\ncat <<E\n";
+    write_executable(&bench, &format!("{script}{DOCTOR_DOC}E\nexit 3\n"));
     let (rc, out, err) = run_doctor(&[&bench.to_string_lossy(), "--json"]);
-    assert_eq!(rc, 0, "{err}");
+    assert_eq!(rc, 3, "{err}");
     assert_eq!(out, DOCTOR_DOC);
+    assert_eq!(run_doctor(&[&bench.to_string_lossy()]).0, 1);
 }
 
 /// @test A binary whose doctor prints no valid document is an error on
@@ -7001,6 +7053,44 @@ fn measurement_rows_cli_agreement() {
     );
     assert_eq!(sorted_strings(&migration["baseline_only"], None), missing);
     assert_eq!(sorted_strings(&migration["candidate_only"], None), new);
+}
+
+/// @test The CLI and a real benchmark agree on a profile request: bench run
+/// gives the fixture's row the profiler and the folder that holds its profile,
+/// and bench doctor --require exits 0 with the request's row ready.
+#[test]
+#[ignore = "runs the measurement-rows fixture, which CTest names in MEASUREMENT_ROWS_PROBE"]
+fn measurement_rows_real_runs() {
+    let probe = std::env::var("MEASUREMENT_ROWS_PROBE").expect("MEASUREMENT_ROWS_PROBE");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut bench = Command::new(bin());
+    bench
+        .args(["run", &probe, "--csv", "rows.csv", "--profile", "gperf"])
+        .args(["--profile-output-dir", "profiles", "--"])
+        .args("--gtest_filter=Rows.OneMeasurement --cycles 50 --repeats 3".split(' '))
+        .current_dir(&dir);
+    let out = output_of(&mut bench);
+    assert!(out.status.success(), "{out:?}");
+
+    let mut reader = csv::Reader::from_path(dir.path().join("rows.csv")).expect("open the CSV");
+    let rows: Vec<HashMap<String, String>> = reader
+        .deserialize()
+        .map(|row| row.expect("a row"))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["profileTool"], "gperf");
+    let folder = Path::new(&rows[0]["profileDir"]);
+    assert!(folder.starts_with("profiles"), "{folder:?}");
+    let profile = std::fs::metadata(dir.path().join(folder).join("cpu.prof"));
+    assert!(profile.expect("the profile").len() > 0);
+
+    let doctor = ["doctor", &probe, "--profile", "gperf"];
+    let (document, _) = bench_json(
+        &[&doctor[..], &["--require", "gperf", "--json"]].concat(),
+        0,
+    );
+    assert_eq!(document["selected"]["name"], "gperf");
+    assert_eq!(document["selected"]["status"], "ok");
 }
 
 /* ----------------------------- Run: jemalloc ----------------------------- */

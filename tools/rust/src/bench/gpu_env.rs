@@ -7,6 +7,9 @@
 
 use std::process::Command;
 
+use anstream::println;
+
+use super::gpu_topo::{nvidia_smi_topo_matrix, TopoMatrix};
 use super::{find_in_path, CheckResult, CheckStatus};
 
 /* ----------------------------- API ----------------------------- */
@@ -25,8 +28,16 @@ pub fn run_checks() -> Vec<CheckResult> {
     results.push(check_ecc_mode());
     results.push(check_power_state());
     results.push(check_thermal_state());
-    results.push(check_nsight_systems());
-    results.push(check_nsight_compute());
+    results.push(check_nsight(
+        "Nsight Systems",
+        "nsys",
+        "GPU timeline profiling",
+    ));
+    results.push(check_nsight(
+        "Nsight Compute",
+        "ncu",
+        "kernel-level profiling",
+    ));
     results.extend(check_p2p_access());
 
     results
@@ -480,57 +491,28 @@ fn check_thermal_state() -> CheckResult {
     }
 }
 
-fn check_nsight_systems() -> CheckResult {
-    if let Some(out) = cmd_stdout("nsys", &["--version"]) {
-        let version = out
-            .lines()
-            .find(|l| l.contains("version"))
-            .unwrap_or(&out)
-            .trim();
-        CheckResult {
-            label: "Nsight Systems".into(),
-            status: CheckStatus::Ok,
-            detail: version.to_string(),
+/// The Nsight tool @p program, shown as @p label: its version, or that it is
+/// not there, or does not run, and so gives no @p purpose.
+fn check_nsight(label: &str, program: &str, purpose: &str) -> CheckResult {
+    let version = cmd_stdout(program, &["--version"]);
+    let (status, detail) = match (&version, find_in_path(program)) {
+        (Some(out), _) => {
+            let line = out.lines().find(|l| l.to_lowercase().contains("version"));
+            (CheckStatus::Ok, line.unwrap_or(out).trim().to_string())
         }
-    } else if find_in_path("nsys").is_some() {
-        CheckResult {
-            label: "Nsight Systems".into(),
-            status: CheckStatus::Ok,
-            detail: "nsys found in PATH".into(),
-        }
-    } else {
-        CheckResult {
-            label: "Nsight Systems".into(),
-            status: CheckStatus::Warn,
-            detail: "nsys not found; install CUDA toolkit for GPU timeline profiling".into(),
-        }
-    }
-}
-
-fn check_nsight_compute() -> CheckResult {
-    if let Some(out) = cmd_stdout("ncu", &["--version"]) {
-        let version = out
-            .lines()
-            .find(|l| l.contains("version") || l.contains("Version"))
-            .unwrap_or(&out)
-            .trim();
-        CheckResult {
-            label: "Nsight Compute".into(),
-            status: CheckStatus::Ok,
-            detail: version.to_string(),
-        }
-    } else if find_in_path("ncu").is_some() {
-        CheckResult {
-            label: "Nsight Compute".into(),
-            status: CheckStatus::Ok,
-            detail: "ncu found in PATH".into(),
-        }
-    } else {
-        CheckResult {
-            label: "Nsight Compute".into(),
-            status: CheckStatus::Warn,
-            detail: "ncu not found; install CUDA toolkit for kernel-level profiling".into(),
-        }
+        (None, Some(path)) => (
+            CheckStatus::Warn,
+            format!("{} does not run: its --version failed", path.display()),
+        ),
+        (None, None) => (
+            CheckStatus::Warn,
+            format!("{program} not found; install CUDA toolkit for {purpose}"),
+        ),
+    };
+    CheckResult {
+        label: label.into(),
+        status,
+        detail,
     }
 }
 
@@ -542,32 +524,26 @@ fn check_p2p_access() -> Vec<CheckResult> {
         return vec![];
     }
 
-    // Use nvidia-smi topo to check P2P connectivity
-    match Command::new("nvidia-smi").arg("topo").arg("-m").output() {
-        Ok(output) if output.status.success() => {
-            let topo = String::from_utf8_lossy(&output.stdout);
-            let has_nvlink = topo.contains("NV");
-            let has_pix = topo.contains("PIX") || topo.contains("PXB") || topo.contains("PHB");
+    let (status, detail) = match nvidia_smi_topo_matrix() {
+        Ok(matrix) => (CheckStatus::Ok, p2p_detail(&matrix)),
+        Err(_) => (CheckStatus::Warn, "cannot query GPU topology"),
+    };
+    vec![CheckResult {
+        label: "P2P topology".into(),
+        status,
+        detail: detail.into(),
+    }]
+}
 
-            let detail = if has_nvlink {
-                "NVLink detected; high-bandwidth P2P available".to_string()
-            } else if has_pix {
-                "PCIe P2P available; no NVLink".to_string()
-            } else {
-                "P2P topology queried; check 'nvidia-smi topo -m' for details".to_string()
-            };
-
-            vec![CheckResult {
-                label: "P2P topology".into(),
-                status: CheckStatus::Ok,
-                detail,
-            }]
-        }
-        _ => vec![CheckResult {
-            label: "P2P topology".into(),
-            status: CheckStatus::Warn,
-            detail: "cannot query GPU topology".into(),
-        }],
+/// The link between the GPUs of @p matrix, which does not say whether one can
+/// reach the other's memory.
+fn p2p_detail(matrix: &TopoMatrix) -> &'static str {
+    if matrix.has_link(&["NV"]) {
+        "NVLink between GPUs; peer access was not checked"
+    } else if matrix.has_link(&["PIX", "PXB", "PHB"]) {
+        "PCIe between GPUs, no NVLink; peer access was not checked"
+    } else {
+        "P2P topology queried; check 'nvidia-smi topo -m' for details"
     }
 }
 
@@ -586,12 +562,10 @@ fn parse_cuda_version(text: &str) -> Option<(u32, u32)> {
 }
 
 /// Compare the local CUDA toolkit (nvcc) against the CUDA version the driver
-/// provides (nvidia-smi). nsys can only trace a binary whose toolkit CUDA is
-/// not newer than the driver's, so a toolkit ahead of the driver is the common
-/// cause of a silent empty nsys trace. ncu and in-process CUPTI are unaffected.
+/// provides (nvidia-smi): a toolkit ahead of the driver can leave an nsys
+/// report without CUDA activity. Neither version says which toolkit built a
+/// benchmark, and nothing is traced.
 fn check_nsys_trace_compat() -> CheckResult {
-    let label = "nsys trace compatibility".to_string();
-
     let toolkit = cmd_stdout("nvcc", &["--version"])
         .and_then(|out| {
             out.lines()
@@ -608,14 +582,21 @@ fn check_nsys_trace_compat() -> CheckResult {
         })
         .and_then(|s| parse_cuda_version(&s));
 
+    nsys_trace_compat(toolkit, driver)
+}
+
+/// The row for a CUDA toolkit and a driver's CUDA, each (major, minor), or
+/// None where it could not be read.
+fn nsys_trace_compat(toolkit: Option<(u32, u32)>, driver: Option<(u32, u32)>) -> CheckResult {
+    let label = "nsys trace compatibility".to_string();
     match (toolkit, driver) {
         (Some(t), Some(d)) if t > d => CheckResult {
             label,
             status: CheckStatus::Warn,
             detail: format!(
-                "CUDA toolkit {}.{} is ahead of the driver's CUDA {}.{}; nsys cannot trace CUDA \
-                 activity (build with a toolkit <= the driver's CUDA, or upgrade the driver). ncu \
-                 and in-process CUPTI are unaffected.",
+                "CUDA toolkit {}.{} is newer than the driver's CUDA {}.{}: an nsys report may \
+                 hold no CUDA activity; no trace was tried (see \"GPU-side backends\" in \
+                 GPU_GUIDE.md)",
                 t.0, t.1, d.0, d.1
             ),
         },
@@ -623,7 +604,7 @@ fn check_nsys_trace_compat() -> CheckResult {
             label,
             status: CheckStatus::Ok,
             detail: format!(
-                "toolkit {}.{} <= driver CUDA {}.{}; nsys can trace",
+                "CUDA toolkit {}.{} is no newer than the driver's CUDA {}.{}; no trace was tried",
                 t.0, t.1, d.0, d.1
             ),
         },
@@ -645,14 +626,7 @@ fn check_nsys_trace_compat() -> CheckResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// @test run_checks returns non-empty results.
-    #[test]
-    fn checks_return_results() {
-        let results = run_checks();
-        // Should always have at least the tool/driver/toolkit checks
-        assert!(results.len() >= 3, "got {} results", results.len());
-    }
+    use crate::bench::gpu_topo::parse_topo_matrix;
 
     /// @test CUDA version strings parse to (major, minor), patch ignored.
     #[test]
@@ -666,45 +640,38 @@ mod tests {
         assert_eq!(parse_cuda_version("no version here"), None);
     }
 
-    /// @test The toolkit-vs-driver ordering used by the skew check.
+    /// @test A toolkit newer than the driver's CUDA is a warning, as is a driver
+    /// whose CUDA cannot be read; an older or equal one, or none, is OK. The
+    /// two versions are all the row says it knows: no trace was tried.
     #[test]
-    fn toolkit_ahead_of_driver_ordering() {
-        assert!((13u32, 1u32) > (13u32, 0u32)); // 13.1 toolkit ahead of 13.0 driver
-        assert!(!((13u32, 0u32) > (13u32, 1u32))); // matched / behind is fine
-        assert!((14u32, 0u32) > (13u32, 9u32)); // major dominates minor
-    }
-
-    /// @test Each check has a non-empty label and detail.
-    #[test]
-    fn all_checks_have_labels() {
-        let results = run_checks();
-        for r in &results {
-            assert!(!r.label.is_empty(), "empty label found");
-            assert!(!r.detail.is_empty(), "empty detail for '{}'", r.label);
+    fn a_toolkit_newer_than_the_driver_is_a_warning() {
+        let (warn, ok) = (CheckStatus::Warn, CheckStatus::Ok);
+        for (toolkit, driver, status, says) in [
+            (Some((13, 1)), Some((13, 0)), warn, "no trace was tried"),
+            (Some((13, 0)), Some((13, 0)), ok, "no trace was tried"),
+            (Some((12, 9)), Some((13, 0)), ok, "no trace was tried"),
+            (Some((13, 0)), None, warn, "cannot read the driver's"),
+            (None, Some((13, 0)), ok, "no local CUDA toolkit"),
+        ] {
+            let row = nsys_trace_compat(toolkit, driver);
+            assert_eq!(row.status, status, "{toolkit:?} on {driver:?}");
+            assert!(row.detail.contains(says), "{}", row.detail);
         }
     }
 
-    /// @test smi_query returns None when nvidia-smi is absent (graceful).
+    /// @test An Nsight tool that is on PATH and does not run is a warning
+    /// that says so (`false --version` exits 1).
     #[test]
-    fn smi_query_graceful_on_missing() {
-        // This test verifies we don't panic; result depends on environment
-        let _ = smi_query("name");
+    fn an_nsight_tool_that_does_not_run_is_a_warning() {
+        let row = check_nsight("Nsight Systems", "false", "profiling");
+        assert_eq!(row.status, CheckStatus::Warn, "{}", row.detail);
+        assert!(row.detail.contains("does not run"), "{}", row.detail);
     }
 
     /// @test cmd_stdout returns None for nonexistent commands.
     #[test]
     fn cmd_stdout_missing_program() {
         assert!(cmd_stdout("__nonexistent_program_vernier__", &["--version"]).is_none());
-    }
-
-    /// @test check_nvidia_smi produces a valid CheckResult regardless of GPU presence.
-    #[test]
-    fn nvidia_smi_check_valid() {
-        let result = check_nvidia_smi();
-        assert!(!result.label.is_empty());
-        assert!(!result.detail.is_empty());
-        // On machines without GPU, should be Fail; with GPU, should be Ok
-        assert!(matches!(result.status, CheckStatus::Ok | CheckStatus::Fail));
     }
 
     /// @test has_failures detects failures correctly.
@@ -732,14 +699,25 @@ mod tests {
         assert!(has_failures(&with_fail));
     }
 
-    /// @test P2P check returns empty vec for environments with <2 GPUs.
+    /// @test The P2P row names the link between the GPUs, not one the legend
+    /// under the matrix names, which holds every kind.
     #[test]
-    fn p2p_skipped_single_gpu() {
-        // We can't control GPU count, but verify it doesn't panic
-        let results = check_p2p_access();
-        // Either empty (0-1 GPUs) or has a result (multi-GPU)
-        for r in &results {
-            assert!(!r.label.is_empty());
+    fn p2p_detail_reads_the_links_not_the_legend() {
+        for (link, detail) in [
+            ("NV2", "NVLink between GPUs; peer access was not checked"),
+            (
+                "PHB",
+                "PCIe between GPUs, no NVLink; peer access was not checked",
+            ),
+        ] {
+            let topo = format!(
+                "\tGPU0\tGPU1\tCPU Affinity\n\
+                 GPU0\t X \t{link}\t0-21\n\
+                 GPU1\t{link}\t X \t0-21\n\n\
+                 Legend:\n\n  PHB  = Connection traversing PCIe\n  NV#  = Connection traversing NVLinks\n"
+            );
+            let matrix = parse_topo_matrix(&topo).expect("a matrix");
+            assert_eq!(p2p_detail(&matrix), detail, "{link}");
         }
     }
 }

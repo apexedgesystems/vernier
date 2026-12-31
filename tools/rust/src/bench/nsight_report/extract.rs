@@ -16,10 +16,12 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use anstream::println;
+
 use super::exec::{run_tool, run_tool_with, Interrupt, Interrupts, ToolRun, DRAIN};
 use super::parse::{self, Row};
 use super::{ncu_summary_args, COMMAND, NSYS_SUMMARIES};
-use crate::bench::{Error, PrivateDir};
+use crate::bench::{cannot, Error, PrivateDir};
 
 /* ----------------------------- Constants ----------------------------- */
 
@@ -497,12 +499,7 @@ pub fn run(inputs: &[PathBuf], csv: &Path, timeout: Duration) -> Result<RunEnd, 
         lossy_eprintln!("[{COMMAND}] error: {error}");
     }
     let shown = normalized(csv);
-    written.map_err(|e| {
-        Error::Io(io::Error::new(
-            e.kind(),
-            format!("cannot write {}: {e}", shown.display()),
-        ))
-    })?;
+    written.map_err(|e| cannot("write", &shown, e))?;
     println!(
         "[{COMMAND}] wrote {} rows to {}",
         extraction.rows.len(),

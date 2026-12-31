@@ -4,11 +4,12 @@
 # The rows a benchmark publishes for its completed measurements, checked end to
 # end through a fixture benchmark with its own PERF_MAIN whose tests measure in
 # each shape that decides how rows are named. The checks run the fixture as a
-# child; its own Rows.* cases are never registered. Both are component tests:
+# child; its own Rows.* cases are never registered. All are component tests:
 # a benchmark run end to end, and the CLI's suite built and run by cargo.
 #
 # Targets: MeasurementRowsProbe (fixture), TestMeasurementRows
-# Tests:   MeasurementRows.Publication, MeasurementRows.CliAgreement
+# Tests:   MeasurementRows.Publication, MeasurementRows.CliAgreement,
+#          MeasurementRows.RealRuns
 # ==============================================================================
 
 include(vernier/All)
@@ -59,14 +60,16 @@ target_compile_definitions(
 add_dependencies(TestMeasurementRows MeasurementRowsProbe)
 
 # ------------------------------------------------------------------------------
-# CLI Agreement (1 test, where the CLI tools are built)
+# CLI Agreement, Real Runs (2 tests, where the CLI tools are built)
 # ------------------------------------------------------------------------------
 # A test of the CLI's own suite, run by cargo with the fixture's path: what
 # bench summary and bench compare read from the fixture's CSV. cargo_test.sh
 # passes it only when cargo exits 0 and reports the test passed, so a missing
 # cargo, crate or fixture, a stale lockfile or a renamed test fails it. Cargo
 # removes nothing from the crate cache it shares with the tools build. The
-# nested build's jobs are reserved from ctest's parallel slots.
+# nested build's jobs are reserved from ctest's parallel slots. Real Runs is
+# another: what bench run --profile gperf and bench doctor give for the
+# fixture, where libbench is built with gperftools.
 # ------------------------------------------------------------------------------
 
 if (VERNIER_BUILD_TOOLS)
@@ -79,8 +82,19 @@ if (VERNIER_BUILD_TOOLS)
       measurement_rows_cli_agreement --manifest-path "${PROJECT_SOURCE_DIR}/tools/rust/Cargo.toml"
       --target-dir "${CMAKE_BINARY_DIR}/rust-test-target" --jobs ${_rows_cargo_jobs} --test bench
   )
+  set(_rows_cli_tests MeasurementRows.CliAgreement)
+  if (GPERF_PROFILER_LIB AND GPERF_PROFILER_INCLUDE_DIR)
+    add_test(
+      NAME MeasurementRows.RealRuns
+      COMMAND
+        sh "${CMAKE_CURRENT_SOURCE_DIR}/cargo_test.sh" "${CARGO_EXECUTABLE}"
+        measurement_rows_real_runs --manifest-path "${PROJECT_SOURCE_DIR}/tools/rust/Cargo.toml"
+        --target-dir "${CMAKE_BINARY_DIR}/rust-test-target" --jobs ${_rows_cargo_jobs} --test bench
+    )
+    list(APPEND _rows_cli_tests MeasurementRows.RealRuns)
+  endif ()
   set_tests_properties(
-    MeasurementRows.CliAgreement
+    ${_rows_cli_tests}
     PROPERTIES
       LABELS
       "benchmarking;rows;component"
