@@ -4,13 +4,23 @@
 # Fetches this tree with FetchContent and checks, while it configures, that the
 # project's own settings are left alone: a library of no given type is made the
 # same way after the fetch as before it, and the project can name a target
-# docs. Nothing is built.
+# docs. A vernier that is told to make valgrind's client requests must also
+# configure with the compile settings below. Nothing is built.
 # ==============================================================================
 
 cmake_minimum_required(VERSION 3.24)
 project(vernier_fetch_consumer LANGUAGES CXX)
 
 add_library(before ../InstallConsumer/BenchConsumer.cpp)
+
+# NVALGRIND in the flags compiles the requests out, one option undoes that, and
+# the other entries do not bear on it.
+string(APPEND CMAKE_CXX_FLAGS " -DNVALGRIND")
+add_compile_definitions("LEVELS=1\;2")
+add_compile_options(
+  "$<$<CONFIG:Debug>:-DNVALGRIND>" "SHELL:-U NVALGRIND" -DHAS_NVALGRIND=1
+  "$<$<BOOL:$<TARGET_PROPERTY:before,UNUSED>>:-include;unused.h>"
+)
 
 include(FetchContent)
 fetchcontent_declare(vernier SOURCE_DIR "${VERNIER_SOURCE_DIR}")

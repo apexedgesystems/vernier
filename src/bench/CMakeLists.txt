@@ -168,21 +168,35 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   )
   if (NOT _why)
     # What was inherited may hold generator expressions, so a target carries it
-    # to the check. Two kinds are left to the compile: what names a target, as
-    # the check is a project of its own, without this one's; and under ON what
-    # defines NVALGRIND, as a project may undo it for libbench after the fetch.
-    foreach (_property COMPILE_DEFINITIONS COMPILE_OPTIONS)
-      get_directory_property(_${_property} ${_property})
-      if (_${_property} MATCHES "<TARGET_" OR (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON"
-                                               AND _${_property} MATCHES "(^|[^U])NVALGRIND")
-      )
-        set(_${_property} "")
-      endif ()
-    endforeach ()
+    # to the check. Configure decides without two kinds of entry: one that names a
+    # target, even to define or undefine NVALGRIND, as the check is a project of
+    # its own; and under ON a definition of NVALGRIND, as a project may undo it for
+    # libbench after the fetch.
     add_library(bench_inherited INTERFACE IMPORTED)
-    target_compile_options(bench_inherited INTERFACE ${_COMPILE_OPTIONS})
+    set(_define_COMPILE_DEFINITIONS "(^|:)(-D)?NVALGRIND")
+    set(_define_COMPILE_OPTIONS "(^|:)(SHELL:)?-D *NVALGRIND")
+    foreach (_property COMPILE_DEFINITIONS COMPILE_OPTIONS)
+      get_directory_property(_inherited ${_property})
+      set(_kept "")
+      set(_entry "")
+      foreach (_part IN LISTS _inherited)
+        if (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
+          string(REGEX REPLACE "${_define_${_property}}(=[^ >]*)?(>*)$" "\\1\\4" _part "${_part}")
+        endif ()
+        string(REPLACE ";" "\\;" _part "${_part}")
+        list(APPEND _entry "${_part}")
+        string(GENEX_STRIP "${_entry}" _unclosed)
+        if (_unclosed MATCHES "\\$<") # an expression that holds a list goes on
+          continue()
+        elseif (NOT _entry MATCHES "<TARGET_")
+          list(APPEND _kept "${_entry}")
+        endif ()
+        set(_entry "")
+      endforeach ()
+      set_target_properties(bench_inherited PROPERTIES INTERFACE_${_property} "${_kept}")
+    endforeach ()
     target_compile_definitions(
-      bench_inherited INTERFACE ${_COMPILE_DEFINITIONS} ${_headers} VERNIER_VALGRIND_REQUESTS
+      bench_inherited INTERFACE ${_headers} VERNIER_VALGRIND_REQUESTS
                                 VERNIER_VALGRIND_REQUESTS_REQUIRED
     )
     set(CMAKE_REQUIRED_LIBRARIES bench_inherited)

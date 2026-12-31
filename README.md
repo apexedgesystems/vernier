@@ -315,10 +315,14 @@ See [tools/README.md](tools/README.md) for full CLI documentation.
 - valgrind (`callgrind` / `massif` / `memcheck` / `helgrind` backends). Without
   it `bench doctor` fails those rows and says how to install it. Where its
   headers work for the target (3.25 or newer for RISC-V), the library is built
-  with valgrind's client requests; where not, configure says so, and the doctor
-  warns what `callgrind` and `helgrind` lose until the headers are installed
-  and the library is rebuilt.
-  `-DVERNIER_USE_VALGRIND_REQUESTS=ON` requires them, `OFF` leaves them out
+  with valgrind's client requests. Configure decides that with the settings it
+  has, and says why where it leaves them out; where only a source meets
+  `NVALGRIND`, valgrind's macro that compiles them out, its compile says so. The
+  doctor warns what `callgrind` and `helgrind` lose until the library is rebuilt
+  with them. `-DVERNIER_USE_VALGRIND_REQUESTS=ON` requires them, `OFF` leaves
+  them out. A project with `NVALGRIND` in its global flags undefines it before
+  it fetches vernier (`add_compile_options(-UNVALGRIND)`), as configure does not
+  see an undefine on vernier's target after the fetch
 - bpftrace (`bpftrace` and `offcpu` backends; needs root + tracefs)
 - heaptrack (`heaptrack` backend -- heap allocations and their call stacks)
 - a jemalloc built with profiling (`--enable-prof`), for the `jemalloc` backend,

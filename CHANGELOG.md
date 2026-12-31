@@ -61,8 +61,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Building vernier from source, also through `FetchContent`, compiles in
   valgrind's client requests for `callgrind` and `helgrind` when valgrind's
   headers are installed and work for the target; otherwise the library is built
-  without them, and configure says why. `-DVERNIER_USE_VALGRIND_REQUESTS=ON`
-  requires them, `OFF` leaves them out.
+  without them, and configure says why, or the compile does where only a source
+  meets `NVALGRIND`. `-DVERNIER_USE_VALGRIND_REQUESTS=ON` requires them, `OFF`
+  leaves them out.
   ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - `make format-check` also reads the workflows, the compose files and
   `CMakePresets.json`, and fails on a dependency tag that can move, such as
