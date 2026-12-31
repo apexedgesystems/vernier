@@ -156,9 +156,8 @@ TEST(NsightModes, SelectionsNameWhatNcuCollects) {
   EXPECT_EQ(selection.describe(), "");
 }
 
-/** @test ReplayMetrics gives the whole list by default, and each switch alone its own metrics. */
+/** @test Each ReplayMetrics switch alone gives its own metrics; the route table pins them all. */
 TEST(NsightModes, ReplayMetricsSwitchesChooseTheirPartOfTheList) {
-  EXPECT_EQ(ReplayMetrics{}.toNcuMetricString(), replayMetricList());
   const ReplayMetrics NONE{false, false, false, false, false, false};
   EXPECT_EQ(NONE.toNcuMetricString(), "");
   const auto ONLY = [&NONE](bool ReplayMetrics::* group) {

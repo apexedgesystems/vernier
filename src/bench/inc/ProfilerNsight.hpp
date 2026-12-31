@@ -97,18 +97,6 @@ inline constexpr std::array<const char*, 11> REPLAY_METRICS = {
     "smsp__inst_executed_pipe_lsu.avg.pct_of_peak_sustained_elapsed",
 };
 
-/** @brief REPLAY_METRICS as ncu's --metrics takes them: joined with ','. */
-[[nodiscard]] inline std::string replayMetricList() {
-  std::string out;
-  for (const char* METRIC : REPLAY_METRICS) {
-    if (!out.empty()) {
-      out += ',';
-    }
-    out += METRIC;
-  }
-  return out;
-}
-
 /**
  * @brief REPLAY_METRICS by group, a switch each, for a caller that starts ncu
  * itself and wants part of the list.
@@ -132,12 +120,18 @@ struct ReplayMetrics {
     std::string out;
     for (std::size_t i = 0; i < REPLAY_METRICS.size(); ++i) {
       if (WANTED[i]) {
-        out += (out.empty() ? "" : ",") + std::string(REPLAY_METRICS[i]);
+        if (!out.empty()) {
+          out += ',';
+        }
+        out += REPLAY_METRICS[i];
       }
     }
     return out;
   }
 };
+
+/** @brief REPLAY_METRICS as ncu's --metrics takes them: joined with ','. */
+[[nodiscard]] inline std::string replayMetricList() { return ReplayMetrics{}.toNcuMetricString(); }
 
 /* ----------------------------- NsightProfiler ----------------------------- */
 
