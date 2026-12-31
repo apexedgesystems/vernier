@@ -157,9 +157,14 @@ repos:
         language: system
         files: \.(c|cc|cpp|cxx|cu|cuh|h|hh|hpp|hxx|tpp)$
 
+      # Each file through stdin: given its name, rustfmt also rewrites the files
+      # it declares as modules. The settings are found from the file's own folder.
       - id: rustfmt-local
         name: rustfmt (local)
-        entry: rustfmt
+        entry: >-
+          bash -c 'new=$(mktemp); rc=0; for f; do
+          if (cd "$(dirname "$f")" && rustfmt) < "$f" > "$new"; then cmp -s "$new" "$f" || cp "$new" "$f";
+          else echo "not formatted: $f" >&2; rc=1; fi; done; rm "$new"; exit $rc' --
         language: system
         files: \.rs$
 

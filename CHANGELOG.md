@@ -501,6 +501,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   build with Clang's scan-build, in `build/static`, and fail on a finding or
   when scan-build is not installed.
   ([#88](https://github.com/apexedgesystems/vernier/pull/88))
+- `make clean-upx`, which `make clean` runs, fails and names a compressed copy
+  it cannot remove. ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make coverage` writes one report on the host C++ code of its test programs
   and their libraries, test sources aside, from its own run alone, whatever
   `GTEST_FILTER` is set to, and fails when a test fails. Read it in the build

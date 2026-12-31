@@ -31,12 +31,10 @@ clean-ninja:
 	  printf '  -> build/ not found; skipping\n'; \
 	fi
 
-# Remove UPX-compressed copies across all builds
+# Remove UPX-compressed copies across all builds, or fail and name what stayed
 clean-upx:
 	$(call log,clean,Removing UPX artifacts)
-	@if [ -d build ]; then \
-	  find build -type f -name '*.upx' -delete 2>/dev/null || true; \
-	fi
+	@[ ! -d build ] || find build -type f -name '*.upx' -delete
 
 # Remove generated docs across all builds
 clean-docs:
@@ -96,8 +94,9 @@ clean-rust: clean-rust-build clean-rust-local
 # Aggregate Clean Targets
 # ------------------------------------------------------------------------------
 
-# Main clean target
-clean: clean-ninja clean-upx clean-docs clean-py clean-rust coverage-clean
+# Main clean target; clean-upx walks folders the others delete, so it comes after
+clean: clean-ninja clean-docs clean-py clean-rust coverage-clean
+	@$(MAKE) clean-upx
 	$(call log,clean,Done)
 
 # Deep clean - remove entire build directory
