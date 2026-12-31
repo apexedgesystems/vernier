@@ -31,5 +31,5 @@ COPY --chown=${HOST_UID}:${HOST_GID} . .
 # Build Release Artifacts
 # ==============================================================================
 RUN make distclean 2>/dev/null || true && \
-    make install && \
+    make install CMAKE_EXTRA_ARGS="-DVERNIER_USE_VALGRIND_REQUESTS=ON" && \
     make install-tools

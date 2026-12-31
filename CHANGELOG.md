@@ -58,6 +58,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   median whose two middle values lie either side of zero only within 1/256 of
   their magnitudes added.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- Building vernier from source, also through `FetchContent`, compiles in
+  valgrind's client requests for `callgrind` and `helgrind` when valgrind's
+  headers are installed and work for the target; otherwise the library is built
+  without them, and configure says why, or the compile does where only a source
+  meets `NVALGRIND`. With `-DVERNIER_USE_VALGRIND_REQUESTS=ON` the build has
+  them or stops, and `OFF` leaves them out.
+  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - `make format-check` also reads the workflows, the compose files and
   `CMakePresets.json`, and fails on a dependency tag that can move, such as
   `v1` or `1.x`. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
@@ -775,7 +782,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   gate that releases a contention test's threads together spins on two atomic
   flags, which helgrind reported as data races whenever it checked a contention
   test. libbench asks helgrind to leave them unchecked, so a race-free test
-  reports nothing; a libbench built with `NVALGRIND` still reports them.
+  reports nothing; with a libbench built without valgrind's client requests
+  helgrind can still report them.
+  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - **bpftrace waits for its tracers to attach and traces threaded tests to their
   end** -- a run waits before its measured repeats, the doctor before it passes
   a script, and `wakeup_latency.bt` counts wakeups completed on another CPU.
@@ -818,11 +827,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `--profile callgrind` prints outside valgrind recorded nothing
   (`Collected : 0`). The backend now switches instrumentation on for each
   measured window and off after it, in a container too, so the profile holds
-  the measured window and none of the test's work around it.
-  `bench run --profile callgrind` still records the whole process. A libbench
-  built with `NVALGRIND` switches it with `callgrind_control`; without that on
-  PATH, its hint leaves out `--instr-atstart=no` and says the profile covers
-  the whole process.
+  the measured window and none of the test's work around it. With a libbench
+  built without valgrind's client requests, that requires `callgrind_control`
+  on PATH, working access to valgrind's gdbserver and `--instr-atstart=no`;
+  where `callgrind_control` is missing the hint leaves that option out, and the
+  run warns what its profile holds. `bench run --profile callgrind` still
+  records the whole process.
+  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - **`vernier::monitor` keeps the samples that are still queued at `stop()`** --
   the drain thread's loop condition popped a sample once the running flag had
   cleared and then dropped it: the body popped again and processed only what it
@@ -1345,9 +1356,10 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   ([#77](https://github.com/apexedgesystems/vernier/pull/77),
   [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - A callgrind wrap started by hand records only the measured windows, with or
-  without `--instr-atstart=no` or valgrind's gdbserver, also with a libbench
-  built where valgrind is not installed, as the release packages are.
-  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+  without `--instr-atstart=no` or valgrind's gdbserver, when libbench was built
+  with valgrind's client requests, as the release packages are.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#87](https://github.com/apexedgesystems/vernier/pull/87))
 - A measured window that throws ends the bpftrace, off-CPU, perf and callgrind
   collections at once instead of leaving them running, and publishes nothing:
   perf sets its output aside as `stat.aborted.txt` or `<name>.aborted.data`.

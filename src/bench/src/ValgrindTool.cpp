@@ -14,6 +14,9 @@
 #include <sstream>
 #include <utility>
 
+#include "src/bench/inc/HelgrindRequests.hpp"
+#include "src/bench/src/CallgrindRequests.hpp"
+
 namespace vernier {
 namespace bench {
 namespace valgrind_tool {
@@ -45,6 +48,21 @@ std::string wordsText(const std::string& profileArgs) { return join(modeWords(pr
 std::string requestText(const std::string& backend, const std::string& profileArgs) {
   const std::string WORDS = wordsText(profileArgs);
   return "--profile " + backend + (WORDS.empty() ? std::string{} : " --profile-args " + WORDS);
+}
+
+/**
+ * @brief What @p tool loses where this libbench lacks its client requests;
+ * empty for nothing. What a run of callgrind loses depends on its wrap, and
+ * the callgrind backend says it.
+ */
+std::string lostWithoutRequests(const std::string& tool, ReadinessScope scope) {
+  if (tool == "callgrind" && scope != ReadinessScope::RUNTIME && !callgrind::requestsBuiltIn()) {
+    return "under a wrap started by hand only callgrind_control can switch the measured window";
+  }
+  if (tool == "helgrind" && !helgrind::requestsBuiltIn()) {
+    return "helgrind can report contentionRun's start gate as data races";
+  }
+  return {};
 }
 
 } // namespace
@@ -317,19 +335,37 @@ ReadinessResult decideRuntime(const std::string& backend, const ValgrindMode& mo
 ReadinessResult decideCollection(const std::string& backend, const ValgrindMode& mode,
                                  const ReadinessRequest& request, const ReadinessContext& ctx,
                                  const std::string& remedy, const ValgrindIdentity* identity) {
+  ReadinessResult result;
   if (request.scope == ReadinessScope::RUNTIME) {
-    return decideRuntime(backend, mode, request.profileArgs,
-                         identity != nullptr ? *identity : identityOf(ctx.self()), request.launch,
-                         remedy, ctx);
+    result = decideRuntime(backend, mode, request.profileArgs,
+                           identity != nullptr ? *identity : identityOf(ctx.self()), request.launch,
+                           remedy, ctx);
+  } else {
+    result = probeTool(backend, mode, ctx);
+    result.plan = std::make_shared<ValgrindPlan>();
   }
-  ReadinessResult result = probeTool(backend, mode, ctx);
-  result.plan = std::make_shared<ValgrindPlan>();
-  return result;
+  const std::string LOST = lostWithoutRequests(mode.tool, request.scope);
+  if (result.cause != ReadinessCause::READY || LOST.empty()) {
+    return result;
+  }
+  ReadinessResult caveat = readinessResult(
+      ReadinessCause::CAVEAT,
+      result.report.message +
+          ", but this libbench was built without valgrind's client requests: " + LOST,
+      "Rebuild libbench with -DVERNIER_USE_VALGRIND_REQUESTS=ON, which needs valgrind's headers.");
+  caveat.plan = std::move(result.plan);
+  return caveat;
 }
 
 ReadinessResult withAnalysis(ReadinessResult collection, ReadinessResult analysis) {
   if (!collection.collectionReady() || analysis.report.status != EnvReport::Status::Error) {
     return collection;
+  }
+  // The capture still runs, so a limitation its own report states still holds. It
+  // goes into the hint, as a run's closing summary repeats the message.
+  if (collection.cause == ReadinessCause::CAVEAT) {
+    analysis.report.hint += " The capture comes with a warning: " + collection.report.message +
+                            ". " + collection.report.hint;
   }
   analysis.plan = std::move(collection.plan);
   analysis.context = std::move(collection.context);

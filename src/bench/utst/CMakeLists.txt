@@ -202,6 +202,36 @@ target_include_directories(TestBenchNvmlAbsent BEFORE PRIVATE "${PROJECT_SOURCE_
 target_compile_definitions(TestBenchNvmlAbsent PRIVATE COMPAT_NVML_AVAILABLE=0)
 
 # ------------------------------------------------------------------------------
+# Host Tests without valgrind's Client Requests (1)
+# ------------------------------------------------------------------------------
+# libbench's two request sources, compiled into the test as a build with
+# VERNIER_USE_VALGRIND_REQUESTS off compiles them: no VERNIER_VALGRIND_REQUESTS,
+# no valgrind header. libbench's calls reach the program's definitions before
+# its own, so its callgrind and helgrind backends decide here as they do in such
+# a build. Two tests of the programs that take libbench's own hold it to what
+# configure selected.
+# ------------------------------------------------------------------------------
+
+vernier_add_gtest(
+  TARGET
+  TestBenchValgrindRequestsAbsent
+  SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/ValgrindRequestsAbsent_uTest.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/CallgrindRequests.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/HelgrindRequests.cpp"
+  LINK
+  bench
+  bench_test_support
+  LABELS
+  benchmarking
+)
+set_source_files_properties(
+  "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerWrapChecks_uTest.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/StartGateHelgrind_uTest.cpp"
+  PROPERTIES COMPILE_DEFINITIONS BENCH_HAS_VALGRIND_REQUESTS=${BENCH_HAS_VALGRIND_REQUESTS}
+)
+
+# ------------------------------------------------------------------------------
 # GPU Tests (4 files)
 # ------------------------------------------------------------------------------
 # TestBenchGpu: what the GPU harness measures and publishes. Its tests run a
@@ -409,9 +439,9 @@ set_tests_properties(SkipPatternNamesTheCaseTest PROPERTIES LABELS "benchmarking
 # context whose PATH is it; the command-line tests run a fixture benchmark with
 # that PATH. The bpftrace tests also read the bundled scripts, where the
 # library looks them up. Both directories belong to bench_test_support, which
-# TestBench, TestBenchComponent (../dtst) and TestValgrindWindowWraps link for
-# the helpers here they share (ReadinessFixtures.hpp, StderrCapture.hpp,
-# ZombieChildren.hpp).
+# TestBench, TestBenchComponent (../dtst), TestBenchValgrindRequestsAbsent and
+# TestValgrindWindowWraps link for the helpers here they share
+# (ReadinessFixtures.hpp, StderrCapture.hpp, ZombieChildren.hpp).
 # ------------------------------------------------------------------------------
 
 add_library(bench_test_support INTERFACE)
@@ -539,7 +569,7 @@ add_library(
 target_include_directories(StartupFaultUnderValgrind PRIVATE "${PROJECT_SOURCE_DIR}")
 
 # ------------------------------------------------------------------------------
-# Callgrind Window Probe (6 tests)
+# Callgrind Window Probe (9 tests)
 # ------------------------------------------------------------------------------
 # A benchmark with work before, inside and after its measured windows, one of
 # which ends by an exception, run under valgrind by
@@ -552,8 +582,13 @@ target_include_directories(StartupFaultUnderValgrind PRIVATE "${PROJECT_SOURCE_D
 # fixture with its own PERF_MAIN, run only by these tests; they skip without
 # valgrind, where valgrind cannot read the probe and says so, and in a build
 # with the address sanitizer, which the driver learns from the build's
-# SANITIZER setting. The three that need callgrind's client requests also skip
-# where the probe says libbench was built with NVALGRIND.
+# SANITIZER setting. Where the probe says libbench was built without callgrind's
+# client requests, the two that need them also skip, and the other hint tests
+# expect what the NoRequests tests do. Those three run a probe without the
+# requests, built as TestBenchValgrindRequestsAbsent is: callgrind_control
+# switches its windows, without --instr-atstart=no the work before the first is
+# recorded too, and with no callgrind_control on PATH the whole process, which
+# the run says.
 # ------------------------------------------------------------------------------
 
 set(_probe_sanitizer "")
@@ -570,14 +605,27 @@ vernier_add_gtest(
   bench
   NO_REGISTER
 )
+vernier_add_gtest(
+  TARGET
+  CallgrindWindowProbeNoRequests
+  SOURCES
+  "${CMAKE_CURRENT_LIST_DIR}/CallgrindWindowProbe.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/CallgrindRequests.cpp"
+  LINK
+  bench
+  NO_REGISTER
+)
 
 if (TARGET CallgrindWindowProbe)
-  foreach (_case Hint HintVgdbOff HintInstrAtStart HintNoControl Runner Analyze)
+  set(_cases Hint HintVgdbOff HintInstrAtStart HintNoControl Runner Analyze)
+  list(APPEND _cases NoRequestsHint NoRequestsHintInstrAtStart NoRequestsHintNoControl)
+  foreach (_case IN LISTS _cases)
     string(TOLOWER "${_case}" _mode)
+    string(REGEX MATCH "^NoRequests" _probe "${_case}")
     add_test(
       NAME CallgrindWindow${_case}Test
       COMMAND
-        "${CMAKE_COMMAND}" -DPROBE=$<TARGET_FILE:CallgrindWindowProbe>
+        "${CMAKE_COMMAND}" -DPROBE=$<TARGET_FILE:CallgrindWindowProbe${_probe}>
         -DREADER=$<TARGET_FILE:ValgrindReaderAssertionCli> -DCASE=${_mode}
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/callgrind_window_${_mode}
         -DPROBE_SANITIZER=${_probe_sanitizer} -P
@@ -739,15 +787,15 @@ endif ()
 # Start Gate Under Helgrind (1 program)
 # ------------------------------------------------------------------------------
 # contentionRun's start gate spins on two atomic flags, which helgrind cannot
-# see as synchronisation; the gate marks them unchecked in every libbench but
-# one built with NVALGRIND. The program runs itself under helgrind on two probe
+# see as synchronisation; the gate marks them unchecked in a libbench built with
+# valgrind's client requests. The program runs itself under helgrind on two probe
 # cases: workers that add under a mutex must report no error, workers that add
 # without one must still report their race. It learns a build it cannot run
 # under valgrind from the build's SANITIZER setting. The racy probe skips
 # itself outside valgrind, so it is a worker source, compiled in and not
 # registered. The two helgrind runs and the locked probe they run are
-# component tests; the check that libbench marks the gate unless built with
-# NVALGRIND runs no tool and is a unit test.
+# component tests; the check that libbench marks the gate where configure
+# selected the requests runs no tool and is a unit test.
 # ------------------------------------------------------------------------------
 
 vernier_add_gtest(

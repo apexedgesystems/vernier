@@ -422,7 +422,10 @@ valgrind's callgrind runs the process, and valgrind does not run this one`,
   (`--gtest_filter=CallgrindProfiler.JoinV0`), 21,348,746 instructions for its
   ten measured calls, and 10,671 fewer with `--profile-test-timeout 0`: the
   watchdog's arming falls inside the window, most of it the dynamic linker
-  binding the functions it calls for the first time.
+  binding the functions it calls for the first time. In a library built without
+  valgrind's client requests `callgrind_control` does the switching: the profile
+  then holds the windows alone only with that command on `PATH`, valgrind's
+  gdbserver on (no `--vgdb=no`) and `--instr-atstart=no`.
 
 - **Functions named `???` and no source lines.** The binary has no line tables:
   it was stripped, or the example was built without its `-g`.
@@ -502,14 +505,20 @@ the join functions and the allocator.
   (see [If It Does Not Match](#if-it-does-not-match)), and fails, with the
   run's output, when a counting run does not reach its worker.
 - The `callgrind` label also runs the tests that hold the callgrind backend to
-  its hint: in `CallgrindWindowHintTest`, run the way the hint says, the
-  profile holds the measured calls and none of the work before or after them,
-  also with valgrind's gdbserver off, without `--instr-atstart=no` and with no
-  `callgrind_control` on `PATH` (three tests of their own); in
-  `CallgrindWindowRunnerTest`, wrapped the way `bench run` wraps a benchmark
-  (the test sets up that wrap itself; it does not run the CLI), it holds the
-  whole process; and in `CallgrindWindowAnalyzeTest`, under that wrap with
-  `--profile-analyze`, the benchmark leaves the annotation to `bench run`.
+  its hint: `CallgrindWindowHintTest`, run the way the hint says, and one test
+  each with valgrind's gdbserver off, without `--instr-atstart=no` and with no
+  `callgrind_control` on `PATH`. Where the library has valgrind's client
+  requests, each profile holds the measured calls and none of the work before
+  or after them. Where it has none, the gdbserver and `--instr-atstart=no` tests
+  skip, and the other two go by `callgrind_control`: the same profile where the
+  run finds it on `PATH`, and otherwise the whole process, which the run says.
+  Three tests run a probe without the requests in every build and go by
+  `callgrind_control` too; without `--instr-atstart=no` its profile also holds
+  the work before the first measured call. In `CallgrindWindowRunnerTest`,
+  wrapped the way `bench run` wraps a benchmark (the test sets up that wrap
+  itself; it does not run the CLI), the profile holds the whole process; and in
+  `CallgrindWindowAnalyzeTest`, under that wrap with `--profile-analyze`, the
+  benchmark leaves the annotation to `bench run`.
   Where valgrind cannot read the probe or its symbols, and in an
   address-sanitizer build, they skip; `ctest -V` prints the reason, in
   valgrind's own words where it has them.

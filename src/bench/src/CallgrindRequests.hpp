@@ -2,10 +2,9 @@
 #define VERNIER_CALLGRINDREQUESTS_HPP
 /**
  * @file CallgrindRequests.hpp
- * @brief libbench's callgrind client requests (CallgrindRequests.cpp, the one
- *        place it includes valgrind's callgrind.h): the callgrind backend
- *        switches the recording of a wrap started by hand from inside the
- *        process with them. Outside callgrind, each request does nothing.
+ * @brief libbench's callgrind client requests: the callgrind backend switches
+ *        the recording of a wrap started by hand from inside the process with
+ *        them. Outside callgrind, each request does nothing.
  *
  * Internal to libbench; not installed.
  */
@@ -14,8 +13,7 @@ namespace vernier {
 namespace bench {
 namespace callgrind {
 
-/// Whether this build compiled the requests in: every build does, from the
-/// copy of callgrind.h that libbench carries, unless NVALGRIND is defined.
+/// Whether this build compiled the requests in (VERNIER_USE_VALGRIND_REQUESTS).
 [[nodiscard]] bool requestsBuiltIn() noexcept;
 
 /// The first call in a process drops what callgrind has counted so far

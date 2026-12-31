@@ -86,6 +86,21 @@ option(VERNIER_USE_CUPTI "Collect CUPTI kernel records in GPU builds when the to
 # Off builds the GPU harness without NVML, so it samples no GPU clock, power or
 # temperature. A system without NVML builds the same way.
 option(VERNIER_USE_NVML "Sample GPU clocks, power and temperature through NVML when found" ON)
+# Without valgrind's client requests, a callgrind wrap started by hand holds the
+# measured windows alone only with --instr-atstart=no, callgrind_control and
+# valgrind's gdbserver, and helgrind can report contentionRun's start gate.
+set(VERNIER_USE_VALGRIND_REQUESTS
+    AUTO
+    CACHE STRING
+          "Make valgrind's client requests: AUTO (if its headers work) | ON (required) | OFF"
+)
+set_property(CACHE VERNIER_USE_VALGRIND_REQUESTS PROPERTY STRINGS AUTO ON OFF)
+if (NOT VERNIER_USE_VALGRIND_REQUESTS MATCHES "^(AUTO|ON|OFF)$")
+  message(
+    FATAL_ERROR
+      "VERNIER_USE_VALGRIND_REQUESTS is AUTO, ON or OFF, not '${VERNIER_USE_VALGRIND_REQUESTS}'"
+  )
+endif ()
 option(PROJECT_BUILD_DOCS "Enable Doxygen doc targets" ON)
 option(ENABLE_CLANG_TIDY "Enable clang-tidy integration" OFF)
 

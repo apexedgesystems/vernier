@@ -52,6 +52,9 @@ the tracer is elevated, and the test and its output files stay yours.
 **Nsight Compute.** GPU performance counters are restricted to
 administrators on Jetson, so `--profile ncu` runs under `sudo`.
 
+**valgrind.** The valgrind backends run its tools, and Vernier is built with
+its headers where it is installed: `sudo apt install valgrind`.
+
 **Rust toolchain.** Needed once to build the `bench` CLI (`cargo` on PATH).
 
 **Python tools.** The build (tools on) makes the Python tools, `bench-plot` for

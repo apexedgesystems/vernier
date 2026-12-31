@@ -88,9 +88,11 @@ std::optional<ReadinessResult> parseHelgrindMode(const std::string& profileArgs,
  * @brief The helgrind backend's readiness decision for @p request in @p ctx.
  *
  * The doctor's scopes probe the selected tool's start (drd as drd); a run
- * reads its own memory map for that tool. --profile-analyze is an
- * analysis-stage error: the tool's log is the report. On success the
- * result's plan is a ValgrindPlan.
+ * reads its own memory map for that tool. In a libbench built without
+ * valgrind's client requests helgrind is a caveat: it can report
+ * contentionRun's start gate. --profile-analyze is an analysis-stage error:
+ * the tool's log is the report. On success the result's plan is a
+ * ValgrindPlan.
  */
 ReadinessResult checkHelgrindRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
 

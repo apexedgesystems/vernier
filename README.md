@@ -312,7 +312,17 @@ See [tools/README.md](tools/README.md) for full CLI documentation.
 - CUDA toolkit 12+ (GPU benchmarking, NVTX ranges with CMake 3.25+, CUPTI,
   Compute Sanitizer)
 - gperftools (`gperf` backend)
-- valgrind (`callgrind` / `massif` / `memcheck` / `helgrind` backends)
+- valgrind (`callgrind` / `massif` / `memcheck` / `helgrind` backends). Without
+  it `bench doctor` fails those rows and says how to install it. Where its
+  headers work for the target (3.25 or newer for RISC-V), the library is built
+  with valgrind's client requests. Configure decides that with the settings it
+  has, and says why where it leaves them out; where only a source meets
+  `NVALGRIND`, valgrind's macro that compiles them out, its compile says so. The
+  doctor warns what `callgrind` and `helgrind` lose until the library is rebuilt
+  with them. With `-DVERNIER_USE_VALGRIND_REQUESTS=ON` the build has them or
+  stops: at configure where the headers cannot make them for the target, in the
+  compile where `NVALGRIND` reaches a source that makes them. `OFF` leaves them
+  out
 - bpftrace (`bpftrace` and `offcpu` backends; needs root + tracefs)
 - heaptrack (`heaptrack` backend -- heap allocations and their call stacks)
 - a jemalloc built with profiling (`--enable-prof`), for the `jemalloc` backend,
@@ -440,7 +450,6 @@ vernier/
     bench/                    Benchmarking library (perf, GPU harness, profilers)
       inc/                    Public headers (Perf.hpp, PerfGpu.hpp, Nvtx.hpp, profilers)
       src/                    Profiler implementations + CUPTI collector
-      third_party/            valgrind's client-request headers, unmodified
       bpf/                    bpftrace scripts (write / fsync / wakeup latency, CPU migrations)
       utst/                   Unit tests
       dtst/                   Component tests (backend and probe lifecycles)
@@ -463,9 +472,7 @@ vernier/
 
 ## 10. License
 
-MIT License. See [LICENSE](LICENSE) for details. The valgrind headers in
-`src/bench/third_party/valgrind/` keep the BSD-style license at the top of
-each file ([third-party source](src/bench/third_party/README.md)).
+MIT License. See [LICENSE](LICENSE) for details.
 
 ---
 

@@ -6,12 +6,16 @@
 #                 -DCONSUMER_DIR=<consumer project> -DWORK_DIR=<dir>
 #                 -DGENERATOR=<name> [-DMAKE_PROGRAM=<path>]
 #                 -DC_COMPILER=<path> -DCXX_COMPILER=<path> -DJOBS=<n>
+#                 -DVERNIER_USE_VALGRIND_REQUESTS=<ON|OFF>
+#                 [-DVALGRIND_INCLUDE_DIR=<dir>] -DOUTER_REQUESTS=<ON|OFF>
 #                 -P InstallConsumer_test.cmake
 #
 # 1. GTest is built from its source and installed to a prefix of its own: the
 #    package finds GTest, so a consumer has one installed.
 # 2. This tree is configured with a CMAKE_INSTALL_INCLUDEDIR other than the
-#    default, bench and monitor are built and installed to a stage prefix, and
+#    default and the VERNIER_USE_VALGRIND_REQUESTS given. Its cache must hold
+#    OUTER_REQUESTS: whether the build under test makes valgrind's client
+#    requests. bench and monitor are built and installed to a stage prefix, and
 #    the prefix is then moved, so no path recorded at install time is left.
 # 3. The installed include directory holds each bench and monitor header once,
 #    at the path it has in the source tree, under the vernier root.
@@ -46,6 +50,8 @@ foreach (
   C_COMPILER
   CXX_COMPILER
   JOBS
+  VERNIER_USE_VALGRIND_REQUESTS
+  OUTER_REQUESTS
 )
   if (NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
     message(FATAL_ERROR "InstallConsumer_test.cmake: -D${_var}=... is required")
@@ -70,6 +76,12 @@ if (DEFINED MAKE_PROGRAM AND NOT MAKE_PROGRAM STREQUAL "")
   list(APPEND _toolchain -DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM})
 endif ()
 set(_toolchain_c ${_toolchain} -DCMAKE_C_COMPILER=${C_COMPILER})
+
+# Its choice about valgrind's client requests goes to vernier's build alone.
+set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=${VERNIER_USE_VALGRIND_REQUESTS})
+if (VALGRIND_INCLUDE_DIR)
+  list(APPEND _valgrind_requests -DVALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR})
+endif ()
 
 set(_clean_env --unset=CPATH --unset=C_INCLUDE_PATH --unset=CPLUS_INCLUDE_PATH --unset=LIBRARY_PATH
                --unset=LD_LIBRARY_PATH
@@ -130,8 +142,17 @@ run_step(
   -DVERNIER_BUILD_GPU=OFF
   -DVERNIER_BUILD_TOOLS=OFF
   -DPROJECT_BUILD_DOCS=OFF
+  ${_valgrind_requests}
   -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${GTEST_SOURCE_DIR}
 )
+file(STRINGS "${WORK_DIR}/vernier-build/CMakeCache.txt" _found
+     REGEX "^VERNIER_USE_VALGRIND_REQUESTS:"
+)
+if (NOT _found MATCHES "=${OUTER_REQUESTS}$")
+  message(FATAL_ERROR "InstallConsumer: vernier was configured with '${_found}', not the build "
+                      "under test's ${OUTER_REQUESTS}\nwork directory kept: ${WORK_DIR}"
+  )
+endif ()
 run_step(
   vernier_build
   "${CMAKE_COMMAND}"

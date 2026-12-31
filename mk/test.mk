@@ -228,7 +228,8 @@ test-rig: debug
 define _heap_configure
 	$(call log,test,Configuring the heap-profiling tree ($(HEAP_BUILD_DIR)))
 	@cmake --preset $(HOST_DEBUG_PRESET) -B "$(HEAP_BUILD_DIR)" $(CMAKE_VERBOSE_FLAG) \
-	  -DVERNIER_LINK_TCMALLOC=ON -DVERNIER_BUILD_GPU=OFF -DVERNIER_BUILD_TOOLS=OFF
+	  $(CMAKE_EXTRA_ARGS) -DVERNIER_LINK_TCMALLOC=ON -DVERNIER_BUILD_GPU=OFF \
+	  -DVERNIER_BUILD_TOOLS=OFF
 endef
 
 # Allocator-dependent unit tests, built with tcmalloc (VERNIER_LINK_TCMALLOC=ON):
@@ -305,7 +306,7 @@ cuda-check:
 	  || { printf '%s\n' '$(_cuda_check_needs_nvcc)' >&2; exit 1; }
 	$(call log,cuda,Configuring build/cuda-check in the shipped configuration)
 	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check --fresh $(CMAKE_VERBOSE_FLAG) \
-	  -DVERNIER_BUILD_TOOLS=OFF -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+	  $(CMAKE_EXTRA_ARGS) -DVERNIER_BUILD_TOOLS=OFF -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
 	$(call log,cuda,Building every CUDA target)
 	@cmake --build build/cuda-check -j$(NUM_JOBS) --target $(CUDA_TARGETS)
 	@grep -qE '"command": .*-DCOMPAT_CUPTI_AVAILABLE=1 .*CuptiCollector\.cu' \
@@ -316,8 +317,8 @@ cuda-check:
 	  || { printf '%s\n' '$(_cuda_check_no_nvml)' >&2; exit 1; }
 	$(call log,cuda,Configuring build/cuda-check-nonvml without NVML)
 	@cmake --preset $(HOST_DEBUG_PRESET) -B build/cuda-check-nonvml --fresh \
-	  $(CMAKE_VERBOSE_FLAG) -DVERNIER_BUILD_TOOLS=OFF -DVERNIER_USE_NVML=OFF \
-	  -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+	  $(CMAKE_VERBOSE_FLAG) $(CMAKE_EXTRA_ARGS) -DVERNIER_BUILD_TOOLS=OFF \
+	  -DVERNIER_USE_NVML=OFF -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
 	@cmake --build build/cuda-check-nonvml -j$(NUM_JOBS) --target $(CUDA_NODEVICE_TARGETS)
 	$(call log,cuda,Running the unit cases that need no device)
 	@cd build/cuda-check-nonvml && $(RUN_SELECTION) patterns --no-skips '$(CUDA_NODEVICE_TESTS)'

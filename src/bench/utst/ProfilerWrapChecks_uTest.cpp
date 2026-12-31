@@ -434,10 +434,12 @@ TEST(ValgrindDoctor, EachToolIsProbedAsRequested) {
                 requestFor("helgrind", ReadinessScope::PREFLIGHT, "drd"), CTX)
                 .cause,
             ReadinessCause::READY);
+  // A libbench without callgrind's client requests has a stated limitation.
   EXPECT_EQ(vernier::bench::checkCallgrindRequest(
                 requestFor("callgrind", ReadinessScope::DEFAULT_INVENTORY), CTX)
                 .cause,
-            ReadinessCause::READY);
+            vernier::bench::callgrind::requestsBuiltIn() ? ReadinessCause::READY
+                                                         : ReadinessCause::CAVEAT);
   EXPECT_EQ(vernier::bench::checkMemcheckRequest(
                 requestFor("memcheck", ReadinessScope::PREFLIGHT, "track-origins"), CTX)
                 .cause,
@@ -558,6 +560,10 @@ TEST(ValgrindAnalysis, CallgrindAnalyzeInTheDoctorNeedsTheAnnotator) {
   EXPECT_TRUE(WITHOUT.collectionReady());
   const std::string ANNOTATE = dir.install("fake_pprof.sh", "callgrind_annotate");
   const ReadinessResult WITH = vernier::bench::checkCallgrindRequest(REQUEST, dir.context());
+  if (!vernier::bench::callgrind::requestsBuiltIn()) {
+    EXPECT_EQ(WITH.cause, ReadinessCause::CAVEAT) << "the row says what this libbench lacks";
+    return;
+  }
   EXPECT_EQ(WITH.cause, ReadinessCause::READY);
   EXPECT_NE(
       WITH.report.message.find("annotates the profile after the process exits with " + ANNOTATE),
@@ -597,22 +603,18 @@ TEST(ValgrindAnalysis, CallgrindManualWrapCannotAnnotate) {
 /* ----------------------------- Callgrind's Window ----------------------------- */
 
 /**
- * @test Every libbench has callgrind's client requests, from the callgrind.h
- * it carries, whatever its build machine has installed: only NVALGRIND, the
- * way to compile them out, leaves the window to callgrind_control.
+ * @test libbench has callgrind's client requests where configure selected them
+ * (VERNIER_USE_VALGRIND_REQUESTS); without them the window is left to
+ * callgrind_control.
  */
-TEST(CallgrindWindowCheck, RequestsBuiltInUnlessBuiltWithNvalgrind) {
-#if defined(NVALGRIND)
-  EXPECT_FALSE(vernier::bench::callgrind::requestsBuiltIn());
-#else
-  EXPECT_TRUE(vernier::bench::callgrind::requestsBuiltIn());
-#endif
+TEST(CallgrindWindowCheck, RequestsBuiltInWhereSelected) {
+  EXPECT_EQ(vernier::bench::callgrind::requestsBuiltIn(), BENCH_HAS_VALGRIND_REQUESTS != 0);
 }
 
 /**
  * @test A wrap started by hand with callgrind_control on PATH switches the
  * window: ready with callgrind's client requests; a caveat naming valgrind's
- * gdbserver in a build with NVALGRIND, which switches with callgrind_control.
+ * gdbserver in a build without them, which switches with callgrind_control.
  */
 TEST(CallgrindWindowCheck, ManualWrapWithControlToggles) {
   FakeToolDir dir;
@@ -634,7 +636,7 @@ TEST(CallgrindWindowCheck, ManualWrapWithControlToggles) {
 
 /**
  * @test Without callgrind_control a wrap started by hand still has its window
- * switched with callgrind's client requests; in a build with NVALGRIND it
+ * switched with callgrind's client requests; in a build without them it
  * cannot be: a caveat, and no toggling.
  */
 TEST(CallgrindWindowCheck, ManualWrapWithoutControlSwitchesWithRequests) {
@@ -669,7 +671,7 @@ TEST(CallgrindWindowCheck, BenchRunsWrapIsLeftAlone) {
 /**
  * @test The printed wrap opens the window with --instr-atstart=no only when it
  * can be switched: always with callgrind's client requests, and in a build
- * with NVALGRIND when callgrind_control is on PATH.
+ * without them when callgrind_control is on PATH.
  */
 TEST(CallgrindWindowCheck, WrapCommandOpensTheWindowWhenItCan) {
   FakeToolDir dir;

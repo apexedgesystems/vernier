@@ -221,6 +221,28 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       libunwind-dev
 
 # ==============================================================================
+# Valgrind client-request headers
+# ==============================================================================
+# The benchmark library makes valgrind's client requests through these three
+# headers. They come from valgrind's release because Ubuntu's package (3.22) has
+# no RISC-V; /usr/local is searched before the package's /usr. Each of the three
+# is under the BSD-style license at its top; nothing else of valgrind (GPL) is
+# kept. Python unpacks the archive: build-base has no bzip2.
+ARG VALGRIND_VERSION=3.28.0
+ARG VALGRIND_SHA256=9f7a18d128f05d3a80fea53e6953f34aad7200a425ceaee46099a8a798a7dd9c
+RUN wget --progress=dot:giga --tries=5 --retry-connrefused \
+      --retry-on-http-error=429,500,502,503,504 --waitretry=15 --timeout=30 \
+      -O /tmp/valgrind.tar.bz2 \
+      "https://sourceware.org/pub/valgrind/valgrind-${VALGRIND_VERSION}.tar.bz2" && \
+    echo "${VALGRIND_SHA256}  /tmp/valgrind.tar.bz2" | sha256sum -c && \
+    python3 -m tarfile --filter data -e /tmp/valgrind.tar.bz2 /tmp && \
+    install -D -m 644 -t /usr/local/include/valgrind \
+      "/tmp/valgrind-${VALGRIND_VERSION}/include/valgrind.h" \
+      "/tmp/valgrind-${VALGRIND_VERSION}/callgrind/callgrind.h" \
+      "/tmp/valgrind-${VALGRIND_VERSION}/helgrind/helgrind.h" && \
+    rm -rf /tmp/valgrind.tar.bz2 "/tmp/valgrind-${VALGRIND_VERSION}"
+
+# ==============================================================================
 # User Setup Scripts
 # ==============================================================================
 # Defined here so every downstream image (builders off build-base and dev shells

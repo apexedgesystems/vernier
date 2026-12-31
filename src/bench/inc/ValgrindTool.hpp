@@ -189,6 +189,11 @@ struct ValgrindPlan final : ReadinessPlan {
  * doctor's scopes (whose process is never wrapped), decideRuntime() at the
  * runtime scope on @p identity, or, when it is null, on the map of @p ctx's
  * process.
+ *
+ * In a libbench built without valgrind's client requests
+ * (VERNIER_USE_VALGRIND_REQUESTS) a READY helgrind is a CAVEAT that says what
+ * is lost, and so is a READY callgrind at the doctor's scopes: what a run of
+ * callgrind loses, its own backend says (checkCallgrindRequest()).
  */
 [[nodiscard]] ReadinessResult decideCollection(const std::string& backend, const ValgrindMode& mode,
                                                const ReadinessRequest& request,
@@ -199,7 +204,8 @@ struct ValgrindPlan final : ReadinessPlan {
 /**
  * @brief @p collection with the request's analysis decided as @p analysis:
  * an analysis-stage Error replaces the result and keeps its plan, so the
- * capture still runs and the run fails at its end.
+ * capture still runs and the run fails at its end. A CAVEAT's limitation stays
+ * with its remedy, in the Error's hint.
  */
 [[nodiscard]] ReadinessResult withAnalysis(ReadinessResult collection, ReadinessResult analysis);
 

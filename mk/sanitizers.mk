@@ -66,13 +66,13 @@ _sanitizer_component_class = --class component --include '^$(COMPONENT_LABEL)$$'
                              --exclude '^($(COVERAGE_LABEL)|$(RIG_LABEL))$$'
 _sanitizer_classed         = --classed '^($(UNIT_LABEL)|$(COMPONENT_LABEL))$$'
 
-# Configure build/<sanitizer> with one sanitizer and build a selection's
-# targets there.
+# Configure build/<sanitizer> with one sanitizer, after CMAKE_EXTRA_ARGS, and
+# build a selection's targets there.
 # Usage: $(call _sanitizer_build,sanitizer,display name,class,targets)
 define _sanitizer_build
 	$(call log,$(1),Configuring build/$(1) with $(2))
 	@cmake --preset $(HOST_DEBUG_PRESET) -B "build/$(1)" --fresh $(CMAKE_VERBOSE_FLAG) \
-	  -DSANITIZER=$(1) -DVERNIER_BUILD_GPU=OFF -DVERNIER_BUILD_TOOLS=OFF
+	  $(CMAKE_EXTRA_ARGS) -DSANITIZER=$(1) -DVERNIER_BUILD_GPU=OFF -DVERNIER_BUILD_TOOLS=OFF
 	$(call log,$(1),Building the programs of the $(3) selection)
 	@cmake --build "build/$(1)" -j$(NUM_JOBS) --target $(4)
 endef

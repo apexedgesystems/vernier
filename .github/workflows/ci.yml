@@ -15,6 +15,10 @@
 # The rust/python tests run on the lean build tier (vernier.build.cpu) -- the
 # same tier the release builds with. The C++ job stays on the dev image (its
 # perf tests exercise the profiler backends that only dev-base ships).
+#
+# Every job that builds the library requires valgrind's client requests
+# (VERNIER_USE_VALGRIND_REQUESTS=ON): an image without valgrind's headers stops
+# at configure instead of building the library without them.
 # ==============================================================================
 name: CI
 
@@ -222,7 +226,7 @@ jobs:
       # which then keeps its own environment and never adopts a tools/py/.venv
       # in the checkout.
       - name: Build (debug, CPU only)
-        run: docker compose run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"
+        run: docker compose run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make debug CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF -DVERNIER_USE_VALGRIND_REQUESTS=ON"
 
       - name: ccache stats (post-build)
         run: docker compose run --rm -T dev ccache -s
@@ -240,7 +244,7 @@ jobs:
       # it: the unit tests that depend on heap profiling run only there (their
       # component cases run in the nightly workflow).
       - name: Run heap-profiling unit tests
-        run: docker compose run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make test-heap
+        run: docker compose run --rm -T -e POETRY_VIRTUALENVS_IN_PROJECT=false dev make test-heap CMAKE_EXTRA_ARGS="-DVERNIER_USE_VALGRIND_REQUESTS=ON"
 
   # ----------------------------------------------------------------------------
   # Rust tests and lint -- cargo test, then clippy, on the lean build tier
@@ -390,7 +394,7 @@ jobs:
           $COMPOSE build dev
 
       - name: AddressSanitizer selection
-        run: docker compose run --rm -T dev make asan
+        run: docker compose run --rm -T dev make asan CMAKE_EXTRA_ARGS="-DVERNIER_USE_VALGRIND_REQUESTS=ON"
 
   # ----------------------------------------------------------------------------
   # CUDA compile and device-free tests -- make cuda-check on the lean CUDA tier,
@@ -447,7 +451,7 @@ jobs:
           $COMPOSE build build-cuda
 
       - name: CUDA compile and device-free tests
-        run: $COMPOSE run --rm -T ci-build-cuda make cuda-check
+        run: $COMPOSE run --rm -T ci-build-cuda make cuda-check CMAKE_EXTRA_ARGS="-DVERNIER_USE_VALGRIND_REQUESTS=ON"
 
   # ----------------------------------------------------------------------------
   # Image graph check -- prove the platform leaves still build.
