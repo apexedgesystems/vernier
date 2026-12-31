@@ -18,8 +18,11 @@
  *  - The helper defines timer_settime() itself, recording each call and
  *    passing it on to the C library's; one case reads the order of the timer
  *    engine's calls from it.
- *  - The cases in this process arm through a measured loop for 30 s or more
- *    and read the watchdog's flag; none waits for it.
+ *  - The PerfWatchdogTest cases in this process arm through a measured loop
+ *    for 30 s or more and read the watchdog's flag; none waits for it.
+ *  - The PerfWatchdogEngineTest cases arm in this process, each in both
+ *    engines, and wait 0.2 s past a deadline that must not fire: one that
+ *    fires ends the test program with exit status 2.
  *  - The valgrind cases run the helper through the line `bench run` writes:
  *    one four times under callgrind, under a second each; four once each,
  *    a hung loop with a thread of its own under callgrind or memcheck, about
@@ -56,6 +59,7 @@
 #include <iterator>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1016,4 +1020,80 @@ TEST(PerfWatchdogTest, ThrowingCallbackTurnsTheWatchdogOff) {
   const auto ROW = PerfRegistry::instance().take();
   ASSERT_TRUE(ROW.has_value()) << "the next case published no row";
   EXPECT_EQ(ROW->testName, "Watchdog.Next");
+}
+
+namespace {
+
+/// A deadline the engine cases set and then replace, cancel or disarm.
+constexpr std::chrono::milliseconds DEADLINE{150};
+
+/// Waits until DEADLINE has passed.
+void passDeadline() { std::this_thread::sleep_for(DEADLINE + std::chrono::milliseconds(50)); }
+
+} // namespace
+
+/**
+ * The watchdog's entries in each engine: a process with one thread takes the
+ * timer, where it is built; one that has started another takes the thread and
+ * does not go back, so the single-threaded case is the first of the two.
+ */
+class PerfWatchdogEngineTest : public ::testing::TestWithParam<bool> {
+protected:
+  void SetUp() override {
+    if (GetParam()) {
+      std::thread([] {}).join(); // glibc counts the process multi-threaded from here on
+    }
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(Process, PerfWatchdogEngineTest, ::testing::Bool(), [](const auto& info) {
+  return info.param ? "Threaded" : "SingleThreaded";
+});
+
+/**
+ * @test Zero through the seconds entry sets no deadline and cancels one that is
+ * set. The flag says armed until disarm(), whatever the timeout. A caller may
+ * take the entry's address: arm names one function.
+ */
+TEST_P(PerfWatchdogEngineTest, ZeroSecondsCancel) {
+  const auto ARM = &perf_watchdog::arm;
+  ARM("Engine.Zero", "demo", 0U);
+  perf_watchdog::armFor("Engine.Cancelled", "demo", DEADLINE);
+  ARM("Engine.Zero", "demo", 0U);
+  passDeadline();
+  EXPECT_TRUE(perf_watchdog::g_armed.load());
+  perf_watchdog::disarm();
+  EXPECT_FALSE(perf_watchdog::g_armed.load());
+}
+
+/** @test A later arming replaces the deadline: the earlier one passes and ends nothing. */
+TEST_P(PerfWatchdogEngineTest, LaterArmingReplacesTheDeadline) {
+  perf_watchdog::armFor("Engine.Replaced", "demo", DEADLINE);
+  perf_watchdog::arm("Engine.Later", "demo", 30U);
+  passDeadline();
+  perf_watchdog::disarm();
+}
+
+/** @test A disarmed deadline passes and ends nothing. */
+TEST_P(PerfWatchdogEngineTest, DisarmStopsTheDeadline) {
+  perf_watchdog::armFor("Engine.Disarmed", "demo", DEADLINE);
+  perf_watchdog::disarm();
+  passDeadline();
+}
+
+/**
+ * @test A deadline that passes ends the process with exit status 2, naming the
+ * case and the profiler. Through armFor(): the seconds entry's shortest is one
+ * second, which HungLoopEndsWithStatusTwo waits for.
+ */
+TEST_P(PerfWatchdogEngineTest, PassedDeadlineEndsTheProcess) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe"); // the child takes its engine as this process did
+  EXPECT_EXIT(
+      {
+        perf_watchdog::armFor("Engine.Passed", "demo", std::chrono::milliseconds(10));
+        for (;;) {
+          ::pause();
+        }
+      },
+      ::testing::ExitedWithCode(2), "test 'Engine.Passed' under --profile demo exceeded");
 }

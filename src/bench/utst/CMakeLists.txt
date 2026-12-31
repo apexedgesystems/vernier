@@ -54,8 +54,8 @@ set(UNIT_TEST_SOURCES
 # end in either engine (a deadline, a re-arm, a fork, the signal mask, a
 # blocked, taken or foreign signal, a process that starts a thread, a thread
 # that cannot start, the threads of a run, its thread's name, under callgrind
-# and helgrind), whatever they take; the three that check it in-process are
-# unit. PerfContentionTest's cases are component too: they start real workers
+# and helgrind), whatever they take; those that check it in-process are unit.
+# PerfContentionTest's cases are component too: they start real workers
 # and take a run through a worker that throws or cannot start (under a
 # resource limit) to the abort hook. So are five perf checks, named below,
 # that take the stand-in perf through its probes or a launch, and three gperf

@@ -253,7 +253,8 @@ namespace perf_watchdog {
 /// not record (ProfilerOffCpu.hpp).
 inline constexpr const char* WATCH_THREAD = "vernier-watch";
 
-/// Whether a measured loop is under the watchdog: set by arm(), cleared by disarm().
+/// Set by arm() and cleared by disarm(). It says which came last, not that a
+/// deadline is running: arm() with a timeout of 0 sets it and leaves none.
 inline std::atomic<bool> g_armed{false};
 
 // Writes the whole buffer to stderr, resuming after a short write or EINTR.
@@ -554,9 +555,6 @@ inline bool armTimer(const char* testName, const char* profileTool,
   struct itimerspec when{};
   when.it_value.tv_sec = static_cast<time_t>(NS / 1000000000LL);
   when.it_value.tv_nsec = static_cast<long>(NS % 1000000000LL);
-  if (when.it_value.tv_sec == 0 && when.it_value.tv_nsec <= 0) {
-    when.it_value.tv_nsec = 1; // a zero value would disarm the timer
-  }
   if (::timer_settime(state.timer, 0, &when, nullptr) != 0) {
     state.armed.store(false, std::memory_order_relaxed);
     return false;
@@ -579,16 +577,31 @@ inline void disarmTimer() {
 
 #endif // VERNIER_WATCHDOG_TIMER
 
+// Stops the deadline of the engine that has one.
+inline void cancelDeadline() {
+#if VERNIER_WATCHDOG_TIMER
+  disarmTimer();
+#endif
+  disarmThread();
+}
+
 /**
  * @brief Arm the watchdog: unless disarm() comes first, @p timeout from now
  * it writes its message naming @p testName and @p profileTool ("?" for a null
- * name) and ends the process with exit status 2. A later arm() replaces the
- * deadline and the names. The engine is chosen at each arming (see the
- * namespace's comment). When it is the thread and the thread cannot be
- * started, throws std::system_error; nothing is armed then.
+ * name) and ends the process with exit status 2. A later arming replaces the
+ * deadline and the names; a timeout of zero cancels the deadline and sets
+ * none, as alarm(0) does. The program's own alarm() is not touched. The engine
+ * is chosen at each arming (see the namespace's comment). When it is the
+ * thread and the thread cannot be started, throws std::system_error; nothing
+ * is armed then.
  */
-inline void arm(const char* testName, const char* profileTool,
-                std::chrono::steady_clock::duration timeout) {
+inline void armFor(const char* testName, const char* profileTool,
+                   std::chrono::steady_clock::duration timeout) {
+  if (timeout <= timeout.zero()) {
+    cancelDeadline();
+    g_armed.store(true, std::memory_order_relaxed);
+    return;
+  }
 #if VERNIER_WATCHDOG_TIMER
   if (__libc_single_threaded != 0 && armTimer(testName, profileTool, timeout)) {
     g_armed.store(true, std::memory_order_relaxed);
@@ -600,18 +613,15 @@ inline void arm(const char* testName, const char* profileTool,
   g_armed.store(true, std::memory_order_relaxed);
 }
 
-/** @brief arm() for @p timeoutSecs whole seconds, as --profile-test-timeout gives them. */
+/** @brief armFor() with @p timeoutSecs whole seconds, as --profile-test-timeout gives them. */
 inline void arm(const char* testName, const char* profileTool, unsigned int timeoutSecs) {
-  arm(testName, profileTool, std::chrono::seconds(timeoutSecs));
+  armFor(testName, profileTool, std::chrono::seconds(timeoutSecs));
 }
 
 /** @brief Disarm the watchdog: its timer stops, or its thread parks until the next arm(). */
 inline void disarm() {
   g_armed.store(false, std::memory_order_relaxed);
-#if VERNIER_WATCHDOG_TIMER
-  disarmTimer();
-#endif
-  disarmThread();
+  cancelDeadline();
 }
 
 } // namespace perf_watchdog
