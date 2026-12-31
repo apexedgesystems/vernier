@@ -19,12 +19,11 @@ pub enum BenchmarkExit {
     /// Exited with this nonzero status (a test failed, a flag was refused, the
     /// watchdog fired, ...); 4 only in a run that asked for no profile.
     Status(i32),
-    /// Exited with status 4 in a run that asked for a profile (`--profile`, or
-    /// `--capture-um` after `--`): the tests passed, and a profile failed or a
-    /// limit was not checked. The text names the profile. One case it cannot
-    /// tell: a limit that was not checked, set in the benchmark's code or by a
-    /// flag, beside a profile that succeeded; the benchmark's own closing line,
-    /// above the text, names the limit.
+    /// Exited with status 4 in a run that asked for a profile (`--profile`): the
+    /// tests passed, and a profile failed or a limit was not checked. The text
+    /// names the profile. One case it cannot tell: a limit that was not checked,
+    /// set in the benchmark's code or by a flag, beside a profile that succeeded;
+    /// the benchmark's own closing line, above the text, names the limit.
     ProfileFailed,
     /// Ended by this signal.
     Signal(i32),

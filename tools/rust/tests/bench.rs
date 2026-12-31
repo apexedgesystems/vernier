@@ -2356,7 +2356,8 @@ fn run_blames_a_profile_for_status_4_where_it_asked_for_one() {
     for (request, what) in [
         ("--profile nosuch", profile),
         ("-- --profile nosuch", profile),
-        ("-- --capture-um", profile),
+        ("-- --capture-um", ""),
+        ("-- --min-level --capture-um", ""),
         ("-- --profile nosuch --min-level --min-speedup", profile),
         ("--profile nosuch -- --min-speedup 10", profile),
         ("-- --min-speedup 10", ""),

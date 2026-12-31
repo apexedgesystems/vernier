@@ -458,8 +458,8 @@ Status 4 means the tests passed, and a profile failed or a limit was not
 checked: a `--profile` request, unified-memory counters (`--capture-um`) that
 could not be recorded, or a `--min-speedup` or `--max-transfer-overhead` with
 nothing to compare. The benchmark's own `[profile]` report, printed just above,
-lists each. Where the run asked for a profile (`--profile`, or `--capture-um`
-after `--`), `bench` ends with the third line above, and otherwise with
+lists each. Where the run asked for a profile (`--profile`), `bench` ends with
+the third line above, and otherwise with
 `Error: the benchmark exited with status 4`. A limit that was not checked beside
 a profile that succeeded, such as one set in the benchmark's code, gets the
 third line too, and the report names the limit. A benchmark run directly exits
