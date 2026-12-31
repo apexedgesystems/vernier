@@ -361,12 +361,11 @@ ReadinessResult withAnalysis(ReadinessResult collection, ReadinessResult analysi
   if (!collection.collectionReady() || analysis.report.status != EnvReport::Status::Error) {
     return collection;
   }
-  // The capture still runs, so what its own report warns of still holds. It goes
-  // into the hint, as a run's closing summary repeats the message.
-  const EnvReport& CAPTURE = collection.report;
-  if (CAPTURE.status == EnvReport::Status::Warning) {
-    analysis.report.hint += " The capture comes with a warning: " + CAPTURE.message + "." +
-                            (CAPTURE.hint.empty() ? "" : " " + CAPTURE.hint);
+  // The capture still runs, so a limitation its own report states still holds. It
+  // goes into the hint, as a run's closing summary repeats the message.
+  if (collection.cause == ReadinessCause::CAVEAT) {
+    analysis.report.hint += " The capture comes with a warning: " + collection.report.message +
+                            ". " + collection.report.hint;
   }
   analysis.plan = std::move(collection.plan);
   analysis.context = std::move(collection.context);

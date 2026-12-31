@@ -204,8 +204,8 @@ struct ValgrindPlan final : ReadinessPlan {
 /**
  * @brief @p collection with the request's analysis decided as @p analysis:
  * an analysis-stage Error replaces the result and keeps its plan, so the
- * capture still runs and the run fails at its end. What the collection warned
- * of stays with its remedy, in the Error's hint.
+ * capture still runs and the run fails at its end. A CAVEAT's limitation stays
+ * with its remedy, in the Error's hint.
  */
 [[nodiscard]] ReadinessResult withAnalysis(ReadinessResult collection, ReadinessResult analysis);
 
