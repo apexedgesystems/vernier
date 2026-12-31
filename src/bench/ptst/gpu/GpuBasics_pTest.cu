@@ -263,8 +263,12 @@ PERF_GPU_TEST(GpuBasics, CaptureSwitches) {
                             .withLaunchConfig(grid, block)
                             .measure();
 
-    // y starts at 1 in every repeat, and each launch adds 2.5 * 2
-    EXPECT_FLOAT_EQ(h_out[0], 1.0f + 5.0f * static_cast<float>(perf.cycles())) << label;
+    // y starts at 1 in every repeat, and each launch adds 2.5 * 2 and rounds
+    float expected = 1.0f;
+    for (int c = 0; c < perf.cycles(); ++c) {
+      expected += 2.5f * 2.0f;
+    }
+    EXPECT_EQ(h_out[0], expected) << label;
     const auto& COPIES = RESULT.stats.transfers;
     EXPECT_EQ(COPIES.h2dBytes, 2 * SIZE) << label;
     EXPECT_EQ(COPIES.d2hBytes, SIZE) << label;
