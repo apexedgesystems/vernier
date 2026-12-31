@@ -274,8 +274,8 @@ test-heap-component:
 # ------------------------------------------------------------------------------
 # Every CUDA target compiled and linked in the shipped configuration (the debug
 # preset, the GPU, CUPTI and NVML on, the tools off) in build/cuda-check, which
-# must have compiled the CUPTI and NVML collection paths; then the cases that
-# need no device, in build/cuda-check-nonvml, built without NVML: a
+# must have compiled the CUPTI and NVML collection paths; then the unit cases
+# that need no device, in build/cuda-check-nonvml, built without NVML: a
 # program linked to NVML cannot start without the driver's libnvidia-ml.so.1,
 # and the CUDA images carry only its link stub. A selected case that skips
 # fails the lane. Every pull request runs it, in the CUDA build image; the GPU
@@ -289,9 +289,8 @@ CUDA_TARGETS ?= bench_cuda NvtxRangeRecorder demo_example_saxpy TestBenchGpu Tes
   BenchDemo_Gpu_02_NsightProfiler BenchDemo_Gpu_03_SharedMemoryOpt \
   BenchDemo_Gpu_04_ComputeSanitizerProfiler BenchDemo_Gpu_05_NvtxAnnotation BenchmarkGPU_PTEST \
   ReadinessGpuMainTarget
-CUDA_NODEVICE_TARGETS ?= TestBenchNsight TestBenchNsightRange TestBenchReadinessRun
-CUDA_NODEVICE_TESTS ?= TestBenchNsight=* TestBenchNsightRange=NsightRangeTest.* \
-  TestBenchReadinessRun=ReadinessFixtureRun.LimitsNoGpuMeasurementReachedFailTheRun
+CUDA_NODEVICE_TARGETS ?= TestBenchNsight TestBenchNsightRange
+CUDA_NODEVICE_TESTS ?= TestBenchNsight=* TestBenchNsightRange=NsightRangeTest.*
 
 _cuda_check_needs_nvcc = cuda-check needs the CUDA toolkit (nvcc), which this environment \
   lacks: run it in the CUDA build image, docker compose -f docker-compose.yml -f \
@@ -321,7 +320,7 @@ cuda-check:
 	  $(CMAKE_VERBOSE_FLAG) -DVERNIER_BUILD_TOOLS=OFF -DVERNIER_USE_NVML=OFF \
 	  -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
 	@cmake --build build/cuda-check-nonvml -j$(NUM_JOBS) --target $(CUDA_NODEVICE_TARGETS)
-	$(call log,cuda,Running the cases that need no device)
+	$(call log,cuda,Running the unit cases that need no device)
 	@cd build/cuda-check-nonvml && $(RUN_SELECTION) patterns --no-skips '$(CUDA_NODEVICE_TESTS)'
 	@cd build/cuda-check-nonvml && $(LANE_REPORT) slowest '$(TEST_SLOWEST)' \
 	  $(call _selection_reports,$(CUDA_NODEVICE_TESTS))

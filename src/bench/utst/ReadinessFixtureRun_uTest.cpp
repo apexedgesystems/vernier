@@ -590,7 +590,10 @@ TEST_F(ReadinessFixtureRun, CustomMainReturnsTheRunStatus) {
  * fails the run: a case that measures on the CPU alone and one that skips end
  * with status 4, a failed one with its own, and the run-end report names each
  * limit once. A listing, and a run that asks for no limit, report nothing. No
- * GPU is needed: every main that reads the GPU flags ends so.
+ * GPU is needed: every main that reads the GPU flags ends so. The nightly
+ * component tests have no CUDA library, so not PERF_GPU_MAIN(); in the dev-cuda
+ * service's debug build both mains run, for this case alone by
+ * `ctest --test-dir build/native-linux-debug -R LimitsNoGpuMeasurement`.
  */
 TEST_F(ReadinessFixtureRun, LimitsNoGpuMeasurementReachedFailTheRun) {
   env_.emplace_back("READINESS_FIXTURE_FAIL=1");
