@@ -806,10 +806,11 @@ captureMetadata(bool cacheMetadata = true) {
 /* ----------------------------- MemoryProfile ----------------------------- */
 
 /**
- * @brief Memory profile for bandwidth analysis.
+ * @brief The bytes one operation reads and writes, for its bandwidth.
  *
- * Describes memory access patterns for an operation to enable
- * bandwidth calculations and CPU-bound vs memory-bound analysis.
+ * throughputLoop() prints the bandwidth they give at the median call time and
+ * compares it with a fixed peak: a heuristic, which does not say what limits
+ * the operation on this machine.
  */
 struct MemoryProfile {
   size_t bytesRead = 0;      ///< Input data size per operation (bytes)

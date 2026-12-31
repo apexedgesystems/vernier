@@ -4,8 +4,8 @@
  *
  * Adds up the positions of 400,000 particles held two ways
  * (04_CacheFriendly_Particles.hpp), one CSV row each:
- *  1. ArrayOfStructs: a particle's fields side by side, so each position read
- *     fetches a cache line of its own
+ *  1. ArrayOfStructs: a particle's fields side by side, so no cache line holds
+ *     more than one position
  *  2. StructOfArrays: each coordinate in an array of its own, so a line holds
  *     eight values the sum reads
  *
@@ -20,8 +20,8 @@
  *     --gtest_filter=CacheFriendly.ArrayOfStructs --cycles 10 --repeats 10
  *   @endcode
  *
- * That the arrays miss the cache less is checked apart from the demo, by
- * utst/04_CacheFriendly_uTest.cpp.
+ * That the arrays miss the level-1 data cache less is checked apart from the
+ * demo, by utst/04_CacheFriendly_uTest.cpp.
  *
  * @see docs/04_CACHE_FRIENDLY.md for the step-by-step walkthrough
  */

@@ -290,17 +290,10 @@ auto result = perf.throughputLoop([&]{
 
 **Currently supported by:** `throughputLoop()` only
 
-**Output example:**
-
-```
-Memory bandwidth: 9403.3 MB/s (1.0 MB read, 1.0 MB written per call)
-Estimated efficiency: 78.4% of theoretical peak (~12000 MB/s)
-Hint: High bandwidth utilization -> Memory-bound (consider memory layout)
-```
-
-Each line divides by the median call time, so a run under Nsight Compute,
-which is not timed, prints none of them; the returned result keeps its
-`memoryProfile`.
+The [CPU guide](CPU_GUIDE.md#memory-bandwidth-analysis) has an example of the
+lines it prints. Each line divides by the median call time, so a run under
+Nsight Compute, which is not timed, prints none of them; the returned result
+keeps its `memoryProfile`.
 
 **Interpretation:** a rule of thumb, because the peak is a fixed 12,000 MB/s and
 not this machine's:

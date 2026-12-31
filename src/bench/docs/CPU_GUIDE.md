@@ -539,13 +539,16 @@ PERF_TEST(Memory, StreamingCopy) {
 }
 ```
 
-**Output example:**
+**Output example,** from one core of an Intel Core Ultra 7 165H:
 
 ```
-Memory bandwidth: 9403.3 MB/s (1.0 MB read, 1.0 MB written per call)
-Estimated efficiency: 78.4% of theoretical peak (~12000 MB/s)
-Hint: High bandwidth utilization -> Memory-bound (consider memory layout)
+  Memory bandwidth: 75023.8 MB/s (1.0 MB read, 1.0 MB written per call)
+  Estimated efficiency: 625.2% of 12000 MB/s (heuristic: a fixed peak, not this machine's)
+  Hint: high against that peak -> may be memory-bound (consider memory layout)
 ```
+
+Both buffers fit in that processor's 24 MB last cache, so this is the speed of
+its caches. To measure memory, copy more than the last cache holds.
 
 A run under Nsight Compute is not timed, and prints none of these lines.
 

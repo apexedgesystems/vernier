@@ -1499,10 +1499,11 @@ bench flamegraph MyComponent.Test.perf/perf.data
 **3. Check memory bandwidth**:
 
 ```cpp
-// Add memory profile to see if memory-bound
+// Give the bytes one call reads and writes
 auto result = perf.throughputLoop([&]{ work(); }, "op",
     MemoryProfile{read_bytes, write_bytes, 0});
-// Framework prints bandwidth utilization
+// Prints the bandwidth they give, and a hint from comparing it with a fixed
+// 12,000 MB/s: a heuristic, as that is not this machine's peak
 ```
 
 **4. Try optimizations**:

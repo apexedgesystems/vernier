@@ -1,13 +1,15 @@
 /**
  * @file 04_CacheFriendly_uTest.cpp
  * @brief The checks behind walkthrough 04: both of demo 04's layouts give the
- *        same sum, and the arrays miss the cache less.
+ *        same sum, and the arrays miss the level-1 data cache less.
  *
  * Not part of demo 04, whose source shows only what it teaches. What each
- * layout costs is a timing, measured on the rig; the cause the walkthrough
- * gives for it, fewer cache lines, is counted here with a hardware counter
- * (examples/utst/HardwareCounter.hpp). Where the counter cannot count, that
- * test skips and says why. ctest runs both under the demo label.
+ * layout costs is a timing, and the walkthrough counts the reference rig's
+ * level-2 read refills beside it; both are measured on the rig. The test here
+ * counts level-1 load misses, an event perf has a common name for, with a
+ * hardware counter (examples/utst/HardwareCounter.hpp). Neither count says how
+ * long the sum waited. Where the counter cannot count, that test skips and says
+ * why. ctest runs both under the demo label.
  *
  * Usage:
  *   @code{.sh}
@@ -52,10 +54,11 @@ TEST(CacheFriendlySumTest, LayoutsAgree) {
 /// Calls counted per layout.
 constexpr int CALLS = 10;
 
-/// The structs must miss at least this many times as often as the arrays. The
-/// sum reads a line per particle from the structs and three for eight
-/// particles from the arrays, 2.7 times fewer, and a processor that fetches
-/// the arrays' lines ahead of the loop counts fewer misses still.
+/// The structs must miss at least this many times as often as the arrays. With
+/// lines of 64 bytes the sum reads about one per particle from the structs, two
+/// where a position crosses a boundary, and three for eight particles from the
+/// arrays, 2.7 times fewer; a processor that fetches the arrays' lines ahead of
+/// the loop counts fewer misses still.
 constexpr double MIN_MISS_RATIO = 2.0;
 
 /** @test The sum over the structs misses the first-level cache more than the one over the arrays */

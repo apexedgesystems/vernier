@@ -11,10 +11,10 @@ A timer says how fast a function is, and a unit test says its answer is
 right. Neither says whether it writes past the end of its buffer. This
 walkthrough takes the `join` example from
 [walkthrough 01](01_BASIC_WORKFLOW.md), adds a third join that returns the
-right string and writes one byte past its buffer on every call, and runs it
-under memcheck. Memcheck names the write, the line it is on, the block it
-missed and the line that allocated that block; the same run on `joinV1`
-reports nothing.
+right string and writes one byte past its buffer on each call with parts to
+join, and runs it under memcheck. Memcheck names the write, the line it is on,
+the block it missed and the line that allocated that block; the same run on
+`joinV1` reports nothing.
 
 ## What is memcheck?
 

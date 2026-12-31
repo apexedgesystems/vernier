@@ -67,8 +67,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   memory stops growing. Past 4096 values `values` is empty, and `p99()` and
   `median()` are within 1/128 of the exact values of normal size, but a median
   whose two middle values lie either side of zero only within 1/256 of their
-  magnitudes added. Fill a `ScopeStats` of your own through `record()` or by
-  field name, and rebuild all code that shares the type.
+  magnitudes added. Keep samples of your own for exact percentiles past 4096
+  values, fill a `ScopeStats` through `record()` or by field name, and rebuild
+  all code that shares the type.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81),
   [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `BenchDemo_04_CacheFriendly` sums 400,000 particles instead of 50,000 and
@@ -486,10 +487,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `smsp__inst_executed_pipe_fma_type_fp32.avg.pct_of_peak_sustained_elapsed`,
   which ncu leaves out of its report without an error. Use the new names in a
   metric list of your own.
-  ([#73](https://github.com/apexedgesystems/vernier/pull/73))
+  ([#73](https://github.com/apexedgesystems/vernier/pull/73),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `ScopeStats::minVal` is the least value of a monitor row whose values are all
-  above 1e18, instead of 1e18.
-  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
+  above 1e18, instead of 1e18. For a row of NaN alone it and `maxVal` are NaN,
+  instead of 1e18 and 0.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The `iwyu-local` pre-commit hook names, through clang-tidy, the includes each
   C++ source of `src/` in the debug tree's compile database lacks or does not
   use, and fails without that tool or when the database lists no such source.
