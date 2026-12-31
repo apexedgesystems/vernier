@@ -81,7 +81,7 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml")
       COMMAND bash "${_RUST_BUILD_SCRIPT}"
       COMMAND bash "${_ENV_HELPER}"
       DEPENDS ${_RUST_SOURCES} "${_RUST_SRC}/Cargo.toml" "${_RUST_SRC}/Cargo.lock"
-              "${_RUST_SRC}/tests/fixtures/heaptrack_status.bash"
+              "${_RUST_SRC}/src/bench/heaptrack_status.bash"
       COMMENT "Building ${PROJECT_NAME} Rust tools"
       VERBATIM
     )

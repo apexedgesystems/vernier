@@ -9,7 +9,7 @@
  *        STATUS_VARIABLE names. The doctor's heaptrack row checks it with
  *        three programs (ProfilerHeaptrack.cpp). bench run gives bash the same
  *        text before each such run, compiled in from the file a unit test holds
- *        this copy to: tools/rust/tests/fixtures/heaptrack_status.bash.
+ *        this copy to: tools/rust/src/bench/heaptrack_status.bash.
  *
  * Internal to libbench; not installed.
  */

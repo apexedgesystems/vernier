@@ -938,7 +938,8 @@ TEST(HeaptrackCheck, StatusDroppedWithoutBashIsUnusable) {
  * shared fixture holds it.
  */
 TEST(HeaptrackCheck, StatusTrapIsTheSharedOne) {
-  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} + "/heaptrack_status.bash");
+  std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} +
+                   "/../../src/bench/heaptrack_status.bash");
   ASSERT_TRUE(in.is_open()) << "the shared fixture";
   std::stringstream text;
   text << in.rdbuf();

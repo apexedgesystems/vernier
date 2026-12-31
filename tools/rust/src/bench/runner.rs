@@ -838,7 +838,7 @@ const HEAPTRACK_STATUS_VARIABLE: &str = "VERNIER_HEAPTRACK_STATUS";
 /// What bash reads as it starts (BASH_ENV) when heaptrack's script runs under
 /// it; the file says what the trap does. libbench's doctor gives bash the same
 /// text (HeaptrackStatusTrap.hpp), which a C++ unit test holds to the file.
-const HEAPTRACK_STATUS_TRAP: &str = include_str!("../../tests/fixtures/heaptrack_status.bash");
+const HEAPTRACK_STATUS_TRAP: &str = include_str!("heaptrack_status.bash");
 
 /// One run the shell's report is checked with: the program heaptrack's script
 /// starts, its arguments, the status the report must hold, and the program as
