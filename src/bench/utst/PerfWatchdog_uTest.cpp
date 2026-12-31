@@ -23,6 +23,9 @@
  *  - The PerfWatchdogEngineTest cases arm in this process, each in both
  *    engines, and wait 0.2 s past a deadline that must not fire: one that
  *    fires ends the test program with exit status 2.
+ *  - The cases that read armed() beside an arming do so in this process, under
+ *    2,000 alarms a few microseconds in or from a second thread, for well
+ *    under 0.1 s each.
  *  - The valgrind cases run the helper through the line `bench run` writes:
  *    one four times under callgrind, under a second each; four once each,
  *    a hung loop with a thread of its own under callgrind or memcheck, about
@@ -46,6 +49,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -53,6 +57,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -1096,4 +1101,140 @@ TEST_P(PerfWatchdogEngineTest, PassedDeadlineEndsTheProcess) {
         }
       },
       ::testing::ExitedWithCode(2), "test 'Engine.Passed' under --profile demo exceeded");
+}
+
+namespace {
+
+/// Checks that the three names, and armed(), say what an arming was given.
+void expectNames(const std::string& testName, const std::string& profileTool,
+                 unsigned int timeoutSecs) {
+  const perf_watchdog::Armed ARMED = perf_watchdog::armed();
+  EXPECT_STREQ(perf_watchdog::g_testName, testName.c_str());
+  EXPECT_STREQ(perf_watchdog::g_profileTool, profileTool.c_str());
+  EXPECT_EQ(perf_watchdog::g_timeoutSecs, timeoutSecs);
+  EXPECT_STREQ(ARMED.testName, testName.c_str());
+  EXPECT_STREQ(ARMED.profileTool, profileTool.c_str());
+  EXPECT_EQ(ARMED.timeoutSecs, timeoutSecs);
+}
+
+} // namespace
+
+/**
+ * @test The three names and armed() say what the last arming was given, and
+ * still do after a disarm: a re-arm may be given the names themselves, part of
+ * a second counts as one, a null name is "?" and a timeout of zero is recorded
+ * too, and a name too long for its array is cut to fit.
+ */
+TEST_P(PerfWatchdogEngineTest, NamesSayWhatTheLastArmingWasGiven) {
+  perf_watchdog::arm("Engine.Named", "demo", 30U);
+  expectNames("Engine.Named", "demo", 30U);
+  perf_watchdog::arm(perf_watchdog::g_testName, perf_watchdog::g_profileTool, 60U);
+  expectNames("Engine.Named", "demo", 60U);
+  perf_watchdog::disarm();
+  expectNames("Engine.Named", "demo", 60U);
+  perf_watchdog::armFor("Engine.Part", "demo", std::chrono::milliseconds(30500));
+  expectNames("Engine.Part", "demo", 31U);
+  perf_watchdog::arm(nullptr, nullptr, 0U);
+  expectNames("?", "?", 0U);
+  const std::string LONG(200, 'n');
+  perf_watchdog::arm(LONG.c_str(), LONG.c_str(), 30U);
+  expectNames(LONG.substr(0, 159), LONG.substr(0, 31), 30U);
+  perf_watchdog::disarm();
+}
+
+namespace {
+
+/// Three armings with no field in common. Of two, each of armed()'s two slots
+/// would hold the same one every time, and a torn copy would not show.
+constexpr perf_watchdog::Armed ARMINGS[] = {{"Engine.First", "perf", 100U},
+                                            {"Suite.Second", "callgrind", 200U},
+                                            {"Case.Third", "demo", 300U}};
+
+/// Arms with each of ARMINGS in turn.
+void armNext() {
+  static std::size_t next = 0;
+  const perf_watchdog::Armed& GIVEN = ARMINGS[next++ % std::size(ARMINGS)];
+  perf_watchdog::arm(GIVEN.testName, GIVEN.profileTool, GIVEN.timeoutSecs);
+}
+
+/// How many reads of armed() were none of ARMINGS.
+std::atomic<int> g_mixedReads{0};
+
+/// Reads armed() once.
+void readArmed() {
+  const perf_watchdog::Armed READ = perf_watchdog::armed();
+  if (std::none_of(std::begin(ARMINGS), std::end(ARMINGS), [&READ](const auto& given) {
+        return std::memcmp(&READ, &given, sizeof(given)) == 0;
+      })) {
+    g_mixedReads.fetch_add(1);
+  }
+}
+
+/// What the SIGALRM handler below does, and how often it has.
+void (*g_inHandler)() = nullptr;
+std::atomic<int> g_alarmsTaken{0};
+
+void onAlarm(int /*sig*/) {
+  g_inHandler();
+  g_alarmsTaken.fetch_add(1);
+}
+
+/// Raises 1,000 alarms, each a few microseconds into repeats of @p work that
+/// go on until its handler has run @p inHandler.
+void interrupt(void (*work)(), void (*inHandler)()) {
+  g_inHandler = inHandler;
+  struct sigaction own{};
+  own.sa_handler = onAlarm;
+  own.sa_flags = SA_RESTART;
+  ::sigemptyset(&own.sa_mask);
+  struct sigaction previous{};
+  ASSERT_EQ(::sigaction(SIGALRM, &own, &previous), 0);
+  for (int i = 0; i < 1000; ++i) {
+    const int BEFORE = g_alarmsTaken.load();
+    itimerval once{};
+    once.it_value.tv_usec = 1 + i % 10;
+    ::setitimer(ITIMER_REAL, &once, nullptr);
+    while (g_alarmsTaken.load() == BEFORE) {
+      work();
+    }
+  }
+  ASSERT_EQ(::sigaction(SIGALRM, &previous, nullptr), 0);
+}
+
+} // namespace
+
+/**
+ * @test armed() where the plain names cannot be read: in a signal handler that
+ * interrupts arm(), and in a read that a handler interrupts to arm twice. Each
+ * read is one arming, whole.
+ */
+TEST_P(PerfWatchdogEngineTest, ArmedIsWholeInAHandlerAndUnderOne) {
+  g_mixedReads.store(0);
+  armNext();
+  interrupt(armNext, readArmed);
+  interrupt(readArmed, [] {
+    armNext();
+    armNext();
+  });
+  perf_watchdog::disarm();
+  EXPECT_EQ(g_mixedReads.load(), 0);
+}
+
+/** @test The same on another thread, while this one arms. */
+TEST(PerfWatchdogTest, ArmedIsWholeOnAnotherThread) {
+  g_mixedReads.store(0);
+  armNext();
+  std::atomic<bool> done{false};
+  std::thread reader([&done] {
+    for (int i = 0; i < 20000; ++i) {
+      readArmed();
+    }
+    done.store(true);
+  });
+  while (!done.load()) {
+    armNext();
+  }
+  reader.join();
+  perf_watchdog::disarm();
+  EXPECT_EQ(g_mixedReads.load(), 0);
 }

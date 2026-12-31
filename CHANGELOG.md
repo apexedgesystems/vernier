@@ -9,6 +9,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `perf_watchdog::handler(int)` is gone, because the watchdog no
+  longer uses the application's alarm. Leave a case's timeout to
+  `--profile-test-timeout`, or to `arm()` and `disarm()`; where you install a
+  SIGALRM handler, supply your own function, which can read the case from
+  `perf_watchdog::armed()`.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - **Breaking:** `bench gpu-monitor` records `null` for a reading nvidia-smi
   cannot give, which `diff` shows as `unreadable` where it compares that
   reading. Read a device's fields, `index` and `name` apart, as a value or
