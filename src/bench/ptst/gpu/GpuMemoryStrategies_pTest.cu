@@ -49,9 +49,14 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/gpu/CudaFloats.hpp"
 #include "src/bench/ptst/gpu/UnifiedMemoryRefusal.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::caseDeviceIsCurrent;
+using vernier::bench::test::CudaFloats;
+using vernier::bench::test::deviceCopyOf;
+using vernier::bench::test::deviceFloats;
 
 namespace {
 
@@ -85,8 +90,9 @@ __global__ void scaleKernel(const float* in, float* out, int n) {
 }
 
 /**
- * @brief SelectedStrategy's allocation helper: n floats placed by one memory
- *        strategy, zeroed, and freed with the object however the test ends.
+ * @brief The allocation helper of SelectedStrategy and PinnedMemory: n floats
+ *        placed by one memory strategy, zeroed, and freed with the object
+ *        however the test ends.
  *
  * host() is what the host writes or reads, kernel() what the kernel is given.
  * Explicit and Pinned give the kernel device memory and the host a buffer of
@@ -263,10 +269,10 @@ PERF_GPU_TEST(GpuMemoryStrategies, ExplicitMemory) {
   std::vector<float> h_input(N, 1.0f);
   std::vector<float> h_output(N, 0.0f);
 
-  // Allocate device memory explicitly
-  float *d_input, *d_output;
-  cudaMalloc(&d_input, SIZE);
-  cudaMalloc(&d_output, SIZE);
+  // Allocate device memory explicitly, the input with its data for the warmup to read
+  const CudaFloats d_input = deviceCopyOf(perf, h_input);
+  const CudaFloats d_output = deviceFloats(perf, N);
+  ASSERT_TRUE(d_input && d_output) << "a CUDA allocation or copy failed";
 
   // Launch configuration
   const int threadsPerBlock = 256;
@@ -275,15 +281,15 @@ PERF_GPU_TEST(GpuMemoryStrategies, ExplicitMemory) {
   dim3 block(threadsPerBlock);
 
   // Warmup
-  perf.cudaWarmup(
-      [&](cudaStream_t s) { computeKernel<<<grid, block, 0, s>>>(d_input, d_output, N); });
+  const auto LAUNCH = [&](cudaStream_t s) {
+    computeKernel<<<grid, block, 0, s>>>(d_input.get(), d_output.get(), N);
+  };
+  perf.cudaWarmup(LAUNCH);
 
   // Measure with explicit transfers
-  auto result = perf.cudaKernel([&](cudaStream_t s) {
-                      computeKernel<<<grid, block, 0, s>>>(d_input, d_output, N);
-                    })
-                    .withHostToDevice(h_input.data(), d_input, SIZE)
-                    .withDeviceToHost(d_output, h_output.data(), SIZE)
+  auto result = perf.cudaKernel(LAUNCH)
+                    .withHostToDevice(h_input.data(), d_input.get(), SIZE)
+                    .withDeviceToHost(d_output.get(), h_output.data(), SIZE)
                     .withLaunchConfig(grid, block)
                     .measure();
 
@@ -294,10 +300,6 @@ PERF_GPU_TEST(GpuMemoryStrategies, ExplicitMemory) {
   // Validate results
   EXPECT_GT(h_output[0], 0.0f) << "Output should be computed";
   EXPECT_LT(h_output[0], 2.0f) << "Output should be reasonable";
-
-  // Cleanup
-  cudaFree(d_input);
-  cudaFree(d_output);
 }
 
 /**
@@ -390,21 +392,15 @@ PERF_GPU_TEST(GpuMemoryStrategies, PinnedMemory) {
   const int N = 512 * 1024;
   const size_t SIZE = N * sizeof(float);
 
-  // Allocate pinned host memory
-  float *h_input, *h_output;
-  cudaMallocHost(&h_input, SIZE);
-  cudaMallocHost(&h_output, SIZE);
+  // Allocate pinned host memory, each buffer with the device's beside it
+  ASSERT_TRUE(caseDeviceIsCurrent(perf));
+  StrategyBuffer input(Strategy::Pinned, N);
+  StrategyBuffer output(Strategy::Pinned, N);
+  ASSERT_TRUE(input.ok() && output.ok()) << "a CUDA call failed while placing the buffers";
 
-  // Initialize
-  for (int i = 0; i < N; ++i) {
-    h_input[i] = 1.0f;
-    h_output[i] = 0.0f;
-  }
-
-  // Allocate device memory
-  float *d_input, *d_output;
-  cudaMalloc(&d_input, SIZE);
-  cudaMalloc(&d_output, SIZE);
+  // Initialize, the device's input too, for the warmup to read
+  std::fill_n(input.host(), N, 1.0f);
+  ASSERT_EQ(cudaMemcpy(input.kernel(), input.host(), SIZE, cudaMemcpyHostToDevice), cudaSuccess);
 
   // Launch configuration
   const int threadsPerBlock = 256;
@@ -413,15 +409,15 @@ PERF_GPU_TEST(GpuMemoryStrategies, PinnedMemory) {
   dim3 block(threadsPerBlock);
 
   // Warmup
-  perf.cudaWarmup(
-      [&](cudaStream_t s) { computeKernel<<<grid, block, 0, s>>>(d_input, d_output, N); });
+  const auto LAUNCH = [&](cudaStream_t s) {
+    computeKernel<<<grid, block, 0, s>>>(input.kernel(), output.kernel(), N);
+  };
+  perf.cudaWarmup(LAUNCH);
 
   // Measure with pinned host memory
-  auto result = perf.cudaKernel([&](cudaStream_t s) {
-                      computeKernel<<<grid, block, 0, s>>>(d_input, d_output, N);
-                    })
-                    .withHostToDevice(h_input, d_input, SIZE)
-                    .withDeviceToHost(d_output, h_output, SIZE)
+  auto result = perf.cudaKernel(LAUNCH)
+                    .withHostToDevice(input.host(), input.kernel(), SIZE)
+                    .withDeviceToHost(output.kernel(), output.host(), SIZE)
                     .withLaunchConfig(grid, block)
                     .measure();
 
@@ -435,13 +431,7 @@ PERF_GPU_TEST(GpuMemoryStrategies, PinnedMemory) {
       << "Pinned memory should have decent transfer bandwidth";
 
   // Validate results
-  EXPECT_GT(h_output[0], 0.0f) << "Output should be computed";
-
-  // Cleanup
-  cudaFree(d_input);
-  cudaFree(d_output);
-  cudaFreeHost(h_input);
-  cudaFreeHost(h_output);
+  EXPECT_GT(output.host()[0], 0.0f) << "Output should be computed";
 }
 
 /**

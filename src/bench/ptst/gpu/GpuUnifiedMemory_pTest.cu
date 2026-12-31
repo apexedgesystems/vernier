@@ -35,16 +35,20 @@
 
 #include <gtest/gtest.h>
 #include <cstdio>
-#include <memory>
 #include <string>
 #include <vector>
 #include <cuda_runtime.h>
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/gpu/CudaFloats.hpp"
 #include "src/bench/ptst/gpu/UnifiedMemoryRefusal.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::CudaFloats;
+using vernier::bench::test::deviceCopyOf;
+using vernier::bench::test::deviceFloats;
+using vernier::bench::test::managedFloats;
 
 namespace {
 
@@ -67,26 +71,6 @@ __global__ void writeIndexKernel(float* data, float value, int n) {
   if (IDX < n) {
     data[IDX] = value + static_cast<float>(IDX);
   }
-}
-
-/** @brief Frees a CUDA allocation, managed or device, when its owner goes. */
-struct CudaFree {
-  void operator()(float* p) const noexcept { cudaFree(p); }
-};
-
-/** @brief N floats of CUDA memory, freed however the test ends. */
-using CudaFloats = std::unique_ptr<float[], CudaFree>;
-
-/** @brief N floats of managed memory, owned from the start; empty if the allocation fails. */
-CudaFloats managedFloats() {
-  float* p = nullptr;
-  return CudaFloats(cudaMallocManaged(&p, BYTES) == cudaSuccess ? p : nullptr);
-}
-
-/** @brief N floats of device memory, owned from the start; empty if the allocation fails. */
-CudaFloats deviceFloats() {
-  float* p = nullptr;
-  return CudaFloats(cudaMalloc(&p, BYTES) == cudaSuccess ? p : nullptr);
 }
 
 /** @brief The value scaleKernel writes for in[i] = i. */
@@ -121,8 +105,8 @@ template <typename Expected> int firstMismatch(const float* data, Expected expec
 PERF_GPU_TEST(GpuUnifiedMemory, KernelOnManagedMemory) {
   PERF_GPU_GUARD(perf);
 
-  const CudaFloats um_in = managedFloats();
-  const CudaFloats um_out = managedFloats();
+  const CudaFloats um_in = managedFloats(perf, N);
+  const CudaFloats um_out = managedFloats(perf, N);
   ASSERT_TRUE(um_in && um_out) << "cudaMallocManaged failed";
   for (int i = 0; i < N; ++i) {
     um_in[i] = static_cast<float>(i);
@@ -163,7 +147,7 @@ PERF_GPU_TEST(GpuUnifiedMemory, KernelOnManagedMemory) {
 PERF_GPU_TEST(GpuUnifiedMemory, HostAndKernelTakeTurns) {
   PERF_GPU_GUARD(perf);
 
-  const CudaFloats um_buf = managedFloats();
+  const CudaFloats um_buf = managedFloats(perf, N);
   ASSERT_TRUE(um_buf) << "cudaMallocManaged failed";
   float* data = um_buf.get();
   perf.cudaWarmup([&](cudaStream_t s) { writeIndexKernel<<<GRID, BLOCK, 0, s>>>(data, 0.0f, N); });
@@ -223,8 +207,8 @@ PERF_GPU_TEST(GpuUnifiedMemory, CountersFollowTheBuffer) {
   if (!perf.gpuConfig().captureUnifiedMemory) {
     GTEST_SKIP() << "the unified-memory counters are collected only under --capture-um";
   }
-  const CudaFloats um_buf = managedFloats();
-  const CudaFloats d_out = deviceFloats();
+  const CudaFloats um_buf = managedFloats(perf, N);
+  const CudaFloats d_out = deviceFloats(perf, N);
   ASSERT_TRUE(um_buf && d_out) << "a CUDA allocation failed";
   float* data = um_buf.get();
   float* out = d_out.get();
@@ -310,15 +294,14 @@ PERF_GPU_TEST(GpuUnifiedMemory, ManagedAgainstDeviceMemory) {
   for (int i = 0; i < N; ++i) {
     h_in[i] = static_cast<float>(i);
   }
-  const CudaFloats um_in = managedFloats();
-  const CudaFloats um_out = managedFloats();
-  const CudaFloats d_in = deviceFloats();
-  const CudaFloats d_out = deviceFloats();
-  ASSERT_TRUE(um_in && um_out && d_in && d_out) << "a CUDA allocation failed";
+  const CudaFloats um_in = managedFloats(perf, N);
+  const CudaFloats um_out = managedFloats(perf, N);
+  const CudaFloats d_in = deviceCopyOf(perf, h_in);
+  const CudaFloats d_out = deviceFloats(perf, N);
+  ASSERT_TRUE(um_in && um_out && d_in && d_out) << "a CUDA allocation or copy failed";
   for (int i = 0; i < N; ++i) {
     um_in[i] = h_in[i];
   }
-  ASSERT_EQ(cudaMemcpy(d_in.get(), h_in.data(), BYTES, cudaMemcpyHostToDevice), cudaSuccess);
 
   const auto MANAGED = [&](cudaStream_t s) {
     scaleKernel<<<GRID, BLOCK, 0, s>>>(um_in.get(), um_out.get(), N);

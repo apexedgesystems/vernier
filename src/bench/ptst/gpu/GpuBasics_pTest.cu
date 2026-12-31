@@ -46,10 +46,16 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/gpu/CudaFloats.hpp"
 #include "src/bench/ptst/helpers/TestHelpers.hpp"
+#include "src/bench/utst/ScopedGpuConfig.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::CudaFloats;
+using vernier::bench::test::deviceCopyOf;
+using vernier::bench::test::deviceFloats;
 using vernier::bench::test::firstMismatch;
+using vernier::bench::test::ScopedGpuConfig;
 
 namespace {
 
@@ -106,11 +112,11 @@ PERF_GPU_TEST(GpuBasics, SimpleKernelExecution) {
   std::vector<float> h_b(N, 2.0f);
   std::vector<float> h_c(N, 0.0f);
 
-  // Allocate device memory
-  float *d_a, *d_b, *d_c;
-  cudaMalloc(&d_a, SIZE);
-  cudaMalloc(&d_b, SIZE);
-  cudaMalloc(&d_c, SIZE);
+  // Allocate device memory, the inputs with their data for the warmup to read
+  const CudaFloats d_a = deviceCopyOf(perf, h_a);
+  const CudaFloats d_b = deviceCopyOf(perf, h_b);
+  const CudaFloats d_c = deviceFloats(perf, N);
+  ASSERT_TRUE(d_a && d_b && d_c) << "a CUDA allocation or copy failed";
 
   // Launch configuration
   const int threadsPerBlock = 256;
@@ -119,16 +125,16 @@ PERF_GPU_TEST(GpuBasics, SimpleKernelExecution) {
   dim3 block(threadsPerBlock);
 
   // Warmup
-  perf.cudaWarmup(
-      [&](cudaStream_t s) { vectorAddKernel<<<grid, block, 0, s>>>(d_a, d_b, d_c, N); });
+  const auto LAUNCH = [&](cudaStream_t s) {
+    vectorAddKernel<<<grid, block, 0, s>>>(d_a.get(), d_b.get(), d_c.get(), N);
+  };
+  perf.cudaWarmup(LAUNCH);
 
   // Measure
-  auto result = perf.cudaKernel([&](cudaStream_t s) {
-                      vectorAddKernel<<<grid, block, 0, s>>>(d_a, d_b, d_c, N);
-                    })
-                    .withHostToDevice(h_a.data(), d_a, SIZE)
-                    .withHostToDevice(h_b.data(), d_b, SIZE)
-                    .withDeviceToHost(d_c, h_c.data(), SIZE)
+  auto result = perf.cudaKernel(LAUNCH)
+                    .withHostToDevice(h_a.data(), d_a.get(), SIZE)
+                    .withHostToDevice(h_b.data(), d_b.get(), SIZE)
+                    .withDeviceToHost(d_c.get(), h_c.data(), SIZE)
                     .withLaunchConfig(grid, block)
                     .measure();
 
@@ -141,11 +147,6 @@ PERF_GPU_TEST(GpuBasics, SimpleKernelExecution) {
   for (int i = 0; i < 100; ++i) {
     EXPECT_FLOAT_EQ(h_c[i], 3.0f) << "Result incorrect at index " << i;
   }
-
-  // Cleanup
-  cudaFree(d_a);
-  cudaFree(d_b);
-  cudaFree(d_c);
 }
 
 /**
@@ -173,10 +174,11 @@ PERF_GPU_TEST(GpuBasics, OccupancyTracking) {
   // Allocate memory
   std::vector<float> h_x(N, 2.0f);
   std::vector<float> h_y(N, 1.0f);
+  std::vector<float> h_out(N, 0.0f);
 
-  float *d_x, *d_y;
-  cudaMalloc(&d_x, SIZE);
-  cudaMalloc(&d_y, SIZE);
+  const CudaFloats d_x = deviceCopyOf(perf, h_x);
+  const CudaFloats d_y = deviceCopyOf(perf, h_y);
+  ASSERT_TRUE(d_x && d_y) << "a CUDA allocation or copy failed";
 
   // Launch configuration
   const int threadsPerBlock = 256;
@@ -187,16 +189,18 @@ PERF_GPU_TEST(GpuBasics, OccupancyTracking) {
   const float a = 2.5f;
 
   // Warmup
-  perf.cudaWarmup([&](cudaStream_t s) { saxpyKernel<<<grid, block, 0, s>>>(a, d_x, d_y, N); });
+  const auto LAUNCH = [&](cudaStream_t s) {
+    saxpyKernel<<<grid, block, 0, s>>>(a, d_x.get(), d_y.get(), N);
+  };
+  perf.cudaWarmup(LAUNCH);
 
   // Measure with launch config (enables occupancy)
-  auto result =
-      perf.cudaKernel([&](cudaStream_t s) { saxpyKernel<<<grid, block, 0, s>>>(a, d_x, d_y, N); })
-          .withHostToDevice(h_x.data(), d_x, SIZE)
-          .withHostToDevice(h_y.data(), d_y, SIZE)
-          .withDeviceToHost(d_y, h_y.data(), SIZE)
-          .withLaunchConfig(grid, block) // THIS enables occupancy
-          .measure();
+  auto result = perf.cudaKernel(LAUNCH)
+                    .withHostToDevice(h_x.data(), d_x.get(), SIZE)
+                    .withHostToDevice(h_y.data(), d_y.get(), SIZE)
+                    .withDeviceToHost(d_y.get(), h_out.data(), SIZE)
+                    .withLaunchConfig(grid, block) // THIS enables occupancy
+                    .measure();
 
   // Validate occupancy captured
   const auto& occ = result.stats.occupancy;
@@ -208,10 +212,6 @@ PERF_GPU_TEST(GpuBasics, OccupancyTracking) {
   // For simple kernels, expect reasonable occupancy
   EXPECT_GT(occ.achievedOccupancy, 0.5)
       << "Occupancy too low for simple kernel: " << occ.achievedOccupancy;
-
-  // Cleanup
-  cudaFree(d_x);
-  cudaFree(d_y);
 }
 
 /**
@@ -228,40 +228,43 @@ PERF_GPU_TEST(GpuBasics, OccupancyTracking) {
  * @test CaptureSwitches
  *
  * Validates:
+ *  - Each measurement starts from the same inputs
  *  - Each measurement counts the same copied bytes and times its copies
  *  - The occupancy estimate is there except with captureOccupancy off
  */
 PERF_GPU_TEST(GpuBasics, CaptureSwitches) {
   const int N = 256 * 1024;
   const size_t SIZE = N * sizeof(float);
-  std::vector<float> h_x(N, 2.0f);
-  std::vector<float> h_y(N, 1.0f);
-  float* d_x = nullptr;
-  float* d_y = nullptr;
-  ASSERT_EQ(cudaMalloc(&d_x, SIZE), cudaSuccess);
-  ASSERT_EQ(cudaMalloc(&d_y, SIZE), cudaSuccess);
+  const std::vector<float> h_x(N, 2.0f);
+  const std::vector<float> h_y(N, 1.0f);
+  std::vector<float> h_out(N, 0.0f);
   const dim3 block(256);
   const dim3 grid((N + block.x - 1) / block.x);
 
   // No flag sets the two switches. A case copies the process's GPU settings
-  // when it is built: they change before that, and the run's own go back after.
+  // when it is built, so each measurement's are in place before its case, and
+  // the run's own are back however it ends.
   const ub::PerfGpuConfig RUN = ub::detail::getGlobalGpuConfig();
   const auto MEASURE = [&](const ub::PerfGpuConfig& settings, const char* label) {
-    ub::detail::setGlobalGpuConfig(settings);
+    const ScopedGpuConfig GPU(settings);
     UB_PERF_GPU_GUARD(perf);
-    ub::detail::setGlobalGpuConfig(RUN);
+    const CudaFloats d_x = deviceCopyOf(perf, h_x);
+    const CudaFloats d_y = deviceCopyOf(perf, h_y);
+    ASSERT_TRUE(d_x && d_y) << label << ": a CUDA allocation or copy failed";
 
     const auto LAUNCH = [&](cudaStream_t s) {
-      saxpyKernel<<<grid, block, 0, s>>>(2.5f, d_x, d_y, N);
+      saxpyKernel<<<grid, block, 0, s>>>(2.5f, d_x.get(), d_y.get(), N);
     };
     perf.cudaWarmup(LAUNCH);
     const auto RESULT = perf.cudaKernel(LAUNCH, label)
-                            .withHostToDevice(h_x.data(), d_x, SIZE)
-                            .withHostToDevice(h_y.data(), d_y, SIZE)
-                            .withDeviceToHost(d_y, h_y.data(), SIZE)
+                            .withHostToDevice(h_x.data(), d_x.get(), SIZE)
+                            .withHostToDevice(h_y.data(), d_y.get(), SIZE)
+                            .withDeviceToHost(d_y.get(), h_out.data(), SIZE)
                             .withLaunchConfig(grid, block)
                             .measure();
 
+    // y starts at 1 in every repeat, and each launch adds 2.5 * 2
+    EXPECT_FLOAT_EQ(h_out[0], 1.0f + 5.0f * static_cast<float>(perf.cycles())) << label;
     const auto& COPIES = RESULT.stats.transfers;
     EXPECT_EQ(COPIES.h2dBytes, 2 * SIZE) << label;
     EXPECT_EQ(COPIES.d2hBytes, SIZE) << label;
@@ -278,9 +281,6 @@ PERF_GPU_TEST(GpuBasics, CaptureSwitches) {
   ub::PerfGpuConfig noCopyRate = RUN;
   noCopyRate.captureMemoryBandwidth = false;
   MEASURE(noCopyRate, "no_copy_rate");
-
-  cudaFree(d_x);
-  cudaFree(d_y);
 }
 
 /**
@@ -313,10 +313,10 @@ PERF_GPU_TEST(GpuBasics, TransferOverhead) {
   std::vector<float> h_b(N, 2.0f);
   std::vector<float> h_c(N, 0.0f);
 
-  float *d_a, *d_b, *d_c;
-  cudaMalloc(&d_a, SIZE);
-  cudaMalloc(&d_b, SIZE);
-  cudaMalloc(&d_c, SIZE);
+  const CudaFloats d_a = deviceCopyOf(perf, h_a);
+  const CudaFloats d_b = deviceCopyOf(perf, h_b);
+  const CudaFloats d_c = deviceFloats(perf, N);
+  ASSERT_TRUE(d_a && d_b && d_c) << "a CUDA allocation or copy failed";
 
   // Launch configuration
   const int threadsPerBlock = 256;
@@ -325,18 +325,18 @@ PERF_GPU_TEST(GpuBasics, TransferOverhead) {
   dim3 block(threadsPerBlock);
 
   // Warmup
-  perf.cudaWarmup(
-      [&](cudaStream_t s) { vectorAddKernel<<<grid, block, 0, s>>>(d_a, d_b, d_c, N); });
+  const auto LAUNCH = [&](cudaStream_t s) {
+    vectorAddKernel<<<grid, block, 0, s>>>(d_a.get(), d_b.get(), d_c.get(), N);
+  };
+  perf.cudaWarmup(LAUNCH);
   // The sum the measured launches write, not the warmup's, is what comes back
-  ASSERT_EQ(cudaMemset(d_c, 0, SIZE), cudaSuccess);
+  ASSERT_EQ(cudaMemset(d_c.get(), 0, SIZE), cudaSuccess);
 
   // Measure
-  auto result = perf.cudaKernel([&](cudaStream_t s) {
-                      vectorAddKernel<<<grid, block, 0, s>>>(d_a, d_b, d_c, N);
-                    })
-                    .withHostToDevice(h_a.data(), d_a, SIZE)
-                    .withHostToDevice(h_b.data(), d_b, SIZE)
-                    .withDeviceToHost(d_c, h_c.data(), SIZE)
+  auto result = perf.cudaKernel(LAUNCH)
+                    .withHostToDevice(h_a.data(), d_a.get(), SIZE)
+                    .withHostToDevice(h_b.data(), d_b.get(), SIZE)
+                    .withDeviceToHost(d_c.get(), h_c.data(), SIZE)
                     .withLaunchConfig(grid, block)
                     .measure();
 
@@ -358,11 +358,6 @@ PERF_GPU_TEST(GpuBasics, TransferOverhead) {
   const std::vector<float> SUM(N, 3.0f);
   const int WRONG = firstMismatch(h_c, SUM);
   EXPECT_EQ(WRONG, -1) << "c[" << WRONG << "] = " << h_c[WRONG] << ", expected 3";
-
-  // Cleanup
-  cudaFree(d_a);
-  cudaFree(d_b);
-  cudaFree(d_c);
 }
 
 /**
@@ -400,11 +395,11 @@ PERF_GPU_TEST(GpuSpeedup, SpeedupCalculation) {
   auto cpuResult = perf.cpuBaseline(
       [&] { vectorAddCPU(h_a.data(), h_b.data(), h_c_cpu.data(), N); }, "cpu_vector_add");
 
-  // Allocate device memory
-  float *d_a, *d_b, *d_c;
-  cudaMalloc(&d_a, SIZE);
-  cudaMalloc(&d_b, SIZE);
-  cudaMalloc(&d_c, SIZE);
+  // Allocate device memory, the inputs with their data for the warmup to read
+  const CudaFloats d_a = deviceCopyOf(perf, h_a);
+  const CudaFloats d_b = deviceCopyOf(perf, h_b);
+  const CudaFloats d_c = deviceFloats(perf, N);
+  ASSERT_TRUE(d_a && d_b && d_c) << "a CUDA allocation or copy failed";
 
   // Launch configuration
   const int threadsPerBlock = 256;
@@ -413,16 +408,16 @@ PERF_GPU_TEST(GpuSpeedup, SpeedupCalculation) {
   dim3 block(threadsPerBlock);
 
   // Warmup
-  perf.cudaWarmup(
-      [&](cudaStream_t s) { vectorAddKernel<<<grid, block, 0, s>>>(d_a, d_b, d_c, N); });
+  const auto LAUNCH = [&](cudaStream_t s) {
+    vectorAddKernel<<<grid, block, 0, s>>>(d_a.get(), d_b.get(), d_c.get(), N);
+  };
+  perf.cudaWarmup(LAUNCH);
 
   // Measure GPU
-  auto gpuResult = perf.cudaKernel([&](cudaStream_t s) {
-                         vectorAddKernel<<<grid, block, 0, s>>>(d_a, d_b, d_c, N);
-                       })
-                       .withHostToDevice(h_a.data(), d_a, SIZE)
-                       .withHostToDevice(h_b.data(), d_b, SIZE)
-                       .withDeviceToHost(d_c, h_c_gpu.data(), SIZE)
+  auto gpuResult = perf.cudaKernel(LAUNCH)
+                       .withHostToDevice(h_a.data(), d_a.get(), SIZE)
+                       .withHostToDevice(h_b.data(), d_b.get(), SIZE)
+                       .withDeviceToHost(d_c.get(), h_c_gpu.data(), SIZE)
                        .withLaunchConfig(grid, block)
                        .measure();
 
@@ -441,9 +436,4 @@ PERF_GPU_TEST(GpuSpeedup, SpeedupCalculation) {
   for (int i = 0; i < 100; ++i) {
     EXPECT_FLOAT_EQ(h_c_cpu[i], h_c_gpu[i]) << "CPU and GPU results differ at index " << i;
   }
-
-  // Cleanup
-  cudaFree(d_a);
-  cudaFree(d_b);
-  cudaFree(d_c);
 }

@@ -213,16 +213,17 @@ Two cells can be left out on purpose: `PerfGpuConfig::captureOccupancy` off
 leaves `occupancy` empty, and `captureMemoryBandwidth` off `memBandwidthGBs`;
 the copies are counted and timed either way. No flag sets them. A test gives
 the changed settings to `detail::setGlobalGpuConfig()` before it builds its
-case, as `GpuBasics.CaptureSwitches`
+case, and puts the run's own back however the measurement ends, as
+`GpuBasics.CaptureSwitches`
 ([`GpuBasics_pTest.cu`](../ptst/gpu/GpuBasics_pTest.cu)) does to measure one
 kernel with both on and with each off. Its rows on an RTX 5000 Ada laptop GPU,
 with the columns picked as under [Measuring Speedup](#measuring-speedup):
 
 ```text
 test,h2dBytes,d2hBytes,transferTimeUs,memBandwidthGBs,occupancy
-GpuBasics.CaptureSwitches/both,2097152,1048576,769.600004,4.087484,1.000000
-GpuBasics.CaptureSwitches/no_occupancy,2097152,1048576,814.656004,3.861419,
-GpuBasics.CaptureSwitches/no_copy_rate,2097152,1048576,837.136015,,1.000000
+GpuBasics.CaptureSwitches/both,2097152,1048576,774.527997,4.061477,1.000000
+GpuBasics.CaptureSwitches/no_occupancy,2097152,1048576,782.351986,4.020860,
+GpuBasics.CaptureSwitches/no_copy_rate,2097152,1048576,781.248003,,1.000000
 ```
 
 ### PerfGpuResult Structure
@@ -801,7 +802,7 @@ test does not run. On an RTX 5000 Ada laptop GPU, the sample
 
 ```text
 unknown file: Failure
-C++ exception with description "GpuSpeedup.SpeedupCalculation: speedup 0.960546x is below the limit of 1x (--min-speedup)" thrown in the test body.
+C++ exception with description "GpuSpeedup.SpeedupCalculation: speedup 0.970769x is below the limit of 1x (--min-speedup)" thrown in the test body.
 ```
 
 A measurement with nothing to compare (no CPU baseline, no declared copies, or

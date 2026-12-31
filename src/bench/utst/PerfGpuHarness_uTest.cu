@@ -71,6 +71,7 @@
 #include "src/bench/src/NvmlTelemetry.hpp"
 #include "src/bench/utst/CudaHandleRecorder.hpp"
 #include "src/bench/utst/ScopedEnv.hpp"
+#include "src/bench/utst/ScopedGpuConfig.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
 namespace ub = vernier::bench;
@@ -972,6 +973,7 @@ TEST_F(PerfGpuHarnessTest, GuardHooksStampTheRowWithTheBackend) {
 namespace {
 
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::ScopedGpuConfig;
 
 /** @brief Clears, for one test, every variable that decides CUPTI's yield. */
 struct YieldEnvCleared {
@@ -1835,27 +1837,6 @@ ub::PerfGpuConfig programmaticCapture() {
   cfg.captureUnifiedMemory = true;
   return cfg;
 }
-
-/**
- * @brief Makes @p cfg the process's GPU config, the one a GPU case reads when
- *        it is built, for a scope; the config it found is restored when the
- *        scope ends.
- */
-class ScopedGpuConfig {
-public:
-  explicit ScopedGpuConfig(const ub::PerfGpuConfig& cfg)
-      : saved_(ub::detail::gpuConfigSingleton()) {
-    ub::detail::gpuConfigSingleton() = cfg;
-  }
-
-  ~ScopedGpuConfig() { ub::detail::gpuConfigSingleton() = saved_; }
-
-  ScopedGpuConfig(const ScopedGpuConfig&) = delete;
-  ScopedGpuConfig& operator=(const ScopedGpuConfig&) = delete;
-
-private:
-  ub::PerfGpuConfig saved_;
-};
 
 /** @brief True when @p row carries any unified-memory field. */
 bool hasUnifiedMemoryField(const ub::PerfRow& row) {

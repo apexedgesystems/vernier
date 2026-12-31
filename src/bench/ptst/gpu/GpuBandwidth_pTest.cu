@@ -43,9 +43,13 @@
 
 #include "src/bench/inc/Perf.hpp"
 #include "src/bench/inc/PerfGpu.hpp"
+#include "src/bench/ptst/gpu/CudaFloats.hpp"
 #include "src/bench/ptst/helpers/TestHelpers.hpp"
 
 namespace ub = vernier::bench;
+using vernier::bench::test::CudaFloats;
+using vernier::bench::test::deviceCopyOf;
+using vernier::bench::test::deviceFloats;
 using vernier::bench::test::firstMismatch;
 using vernier::bench::test::indexPattern;
 
@@ -85,9 +89,9 @@ PERF_GPU_TEST(GpuBandwidth, HostToDevice) {
 
   // Allocate memory
   const std::vector<float> h_data = indexPattern(N);
-  float* d_data;
-  cudaMalloc(&d_data, SIZE);
-  ASSERT_EQ(cudaMemset(d_data, 0, SIZE), cudaSuccess);
+  const CudaFloats d_data = deviceFloats(perf, N);
+  ASSERT_TRUE(d_data) << "cudaMalloc failed";
+  ASSERT_EQ(cudaMemset(d_data.get(), 0, SIZE), cudaSuccess);
 
   // Copies only: the callable launches nothing
   auto copiesOnly = [](cudaStream_t) {};
@@ -96,7 +100,8 @@ PERF_GPU_TEST(GpuBandwidth, HostToDevice) {
   perf.cudaWarmup(copiesOnly);
 
   // Measure H2D transfer
-  auto result = perf.cudaKernel(copiesOnly).withHostToDevice(h_data.data(), d_data, SIZE).measure();
+  auto result =
+      perf.cudaKernel(copiesOnly).withHostToDevice(h_data.data(), d_data.get(), SIZE).measure();
 
   // Validate transfer metrics captured
   const auto& transfers = result.stats.transfers;
@@ -111,13 +116,10 @@ PERF_GPU_TEST(GpuBandwidth, HostToDevice) {
 
   // The device holds every element the leg copied
   std::vector<float> onDevice(N, 0.0f);
-  ASSERT_EQ(cudaMemcpy(onDevice.data(), d_data, SIZE, cudaMemcpyDeviceToHost), cudaSuccess);
+  ASSERT_EQ(cudaMemcpy(onDevice.data(), d_data.get(), SIZE, cudaMemcpyDeviceToHost), cudaSuccess);
   const int WRONG = firstMismatch(onDevice, h_data);
   EXPECT_EQ(WRONG, -1) << "device element " << WRONG << " is " << onDevice[WRONG] << ", expected "
                        << h_data[WRONG];
-
-  // Cleanup
-  cudaFree(d_data);
 }
 
 /**
@@ -142,14 +144,11 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
   const int N = 4 * 1024 * 1024; // 4M floats = 16MB
   const size_t SIZE = N * sizeof(float);
 
-  // Allocate memory
+  // Allocate memory, the device's with its data
   std::vector<float> h_data(N, 0.0f);
-  float* d_data;
-  cudaMalloc(&d_data, SIZE);
-
-  // The device's data
   const std::vector<float> ON_DEVICE = indexPattern(N);
-  ASSERT_EQ(cudaMemcpy(d_data, ON_DEVICE.data(), SIZE, cudaMemcpyHostToDevice), cudaSuccess);
+  const CudaFloats d_data = deviceCopyOf(perf, ON_DEVICE);
+  ASSERT_TRUE(d_data) << "a CUDA allocation or copy failed";
 
   // Copies only: the callable launches nothing
   auto copiesOnly = [](cudaStream_t) {};
@@ -158,7 +157,8 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
   perf.cudaWarmup(copiesOnly);
 
   // Measure D2H transfer
-  auto result = perf.cudaKernel(copiesOnly).withDeviceToHost(d_data, h_data.data(), SIZE).measure();
+  auto result =
+      perf.cudaKernel(copiesOnly).withDeviceToHost(d_data.get(), h_data.data(), SIZE).measure();
 
   // Validate transfer metrics captured
   const auto& transfers = result.stats.transfers;
@@ -175,9 +175,6 @@ PERF_GPU_TEST(GpuBandwidth, DeviceToHost) {
   const int WRONG = firstMismatch(h_data, ON_DEVICE);
   EXPECT_EQ(WRONG, -1) << "host element " << WRONG << " is " << h_data[WRONG] << ", expected "
                        << ON_DEVICE[WRONG];
-
-  // Cleanup
-  cudaFree(d_data);
 }
 
 /**
@@ -275,8 +272,9 @@ PERF_GPU_TEST(GpuBandwidth, BidirectionalTransfer) {
   // Allocate memory
   const std::vector<float> h_input = indexPattern(N);
   std::vector<float> h_output(N, 0.0f);
-  float* d_data;
-  cudaMalloc(&d_data, SIZE);
+  const CudaFloats d_data = deviceFloats(perf, N);
+  ASSERT_TRUE(d_data) << "cudaMalloc failed";
+  ASSERT_EQ(cudaMemset(d_data.get(), 0, SIZE), cudaSuccess);
 
   // Simple kernel
   const int threadsPerBlock = 256;
@@ -285,15 +283,17 @@ PERF_GPU_TEST(GpuBandwidth, BidirectionalTransfer) {
   dim3 block(threadsPerBlock);
 
   // Warmup
-  perf.cudaWarmup([&](cudaStream_t s) { copyKernel<<<grid, block, 0, s>>>(d_data, d_data, N); });
+  const auto LAUNCH = [&](cudaStream_t s) {
+    copyKernel<<<grid, block, 0, s>>>(d_data.get(), d_data.get(), N);
+  };
+  perf.cudaWarmup(LAUNCH);
 
   // Measure with both H2D and D2H
-  auto result =
-      perf.cudaKernel([&](cudaStream_t s) { copyKernel<<<grid, block, 0, s>>>(d_data, d_data, N); })
-          .withHostToDevice(h_input.data(), d_data, SIZE)
-          .withDeviceToHost(d_data, h_output.data(), SIZE)
-          .withLaunchConfig(grid, block)
-          .measure();
+  auto result = perf.cudaKernel(LAUNCH)
+                    .withHostToDevice(h_input.data(), d_data.get(), SIZE)
+                    .withDeviceToHost(d_data.get(), h_output.data(), SIZE)
+                    .withLaunchConfig(grid, block)
+                    .measure();
 
   // Validate both transfers occurred
   const auto& transfers = result.stats.transfers;
@@ -316,7 +316,4 @@ PERF_GPU_TEST(GpuBandwidth, BidirectionalTransfer) {
   const int WRONG = firstMismatch(h_output, h_input);
   EXPECT_EQ(WRONG, -1) << "output[" << WRONG << "] = " << h_output[WRONG] << ", expected "
                        << h_input[WRONG];
-
-  // Cleanup
-  cudaFree(d_data);
 }
