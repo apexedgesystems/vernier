@@ -419,10 +419,11 @@ valgrind's callgrind runs the process, and valgrind does not run this one`,
   Under that command the benchmark switches counting on only around each
   measured window, so the profile holds the measured calls and the harness's
   work around them and not the rest of the process: for `JoinV0` alone
-  (`--gtest_filter=CallgrindProfiler.JoinV0`), 21,348,746 instructions for its
-  ten measured calls, and 10,671 fewer with `--profile-test-timeout 0`: the
-  watchdog's arming falls inside the window, most of it the dynamic linker
-  binding the functions it calls for the first time.
+  (`--gtest_filter=CallgrindProfiler.JoinV0`), about 21.35 million
+  instructions for its ten measured calls, and about 10,900 fewer with
+  `--profile-test-timeout 0`: the watchdog's arming falls inside the window,
+  most of it the dynamic linker binding the functions it calls for the first
+  time. Both figures move by a thousand or so from one run to the next.
 
 - **Functions named `???` and no source lines.** The binary has no line tables:
   it was stripped, or the example was built without its `-g`.
