@@ -5,8 +5,8 @@
  * This test suite shows the framework reporting memory bandwidth for a
  * measurement that declares its bytes read and written: sums of every byte and
  * of one byte in 64 of a 128 KiB buffer, a fill of one, and an increment of
- * each byte of one. What a load costs at each cache level is CacheSweep's
- * (CacheSweep_pTest.cpp).
+ * each byte of one. CacheEffects compares the two sums at 256 KiB. What a load
+ * costs at each cache level is CacheSweep's (CacheSweep_pTest.cpp).
  *
  * Features tested:
  *  - Sequential and strided read bandwidth measurement
@@ -28,10 +28,14 @@
  *   # With CSV output to compare patterns
  *   ./build/native-linux-release/bin/ptests/BenchmarkCPU_PTEST \
  *       --gtest_filter="MemoryBandwidth.*" --csv bandwidth.csv
+ *
+ *   # Compare the sequential and the strided sum at 256 KiB
+ *   ./build/native-linux-release/bin/ptests/BenchmarkCPU_PTEST \
+ *       --gtest_filter="CacheEffects.*" --csv cache_compare.csv
  *   @endcode
  *
  * Performance expectations:
- *  - Runtime: ~10 seconds total
+ *  - Runtime: ~10 seconds total for each filter
  *  - Pass rate: 100% on stable hardware
  *  - CV: <30% for typical workloads
  *
@@ -43,6 +47,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <numeric>
+#include <string>
 
 #include "src/bench/inc/Perf.hpp"
 #include "helpers/TestHelpers.hpp"
@@ -55,16 +60,11 @@ namespace {
 /** @brief Get current configuration */
 inline const ub::PerfConfig& config() { return ub::detail::getPerfConfig(); }
 
-} // anonymous namespace
-
 /**
- * @brief Sequential read bandwidth measurement
+ * @brief Times a sum of every byte of a buffer of @p size bytes
  *
- * Adds up every byte of a buffer, byte by byte. The loop, not the memory, sets
- * the rate: adding a line's bytes takes longer than a cache takes to deliver
- * the line.
- *
- * @test SequentialRead
+ * Adds them up byte by byte. The loop, not the memory, sets the rate: adding a
+ * line's bytes takes longer than a cache takes to deliver the line.
  *
  * Validates:
  *  - Every call adds up the whole buffer
@@ -74,42 +74,37 @@ inline const ub::PerfConfig& config() { return ub::detail::getPerfConfig(); }
  * Expected performance:
  *  - CV <30%
  */
-PERF_TEST(MemoryBandwidth, SequentialRead) {
-  const std::size_t DATA_SIZE = 128 * 1024;
-  const auto DATA = test::makeTestData(DATA_SIZE);
+void sequentialRead(const std::string& name, const std::string& label, int size) {
+  const auto DATA = test::makeTestData(size);
   const auto SUM = std::accumulate(DATA.begin(), DATA.end(), std::uint64_t{0});
 
   ub::PerfConfig cfg = config();
-  cfg.msgBytes = static_cast<int>(DATA_SIZE);
-  ub::PerfCase perf{"MemoryBandwidth.SequentialRead", cfg};
+  cfg.msgBytes = size;
+  ub::PerfCase perf{name, cfg};
 
   perf.warmup([&] {
     volatile auto result = test::sumBytes(DATA.data(), DATA.size());
     (void)result;
   });
 
-  ub::MemoryProfile memProfile{.bytesRead = DATA.size(), .bytesWritten = 0, .bytesAllocated = 0};
-
   volatile std::uint64_t sink = 0;
   auto result = perf.throughputLoop([&] { sink = sink + test::sumBytes(DATA.data(), DATA.size()); },
-                                    "seq_read", memProfile);
+                                    label, DATA.size());
 
   EXPECT_EQ(sink % SUM, 0u) << "A call did not add up the whole buffer";
   EXPECT_GE(sink / SUM, std::uint64_t{1} * perf.cycles() * perf.repeats());
-  EXPECT_EQ(result.memoryProfile.value().bytesRead, DATA_SIZE);
+  EXPECT_EQ(result.memoryProfile.value().bytesRead, DATA.size());
   // A byte per microsecond is one MB/s
-  EXPECT_DOUBLE_EQ(result.memoryProfile.value().bandwidthMBs(1.0), DATA_SIZE);
+  EXPECT_DOUBLE_EQ(result.memoryProfile.value().bandwidthMBs(1.0), size);
 
   EXPECT_LT(result.stats.cv, 0.30) << "High variance in sequential read";
 }
 
 /**
- * @brief Strided read bandwidth measurement
+ * @brief Times a sum of one byte of each 64-byte line of a buffer of @p size bytes
  *
- * Adds up one byte of each 64-byte line of a buffer. The bytes read are those
- * the loop loads, one a line, not the lines the memory moves for them.
- *
- * @test StridedRead
+ * The bytes read are those the loop loads, one a line, not the lines the memory
+ * moves for them: @p bytesRead of them.
  *
  * Validates:
  *  - Every call adds up one byte of every line
@@ -119,38 +114,56 @@ PERF_TEST(MemoryBandwidth, SequentialRead) {
  * Expected performance:
  *  - CV <50%
  */
-PERF_TEST(MemoryBandwidth, StridedRead) {
-  const std::size_t DATA_SIZE = 128 * 1024;
+void stridedRead(const std::string& name, const std::string& label, int size, int bytesRead) {
   const std::size_t STRIDE = 64;
-  const std::size_t BYTES_READ = DATA_SIZE / STRIDE;
-  const auto DATA = test::makeTestData(DATA_SIZE);
+  const auto DATA = test::makeTestData(size);
   std::uint64_t sum = 0;
-  for (std::size_t line = 0; line < BYTES_READ; ++line) {
+  for (int line = 0; line < bytesRead; ++line) {
     sum += DATA[line * STRIDE];
   }
 
   ub::PerfConfig cfg = config();
-  cfg.msgBytes = static_cast<int>(BYTES_READ);
-  ub::PerfCase perf{"MemoryBandwidth.StridedRead", cfg};
+  cfg.msgBytes = bytesRead;
+  ub::PerfCase perf{name, cfg};
 
   perf.warmup([&] {
     volatile auto result = test::sumBytesStrided(DATA.data(), DATA.size(), STRIDE);
     (void)result;
   });
 
-  ub::MemoryProfile memProfile{.bytesRead = BYTES_READ, .bytesWritten = 0, .bytesAllocated = 0};
-
   volatile std::uint64_t sink = 0;
   auto result = perf.throughputLoop(
-      [&] { sink = sink + test::sumBytesStrided(DATA.data(), DATA.size(), STRIDE); },
-      "strided_read", memProfile);
+      [&] { sink = sink + test::sumBytesStrided(DATA.data(), DATA.size(), STRIDE); }, label,
+      static_cast<std::size_t>(bytesRead));
 
   EXPECT_EQ(sink % sum, 0u) << "A call did not add up one byte of every line";
   EXPECT_GE(sink / sum, std::uint64_t{1} * perf.cycles() * perf.repeats());
   // A byte per microsecond is one MB/s
-  EXPECT_DOUBLE_EQ(result.memoryProfile.value().bandwidthMBs(1.0), 2048.0);
+  EXPECT_DOUBLE_EQ(result.memoryProfile.value().bandwidthMBs(1.0), bytesRead);
 
   EXPECT_LT(result.stats.cv, 0.50) << "High variance in strided read";
+}
+
+} // anonymous namespace
+
+/** @test Every byte of 128 KiB. */
+PERF_TEST(MemoryBandwidth, SequentialRead) {
+  sequentialRead("MemoryBandwidth.SequentialRead", "seq_read", 128 * 1024);
+}
+
+/** @test One byte of each line of 128 KiB. */
+PERF_TEST(MemoryBandwidth, StridedRead) {
+  stridedRead("MemoryBandwidth.StridedRead", "strided_read", 128 * 1024, 2048);
+}
+
+/** @test Every byte of 256 KiB. */
+PERF_TEST(CacheEffects, SequentialAccess) {
+  sequentialRead("CacheEffects.SequentialAccess", "sequential", 256 * 1024);
+}
+
+/** @test One byte of each line of 256 KiB. */
+PERF_TEST(CacheEffects, StridedAccess) {
+  stridedRead("CacheEffects.StridedAccess", "strided", 256 * 1024, 4096);
 }
 
 /**

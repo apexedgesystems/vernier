@@ -77,11 +77,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ENABLE_COVERAGE=OFF`, whatever its folder was last configured with. To build
   without the GPU, pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- `BenchmarkCPU_PTEST` has one cache case,
-  `CacheSweep.LoadCostRisesWithEachLevel`, in place of `CacheEffects.*` and
+- `BenchmarkCPU_PTEST` has `CacheSweep.LoadCostRisesWithEachLevel` in place of
   `CacheHierarchy.*`, and no `BranchPrediction.*` cases. Re-record a baseline
   that holds a removed row.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The Rust tools build no CUDA bindings where `nvcc` is on PATH, and their
   `cuda` feature selects nothing.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
