@@ -836,34 +836,9 @@ fn exit_of_code(code: i32) -> Option<BenchmarkExit> {
 const HEAPTRACK_STATUS_VARIABLE: &str = "VERNIER_HEAPTRACK_STATUS";
 
 /// What bash reads as it starts (BASH_ENV) when heaptrack's script runs under
-/// it: the trap keeps the path `HEAPTRACK_STATUS_VARIABLE` names, removes that
-/// variable and BASH_ENV from what the script starts, and, after the command
-/// that starts the program (`"$client" "$@"` in heaptrack's script), writes
-/// that program's exit status, as the shell that waited on it read it, into
-/// the file. libbench's doctor gives bash the same text
-/// (HeaptrackStatusTrap.hpp); both are held to
-/// tests/fixtures/heaptrack_status.bash.
-const HEAPTRACK_STATUS_TRAP: &str = r#"# bench run and bench doctor give bash this file as BASH_ENV when they run
-# heaptrack's script under it: after the command that starts the program
-# ("$client" "$@"), the trap writes that program's exit status, as the shell
-# that waited on it read it, into the file VERNIER_HEAPTRACK_STATUS names.
-__vernier_status_file=$VERNIER_HEAPTRACK_STATUS
-unset BASH_ENV VERNIER_HEAPTRACK_STATUS
-__vernier_status_next=0
-__vernier_status_trap() {
-  local status=$?
-  if [ "$__vernier_status_next" = 1 ]; then
-    printf '%s\n' "$status" >"$__vernier_status_file"
-    __vernier_status_next=0
-  fi
-  # The command as heaptrack's script writes it, not expanded.
-  # shellcheck disable=SC2016
-  case $BASH_COMMAND in
-  *'"$client" "$@"'*) __vernier_status_next=1 ;;
-  esac
-}
-trap __vernier_status_trap DEBUG
-"#;
+/// it; the file says what the trap does. libbench's doctor gives bash the same
+/// text (HeaptrackStatusTrap.hpp), which a C++ unit test holds to the file.
+const HEAPTRACK_STATUS_TRAP: &str = include_str!("../../tests/fixtures/heaptrack_status.bash");
 
 /// One run the shell's report is checked with: the program heaptrack's script
 /// starts, its arguments, the status the report must hold, and the program as
@@ -2512,16 +2487,6 @@ mod tests {
             Some(BenchmarkExit::Signal(9))
         );
         assert_eq!(PROFILE_FAILED_EXIT_CODE, 4);
-    }
-
-    /// @test The trap bench run gives bash is the one the shared fixture
-    /// holds, which libbench's doctor gives it too.
-    #[test]
-    fn heaptrack_status_trap_is_the_shared_one() {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/heaptrack_status.bash");
-        let shared = fs::read_to_string(&path).expect("the shared fixture");
-        assert_eq!(HEAPTRACK_STATUS_TRAP, shared);
     }
 
     /// Run @p script under bash with the trap, its report going to a file of
