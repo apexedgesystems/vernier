@@ -173,7 +173,7 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
     # to the check, but for an entry that names a target, whatever it sets: the
     # check is a project of its own.
     add_library(bench_inherited INTERFACE IMPORTED)
-    foreach (_property COMPILE_DEFINITIONS COMPILE_OPTIONS)
+    foreach (_property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
       get_directory_property(_inherited ${_property})
       set(_kept "")
       set(_entry "")
@@ -188,7 +188,11 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
         endif ()
         set(_entry "")
       endforeach ()
-      set_target_properties(bench_inherited PROPERTIES INTERFACE_${_property} "${_kept}")
+      if (_property STREQUAL "INCLUDE_DIRECTORIES") # a target refuses one that is not there yet
+        set(CMAKE_REQUIRED_INCLUDES "${_kept}")
+      else ()
+        set_target_properties(bench_inherited PROPERTIES INTERFACE_${_property} "${_kept}")
+      endif ()
     endforeach ()
     target_compile_definitions(
       bench_inherited INTERFACE ${_headers} VERNIER_VALGRIND_REQUESTS
@@ -228,6 +232,7 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
     endforeach ()
     set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_target_type}")
     unset(CMAKE_REQUIRED_LIBRARIES)
+    unset(CMAKE_REQUIRED_INCLUDES)
     string(APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} do not make libbench's requests "
            "for this target: one does not compile, or NVALGRIND compiles them out. ${_remedy} "
            "a valgrind that supports the platform (3.25 or newer for RISC-V)"
