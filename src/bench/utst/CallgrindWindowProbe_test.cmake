@@ -31,7 +31,8 @@
 #         cases of a probe that has no client requests, whose window
 #         callgrind_control switches: the same profile, but without
 #         --instr-atstart=no also the work before the first window, which
-#         nothing drops, and without callgrind_control the fallback.
+#         nothing drops, and without callgrind_control the fallback. A probe
+#         that has the requests fails.
 # runner: run the probe the way `bench run --profile callgrind` does: the whole
 #         process under callgrind, with VERNIER_EXTERNAL_WRAP and
 #         VERNIER_EXTERNAL_WRAP_DIR set as tools/rust/src/bench/runner.rs sets
@@ -84,7 +85,9 @@ if (PROBE_SANITIZER STREQUAL "asan")
   return()
 endif ()
 
-find_program(_valgrind valgrind)
+# From PATH alone, as the runs take valgrind and the backend callgrind_control.
+set(_from_path NO_DEFAULT_PATH PATHS ENV PATH)
+find_program(_valgrind valgrind ${_from_path})
 if (NOT _valgrind)
   message(STATUS "SKIPPED: valgrind is not installed")
   return()
@@ -106,6 +109,10 @@ if (CASE MATCHES "hint")
     message(FATAL_ERROR "the probe did not say whether libbench has callgrind's client "
                         "requests:\n${_requests}"
     )
+  elseif (CASE MATCHES "^norequests")
+    message(FATAL_ERROR "the case ${CASE} takes a probe without callgrind's client requests, "
+                        "and ${PROBE} has them"
+    )
   endif ()
   if (_no_requests AND CASE MATCHES "^hint(vgdboff|instratstart)$")
     message(STATUS "SKIPPED: this libbench was built without callgrind's client requests and "
@@ -124,7 +131,7 @@ set(_clean_env -u VERNIER_EXTERNAL_WRAP -u VERNIER_EXTERNAL_WRAP_DIR)
 
 if (CASE MATCHES "hint")
   set(_env ${_clean_env})
-  find_program(_control callgrind_control)
+  find_program(_control callgrind_control ${_from_path})
   if (CASE STREQUAL "hintvgdboff")
     list(APPEND _env VALGRIND_OPTS=--vgdb=no)
   elseif (CASE MATCHES "nocontrol$")

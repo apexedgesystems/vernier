@@ -582,12 +582,13 @@ target_include_directories(StartupFaultUnderValgrind PRIVATE "${PROJECT_SOURCE_D
 # fixture with its own PERF_MAIN, run only by these tests; they skip without
 # valgrind, where valgrind cannot read the probe and says so, and in a build
 # with the address sanitizer, which the driver learns from the build's
-# SANITIZER setting. The two that need callgrind's client requests also skip
-# where the probe says libbench was built without them. The three NoRequests
-# tests run a probe without them, built as TestBenchValgrindRequestsAbsent is:
-# callgrind_control switches its windows, without --instr-atstart=no the work
-# before the first is recorded too, and with no callgrind_control on PATH the
-# whole process, which the run says.
+# SANITIZER setting. Where the probe says libbench was built without callgrind's
+# client requests, the two that need them also skip, and the other hint tests
+# expect what the NoRequests tests do. Those three run a probe without the
+# requests, built as TestBenchValgrindRequestsAbsent is: callgrind_control
+# switches its windows, without --instr-atstart=no the work before the first is
+# recorded too, and with no callgrind_control on PATH the whole process, which
+# the run says.
 # ------------------------------------------------------------------------------
 
 set(_probe_sanitizer "")
