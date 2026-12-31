@@ -536,13 +536,13 @@ fn run(args: Args) -> Result<u8, Error> {
         Command::Validate { binary, json } => {
             let rows = match binary.as_deref() {
                 Some(binary) => bench::validate::binary_rows(binary)?,
-                None => bench::validate::run_checks(),
+                None => bench::validate::host_rows(),
             };
 
             if json {
-                println!("{}", bench::report::validate_to_json(&rows));
+                println!("{}", bench::report::validate_rows_to_json(&rows));
             } else {
-                bench::validate::print_results(&rows, binary.as_deref());
+                bench::validate::print_rows(&rows, binary.as_deref());
             }
         }
 

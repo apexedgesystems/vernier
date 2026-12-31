@@ -459,6 +459,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- The Rust crate's `stats::mann_whitney_u` gives a p-value of 1 for two equal
+  samples, for which 1.0.3 wrongly gave less (0.958 for eight values each), and
+  NaN for a value that is not finite, on which 1.0.3 did not return.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The replay metric list (`ReplayMetrics`, `--profile-args replay`) asks ncu for
   `smsp__thread_inst_executed_per_inst_executed.pct`,
   `smsp__inst_executed_pipe_alu.avg.pct_of_peak_sustained_elapsed` and

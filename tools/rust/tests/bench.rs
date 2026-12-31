@@ -128,14 +128,15 @@ fn fixture(name: &str) -> String {
 
 /* ----------------------------- Library ----------------------------- */
 
-/// @test Another crate can load a CSV, take a median and a percentile, compare
-/// and ask for a regression by the names under `bench`, all of which the
-/// command line itself does not use.
+/// @test Another crate can load a CSV, take a median and a percentile, compare,
+/// ask for a regression, test two samples, return its own gate's error and
+/// check the host by the names under `bench`, all of which the command line
+/// itself does not use.
 #[test]
 fn the_library_offers_its_helpers() {
-    use vernier_rust_tools::bench::validate::Row;
-    use vernier_rust_tools::bench::{compare_runs, has_regressions, load_csv};
-    use vernier_rust_tools::bench::{median, percentile, run_checks};
+    use vernier_rust_tools::bench::{compare_runs, has_regressions, load_csv, mann_whitney_u};
+    use vernier_rust_tools::bench::{median, percentile, report, run_checks, validate};
+    use vernier_rust_tools::bench::{CheckResult, Error};
 
     let rows = load_csv(Path::new(&fixture("sample_bench.csv"))).expect("load the CSV");
     let medians: Vec<f64> = rows.iter().map(|row| row.wall_median).collect();
@@ -143,8 +144,12 @@ fn the_library_offers_its_helpers() {
     assert_eq!(percentile(&medians, 100.0), 0.08);
     let same = compare_runs(&rows, &rows, 5.0).expect("comparable");
     assert!(!has_regressions(&same.results));
-    // Named and not called: it starts every tool on this host's PATH.
-    let _: fn() -> Vec<Row> = run_checks;
+    assert_eq!(mann_whitney_u(&medians, &medians), 1.0);
+    assert_eq!(Error::Regression(2).to_string(), "2 regression(s) detected");
+    // Named and not called: the first starts every tool on this host's PATH.
+    let _: fn() -> Vec<CheckResult> = run_checks;
+    let _: fn(&[CheckResult]) = validate::print_results;
+    let _: fn(&[CheckResult]) -> String = report::validate_to_json;
 }
 
 /// @test A run through the library names a binary that is not there, before it
@@ -1721,6 +1726,41 @@ fn validate_without_binary_reports_facts() {
             later.display()
         )
     );
+}
+
+/// @test The library's `has_failures` on the rows validate reports: true
+/// where PATH has no perf or no pprof analyzer, and false where it has both,
+/// though that perf does not run. A FAIL result alone is true.
+#[test]
+fn has_failures_where_perf_or_the_analyzer_is_missing() {
+    use vernier_rust_tools::bench::{validate::has_failures, CheckResult, CheckStatus};
+
+    let result = |status, detail: &str| CheckResult {
+        label: "a tool".to_string(),
+        status,
+        detail: detail.to_string(),
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (tools, missing) in [
+        (vec!["perf", "pprof"], false),
+        (vec!["perf"], true),
+        (vec!["pprof"], true),
+    ] {
+        let path = dir.path().join(tools.join("-"));
+        std::fs::create_dir(&path).expect("mkdir");
+        for tool in &tools {
+            write_executable(&path.join(tool), "#!/bin/sh\nexit 2\n");
+        }
+        let (code, out, err) = run_validate_with_path(&path, &["--json"]);
+        assert_eq!(code, 0, "{err}");
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&out).expect("one JSON array");
+        let warnings = rows.iter().filter(|row| row["status"] == "warn");
+        let results: Vec<CheckResult> = warnings
+            .map(|row| result(CheckStatus::Warn, row["detail"].as_str().expect("a detail")))
+            .collect();
+        assert_eq!(has_failures(&results), missing, "{tools:?}: {out}");
+    }
+    assert!(has_failures(&[result(CheckStatus::Fail, "bad")]));
 }
 
 /// @test With a binary validate shows the host facts and the binary's own

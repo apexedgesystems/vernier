@@ -19,7 +19,7 @@ use std::time::Duration;
 use anstream::println;
 
 use super::runner::owned_run;
-use super::{lookup_in_path, CheckStatus, Error, InPath};
+use super::{lookup_in_path, CheckResult, CheckStatus, Error, InPath};
 
 /* ----------------------------- Row ----------------------------- */
 
@@ -51,8 +51,13 @@ impl Row {
 /// What a found tool's row leaves to the doctor.
 const NOT_CHECKED: &str = "access and modes: bench doctor <binary>";
 
+/// What the rows `has_failures` counts say: no perf on PATH, no pprof analyzer.
+const NO_PERF: &str = "perf not found on PATH; install linux-tools-common";
+const NO_PPROF: &str = "neither google-pprof nor pprof is on PATH; only --profile-analyze needs \
+                        one: install google-pprof (gperftools) or Go's pprof";
+
 /// The rows without a binary: tool-presence facts and host facts.
-pub fn run_checks() -> Vec<Row> {
+pub fn host_rows() -> Vec<Row> {
     vec![
         check_perf(),
         check_perf_paranoid(),
@@ -156,7 +161,7 @@ fn advisory_row(row: &serde_json::Value) -> Result<Row, String> {
 /// Print the rows under a header that says what they are and what they
 /// leave out: without a binary, presence only; with one, the binary's rows
 /// at advisory severity. A row's hint follows it on a line of its own.
-pub fn print_results(rows: &[Row], binary: Option<&Path>) {
+pub fn print_rows(rows: &[Row], binary: Option<&Path>) {
     println!();
     match binary {
         None => {
@@ -207,6 +212,37 @@ pub fn print_results(rows: &[Row], binary: Option<&Path>) {
     println!("  Advisory: this command does not fail on these rows. To fail a lane on");
     println!("  the profilers it needs: bench doctor <binary> --require <backends>.");
     println!();
+}
+
+/// `host_rows` as check results, which have no hint: no host fact has one.
+pub fn run_checks() -> Vec<CheckResult> {
+    host_rows()
+        .into_iter()
+        .map(|row| CheckResult {
+            label: row.label,
+            status: row.status,
+            detail: row.detail,
+        })
+        .collect()
+}
+
+/// Print @p results, those of `run_checks`, as `bench validate` prints them.
+pub fn print_results(results: &[CheckResult]) {
+    let rows: Vec<Row> = results
+        .iter()
+        .map(|r| Row::fact(&r.label, r.status, r.detail.as_str()))
+        .collect();
+    print_rows(&rows, None);
+}
+
+/// Whether @p results, those of `run_checks`, say that perf or the pprof
+/// analyzer is missing, or one of them is FAIL. `bench validate` warns of
+/// either and fails on neither. A perf that is on PATH and does not run is not
+/// missing: what can run here is what `bench doctor <binary>` checks.
+pub fn has_failures(results: &[CheckResult]) -> bool {
+    results
+        .iter()
+        .any(|r| r.status == CheckStatus::Fail || r.detail == NO_PERF || r.detail == NO_PPROF)
 }
 
 /* ----------------------------- Tools ----------------------------- */
@@ -352,11 +388,7 @@ fn check_perf() -> Row {
         InPath::NotExecutable(path) => {
             Row::fact(LABEL, CheckStatus::Warn, not_executable(&path, "perf"))
         }
-        InPath::Absent => Row::fact(
-            LABEL,
-            CheckStatus::Warn,
-            "perf not found on PATH; install linux-tools-common",
-        ),
+        InPath::Absent => Row::fact(LABEL, CheckStatus::Warn, NO_PERF),
     }
 }
 
@@ -442,9 +474,7 @@ fn check_gperftools() -> Row {
              only --profile-analyze needs one",
             path.display()
         ),
-        None => "neither google-pprof nor pprof is on PATH; only --profile-analyze needs one: \
-                 install google-pprof (gperftools) or Go's pprof"
-            .to_string(),
+        None => NO_PPROF.to_string(),
     };
     Row::fact(LABEL, CheckStatus::Warn, detail)
 }

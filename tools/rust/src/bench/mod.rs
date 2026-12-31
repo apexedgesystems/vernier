@@ -158,6 +158,10 @@ pub enum Error {
         regressions: usize,
         missing: usize,
     },
+    /// A count of regressions, for a caller's own gate to return. Nothing in
+    /// this crate returns it: `bench compare --fail-on-regression` fails with
+    /// `Gate`, which counts the missing baseline tests too.
+    Regression(usize),
     /// `bench gpu-lock`: the clocks were not locked or not reset; the cause
     /// names itself.
     GpuLock(String),
@@ -197,6 +201,7 @@ impl fmt::Display for Error {
                 "--fail-on-regression: {regressions} regression(s), \
                  {missing} baseline test(s) missing from the candidate"
             ),
+            Error::Regression(n) => write!(f, "{n} regression(s) detected"),
             Error::GpuLock(s) | Error::GpuLockWrap(s) => write!(f, "{s}"),
         }
     }
@@ -477,7 +482,7 @@ pub use csv_loader::{load_csv, load_csv_strict, BenchRow, Need};
 pub use flamegraph::generate_flamegraph;
 pub use report::{print_comparison_table, print_summary_table, to_json, to_markdown};
 pub use runner::run_benchmark;
-pub use stats::{median, percentile};
+pub use stats::{mann_whitney_u, median, percentile};
 pub use validate::run_checks;
 
 /* ----------------------------- Tests ----------------------------- */

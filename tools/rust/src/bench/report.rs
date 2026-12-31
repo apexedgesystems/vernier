@@ -414,10 +414,16 @@ pub fn gpu_env_to_json(checks: &[super::CheckResult]) -> String {
     serde_json::to_string_pretty(&entries).unwrap_or_else(|_| "[]".to_string())
 }
 
+/// Format `validate::run_checks`'s results as a JSON array, as
+/// `gpu_env_to_json` does.
+pub fn validate_to_json(checks: &[super::CheckResult]) -> String {
+    gpu_env_to_json(checks)
+}
+
 /// Format `bench validate`'s rows as a JSON array: each row's `label`,
 /// `status` ("ok" or "warn"), `detail`, and `hint` on a binary's row that
 /// has one.
-pub fn validate_to_json(rows: &[super::validate::Row]) -> String {
+pub fn validate_rows_to_json(rows: &[super::validate::Row]) -> String {
     let entries: Vec<serde_json::Value> = rows
         .iter()
         .map(|r| {
