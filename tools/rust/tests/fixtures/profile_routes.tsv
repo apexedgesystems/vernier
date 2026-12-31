@@ -145,7 +145,7 @@ refuse-folder	heaptrack	out%p	which holds %p;
 refuse-folder	jemalloc	out,x	which holds ',';
 #
 # exit   <meaning>  <status>
-# profile-failed: the tests passed and the requested profile failed (libbench)
+# profile-failed: the tests passed, a profile failed or a limit was not checked (libbench)
 # tool-findings: compute-sanitizer reported errors (the route's --error-exitcode)
 exit	profile-failed	4
 exit	tool-findings	5

@@ -1463,7 +1463,8 @@ private:
       RUN.settleLimit(limit.request);
       if (!limit.missing.empty()) {
         RUN.reportFailure(limit.request, testName_,
-                          readinessResult(ReadinessCause::MISSING, limit.missing, limit.remedy));
+                          readinessResult(ReadinessCause::MISSING, limit.missing, limit.remedy,
+                                          ReadinessStage::LIMIT));
       }
       if (!limit.unmet.empty()) {
         unmet += (unmet.empty() ? ": " : "; ") + limit.unmet;

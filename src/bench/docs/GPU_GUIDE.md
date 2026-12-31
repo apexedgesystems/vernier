@@ -811,7 +811,7 @@ to the tests that have what the limit needs. For a test without a
 `cpuBaseline()`:
 
 ```text
-[FAIL] Profiler 'min-speedup' (GpuBasics.SimpleKernelExecution): missing: a CPU baseline, so its speedup was not checked
+[FAIL] Limit 'min-speedup' (GpuBasics.SimpleKernelExecution): missing: a CPU baseline, so its speedup was not checked
    Measure a cpuBaseline() first, in the test or once in its suite, and not under Nsight Compute; or run without --min-speedup (or leave PerfGpuConfig::checkSpeedup false).
    The run will fail (exit status 4 if the tests pass).
 ```
@@ -833,7 +833,7 @@ every selected test skips. Its last lines name each limit it was given:
 ```
 
 ```text
-[profile] a profile failed; the run exits with status 4:
+[profile] a profile failed or a limit was not checked; the run exits with status 4:
 [profile]   min-speedup: missing: a GPU measurement, so no speedup was checked
 [profile]   max-transfer-overhead: missing: a GPU measurement, so no transfer overhead was checked
 ```
@@ -1106,10 +1106,11 @@ On the Thor:
    The run will fail (exit status 4 if the tests pass).
 ```
 
-and, at the end of the run:
+and, at the end of the run, in the report of what failed (its first line cut as
+`...`):
 
 ```text
-[profile] a profile failed; the run exits with status 4:
+...
 [profile]   capture-um: unsupported: NVIDIA Thor: CUPTI refused to configure the unified-memory counters (CUPTI_ERROR_UM_PROFILING_NOT_SUPPORTED): umPageFaults, umH2DMigrations, umD2HMigrations, umMigrationTimeUs and umThrashing stay empty
 ```
 

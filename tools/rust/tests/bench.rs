@@ -2305,7 +2305,7 @@ fn run_wrapped_exports_wrap_folder_to_child() {
 /* ----------------------------- Run: Benchmark Exit ----------------------------- */
 
 /// @test bench run names how the benchmark ended -- its status, its signal, or,
-/// for status 4, the failed profile request -- and exits 1 itself each time.
+/// for status 4, what that status means -- and exits 1 itself each time.
 #[test]
 fn run_reports_the_benchmark_exit_status() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -2315,8 +2315,8 @@ fn run_reports_the_benchmark_exit_status() {
         (
             "exit 4",
             1,
-            "Error: the requested profile failed (the benchmark's report above says why); \
-             the benchmark exited with status 4\n",
+            "Error: a profile failed or a limit was not checked (the benchmark's report above \
+             says why); the benchmark exited with status 4\n",
         ),
         (
             "kill -9 $$",
@@ -3711,8 +3711,8 @@ fn run_heaptrack_that_drops_the_status_fails_a_failed_profile() {
     assert_eq!(rc, 1, "{stdout}{err}");
     assert!(
         err.contains(
-            "Error: the requested profile failed (the benchmark's report above says why); \
-             the benchmark exited with status 4"
+            "Error: a profile failed or a limit was not checked (the benchmark's report above \
+             says why); the benchmark exited with status 4"
         ),
         "{err}"
     );
@@ -3909,8 +3909,8 @@ fn run_heaptrack_passes_the_benchmarks_status_on() {
     assert_eq!(rc, 1, "{stdout}{err}");
     assert!(
         err.contains(
-            "Error: the requested profile failed (the benchmark's report above says why); \
-             the benchmark exited with status 4"
+            "Error: a profile failed or a limit was not checked (the benchmark's report above \
+             says why); the benchmark exited with status 4"
         ),
         "{err}"
     );
@@ -5904,8 +5904,8 @@ fn profile_all_mixed() {
         [
             format!("  gperf      completed  {}", out.join("gperf").display()),
             format!(
-                "  perf       failed     {} -- the requested profile failed (the benchmark's \
-                 report above says why); the benchmark exited with status 4",
+                "  perf       failed     {} -- a profile failed or a limit was not checked (the \
+                 benchmark's report above says why); the benchmark exited with status 4",
                 out.join("perf").display()
             ),
             format!(

@@ -838,11 +838,13 @@ TEST_F(ProfilerOutcomeTest, AnotherFailureDoesNotNameTheRequest) {
   EXPECT_EQ(reg.finishRun(configFor(backend.name()), 1, 1), 1);
   const std::string ERR = capture.text();
   EXPECT_EQ(ERR.find("--profile"), std::string::npos) << "a request named as failed:\n" << ERR;
-  const std::string ALONE = "[profile] a profile failed; the run exits with status 4:\n"
-                            "[profile]   outcome-elsewhere: unsupported: not here\n\n";
+  const std::string ALONE =
+      "[profile] a profile failed or a limit was not checked; the run exits with status 4:\n"
+      "[profile]   outcome-elsewhere: unsupported: not here\n\n";
   EXPECT_NE(ERR.find(ALONE), std::string::npos) << ERR;
   EXPECT_NE(ERR.find(ALONE, ERR.find(ALONE) + 1), std::string::npos) << "with cupti:\n" << ERR;
-  EXPECT_NE(ERR.find("[profile] a profile failed; the run exits with the tests' status 1:\n"
+  EXPECT_NE(ERR.find("[profile] a profile failed or a limit was not checked; the run exits with "
+                     "the tests' status 1:\n"
                      "[profile]   outcome-elsewhere: unsupported: not here\n"
                      "[profile]   " +
                      backend.name() + ": missing: no output\n"),
@@ -853,11 +855,13 @@ TEST_F(ProfilerOutcomeTest, AnotherFailureDoesNotNameTheRequest) {
 /**
  * @test A limit the run asked for that no measurement settled is the run's
  * failure, listed once at the end and not before, in the order asked; the
- * tests' own failure wins. A settled one is not, nor one a reset forgot.
+ * tests' own failure wins. A settled one is not, nor one a reset forgot. A
+ * limit reported at its measurement is called a limit, not a profiler.
  */
 TEST_F(ProfilerOutcomeTest, AnUnsettledLimitFailsTheRun) {
   ProfilerRegistry& reg = ProfilerRegistry::instance();
-  const ReadinessResult UNREACHED = readinessResult(ReadinessCause::MISSING, "a measurement", "");
+  const ReadinessResult UNREACHED =
+      readinessResult(ReadinessCause::MISSING, "a measurement", "", ReadinessStage::LIMIT);
   StderrCapture capture;
   reg.expectLimit("forgotten", UNREACHED);
   reg.resetFailures();
@@ -868,11 +872,14 @@ TEST_F(ProfilerOutcomeTest, AnUnsettledLimitFailsTheRun) {
   EXPECT_TRUE(reg.failures().empty()) << "recorded before the end";
   EXPECT_EQ(reg.finishRun(PerfConfig{}, 0, 1), 4);
   EXPECT_EQ(reg.finishRun(PerfConfig{}, 1, 1), 1);
+  reg.reportFailure("most", "T.F", UNREACHED);
+  const std::string FAILED = "\n[profile] a profile failed or a limit was not checked; the run ";
   const std::string LISTED = "[profile]   most: missing: a measurement\n"
                              "[profile]   least: missing: a measurement\n\n";
-  EXPECT_EQ(capture.text(),
-            "\n[profile] a profile failed; the run exits with status 4:\n" + LISTED +
-                "\n[profile] a profile failed; the run exits with the tests' status 1:\n" + LISTED);
+  EXPECT_EQ(capture.text(), FAILED + "exits with status 4:\n" + LISTED + FAILED +
+                                "exits with the tests' status 1:\n" + LISTED +
+                                "\n[FAIL] Limit 'most' (T.F): missing: a measurement\n"
+                                "   The run will fail (exit status 4 if the tests pass).\n\n");
 }
 
 /** @test Nothing recorded: the tests' status, and nothing printed without a request. */

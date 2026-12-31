@@ -387,7 +387,7 @@ Through `bench run`, the same report is followed by `bench`'s own last line,
 and `bench` exits 1:
 
 ```
-Error: the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
+Error: a profile failed or a limit was not checked (the benchmark's report above says why); the benchmark exited with status 4
 ```
 
 **Cause:** the run was given `--profile` and did not get that profile: the
@@ -413,9 +413,10 @@ nothing to compare with `--min-speedup` or `--max-transfer-overhead`, or a run
 given one makes no GPU measurement
 ([GPU guide](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead)), and the
 tests passed; when tests fail, their status stands. The report then reads
-`[profile] a profile failed` and lists what failed. A benchmark with its own
-`main()` returns this status from `ProfilerRegistry::finishRun()`, called after
-`RUN_ALL_TESTS()` as in [the advanced guide](ADVANCED_GUIDE.md#perf_main-macro).
+`[profile] a profile failed or a limit was not checked` and lists each. A
+benchmark with its own `main()` returns this status from
+`ProfilerRegistry::finishRun()`, called after `RUN_ALL_TESTS()` as in
+[the advanced guide](ADVANCED_GUIDE.md#perf_main-macro).
 
 ---
 

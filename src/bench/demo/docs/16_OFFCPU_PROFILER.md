@@ -640,14 +640,13 @@ to meet, and another run of the same command can land outside them.
   ```
 
   then measures as usual, writes no capture and ends with the request's
-  failure, in its last lines:
+  failure:
 
   ```
   ...
   [profile] --profile offcpu failed; the run exits with status 4:
   [profile]   offcpu: denied: the off-CPU script could not attach as the current user: ERROR: bpftrace currently only supports running as the root user.
-
-  Error: the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
+  ...
   ```
 
   The benchmark exits with status 4, and `bench run` with status 1. bpftrace

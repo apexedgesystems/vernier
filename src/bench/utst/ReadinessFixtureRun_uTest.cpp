@@ -677,8 +677,8 @@ TEST_F(ReadinessFixtureRun, HeaptrackRunEndsAsTheBenchmarkDid) {
       {"return 0", 0, PASSED},
       {"finish 1", 1, EXITED + "1\n"},
       {"finish 0 nosuch", 1,
-       "Error: the requested profile failed (the benchmark's report above says why); the "
-       "benchmark exited with status 4\n"},
+       "Error: a profile failed or a limit was not checked (the benchmark's report above says "
+       "why); the benchmark exited with status 4\n"},
       {"abi", 1, EXITED + "3\n"},
       {"abort", 1, EXITED + "134\n"},
       {"finish-abort-local 0", 1, EXITED + "134\n"},

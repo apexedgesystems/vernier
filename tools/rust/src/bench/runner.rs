@@ -40,8 +40,9 @@ use super::{
     SanitizerFailure,
 };
 
-/// Exit status of a benchmark whose tests passed and whose requested profile
-/// failed: libbench's `BENCH_PROFILE_FAILED_EXIT_CODE` (ProfilerRegistry.hpp).
+/// Exit status of a benchmark whose tests passed and in which a profile failed
+/// or a limit was not checked: libbench's `BENCH_PROFILE_FAILED_EXIT_CODE`
+/// (ProfilerRegistry.hpp).
 pub const PROFILE_FAILED_EXIT_CODE: i32 = 4;
 
 /// Exit status the compute-sanitizer route asks the tool to return when it

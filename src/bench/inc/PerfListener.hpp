@@ -263,7 +263,7 @@ public:
     const PerfGpuConfig& GPU = getGlobalGpuConfig();
     const auto ASK_FOR = [](const char* limit, const char* missing) {
       ProfilerRegistry::instance().expectLimit(
-          limit, readinessResult(ReadinessCause::MISSING, missing, ""));
+          limit, readinessResult(ReadinessCause::MISSING, missing, "", ReadinessStage::LIMIT));
     };
     if (GPU.checkSpeedup) {
       ASK_FOR(MIN_SPEEDUP, "a GPU measurement, so no speedup was checked");

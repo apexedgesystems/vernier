@@ -448,7 +448,6 @@ carry elsewhere.
      Use a jemalloc built with profiling (configure --enable-prof; Debian's and Ubuntu's libjemalloc2 have it on amd64 and i386, not on arm64), with its library folder first on LD_LIBRARY_PATH when it is not the system's; or profile the heap with --profile heaptrack.
      Nothing is collected for this request; the run will fail (exit status 4 if the tests pass).
   ...
-  Error: the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
   ```
 
   The doctor says the same before any run

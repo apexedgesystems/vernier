@@ -58,12 +58,13 @@ class Profiler;
 
 /* ------------------------------ Outcome ------------------------------ */
 
-/// Exit status of a run whose tests passed and whose requested profile failed.
+/// Exit status of a run whose tests passed and in which a profile failed or a
+/// limit asked of its measurements was not checked.
 inline constexpr int BENCH_PROFILE_FAILED_EXIT_CODE = 4;
 
-/** @brief One failed profile request, as the run records and reports it. */
+/** @brief One failed request, as the run records and reports it. */
 struct ProfileFailure {
-  std::string backend;    ///< Canonical backend name.
+  std::string backend;    ///< Canonical backend name; with ReadinessStage::LIMIT, the limit's.
   std::string test;       ///< The case it concerns; empty for the whole request.
   ReadinessResult result; ///< An Error: its stage, cause, message and remedy.
 };
@@ -196,14 +197,16 @@ public:
   void resetReadiness();
 
   /**
-   * @brief Record a failure of the requested profile, for the run's exit status.
-   * @param backend Canonical backend name, e.g. "offcpu".
+   * @brief Record a failed request, for the run's exit status.
+   * @param backend Canonical backend name, e.g. "offcpu"; a limit's name with
+   *                ReadinessStage::LIMIT.
    * @param test    The case the failure concerns (the profiler's test name);
    *                empty when it concerns the whole request.
    * @param failure What failed, built with readinessResult(): COLLECTION when
    *                nothing usable was captured, ANALYSIS for a promised
    *                analysis, COMPLETION when the capture ran and its output is
-   *                missing, unreadable or not this run's.
+   *                missing, unreadable or not this run's, LIMIT when a
+   *                measurement could not be held to a limit.
    *
    * A result that is not an Error is ignored. The first report of a failure
    * (same backend, test, stage and message) is recorded and printed to
@@ -233,7 +236,8 @@ public:
    * @brief State, as the tests start, a limit the run asks its measurements to meet.
    * @param limit     The limit's name in the report, e.g. "min-speedup".
    * @param unreached What finishRun() records when no measurement settles the
-   *                  limit: an Error, built with readinessResult().
+   *                  limit: an Error of ReadinessStage::LIMIT, built with
+   *                  readinessResult().
    *
    * installPerfEventListener()'s summary listener states the limits the GPU
    * settings ask for, for PERF_GPU_MAIN() and a benchmark's own main() alike.
@@ -259,7 +263,7 @@ public:
   void resetFailures();
 
   /**
-   * @brief End a run: report its profile outcome and return its exit status.
+   * @brief End a run: report its failed requests and return its exit status.
    * @param cfg        The run's configuration (its `--profile` request).
    * @param testStatus The tests' status, e.g. RUN_ALL_TESTS().
    * @param testsRun   How many tests the run selected to run.
@@ -268,10 +272,11 @@ public:
    *         otherwise 0.
    *
    * Prints, to stderr, every recorded failure under one header, which names
-   * the `--profile` request when every failure is the request's own and
-   * reads "a profile" otherwise. An unknown `--profile` name fails here even
-   * when no case asked for a profiler, and so does each limit the run asked
-   * for (expectLimit()) that no measurement settled.
+   * the `--profile` request when every failure is the request's own and says
+   * otherwise that a profile failed or a limit was not checked. An unknown
+   * `--profile` name fails here even when no case asked for a profiler, and so
+   * does each limit the run asked for (expectLimit()) that no measurement
+   * settled.
    * When `--profile` was given, tests ran, nothing failed and no case created
    * a profiler (only cases built with the profiler guard create one), it says
    * that nothing was profiled, or, under `bench run`'s wrap of that tool, that

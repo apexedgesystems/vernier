@@ -807,8 +807,8 @@ int main(int argc, char** argv) {
   // 7. Warn when --profile was given and the filter matched no test
   VERNIER_WARN_IF_NO_TESTS_RAN_UNDER_PROFILE(cfg);
 
-  // 8. Report each failure of the --profile request and return the run's
-  //    status: the tests' status, or 4 when they passed and the profile failed
+  // 8. Report what failed and return the run's status: the tests' status, or 4
+  //    when they passed and a profile failed or a limit was not checked
   return vernier::bench::ProfilerRegistry::instance().finishRun(
       cfg, rc, ::testing::UnitTest::GetInstance()->test_to_run_count());
 }

@@ -68,6 +68,7 @@ using vernier::bench::ReadinessContext;
 using vernier::bench::ReadinessRequest;
 using vernier::bench::ReadinessResult;
 using vernier::bench::readinessResult;
+using vernier::bench::ReadinessStage;
 using vernier::bench::setGlobalPerfConfig;
 using vernier::bench::Stats;
 using vernier::bench::writeCsvHeader;
@@ -548,10 +549,14 @@ TEST(SummaryListenerTest, StatesTheLimitsTheSettingsAskFor) {
     settings = SAVED;
     StderrCapture capture;
     const int STATUS = run.finishRun(PerfConfig{}, /*testStatus=*/0, /*testsRun=*/1);
+    for (const auto& failure : run.failures()) {
+      EXPECT_EQ(failure.result.stage, ReadinessStage::LIMIT) << failure.backend;
+    }
     run.resetFailures();
     return std::to_string(STATUS) + capture.text();
   };
-  const std::string FAILED = "4\n[profile] a profile failed; the run exits with status 4:\n";
+  const std::string FAILED = "4\n[profile] a profile failed or a limit was not checked; the run "
+                             "exits with status 4:\n";
   const std::string SPEEDUP =
       "[profile]   min-speedup: missing: a GPU measurement, so no speedup was checked\n";
   const std::string OVERHEAD = "[profile]   max-transfer-overhead: missing: a GPU measurement, so "

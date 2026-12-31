@@ -773,7 +773,8 @@ decision the run makes before its first test, and runs no test.
 
   A run without the opt-in, here step 2's `bench run` into `bpf-no-opt-in`,
   prints the same reason once, when its first test asks for the profiler, then
-  measures untraced, writes no capture folder and fails:
+  measures untraced, writes no capture folder and fails (its last line cut as
+  `...`):
 
   ```
   Running: taskset -c 3 ./build/bin/ptests/BenchDemo_09_BpftraceProfiler --cycles 20 --repeats 2 --profile bpftrace --profile-output-dir bpf-no-opt-in --bpf write_latency --gtest_filter=BpftraceProfiler.WritePerLine
@@ -797,8 +798,7 @@ decision the run makes before its first test, and runs no test.
 
   [profile] --profile bpftrace --bpf write_latency failed; the run exits with status 4:
   [profile]   bpftrace: denied: script 'write_latency' could not attach as the current user: ERROR: bpftrace currently only supports running as the root user.
-
-  Error: the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
+  ...
   ```
 
   bpftrace runs only as root, whatever the user's capabilities: set
@@ -835,7 +835,8 @@ decision the run makes before its first test, and runs no test.
 - **A `[bpftrace]` line says the script ended by itself.** A script that runs
   `exit()` before the measured repeats end covers only part of them. Here one
   whose `interval:s:2` probe ends it two seconds after it starts, on a run
-  long enough to outlast it (`--cycles 3000 --repeats 2`):
+  long enough to outlast it (`--cycles 3000 --repeats 2`), its last line cut as
+  `...`:
 
   ```
   Running: taskset -c 3 ./build/bin/ptests/BenchDemo_09_BpftraceProfiler --cycles 3000 --repeats 2 --profile bpftrace --profile-output-dir bpf-ends --bpf ./ends_itself.bt --gtest_filter=BpftraceProfiler.WritePerLine
@@ -860,8 +861,7 @@ decision the run makes before its first test, and runs no test.
 
   [profile] --profile bpftrace --bpf ./ends_itself.bt failed; the run exits with status 4:
   [profile]   bpftrace (BpftraceProfiler.WritePerLine): unusable: script './ends_itself.bt' ended by itself before the measured repeats finished; its output covers only the part before it ended
-
-  Error: the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
+  ...
   ```
 
   Its report holds the arm line and no stop line. End a script only on the
