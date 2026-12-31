@@ -162,6 +162,10 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
     set(_configs None) # like no build type, it has no flags of its own
   endif ()
   set(_without ${_configs})
+  # By path, as another valgrind/ may come before this one in the include path.
+  set(_headers VERNIER_CALLGRIND_H="${VALGRIND_INCLUDE_DIR}/valgrind/callgrind.h"
+               VERNIER_HELGRIND_H="${VALGRIND_INCLUDE_DIR}/valgrind/helgrind.h"
+  )
   if (NOT _why)
     # What was inherited may hold generator expressions, so a target carries it
     # to the check. That is a project of its own, without this one's targets:
@@ -175,11 +179,10 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
     add_library(bench_inherited INTERFACE IMPORTED)
     target_compile_options(bench_inherited INTERFACE ${_COMPILE_OPTIONS})
     target_compile_definitions(
-      bench_inherited INTERFACE ${_COMPILE_DEFINITIONS} VERNIER_VALGRIND_REQUESTS
+      bench_inherited INTERFACE ${_COMPILE_DEFINITIONS} ${_headers} VERNIER_VALGRIND_REQUESTS
                                 VERNIER_VALGRIND_REQUESTS_REQUIRED
     )
     set(CMAKE_REQUIRED_LIBRARIES bench_inherited)
-    set(CMAKE_REQUIRED_INCLUDES "${VALGRIND_INCLUDE_DIR}")
     set(_target_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
     set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY) # inherited options may not link
     include(CheckCXXSourceCompiles)
@@ -203,7 +206,6 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
       endif ()
     endforeach ()
     set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_target_type}")
-    unset(CMAKE_REQUIRED_INCLUDES)
     unset(CMAKE_REQUIRED_LIBRARIES)
     string(APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} do not make libbench's requests "
            "for this target: one does not compile, or NVALGRIND compiles them out. Leave it "
@@ -215,7 +217,7 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   set(_severity FATAL_ERROR)
   if (NOT _without STREQUAL _configs)
     message(STATUS "valgrind headers found: ${VALGRIND_INCLUDE_DIR}")
-    target_include_directories(${LIB_NAME} PRIVATE "${VALGRIND_INCLUDE_DIR}")
+    target_compile_definitions(${LIB_NAME} PRIVATE ${_headers})
     set(BENCH_HAS_VALGRIND_REQUESTS 1)
     if (_without)
       # The configurations that have them stay usable, under ON too.

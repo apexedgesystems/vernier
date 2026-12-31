@@ -3,8 +3,8 @@
 /**
  * @file ValgrindRequests.hpp
  * @brief Whether the source that includes it makes valgrind's client requests:
- *        the one check of libbench's two request sources, and the one place
- *        libbench includes valgrind's headers.
+ *        the one check of libbench's two request sources and of configure, and
+ *        the one place libbench includes valgrind's headers.
  *
  * Internal to libbench; not installed.
  */
@@ -15,16 +15,22 @@
 // configure cannot see: a build that requires the requests stops here, and any
 // other goes without them and says so.
 #if defined(VERNIER_VALGRIND_REQUESTS)
-#include <valgrind/callgrind.h>
-#include <valgrind/helgrind.h>
+#if defined(NVALGRIND) && !defined(VERNIER_VALGRIND_REQUESTS_REQUIRED)
+#pragma message(                                                                                   \
+    "Building without valgrind's client requests: NVALGRIND is defined for this source. "          \
+    "Leave it undefined for vernier to have them.")
+#endif
+// The headers configure checked, by path: the include path may hold another
+// valgrind/ first. The pragma makes the rest of this file a system header, and
+// so them, as they are in /usr/include: no warning about the casts in their
+// macros. The #error comes after them, as valgrind.h may define NVALGRIND.
+#pragma GCC system_header
+#include VERNIER_CALLGRIND_H
+#include VERNIER_HELGRIND_H
 #if defined(NVALGRIND) && defined(VERNIER_VALGRIND_REQUESTS_REQUIRED)
 #error "VERNIER_USE_VALGRIND_REQUESTS=ON, but NVALGRIND is defined for this source and compiles \
 valgrind's client requests out. Leave it undefined for vernier, or set the option to AUTO to build \
 without them."
-#elif defined(NVALGRIND)
-#pragma message(                                                                                   \
-    "Building without valgrind's client requests: NVALGRIND is defined for this source. "          \
-    "Leave it undefined for vernier to have them.")
 #endif
 #endif
 
