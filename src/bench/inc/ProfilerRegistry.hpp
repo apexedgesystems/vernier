@@ -271,12 +271,12 @@ public:
    *         BENCH_PROFILE_FAILED_EXIT_CODE when a failure was recorded;
    *         otherwise 0.
    *
-   * Prints, to stderr, every recorded failure under one header, which names
-   * the `--profile` request when every failure is the request's own and says
-   * otherwise that a profile failed or a limit was not checked. An unknown
-   * `--profile` name fails here even when no case asked for a profiler, and so
-   * does each limit the run asked for (expectLimit()) that no measurement
-   * settled.
+   * Prints, to stderr, every recorded failure under one header, which says
+   * that a profile failed, that a limit was not checked, or both; it names the
+   * `--profile` request when every failed profile is the request's own. An
+   * unknown `--profile` name fails here even when no case asked for a profiler,
+   * and so does each limit the run asked for (expectLimit()) that no
+   * measurement settled.
    * When `--profile` was given, tests ran, nothing failed and no case created
    * a profiler (only cases built with the profiler guard create one), it says
    * that nothing was profiled, or, under `bench run`'s wrap of that tool, that

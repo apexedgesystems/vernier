@@ -157,7 +157,7 @@ Captured output, first and last lines:
 ```
 Running: taskset -c 13 ./build/native-linux-release/bin/ptests/BenchDemo_01_BasicWorkflow --quick --profile rocprof
 ...
-Error: a profile failed or a limit was not checked (the benchmark's report above says why); the benchmark exited with status 4
+Error: the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
 ```
 
 The runner passes `--profile rocprof` to the binary and runs it directly. It

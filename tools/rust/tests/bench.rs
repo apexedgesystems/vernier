@@ -2305,7 +2305,7 @@ fn run_wrapped_exports_wrap_folder_to_child() {
 /* ----------------------------- Run: Benchmark Exit ----------------------------- */
 
 /// @test bench run names how the benchmark ended -- its status, its signal, or,
-/// for status 4, what that status means -- and exits 1 itself each time.
+/// for status 4, the failed profile request -- and exits 1 itself each time.
 #[test]
 fn run_reports_the_benchmark_exit_status() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -2315,8 +2315,8 @@ fn run_reports_the_benchmark_exit_status() {
         (
             "exit 4",
             1,
-            "Error: a profile failed or a limit was not checked (the benchmark's report above \
-             says why); the benchmark exited with status 4\n",
+            "Error: the requested profile failed (the benchmark's report above says why); \
+             the benchmark exited with status 4\n",
         ),
         (
             "kill -9 $$",
@@ -2346,6 +2346,40 @@ fn run_reports_the_benchmark_exit_status() {
         );
         assert!(stderr.ends_with(expected), "{body}: {stderr}");
         assert!(!stderr.contains("parse error"), "{body}: {stderr}");
+    }
+}
+
+/// @test For a benchmark's status 4 bench run says what may have failed by what
+/// the run asked for: the profile, a limit (a flag after `--`), or one of them.
+#[test]
+fn run_says_what_a_status_4_run_asked_for() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = dir.path().join("fake_bench");
+    write_executable(&fake, "#!/bin/sh\nexit 4\n");
+    let profile = "the requested profile failed (the benchmark's report above says why)";
+    let limit = "a limit was not checked (the benchmark's report above says why)";
+    let either = "the requested profile failed or a limit was not checked (the benchmark's \
+                  report above says which)";
+    for (request, what) in [
+        ("--profile gperf", profile),
+        ("-- --capture-um", profile),
+        ("-- --min-speedup 10", limit),
+        ("-- --max-transfer-overhead 5", limit),
+        ("--profile gperf -- --min-speedup 10", either),
+        ("-- --capture-um --max-transfer-overhead 5", either),
+    ] {
+        let out = output_of(
+            Command::new(bin())
+                .args(["run", &fake.to_string_lossy()])
+                .args(request.split(' '))
+                .current_dir(dir.path()),
+        );
+        assert_eq!(out.status.code(), Some(1), "{request}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!("Error: {what}; the benchmark exited with status 4\n"),
+            "{request}"
+        );
     }
 }
 
@@ -3711,8 +3745,8 @@ fn run_heaptrack_that_drops_the_status_fails_a_failed_profile() {
     assert_eq!(rc, 1, "{stdout}{err}");
     assert!(
         err.contains(
-            "Error: a profile failed or a limit was not checked (the benchmark's report above \
-             says why); the benchmark exited with status 4"
+            "Error: the requested profile failed (the benchmark's report above says why); \
+             the benchmark exited with status 4"
         ),
         "{err}"
     );
@@ -3909,8 +3943,8 @@ fn run_heaptrack_passes_the_benchmarks_status_on() {
     assert_eq!(rc, 1, "{stdout}{err}");
     assert!(
         err.contains(
-            "Error: a profile failed or a limit was not checked (the benchmark's report above \
-             says why); the benchmark exited with status 4"
+            "Error: the requested profile failed (the benchmark's report above says why); \
+             the benchmark exited with status 4"
         ),
         "{err}"
     );
@@ -5904,8 +5938,8 @@ fn profile_all_mixed() {
         [
             format!("  gperf      completed  {}", out.join("gperf").display()),
             format!(
-                "  perf       failed     {} -- a profile failed or a limit was not checked (the \
-                 benchmark's report above says why); the benchmark exited with status 4",
+                "  perf       failed     {} -- the requested profile failed (the benchmark's \
+                 report above says why); the benchmark exited with status 4",
                 out.join("perf").display()
             ),
             format!(

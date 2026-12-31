@@ -20,7 +20,8 @@ pub enum BenchmarkExit {
     /// was refused, the watchdog fired, ...).
     Status(i32),
     /// Exited with status 4: the tests passed, and a profile failed or a limit
-    /// asked of the measurements was not checked.
+    /// was not checked. The text names the profile; `bench run` names the limit
+    /// when the benchmark was given one.
     ProfileFailed,
     /// Ended by this signal.
     Signal(i32),
@@ -32,8 +33,8 @@ impl fmt::Display for BenchmarkExit {
             BenchmarkExit::Status(code) => write!(f, "the benchmark exited with status {code}"),
             BenchmarkExit::ProfileFailed => write!(
                 f,
-                "a profile failed or a limit was not checked (the benchmark's report above says \
-                 why); the benchmark exited with status 4"
+                "the requested profile failed (the benchmark's report above says why); \
+                 the benchmark exited with status 4"
             ),
             BenchmarkExit::Signal(sig) => write!(f, "the benchmark was ended by signal {sig}"),
         }

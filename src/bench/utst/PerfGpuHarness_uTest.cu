@@ -2250,8 +2250,8 @@ TEST_F(PerfGpuHarnessDeathTest, AnUnmetUnifiedMemoryRequestFailsTheRun) {
   ASSERT_FALSE(WHY.empty()) << "a collector under VERNIER_DISABLE_CUPTI=1 gave no reason";
   const auto FAILED = ::testing::AllOf(
       ::testing::ContainsRegex("umLines=1 umReports=1 umRows=0 umFailures=1 umRunEndLines=1 "
-                               "runEnd=\\[profile\\] a profile failed or a limit was not "
-                               "checked; the run exits with status 4:"),
+                               "runEnd=\\[profile\\] a profile failed; the run exits with "
+                               "status 4:"),
       ::testing::ContainsRegex("umResults=0 umDevice=1"),
       ::testing::HasSubstr("umReport=" + std::string(UM_REPORT) + deviceZeroName() + ": " + WHY +
                            ": "));
@@ -2298,8 +2298,8 @@ TEST_F(PerfGpuHarnessDeathTest, TheRequestFollowsTheDevice) {
   } else {
     const auto REFUSED = ::testing::AllOf(
         ::testing::ContainsRegex("umLines=1 umReports=1 umRows=0 umFailures=1 umRunEndLines=1 "
-                                 "runEnd=\\[profile\\] a profile failed or a limit was not "
-                                 "checked; the run exits with status 4:"),
+                                 "runEnd=\\[profile\\] a profile failed; the run exits with "
+                                 "status 4:"),
         ::testing::ContainsRegex("umResults=0 umDevice=1"),
         ::testing::HasSubstr("umReport=" + std::string(UM_REPORT) + deviceZeroName() + ": " + WHY +
                              ": "));
@@ -2325,8 +2325,7 @@ TEST_F(PerfGpuHarnessDeathTest, AFailedTestKeepsItsStatusOverTheRequest) {
       },
       ::testing::ExitedWithCode(1),
       "umLines=1 umReports=1 umRows=0 umFailures=1 umRunEndLines=1 "
-      "runEnd=\\[profile\\] a profile failed or a limit was not checked; the run exits with "
-      "the tests' status 1:");
+      "runEnd=\\[profile\\] a profile failed; the run exits with the tests' status 1:");
   GTEST_FLAG_SET(death_test_style, SAVED_STYLE);
 }
 

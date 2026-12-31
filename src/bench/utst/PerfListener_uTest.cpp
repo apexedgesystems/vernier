@@ -555,8 +555,7 @@ TEST(SummaryListenerTest, StatesTheLimitsTheSettingsAskFor) {
     run.resetFailures();
     return std::to_string(STATUS) + capture.text();
   };
-  const std::string FAILED = "4\n[profile] a profile failed or a limit was not checked; the run "
-                             "exits with status 4:\n";
+  const std::string FAILED = "4\n[profile] a limit was not checked; the run exits with status 4:\n";
   const std::string SPEEDUP =
       "[profile]   min-speedup: missing: a GPU measurement, so no speedup was checked\n";
   const std::string OVERHEAD = "[profile]   max-transfer-overhead: missing: a GPU measurement, so "

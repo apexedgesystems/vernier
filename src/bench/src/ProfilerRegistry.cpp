@@ -417,20 +417,29 @@ int ProfilerRegistry::finishRun(const PerfConfig& cfg, int testStatus, int tests
   }
 
   const std::vector<ProfileFailure> FAILED = failures();
-  // The report names the --profile request only when every failure is the
-  // request's own: anything else's (a profiler the benchmark built itself, the
-  // GPU harness's answer to --capture-um, a limit) would read as the request's.
+  // The report names the --profile request only when every failed profile is
+  // the request's own: anything else's (a profiler the benchmark built itself,
+  // the GPU harness's answer to --capture-um) would read as the request's.
+  bool profileFailed = false;
   bool othersFailed = false;
+  bool limitUnchecked = false;
   for (const ProfileFailure& failure : FAILED) {
-    othersFailed = othersFailed || failure.backend != NAME;
+    if (failure.result.stage == ReadinessStage::LIMIT) {
+      limitUnchecked = true;
+    } else {
+      profileFailed = true;
+      othersFailed = othersFailed || failure.backend != NAME;
+    }
   }
   const std::string REQUEST =
-      NAME.empty() ? "" : describeRequest(requestFor(NAME, cfg, ReadinessScope::RUNTIME, CTX));
+      NAME.empty() || othersFailed
+          ? std::string{"a profile"}
+          : describeRequest(requestFor(NAME, cfg, ReadinessScope::RUNTIME, CTX));
   int status = testStatus;
   if (!FAILED.empty()) {
-    const std::string WHAT = NAME.empty() || othersFailed
-                                 ? "a profile failed or a limit was not checked"
-                                 : REQUEST + " failed";
+    const std::string WHAT = (profileFailed ? REQUEST + " failed" : "") +
+                             (profileFailed && limitUnchecked ? " and " : "") +
+                             (limitUnchecked ? "a limit was not checked" : "");
     if (status == 0) {
       status = BENCH_PROFILE_FAILED_EXIT_CODE;
       std::fprintf(stderr, "\n[profile] %s; the run exits with status %d:\n", WHAT.c_str(), status);

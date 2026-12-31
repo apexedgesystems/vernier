@@ -223,6 +223,7 @@ Running: taskset -c 10 ./build/bin/ptests/BenchDemo_08_RaplProfiler --target-tim
 [profile] --profile rapl failed; the run exits with status 4:
 [profile]   rapl: denied: cannot open /dev/cpu/0/msr: Permission denied
 ...
+Error: the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
 ```
 
 The doctor and the run give the same answer, because they make the same

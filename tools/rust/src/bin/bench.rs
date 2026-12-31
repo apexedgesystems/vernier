@@ -615,7 +615,26 @@ fn run(args: Args) -> Result<u8, Error> {
             if analyze {
                 bench::runner::refuse_analysis_of_capture(&cfg)?;
             }
-            let csv_path = bench::run_benchmark(&cfg)?;
+            let asked = |flag: &str| cfg.extra_args.iter().any(|arg| arg == flag);
+            let csv_path = match bench::run_benchmark(&cfg) {
+                // Status 4 also stands for a limit that was not checked, and
+                // whether one was asked for is in the arguments.
+                Err(Error::Benchmark(bench::BenchmarkExit::ProfileFailed))
+                    if asked("--min-speedup") || asked("--max-transfer-overhead") =>
+                {
+                    let (profile, says) = if cfg.profile.is_some() || asked("--capture-um") {
+                        ("the requested profile failed or ", "which")
+                    } else {
+                        ("", "why")
+                    };
+                    lossy_eprintln!(
+                        "Error: {profile}a limit was not checked (the benchmark's report above \
+                         says {says}); the benchmark exited with status 4"
+                    );
+                    return Ok(1);
+                }
+                ended => ended?,
+            };
 
             if analyze {
                 if let Some(ref path) = csv_path {

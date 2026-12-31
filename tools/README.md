@@ -450,16 +450,19 @@ otherwise, and its last line names how the benchmark ended:
 ```text
 Error: the benchmark exited with status 1
 Error: the benchmark was ended by signal 9
-Error: a profile failed or a limit was not checked (the benchmark's report above says why); the benchmark exited with status 4
+Error: the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
 Error: compute-sanitizer reported 3 errors in the benchmark; the report is bench-out/probe.compute-sanitizer/sanitizer.log (the tool exited with status 5)
 ```
 
 Status 4 means the tests passed, and a profile failed or a limit was not
-checked. The benchmark's own `[profile]` report, printed just above, lists each
-one: a `--profile` request, unified-memory counters (`--capture-um`) that could
-not be recorded, or a `--min-speedup` or `--max-transfer-overhead` with nothing
-to compare. A benchmark run directly exits with that status itself (see the exit
-status 4 entry in [Troubleshooting](../src/bench/docs/TROUBLESHOOTING.md)).
+checked: a `--profile` request, unified-memory counters (`--capture-um`) that
+could not be recorded, or a `--min-speedup` or `--max-transfer-overhead` with
+nothing to compare. The benchmark's own `[profile]` report, printed just above,
+lists each. `bench` goes by what the run asked for: given one of those limits
+after `--`, its last line says `a limit was not checked`, and with a profile
+asked for as well, `the requested profile failed or a limit was not checked`. A
+benchmark run directly exits with that status itself (see the exit status 4
+entry in [Troubleshooting](../src/bench/docs/TROUBLESHOOTING.md)).
 
 When a signal ends `bench run`, Linux sends a SIGTERM to the process it
 started. That ends the benchmark, unless it ignores or blocks SIGTERM, by itself
@@ -551,7 +554,7 @@ failed:
 ```
 === bench profile-all: summary ===
   gperf      completed  bench-out/gperf
-  perf       failed     bench-out/perf -- a profile failed or a limit was not checked (the benchmark's report above says why); the benchmark exited with status 4
+  perf       failed     bench-out/perf -- the requested profile failed (the benchmark's report above says why); the benchmark exited with status 4
   callgrind  completed  bench-out/callgrind
 Error: 1 of 3 profile runs failed: perf
 ```
