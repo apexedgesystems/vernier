@@ -934,13 +934,13 @@ TEST(HeaptrackCheck, StatusDroppedWithoutBashIsUnusable) {
 }
 
 /**
- * @test The trap the doctor gives bash is the one bench run gives it, as the
- * shared fixture holds it.
+ * @test The trap the doctor gives bash is the one bench run gives it: the
+ * script bench run compiles in.
  */
 TEST(HeaptrackCheck, StatusTrapIsTheSharedOne) {
   std::ifstream in(std::string{VERNIER_SHARED_FIXTURE_DIR} +
                    "/../../src/bench/heaptrack_status.bash");
-  ASSERT_TRUE(in.is_open()) << "the shared fixture";
+  ASSERT_TRUE(in.is_open()) << "the script bench run compiles in";
   std::stringstream text;
   text << in.rdbuf();
   EXPECT_EQ(text.str(), vernier::bench::heaptrack_status::TRAP);
