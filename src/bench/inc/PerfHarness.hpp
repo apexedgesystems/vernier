@@ -258,10 +258,10 @@ inline constexpr const char* WATCH_THREAD = "vernier-watch";
 inline std::atomic<bool> g_armed{false};
 
 /// What the last arm() was given: the case and the profiler ("?" for a null
-/// name) and the timeout in seconds, rounded up; disarm() leaves them. Both
-/// engines name the case from them when a deadline passes. They are plain
-/// variables: a read on another thread beside an arm() is a data race and can
-/// get parts of two names, as can one in a signal handler that interrupts
+/// name) and the timeout in seconds, rounded up, 0 for none; disarm() leaves
+/// them. Both engines name the case from them when a deadline passes. They are
+/// plain variables: a read on another thread beside an arm() is a data race and
+/// can get parts of two names, as can one in a signal handler that interrupts
 /// arm(). armed() is the read for those places.
 inline char g_testName[160] = {0};
 inline char g_profileTool[32] = {0};
@@ -294,8 +294,10 @@ inline void recordArming(const char* testName, const char* profileTool,
   std::strncpy(given.testName, testName != nullptr ? testName : "?", sizeof(given.testName) - 1);
   std::strncpy(given.profileTool, profileTool != nullptr ? profileTool : "?",
                sizeof(given.profileTool) - 1);
-  given.timeoutSecs =
-      static_cast<unsigned int>(std::chrono::ceil<std::chrono::seconds>(timeout).count());
+  if (timeout > timeout.zero()) {
+    given.timeoutSecs =
+        static_cast<unsigned int>(std::chrono::ceil<std::chrono::seconds>(timeout).count());
+  }
   std::memcpy(g_testName, given.testName, sizeof(g_testName));
   std::memcpy(g_profileTool, given.profileTool, sizeof(g_profileTool));
   g_timeoutSecs = given.timeoutSecs;
@@ -646,11 +648,11 @@ inline void disarmTimer() {
  * @brief Arm the watchdog: unless disarm() comes first, @p timeout from now
  * it writes its message naming @p testName and @p profileTool ("?" for a null
  * name) and ends the process with exit status 2. A later arming replaces the
- * deadline and the names; a timeout of zero cancels the deadline and sets
- * none, as alarm(0) does. The program's own alarm() is not touched. The engine
- * is chosen at each arming (see the namespace's comment). When it is the
- * thread and the thread cannot be started, throws std::system_error; nothing
- * is armed then.
+ * deadline and the names; a timeout of zero or less cancels the deadline and
+ * sets none, as alarm(0) does. The program's own alarm() is not touched. The
+ * engine is chosen at each arming (see the namespace's comment). When it is the
+ * thread and the thread cannot be started, throws std::system_error; nothing is
+ * armed then.
  */
 inline void armFor(const char* testName, const char* profileTool,
                    std::chrono::steady_clock::duration timeout) {

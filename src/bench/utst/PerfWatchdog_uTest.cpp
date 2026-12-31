@@ -1122,8 +1122,8 @@ void expectNames(const std::string& testName, const std::string& profileTool,
 /**
  * @test The three names and armed() say what the last arming was given, and
  * still do after a disarm: a re-arm may be given the names themselves, part of
- * a second counts as one, a null name is "?" and a timeout of zero is recorded
- * too, and a name too long for its array is cut to fit.
+ * a second counts as one, a null name is "?", a timeout of zero is recorded too
+ * and one below it as zero, and a name too long for its array is cut to fit.
  */
 TEST_P(PerfWatchdogEngineTest, NamesSayWhatTheLastArmingWasGiven) {
   perf_watchdog::arm("Engine.Named", "demo", 30U);
@@ -1136,6 +1136,8 @@ TEST_P(PerfWatchdogEngineTest, NamesSayWhatTheLastArmingWasGiven) {
   expectNames("Engine.Part", "demo", 31U);
   perf_watchdog::arm(nullptr, nullptr, 0U);
   expectNames("?", "?", 0U);
+  perf_watchdog::armFor("Engine.Late", "demo", std::chrono::seconds(-5));
+  expectNames("Engine.Late", "demo", 0U);
   const std::string LONG(200, 'n');
   perf_watchdog::arm(LONG.c_str(), LONG.c_str(), 30U);
   expectNames(LONG.substr(0, 159), LONG.substr(0, 31), 30U);
