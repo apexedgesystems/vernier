@@ -133,12 +133,14 @@ endif ()
 # valgrind's client requests, as VERNIER_USE_VALGRIND_REQUESTS asks for them.
 # They need three of valgrind's headers, from one directory, that make all five
 # for the target. Each configure tries that again, as headers come and go, in
-# every configuration, with its flags and with what this directory inherited:
-# NVALGRIND, valgrind's own macro, compiles the requests out and may be among
-# them, and valgrind.h defines it for a platform it lacks. The library, its tests
-# and the builds nested in them all go by BENCH_HAS_VALGRIND_REQUESTS: 1 or 0, or
-# an expression where configurations differ. An NVALGRIND that the check leaves
-# out or cannot see is met in the compile (ValgrindRequests.hpp).
+# every configuration, with its flags and with what this directory inherited.
+# NVALGRIND, valgrind's own macro, compiles the requests out: a project may
+# define it, and valgrind.h does for a platform it lacks. With ON the build has
+# them or stops: here where the headers cannot make them for the target, in the
+# compile where NVALGRIND reaches a request source (ValgrindRequests.hpp). The
+# library, its tests and the builds nested in them all go by
+# BENCH_HAS_VALGRIND_REQUESTS: 1 or 0, or an expression where configurations
+# differ.
 set(BENCH_HAS_VALGRIND_REQUESTS 0)
 if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   find_path(VALGRIND_INCLUDE_DIR valgrind/callgrind.h NO_CACHE)
@@ -168,21 +170,14 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   )
   if (NOT _why)
     # What was inherited may hold generator expressions, so a target carries it
-    # to the check. Configure decides without two kinds of entry: one that names a
-    # target, even to define or undefine NVALGRIND, as the check is a project of
-    # its own; and under ON a definition of NVALGRIND, as a project may undo it for
-    # libbench after the fetch.
+    # to the check, but for an entry that names a target, whatever it sets: the
+    # check is a project of its own.
     add_library(bench_inherited INTERFACE IMPORTED)
-    set(_define_COMPILE_DEFINITIONS "(^|:)(-D)?NVALGRIND")
-    set(_define_COMPILE_OPTIONS "(^|:)(SHELL:)?-D *NVALGRIND")
     foreach (_property COMPILE_DEFINITIONS COMPILE_OPTIONS)
       get_directory_property(_inherited ${_property})
       set(_kept "")
       set(_entry "")
       foreach (_part IN LISTS _inherited)
-        if (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
-          string(REGEX REPLACE "${_define_${_property}}(=[^ >]*)?(>*)$" "\\1\\4" _part "${_part}")
-        endif ()
         string(REPLACE ";" "\\;" _part "${_part}")
         list(APPEND _entry "${_part}")
         string(GENEX_STRIP "${_entry}" _unclosed)
@@ -200,6 +195,14 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
                                 VERNIER_VALGRIND_REQUESTS_REQUIRED
     )
     set(CMAKE_REQUIRED_LIBRARIES bench_inherited)
+    # AUTO goes by an NVALGRIND given to the check. ON leaves it to the compile,
+    # as a project may undefine it for libbench after the fetch.
+    set(_undefine "")
+    set(_remedy "Leave it undefined, or install")
+    if (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
+      set(_undefine "#undef NVALGRIND")
+      set(_remedy "Install")
+    endif ()
     set(_target_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
     set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY) # inherited options may not link
     include(CheckCXXSourceCompiles)
@@ -207,7 +210,8 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
       unset(VALGRIND_REQUEST_COMPILES CACHE)
       # The five requests of CallgrindRequests.cpp and HelgrindRequests.cpp.
       check_cxx_source_compiles(
-        "#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/ValgrindRequests.hpp\"
+        "${_undefine}
+         #include \"${CMAKE_CURRENT_SOURCE_DIR}/src/ValgrindRequests.hpp\"
          int main() {
            int flag = 0;
            CALLGRIND_ZERO_STATS;
@@ -225,8 +229,8 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
     set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_target_type}")
     unset(CMAKE_REQUIRED_LIBRARIES)
     string(APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} do not make libbench's requests "
-           "for this target: one does not compile, or NVALGRIND compiles them out. Leave it "
-           "undefined, or install a valgrind that supports the platform (3.25 or newer for RISC-V)"
+           "for this target: one does not compile, or NVALGRIND compiles them out. ${_remedy} "
+           "a valgrind that supports the platform (3.25 or newer for RISC-V)"
     )
   endif ()
 

@@ -319,10 +319,10 @@ See [tools/README.md](tools/README.md) for full CLI documentation.
   has, and says why where it leaves them out; where only a source meets
   `NVALGRIND`, valgrind's macro that compiles them out, its compile says so. The
   doctor warns what `callgrind` and `helgrind` lose until the library is rebuilt
-  with them. `-DVERNIER_USE_VALGRIND_REQUESTS=ON` requires them, `OFF` leaves
-  them out. A project with `NVALGRIND` in its global flags undefines it before
-  it fetches vernier (`add_compile_options(-UNVALGRIND)`), as configure does not
-  see an undefine on vernier's target after the fetch
+  with them. With `-DVERNIER_USE_VALGRIND_REQUESTS=ON` the build has them or
+  stops: at configure where the headers cannot make them for the target, in the
+  compile where `NVALGRIND` reaches a source that makes them. `OFF` leaves them
+  out
 - bpftrace (`bpftrace` and `offcpu` backends; needs root + tracefs)
 - heaptrack (`heaptrack` backend -- heap allocations and their call stacks)
 - a jemalloc built with profiling (`--enable-prof`), for the `jemalloc` backend,
