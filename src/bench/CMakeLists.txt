@@ -132,14 +132,14 @@ endif ()
 
 # valgrind's client requests, as VERNIER_USE_VALGRIND_REQUESTS asks for them.
 # They need three of valgrind's headers, from one directory, that make all five
-# for the target. BENCH_HAS_VALGRIND_REQUESTS says whether this build selects
-# them; each configure finds it again, as headers come and go. The library's two
-# request sources make them where VERNIER_VALGRIND_REQUESTS is defined, and need
-# no header where it is not. NVALGRIND, valgrind's own macro, compiles them out
-# all the same: valgrind.h defines it for a platform it lacks, and the flags may.
-# So may a project that fetches vernier, which only the two sources see: under ON
-# they stop the build, under AUTO they are built without the requests and say so.
-set(BENCH_HAS_VALGRIND_REQUESTS FALSE)
+# for the target. Each configure tries that again, as headers come and go, in
+# every configuration, with its flags and with what this directory inherited:
+# NVALGRIND, valgrind's own macro, compiles the requests out and may be among
+# them, and valgrind.h defines it for a platform it lacks. The library, its tests
+# and the builds nested in them all go by BENCH_HAS_VALGRIND_REQUESTS: 1 or 0, or
+# an expression where configurations differ. An NVALGRIND that reaches a request
+# source any other way is met in the compile (ValgrindRequests.hpp).
+set(BENCH_HAS_VALGRIND_REQUESTS 0)
 if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   find_path(VALGRIND_INCLUDE_DIR valgrind/callgrind.h NO_CACHE)
   set(_why "")
@@ -152,54 +152,96 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
       break()
     endif ()
   endforeach ()
+
+  get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if (_multi_config)
+    set(_configs ${CMAKE_CONFIGURATION_TYPES})
+  elseif (CMAKE_BUILD_TYPE)
+    set(_configs ${CMAKE_BUILD_TYPE})
+  else ()
+    set(_configs None) # like no build type, it has no flags of its own
+  endif ()
+  set(_without ${_configs})
   if (NOT _why)
-    # The five requests of CallgrindRequests.cpp and HelgrindRequests.cpp, with
-    # the build type's flags, as the library is compiled.
-    set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
-    set(CMAKE_REQUIRED_INCLUDES "${VALGRIND_INCLUDE_DIR}")
-    include(CheckCXXSourceCompiles)
-    unset(VALGRIND_REQUEST_COMPILES CACHE)
-    check_cxx_source_compiles(
-      "#include <valgrind/callgrind.h>
-       #include <valgrind/helgrind.h>
-       #include <valgrind/valgrind.h>
-       #ifdef NVALGRIND
-       #error NVALGRIND compiles the requests out
-       #endif
-       int main() {
-         int flag = 0;
-         CALLGRIND_ZERO_STATS;
-         CALLGRIND_START_INSTRUMENTATION;
-         CALLGRIND_STOP_INSTRUMENTATION;
-         VALGRIND_HG_DISABLE_CHECKING(&flag, sizeof flag);
-         VALGRIND_HG_ENABLE_CHECKING(&flag, sizeof flag);
-       }"
-      VALGRIND_REQUEST_COMPILES
+    # What was inherited may hold generator expressions, so a target carries it
+    # to the check. That is a project of its own, without this one's targets:
+    # what names one is left to the compile.
+    foreach (_property COMPILE_DEFINITIONS COMPILE_OPTIONS)
+      get_directory_property(_${_property} ${_property})
+      if (_${_property} MATCHES "<TARGET_")
+        set(_${_property} "")
+      endif ()
+    endforeach ()
+    add_library(bench_inherited INTERFACE IMPORTED)
+    target_compile_options(bench_inherited INTERFACE ${_COMPILE_OPTIONS})
+    target_compile_definitions(
+      bench_inherited INTERFACE ${_COMPILE_DEFINITIONS} VERNIER_VALGRIND_REQUESTS
+                                VERNIER_VALGRIND_REQUESTS_REQUIRED
     )
-    unset(CMAKE_REQUIRED_INCLUDES)
-    unset(CMAKE_TRY_COMPILE_CONFIGURATION)
-    if (NOT VALGRIND_REQUEST_COMPILES)
-      string(
-        APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} do not make libbench's requests "
-        "for this target: one does not compile, or NVALGRIND compiles them out. Leave it "
-        "undefined, or install a valgrind that supports the platform (3.25 or newer for RISC-V)"
+    set(CMAKE_REQUIRED_LIBRARIES bench_inherited)
+    set(CMAKE_REQUIRED_INCLUDES "${VALGRIND_INCLUDE_DIR}")
+    set(_target_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY) # inherited options may not link
+    include(CheckCXXSourceCompiles)
+    foreach (CMAKE_TRY_COMPILE_CONFIGURATION IN LISTS _configs)
+      unset(VALGRIND_REQUEST_COMPILES CACHE)
+      # The five requests of CallgrindRequests.cpp and HelgrindRequests.cpp.
+      check_cxx_source_compiles(
+        "#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/ValgrindRequests.hpp\"
+         int main() {
+           int flag = 0;
+           CALLGRIND_ZERO_STATS;
+           CALLGRIND_START_INSTRUMENTATION;
+           CALLGRIND_STOP_INSTRUMENTATION;
+           VALGRIND_HG_DISABLE_CHECKING(&flag, sizeof flag);
+           VALGRIND_HG_ENABLE_CHECKING(&flag, sizeof flag);
+         }"
+        VALGRIND_REQUEST_COMPILES
       )
+      if (VALGRIND_REQUEST_COMPILES)
+        list(REMOVE_ITEM _without ${CMAKE_TRY_COMPILE_CONFIGURATION})
+      endif ()
+    endforeach ()
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_target_type}")
+    unset(CMAKE_REQUIRED_INCLUDES)
+    unset(CMAKE_REQUIRED_LIBRARIES)
+    string(APPEND _why "the headers in ${VALGRIND_INCLUDE_DIR} do not make libbench's requests "
+           "for this target: one does not compile, or NVALGRIND compiles them out. Leave it "
+           "undefined, or install a valgrind that supports the platform (3.25 or newer for RISC-V)"
+    )
+  endif ()
+
+  set(_in "")
+  set(_severity FATAL_ERROR)
+  if (NOT _without STREQUAL _configs)
+    message(STATUS "valgrind headers found: ${VALGRIND_INCLUDE_DIR}")
+    target_include_directories(${LIB_NAME} PRIVATE "${VALGRIND_INCLUDE_DIR}")
+    set(BENCH_HAS_VALGRIND_REQUESTS 1)
+    if (_without)
+      # The configurations that have them stay usable, under ON too.
+      list(JOIN _without "," _in)
+      set(BENCH_HAS_VALGRIND_REQUESTS "$<NOT:$<CONFIG:${_in}>>")
+      string(PREPEND _in " in ")
+      set(_severity WARNING)
     endif ()
   endif ()
-  if (NOT _why)
-    message(STATUS "valgrind headers found: ${VALGRIND_INCLUDE_DIR}")
-    set(BENCH_HAS_VALGRIND_REQUESTS TRUE)
-    target_include_directories(${LIB_NAME} PRIVATE "${VALGRIND_INCLUDE_DIR}")
-    target_compile_definitions(${LIB_NAME} PRIVATE VERNIER_VALGRIND_REQUESTS)
-    if (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
-      target_compile_definitions(${LIB_NAME} PRIVATE VERNIER_VALGRIND_REQUESTS_REQUIRED)
-    endif ()
-  elseif (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
-    message(FATAL_ERROR "VERNIER_USE_VALGRIND_REQUESTS=ON, but ${_why}, or set the option to AUTO "
-                        "to build without valgrind's client requests."
+  if (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON")
+    target_compile_definitions(
+      ${LIB_NAME} PRIVATE VERNIER_VALGRIND_REQUESTS VERNIER_VALGRIND_REQUESTS_REQUIRED
     )
+    if (_without)
+      message(${_severity}
+              "VERNIER_USE_VALGRIND_REQUESTS=ON, but${_in} ${_why}, or set the option "
+              "to AUTO to build without valgrind's client requests."
+      )
+    endif ()
   else ()
-    message(STATUS "Building without valgrind's client requests: ${_why} to have them.")
+    target_compile_definitions(
+      ${LIB_NAME} PRIVATE $<${BENCH_HAS_VALGRIND_REQUESTS}:VERNIER_VALGRIND_REQUESTS>
+    )
+    if (_without)
+      message(STATUS "Building without valgrind's client requests${_in}: ${_why} to have them.")
+    endif ()
   endif ()
 endif ()
 

@@ -1,29 +1,13 @@
 /**
  * @file CallgrindRequests.cpp
- * @brief libbench's callgrind client requests: the one place it includes
- *        valgrind's callgrind.h.
+ * @brief libbench's callgrind client requests.
  */
 
 #include "src/bench/src/CallgrindRequests.hpp"
 
 #include <atomic>
 
-// A build without the requests (VERNIER_USE_VALGRIND_REQUESTS) leaves
-// VERNIER_VALGRIND_REQUESTS undefined: no request, and no header needed. In a
-// build with them, NVALGRIND still compiles them out, here and in
-// HelgrindRequests.cpp: this source speaks for both.
-#if defined(VERNIER_VALGRIND_REQUESTS)
-#include <valgrind/callgrind.h>
-#if defined(NVALGRIND) && defined(VERNIER_VALGRIND_REQUESTS_REQUIRED)
-#error "VERNIER_USE_VALGRIND_REQUESTS=ON, but NVALGRIND is defined for this source and compiles \
-valgrind's client requests out. Leave it undefined for vernier, or set the option to AUTO to build \
-without them."
-#elif defined(NVALGRIND)
-#pragma message(                                                                                   \
-    "Building without valgrind's client requests: NVALGRIND is defined for this source. "          \
-    "Leave it undefined for vernier to have them.")
-#endif
-#endif
+#include "src/bench/src/ValgrindRequests.hpp"
 
 namespace vernier {
 namespace bench {
@@ -31,7 +15,7 @@ namespace callgrind {
 
 /* ----------------------------- API ----------------------------- */
 
-#if !defined(VERNIER_VALGRIND_REQUESTS) || defined(NVALGRIND)
+#if !VERNIER_MAKES_VALGRIND_REQUESTS
 
 bool requestsBuiltIn() noexcept { return false; }
 

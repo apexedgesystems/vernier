@@ -1,16 +1,11 @@
 /**
  * @file HelgrindRequests.cpp
- * @brief libbench's helgrind client requests: the one place it includes
- *        valgrind's helgrind.h.
+ * @brief libbench's helgrind client requests.
  */
 
 #include "src/bench/inc/HelgrindRequests.hpp"
 
-// A build without the requests (VERNIER_USE_VALGRIND_REQUESTS) leaves
-// VERNIER_VALGRIND_REQUESTS undefined: no request, and no header needed.
-#if defined(VERNIER_VALGRIND_REQUESTS)
-#include <valgrind/helgrind.h>
-#endif
+#include "src/bench/src/ValgrindRequests.hpp"
 
 namespace vernier {
 namespace bench {
@@ -18,7 +13,7 @@ namespace helgrind {
 
 /* ----------------------------- API ----------------------------- */
 
-#if !defined(VERNIER_VALGRIND_REQUESTS) || defined(NVALGRIND)
+#if !VERNIER_MAKES_VALGRIND_REQUESTS
 
 bool requestsBuiltIn() noexcept { return false; }
 

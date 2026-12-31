@@ -2,10 +2,9 @@
 #define VERNIER_CALLGRINDREQUESTS_HPP
 /**
  * @file CallgrindRequests.hpp
- * @brief libbench's callgrind client requests (CallgrindRequests.cpp, the one
- *        place it includes valgrind's callgrind.h): the callgrind backend
- *        switches the recording of a wrap started by hand from inside the
- *        process with them. Outside callgrind, each request does nothing.
+ * @brief libbench's callgrind client requests: the callgrind backend switches
+ *        the recording of a wrap started by hand from inside the process with
+ *        them. Outside callgrind, each request does nothing.
  *
  * Internal to libbench; not installed.
  */

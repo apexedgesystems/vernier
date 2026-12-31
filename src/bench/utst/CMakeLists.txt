@@ -228,7 +228,7 @@ vernier_add_gtest(
 set_source_files_properties(
   "${CMAKE_CURRENT_SOURCE_DIR}/ProfilerWrapChecks_uTest.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/StartGateHelgrind_uTest.cpp"
-  PROPERTIES COMPILE_DEFINITIONS BENCH_HAS_VALGRIND_REQUESTS=$<BOOL:${BENCH_HAS_VALGRIND_REQUESTS}>
+  PROPERTIES COMPILE_DEFINITIONS BENCH_HAS_VALGRIND_REQUESTS=${BENCH_HAS_VALGRIND_REQUESTS}
 )
 
 # ------------------------------------------------------------------------------

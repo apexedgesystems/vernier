@@ -39,16 +39,14 @@ endif ()
 
 set(_install_consumer_jobs 4)
 
-# The nested builds of this tree make valgrind's client requests when it does,
-# from the headers it found, and look for none themselves. Each test is also
-# told whether it does, and fails when its build was configured otherwise.
-set(_outer_requests OFF)
-set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=OFF)
+# The nested builds of this tree make valgrind's client requests where the
+# configuration a test runs in does, from the headers it found, and look for none
+# themselves. Each test is also told whether it does, and fails when its build was
+# configured otherwise.
+set(_outer_requests $<IF:${BENCH_HAS_VALGRIND_REQUESTS},ON,OFF>)
+set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=$<IF:${BENCH_HAS_VALGRIND_REQUESTS},ON,OFF>)
 if (BENCH_HAS_VALGRIND_REQUESTS)
-  set(_outer_requests ON)
-  set(_valgrind_requests -DVERNIER_USE_VALGRIND_REQUESTS=ON
-                         -DVALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR}
-  )
+  list(APPEND _valgrind_requests -DVALGRIND_INCLUDE_DIR=${VALGRIND_INCLUDE_DIR})
 endif ()
 
 add_test(
