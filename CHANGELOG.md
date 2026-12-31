@@ -492,8 +492,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   above 1e18, instead of 1e18.
   ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The `iwyu-local` pre-commit hook names, through clang-tidy, the includes each
-  C++ source lacks or does not use, and fails without that tool or a debug
-  build. It runs only on request:
+  C++ source of `src/` in the debug tree's compile database lacks or does not
+  use, and fails without that tool or when the database lists no such source.
+  It runs only on request:
   `pre-commit run iwyu-local --hook-stage manual --all-files`.
   ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make static` and `make compose-static` analyze each C and C++ source they
