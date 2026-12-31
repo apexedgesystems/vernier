@@ -137,8 +137,8 @@ endif ()
 # NVALGRIND, valgrind's own macro, compiles the requests out and may be among
 # them, and valgrind.h defines it for a platform it lacks. The library, its tests
 # and the builds nested in them all go by BENCH_HAS_VALGRIND_REQUESTS: 1 or 0, or
-# an expression where configurations differ. An NVALGRIND that reaches a request
-# source any other way is met in the compile (ValgrindRequests.hpp).
+# an expression where configurations differ. An NVALGRIND that the check leaves
+# out or cannot see is met in the compile (ValgrindRequests.hpp).
 set(BENCH_HAS_VALGRIND_REQUESTS 0)
 if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   find_path(VALGRIND_INCLUDE_DIR valgrind/callgrind.h NO_CACHE)
@@ -168,11 +168,14 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
   )
   if (NOT _why)
     # What was inherited may hold generator expressions, so a target carries it
-    # to the check. That is a project of its own, without this one's targets:
-    # what names one is left to the compile.
+    # to the check. Two kinds are left to the compile: what names a target, as
+    # the check is a project of its own, without this one's; and under ON what
+    # defines NVALGRIND, as a project may undo it for libbench after the fetch.
     foreach (_property COMPILE_DEFINITIONS COMPILE_OPTIONS)
       get_directory_property(_${_property} ${_property})
-      if (_${_property} MATCHES "<TARGET_")
+      if (_${_property} MATCHES "<TARGET_" OR (VERNIER_USE_VALGRIND_REQUESTS STREQUAL "ON"
+                                               AND _${_property} MATCHES "(^|[^U])NVALGRIND")
+      )
         set(_${_property} "")
       endif ()
     endforeach ()
@@ -242,7 +245,9 @@ if (NOT VERNIER_USE_VALGRIND_REQUESTS STREQUAL "OFF")
       ${LIB_NAME} PRIVATE $<${BENCH_HAS_VALGRIND_REQUESTS}:VERNIER_VALGRIND_REQUESTS>
     )
     if (_without)
-      message(STATUS "Building without valgrind's client requests${_in}: ${_why} to have them.")
+      message(STATUS "Building without valgrind's client requests${_in}: ${_why} to have them. "
+                     "With -DVERNIER_USE_VALGRIND_REQUESTS=ON the build has them or stops."
+      )
     endif ()
   endif ()
 endif ()
