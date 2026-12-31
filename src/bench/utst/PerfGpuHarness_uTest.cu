@@ -2404,6 +2404,12 @@ std::string failedRequests() {
   return lines;
 }
 
+/** @brief States the limits the GPU settings ask for, as a run does when its tests start. */
+void startRun() {
+  ub::detail::SummaryListener(/*takeRows=*/false)
+      .OnTestProgramStart(*::testing::UnitTest::GetInstance());
+}
+
 /** @brief What a measurement of @p builder throws, or "nothing". */
 template <typename Builder> std::string thrownBy(Builder&& builder) {
   try {
@@ -2422,7 +2428,7 @@ template <typename Builder> std::string thrownBy(Builder&& builder) {
  *       and whose copies dwarf its kernel passes without a request, and under
  *       limits it meets; under one it does not meet measure() throws, naming
  *       the test, the row's figure and the limit, with the row published, the
- *       after hook run and no request failed
+ *       after hook run and no request failed, at the run's end either
  */
 TEST_F(PerfGpuHarnessTest, ALimitIsComparedWhenTheRunAsksForIt) {
   const CopyBuffers COPIES(std::size_t{8} << 20, std::size_t{8} << 20);
@@ -2434,6 +2440,7 @@ TEST_F(PerfGpuHarnessTest, ALimitIsComparedWhenTheRunAsksForIt) {
   // What a measurement under these flags threw, and its row.
   const auto MEASURED = [&](const std::vector<std::string>& flags) {
     const ScopedGpuConfig GPU(parsedGpuFlags(flags));
+    startRun();
     ub::PerfGpuCase perf{uniqueSuite("GpuLimit") + ".Copies", cfg_};
     float sum = 0.0F;
     static_cast<void>(perf.cpuBaseline([&sum] { sum += 1.0F; }));
@@ -2449,6 +2456,7 @@ TEST_F(PerfGpuHarnessTest, ALimitIsComparedWhenTheRunAsksForIt) {
     EXPECT_LT(ROW.speedupVsCpu.value_or(1.0), 1.0);
     EXPECT_GT(OVERHEAD(ROW), 50.0);
     EXPECT_EQ(hooks, 1);
+    EXPECT_EQ(ub::ProfilerRegistry::instance().finishRun(cfg_, /*testStatus=*/0, 1), 0);
     EXPECT_EQ(failedRequests(), "");
     return std::pair{THROWN, ROW};
   };
@@ -2490,23 +2498,25 @@ TEST_F(PerfGpuHarnessTest, AMultiGpuMeasurementIsHeldToItsRowsSpeedup) {
 /**
  * @test A request with nothing to compare fails the run, not the test: without
  *       a CPU baseline or a declared copy, and under Nsight Compute, which
- *       times nothing, measure() throws nothing, each request is recorded with
- *       what is missing, and the run ends with status 4 when its tests passed
+ *       times nothing, measure() throws nothing, each request is recorded
+ *       once, with what is missing, and the run ends with status 4 when its
+ *       tests passed
  */
 TEST_F(PerfGpuHarnessTest, ALimitWithNothingToCompareFailsTheRun) {
   const YieldEnvCleared CLEARED;
   SaxpyFixtureData data;
   const ScopedGpuConfig GPU(
       parsedGpuFlags({"--min-speedup", "1.0", "--max-transfer-overhead", "50"}));
+  startRun();
   const std::string BARE = uniqueSuite("GpuLimitBare") + ".Kernel";
   ub::PerfGpuCase bare{BARE, cfg_};
   EXPECT_EQ(thrownBy(bare.cudaKernel(data.launch(), "bare")), "nothing");
+  EXPECT_EQ(ub::ProfilerRegistry::instance().finishRun(cfg_, /*testStatus=*/0, 1), 4);
   EXPECT_EQ(failedRequests(),
             "min-speedup (" + BARE +
                 "): missing: a CPU baseline, so its speedup was not checked\n"
                 "max-transfer-overhead (" +
                 BARE + "): missing: a declared copy, so its transfer overhead was not checked\n");
-  EXPECT_EQ(ub::ProfilerRegistry::instance().finishRun(cfg_, /*testStatus=*/0, 1), 4);
   ub::ProfilerRegistry::instance().resetFailures();
 
   const std::string SUITE = uniqueSuite("GpuLimitUnderNcu");

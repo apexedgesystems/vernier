@@ -817,6 +817,22 @@ int main(int argc, char** argv) {
 Step 8 comes after `RUN_ALL_TESTS()` returns, in its own statement: GoogleTest
 counts the selected tests during the run.
 
+`PERF_GPU_MAIN()` differs in two steps. Step 1 calls
+`vernier::bench::ensureBenchGpuAbi()`, which checks `libbench_cuda` as well,
+and step 2 also reads the GPU flags and makes them the process's settings:
+
+```cpp
+vernier::bench::PerfGpuConfig gpuCfg;
+vernier::bench::parseGpuFlags(gpuCfg, &argc, argv);
+vernier::bench::detail::setGlobalGpuConfig(gpuCfg);
+```
+
+A GPU benchmark's own `main()` takes these lines too. With steps 4 and 8 it
+then returns 4, as `PERF_GPU_MAIN()` does, when its tests passed and a
+requested `--min-speedup` or `--max-transfer-overhead` had nothing to compare,
+or no GPU measurement was made
+([GPU guide](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead)).
+
 **When NOT to use:**
 
 - Custom main() logic needed

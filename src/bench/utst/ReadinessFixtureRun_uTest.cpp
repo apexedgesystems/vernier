@@ -5,7 +5,8 @@
  *
  * Each test starts ReadinessFixtureTarget (two cases built with the profiler
  * guard and one built without it), ReadinessCustomMainTarget (a benchmark
- * with its own main()) or RunStatusTarget (a program linked with libbench
+ * with its own main()), ReadinessGpuMainTarget (its cases with
+ * PERF_GPU_MAIN()) or RunStatusTarget (a program linked with libbench
  * that ends as its argument says) as a user does, in a working directory of
  * its own, with PATH set to a FakeToolDir that holds only the fakes the test
  * installs (ReadinessFixtures.hpp), with every setting that could change a
@@ -82,6 +83,15 @@ constexpr const char* FIXTURE = VERNIER_READINESS_FIXTURE_TARGET;
 
 /// The benchmark with its own main().
 constexpr const char* CUSTOM_MAIN = VERNIER_READINESS_CUSTOM_MAIN_TARGET;
+
+/// The mains that read the GPU flags: the benchmark's own and, where the CUDA
+/// library is built, PERF_GPU_MAIN(), each with the same cases.
+constexpr const char* GPU_FLAG_MAINS[] = {
+    CUSTOM_MAIN,
+#ifdef VERNIER_READINESS_GPU_MAIN_TARGET
+    VERNIER_READINESS_GPU_MAIN_TARGET,
+#endif
+};
 
 /// The program that ends as its first argument says.
 constexpr const char* RUN_STATUS = VERNIER_RUN_STATUS_TARGET;
@@ -573,6 +583,40 @@ TEST_F(ReadinessFixtureRun, CustomMainReturnsTheRunStatus) {
   EXPECT_THAT(BOTH.err, HasSubstr("[profile] --profile nosuch failed; the run exits with the "
                                   "tests' status 1:\n"))
       << "run-end report";
+}
+
+/**
+ * @test A limit the command line asks for that no GPU measurement reached
+ * fails the run: a case that measures on the CPU alone and one that skips end
+ * with status 4, a failed one with its own, and the run-end report names each
+ * limit once. A listing, and a run that asks for no limit, report nothing. No
+ * GPU is needed: every main that reads the GPU flags ends so.
+ */
+TEST_F(ReadinessFixtureRun, LimitsNoGpuMeasurementReachedFailTheRun) {
+  env_.emplace_back("READINESS_FIXTURE_FAIL=1");
+  const std::string UNREACHED =
+      "[profile]   min-speedup: missing: a GPU measurement, so no speedup was checked\n"
+      "[profile]   max-transfer-overhead: missing: a GPU measurement, so no transfer overhead was "
+      "checked\n";
+  for (const char* MAIN : GPU_FLAG_MAINS) {
+    const auto LIMITED = [&](const std::string& selection) {
+      return run(quick({"--min-speedup", "1000", "--max-transfer-overhead", "0", selection}), MAIN);
+    };
+    for (const auto& [CASE, STATUS] : std::vector<std::pair<std::string, int>>{
+             {"Guarded", 4}, {"Skips", 4}, {"FailsOnRequest", 1}}) {
+      const RunResult RUN = LIMITED("--gtest_filter=ReadinessCustomMain." + CASE);
+      EXPECT_EQ(RUN.status, STATUS) << MAIN << " " << CASE;
+      EXPECT_THAT(RUN.err, HasSubstr(UNREACHED)) << MAIN << " " << CASE;
+      EXPECT_EQ(countOf(RUN.err, "min-speedup"), 1U) << MAIN << " " << CASE;
+      EXPECT_EQ(countOf(RUN.err, "max-transfer-overhead"), 1U) << MAIN << " " << CASE;
+    }
+    const RunResult LISTED = LIMITED("--gtest_list_tests");
+    EXPECT_EQ(LISTED.status, 0) << MAIN;
+    EXPECT_THAT(LISTED.err, Not(HasSubstr("[profile]"))) << MAIN;
+    const RunResult UNLIMITED = run(quick({"--gtest_filter=ReadinessCustomMain.Skips"}), MAIN);
+    EXPECT_EQ(UNLIMITED.status, 0) << MAIN;
+    EXPECT_THAT(UNLIMITED.err, Not(HasSubstr("[profile]"))) << MAIN;
+  }
 }
 
 /**

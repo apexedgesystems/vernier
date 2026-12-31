@@ -92,10 +92,12 @@ PERF_MAIN()                              // Main function with CSV export
 (`BENCH_PROFILE_FAILED_EXIT_CODE`) when the tests passed and the requested
 `--profile` failed (or, in a GPU benchmark, `--capture-um` asked for
 unified-memory counters that CUPTI could not record, or `--min-speedup` or
-`--max-transfer-overhead` had nothing to compare), after a report of each
-failure. A benchmark with its own
-`main()` gets the same status from `ProfilerRegistry::finishRun()`; the
-[advanced guide](ADVANCED_GUIDE.md#perf_main-macro) shows the call.
+`--max-transfer-overhead` had nothing to compare in a measurement, or no GPU
+measurement to compare at all), after a report of each failure. A benchmark
+with its own `main()` gets the same status from
+`ProfilerRegistry::finishRun()`; the
+[advanced guide](ADVANCED_GUIDE.md#perf_main-macro) shows the call, and what a
+GPU benchmark's `main()` adds.
 
 ### PerfCase
 

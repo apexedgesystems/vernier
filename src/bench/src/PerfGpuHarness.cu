@@ -1446,20 +1446,24 @@ private:
 
   /**
    * @brief Holds @p result, whose figures the published row carries, against
-   *        the limits the run asked for (gpu_limits::compare()). A request
-   *        with nothing to compare is reported as failed
-   *        (ProfilerRegistry::reportFailure()); then a limit not met throws
-   *        std::runtime_error, naming the test.
+   *        the limits the run asked for (gpu_limits::compare()), which settles
+   *        each (ProfilerRegistry::settleLimit()). A request with nothing to
+   *        compare is reported as failed (reportFailure()); then a limit not
+   *        met throws std::runtime_error, naming the test.
    */
   void requireLimits(const PerfGpuResult& result) const {
+    if (!gpuCfg_.checkSpeedup && !gpuCfg_.checkTransferOverhead) {
+      return;
+    }
+    const ProfilerRegistry& RUN = ProfilerRegistry::instance();
     std::string unmet;
     for (const gpu_limits::Verdict& limit :
          gpu_limits::compare(gpuCfg_, result.speedupVsCpu, result.stats.transfers,
                              result.kernelTimeUs, !profiledByNcu())) {
+      RUN.settleLimit(limit.request);
       if (!limit.missing.empty()) {
-        ProfilerRegistry::instance().reportFailure(
-            limit.request, testName_,
-            readinessResult(ReadinessCause::MISSING, limit.missing, limit.remedy));
+        RUN.reportFailure(limit.request, testName_,
+                          readinessResult(ReadinessCause::MISSING, limit.missing, limit.remedy));
       }
       if (!limit.unmet.empty()) {
         unmet += (unmet.empty() ? ": " : "; ") + limit.unmet;

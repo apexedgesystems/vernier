@@ -25,6 +25,7 @@
 #include "src/bench/inc/PerfCsv.hpp"
 #include "src/bench/inc/PerfGpuConfig.hpp"
 #include "src/bench/inc/PerfRegistry.hpp"
+#include "src/bench/inc/ProfilerRegistry.hpp"
 
 namespace vernier {
 namespace bench {
@@ -241,7 +242,9 @@ inline void printSummaryTable(const std::vector<PerfSummaryEntry>& entries, std:
 namespace detail {
 
 /**
- * @brief GoogleTest listener that prints the end-of-run summary table.
+ * @brief GoogleTest listener that prints the end-of-run summary table, and
+ *        states the limits a run asks its GPU measurements to meet as its
+ *        tests start (ProfilerRegistry::expectLimit()).
  *
  * It counts the tests that published rows, for the table's footer. When no CSV
  * listener takes each test's rows (no --csv), this one takes them at the
@@ -253,6 +256,22 @@ namespace detail {
 class SummaryListener : public ::testing::EmptyTestEventListener {
 public:
   explicit SummaryListener(bool takeRows) : takeRows_(takeRows) {}
+
+  // GoogleTest sends no start event for --help or a listing, which therefore
+  // ask for nothing.
+  void OnTestProgramStart(const ::testing::UnitTest& /*ut*/) override {
+    const PerfGpuConfig& GPU = getGlobalGpuConfig();
+    const auto ASK_FOR = [](const char* limit, const char* missing) {
+      ProfilerRegistry::instance().expectLimit(
+          limit, readinessResult(ReadinessCause::MISSING, missing, ""));
+    };
+    if (GPU.checkSpeedup) {
+      ASK_FOR(MIN_SPEEDUP, "a GPU measurement, so no speedup was checked");
+    }
+    if (GPU.checkTransferOverhead) {
+      ASK_FOR(MAX_TRANSFER_OVERHEAD, "a GPU measurement, so no transfer overhead was checked");
+    }
+  }
 
   void OnTestStart(const ::testing::TestInfo& /*info*/) override {
     rowsAtTestStart_ = PerfRegistry::instance().summary().size();

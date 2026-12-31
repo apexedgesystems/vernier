@@ -3,20 +3,23 @@
 #
 # Included from the bench unit-test CMakeLists.txt. ReadinessFixtureTarget is a
 # benchmark with two guarded cases and one case built without the guard;
-# ReadinessCustomMainTarget is a benchmark with its own main(); RunStatusTarget
-# is a program linked with libbench that ends as its argument says, for how
-# bench run reads a benchmark's end under heaptrack; HeaptrackPreloadStandIn is
-# a library named as heaptrack's preload library, which a run preloads to be
-# what heaptrack's check reads in the memory map. The tests run them under a
-# PATH that holds only fake tools (fixtures/readiness/) and check what the
-# doctor and a run report for the same request, how the run ends, and what the
-# fakes were asked to do. TestBenchReadinessRun's GoogleTest cases start the
-# fixtures; each ReadinessCli.<Case> runs ReadinessFixtureTarget through
+# ReadinessCustomMainTarget is a benchmark with its own main(), and
+# ReadinessGpuMainTarget, where the CUDA library is built, the same cases with
+# PERF_GPU_MAIN(); RunStatusTarget is a program linked with libbench that ends
+# as its argument says, for how bench run reads a benchmark's end under
+# heaptrack; HeaptrackPreloadStandIn is a library named as heaptrack's preload
+# library, which a run preloads to be what heaptrack's check reads in the
+# memory map. The tests run them under a PATH that holds only fake tools
+# (fixtures/readiness/) and check what the doctor and a run report for the same
+# request, how the run ends, and what the fakes were asked to do.
+# TestBenchReadinessRun's GoogleTest cases start the fixtures; each
+# ReadinessCli.<Case> runs ReadinessFixtureTarget through
 # ReadinessCli_test.cmake. All are component tests: each runs a benchmark end
 # to end.
 #
-# Targets: ReadinessFixtureTarget, ReadinessCustomMainTarget, RunStatusTarget
-#          (process fixtures with their own main, run only by these tests),
+# Targets: ReadinessFixtureTarget, ReadinessCustomMainTarget,
+#          ReadinessGpuMainTarget, RunStatusTarget (process fixtures with their
+#          own main, run only by these tests),
 #          HeaptrackPreloadStandIn (a shared library, never installed),
 #          TestBenchReadinessRun
 # Tests:  ReadinessFixtureRun.<Case> (ReadinessFixtureRun_uTest.cpp);
@@ -43,6 +46,20 @@ vernier_add_gtest(
   bench
   NO_REGISTER
 )
+
+# The same cases with PERF_GPU_MAIN(), which the definition set below selects.
+if (TARGET bench_cuda)
+  vernier_add_gtest(
+    TARGET
+    ReadinessGpuMainTarget
+    SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/fixtures/readiness/ReadinessCustomMain.cpp"
+    LINK
+    bench
+    bench_cuda
+    NO_REGISTER
+  )
+endif ()
 
 # A program that ends as its first argument says (RunStatusTarget.cpp).
 vernier_add_test_program(
@@ -100,6 +117,14 @@ add_dependencies(
   TestBenchReadinessRun ReadinessFixtureTarget ReadinessCustomMainTarget RunStatusTarget
   HeaptrackPreloadStandIn
 )
+if (TARGET ReadinessGpuMainTarget)
+  target_compile_definitions(ReadinessGpuMainTarget PRIVATE VERNIER_READINESS_GPU_MAIN)
+  target_compile_definitions(
+    TestBenchReadinessRun
+    PRIVATE VERNIER_READINESS_GPU_MAIN_TARGET="$<TARGET_FILE:ReadinessGpuMainTarget>"
+  )
+  add_dependencies(TestBenchReadinessRun ReadinessGpuMainTarget)
+endif ()
 
 set(_readiness_cli_cases
     DoctorLabel

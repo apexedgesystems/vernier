@@ -78,30 +78,4 @@
         cfg, _vernier_rc, ::testing::UnitTest::GetInstance()->test_to_run_count());                \
   }
 
-/* -------------------------------- Detail -------------------------------- */
-
-namespace vernier {
-namespace bench {
-namespace detail {
-
-// Global GPU config storage (similar to perfConfigSingleton)
-inline PerfGpuConfig& gpuConfigSingleton() {
-  static PerfGpuConfig cfg{};
-  return cfg;
-}
-
-inline void setGlobalGpuConfig(const PerfGpuConfig& cfg) {
-  gpuConfigSingleton() = cfg;
-  // Mark this binary as a GPU run so PerfListener / other CUDA-free
-  // consumers emit the GPU section of the CSV / pick GPU-aware defaults.
-  ::vernier::bench::detail::markGpuMode();
-}
-
-inline const PerfGpuConfig& getGlobalGpuConfig() { return gpuConfigSingleton(); }
-
-} // namespace detail
-
-} // namespace bench
-} // namespace vernier
-
 #endif // VERNIER_PERFGPUTESTMACROS_HPP

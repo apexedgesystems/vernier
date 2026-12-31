@@ -850,6 +850,31 @@ TEST_F(ProfilerOutcomeTest, AnotherFailureDoesNotNameTheRequest) {
       << ERR;
 }
 
+/**
+ * @test A limit the run asked for that no measurement settled is the run's
+ * failure, listed once at the end and not before, in the order asked; the
+ * tests' own failure wins. A settled one is not, nor one a reset forgot.
+ */
+TEST_F(ProfilerOutcomeTest, AnUnsettledLimitFailsTheRun) {
+  ProfilerRegistry& reg = ProfilerRegistry::instance();
+  const ReadinessResult UNREACHED = readinessResult(ReadinessCause::MISSING, "a measurement", "");
+  StderrCapture capture;
+  reg.expectLimit("forgotten", UNREACHED);
+  reg.resetFailures();
+  for (const char* LIMIT : {"most", "settled", "least"}) {
+    reg.expectLimit(LIMIT, UNREACHED);
+  }
+  reg.settleLimit("settled");
+  EXPECT_TRUE(reg.failures().empty()) << "recorded before the end";
+  EXPECT_EQ(reg.finishRun(PerfConfig{}, 0, 1), 4);
+  EXPECT_EQ(reg.finishRun(PerfConfig{}, 1, 1), 1);
+  const std::string LISTED = "[profile]   most: missing: a measurement\n"
+                             "[profile]   least: missing: a measurement\n\n";
+  EXPECT_EQ(capture.text(),
+            "\n[profile] a profile failed; the run exits with status 4:\n" + LISTED +
+                "\n[profile] a profile failed; the run exits with the tests' status 1:\n" + LISTED);
+}
+
 /** @test Nothing recorded: the tests' status, and nothing printed without a request. */
 TEST_F(ProfilerOutcomeTest, NothingFailedKeepsTheTestsStatus) {
   StderrCapture capture;

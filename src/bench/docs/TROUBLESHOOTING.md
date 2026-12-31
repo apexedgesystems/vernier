@@ -409,7 +409,8 @@ session; `VERNIER_DISABLE_CUPTI=1`; a build without CUPTI), a measurement's
 records are incomplete or a multi-GPU measurement's counters' window could not
 make the caller's device current again
 ([GPU guide](GPU_GUIDE.md#unified-memory-counters)), or when a measurement has
-nothing to compare with `--min-speedup` or `--max-transfer-overhead`
+nothing to compare with `--min-speedup` or `--max-transfer-overhead`, or a run
+given one makes no GPU measurement
 ([GPU guide](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead)), and the
 tests passed; when tests fail, their status stands. The report then reads
 `[profile] a profile failed` and lists what failed. A benchmark with its own

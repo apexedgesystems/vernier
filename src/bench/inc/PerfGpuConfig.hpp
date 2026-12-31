@@ -84,7 +84,8 @@ struct PerfGpuConfig {
   /// measured value and the limit. One with nothing to compare (no CPU
   /// baseline, no declared copy, or no times, under Nsight Compute) fails the
   /// request: the run says what is missing, the test goes on, and a run whose
-  /// tests pass exits with status 4 (ProfilerRegistry::finishRun()).
+  /// tests pass exits with status 4 (ProfilerRegistry::finishRun()). So does a
+  /// run that has one set when its tests start and makes no GPU measurement.
   bool checkSpeedup = false;
   bool checkTransferOverhead = false;
 
@@ -217,6 +218,29 @@ inline bool& gpuModeFlag() {
 
 inline void markGpuMode() { gpuModeFlag() = true; }
 inline bool isGpuModeActive() { return gpuModeFlag(); }
+
+/* ------------------------------ GPU Settings ------------------------------ */
+
+/// The two limits' names in a run's reports: their flags'.
+inline constexpr const char* MIN_SPEEDUP = "min-speedup";
+inline constexpr const char* MAX_TRANSFER_OVERHEAD = "max-transfer-overhead";
+
+// Global GPU config storage (similar to perfConfigSingleton). It is read where
+// each GPU case is built, and by PerfListener's summary listener for the
+// limits a run asks for.
+inline PerfGpuConfig& gpuConfigSingleton() {
+  static PerfGpuConfig cfg{};
+  return cfg;
+}
+
+inline void setGlobalGpuConfig(const PerfGpuConfig& cfg) {
+  gpuConfigSingleton() = cfg;
+  // Mark this binary as a GPU run so PerfListener / other CUDA-free
+  // consumers emit the GPU section of the CSV / pick GPU-aware defaults.
+  markGpuMode();
+}
+
+inline const PerfGpuConfig& getGlobalGpuConfig() { return gpuConfigSingleton(); }
 
 } // namespace detail
 

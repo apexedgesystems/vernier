@@ -166,9 +166,10 @@ std::string failureSubject(const std::string& backend, const std::string& test) 
 
 struct ProfilerRegistry::Outcome {
   std::mutex mutex;
-  std::vector<ProfileFailure> failures; ///< In the order they were first reported.
-  std::set<std::string> recorded;       ///< Backend, test, stage and message of each.
-  std::atomic<bool> created{false};     ///< A backend built a profiler during the run.
+  std::vector<ProfileFailure> failures;  ///< In the order they were first reported.
+  std::set<std::string> recorded;        ///< Backend, test, stage and message of each.
+  std::vector<ProfileFailure> unsettled; ///< The limits asked for that no measurement settled.
+  std::atomic<bool> created{false};      ///< A backend built a profiler during the run.
 };
 
 /* ------------------------------- API ------------------------------- */
@@ -374,6 +375,18 @@ bool ProfilerRegistry::reportDecision(const std::string& backend,
   return decision.collectionReady();
 }
 
+void ProfilerRegistry::expectLimit(const std::string& limit,
+                                   const ReadinessResult& unreached) const {
+  const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
+  outcome_->unsettled.push_back(ProfileFailure{limit, "", unreached});
+}
+
+void ProfilerRegistry::settleLimit(const std::string& limit) const {
+  const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
+  std::erase_if(outcome_->unsettled,
+                [&limit](const ProfileFailure& asked) { return asked.backend == limit; });
+}
+
 std::vector<ProfileFailure> ProfilerRegistry::failures() const {
   const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
   return outcome_->failures;
@@ -383,6 +396,7 @@ void ProfilerRegistry::resetFailures() {
   const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
   outcome_->failures.clear();
   outcome_->recorded.clear();
+  outcome_->unsettled.clear();
   outcome_->created.store(false);
 }
 
@@ -392,6 +406,14 @@ int ProfilerRegistry::finishRun(const PerfConfig& cfg, int testStatus, int tests
   if (!NAME.empty() && NAME != "cupti" && backends_.find(NAME) == backends_.end()) {
     // An unknown name fails the run even when no case asked for a profiler.
     announce(NAME, unknownResult(NAME, CTX), "unknown;" + NAME);
+  }
+  std::vector<ProfileFailure> unsettled;
+  {
+    const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
+    unsettled.swap(outcome_->unsettled);
+  }
+  for (const ProfileFailure& limit : unsettled) {
+    (void)recordFailure(limit.backend, limit.test, limit.result);
   }
 
   const std::vector<ProfileFailure> FAILED = failures();

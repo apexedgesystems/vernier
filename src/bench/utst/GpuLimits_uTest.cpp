@@ -62,7 +62,7 @@ TEST(GpuLimitsTest, ARequestAtTheDefaultsIsCompared) {
             "transfer overhead 80% is above the limit of 50% (--max-transfer-overhead)\n");
 }
 
-/** @test Each request stands alone: the other limit, unmet as well, is not compared */
+/** @test Each request stands alone: the other limit, unmet as well, has no verdict */
 TEST(GpuLimitsTest, EachRequestStandsAlone) {
   PerfGpuConfig speedup;
   speedup.checkSpeedup = true;
@@ -71,6 +71,8 @@ TEST(GpuLimitsTest, EachRequestStandsAlone) {
   overhead.checkTransferOverhead = true;
   EXPECT_EQ(said(overhead, 0.5, COPIES),
             "transfer overhead 80% is above the limit of 50% (--max-transfer-overhead)\n");
+  EXPECT_EQ(vernier::bench::gpu_limits::compare(speedup, 0.5, COPIES, LAUNCH_US, true).size(), 1U);
+  EXPECT_EQ(vernier::bench::gpu_limits::compare(overhead, 0.5, COPIES, LAUNCH_US, true).size(), 1U);
 }
 
 /** @test A limit equal to the measured value is met, and says nothing */

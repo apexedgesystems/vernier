@@ -816,6 +816,21 @@ to the tests that have what the limit needs. For a test without a
    The run will fail (exit status 4 if the tests pass).
 ```
 
+A run that makes no GPU measurement checks neither limit, and exits with status
+4 as well when its tests pass: its filter selects a CPU baseline alone, or
+every selected test skips. Its last lines name each limit it was given:
+
+```bash
+./build/native-linux-release/bin/ptests/BenchDemo_Gpu_01_GpuBasicWorkflow --quick \
+  --gtest_filter=GpuBasicWorkflow.CpuBaseline --min-speedup 10 --max-transfer-overhead 50
+```
+
+```text
+[profile] a profile failed; the run exits with status 4:
+[profile]   min-speedup: missing: a GPU measurement, so no speedup was checked
+[profile]   max-transfer-overhead: missing: a GPU measurement, so no transfer overhead was checked
+```
+
 A benchmark asks in code with `PerfGpuConfig::checkSpeedup` and
 `minSpeedupVsCpu`, or with `checkTransferOverhead` and `maxTransferOverhead`.
 

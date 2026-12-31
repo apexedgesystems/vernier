@@ -21,7 +21,10 @@
  * One outcome per run: a requested profile that cannot collect, whose
  * promised analysis fails, or whose output does not complete is recorded
  * (reportFailure()), and finishRun() ends the run with a report of every
- * recorded failure and exit status 4 when the tests passed.
+ * recorded failure and exit status 4 when the tests passed. A limit the run
+ * asks its measurements to meet is recorded the same way when a measurement
+ * has nothing to compare with it, and at the end when no measurement reached
+ * it (expectLimit()).
  *
  * Threading:
  *  - Registration runs during static init (single-threaded); registering or
@@ -226,11 +229,29 @@ public:
    */
   bool reportDecision(const std::string& backend, const ReadinessResult& decision) const noexcept;
 
+  /**
+   * @brief State, as the tests start, a limit the run asks its measurements to meet.
+   * @param limit     The limit's name in the report, e.g. "min-speedup".
+   * @param unreached What finishRun() records when no measurement settles the
+   *                  limit: an Error, built with readinessResult().
+   *
+   * installPerfEventListener()'s summary listener states the limits the GPU
+   * settings ask for, for PERF_GPU_MAIN() and a benchmark's own main() alike.
+   */
+  void expectLimit(const std::string& limit, const ReadinessResult& unreached) const;
+
+  /**
+   * @brief A measurement was held to @p limit, or reported that it could not
+   *        be (reportFailure()): the run's end has nothing to add about it.
+   */
+  void settleLimit(const std::string& limit) const;
+
   /** @brief Every failure recorded since the last resetFailures(), in order. */
   std::vector<ProfileFailure> failures() const;
 
   /**
-   * @brief Forget the recorded failures and whether a profiler was created.
+   * @brief Forget the recorded failures, the limits no measurement settled
+   *        and whether a profiler was created.
    *
    * For tests and for a process that runs more than once; a new process
    * starts empty.
@@ -249,7 +270,8 @@ public:
    * Prints, to stderr, every recorded failure under one header, which names
    * the `--profile` request when every failure is the request's own and
    * reads "a profile" otherwise. An unknown `--profile` name fails here even
-   * when no case asked for a profiler.
+   * when no case asked for a profiler, and so does each limit the run asked
+   * for (expectLimit()) that no measurement settled.
    * When `--profile` was given, tests ran, nothing failed and no case created
    * a profiler (only cases built with the profiler guard create one), it says
    * that nothing was profiled, or, under `bench run`'s wrap of that tool, that
