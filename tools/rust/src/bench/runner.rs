@@ -271,7 +271,13 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
             &kept_output(&r.tool, &r.dir, r.outputs),
         )?,
         _ => {
-            if let Some(end) = benchmark_exit(status) {
+            if let Some(mut end) = benchmark_exit(status) {
+                // Status 4 is no profile's failure in a run that asked for none.
+                let profiled =
+                    cfg.profile.is_some() || cfg.extra_args.iter().any(|a| a == "--capture-um");
+                if end == BenchmarkExit::ProfileFailed && !profiled {
+                    end = BenchmarkExit::Status(PROFILE_FAILED_EXIT_CODE);
+                }
                 if let Some(ref r) = route {
                     println!("[bench] {}", kept_output(&r.tool, &r.dir, r.outputs));
                 }

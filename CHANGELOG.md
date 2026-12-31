@@ -475,9 +475,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - `--min-speedup` fails a GPU test whose speedup over its CPU baseline is below
   the value, instead of doing nothing, and the new `--max-transfer-overhead` one
   whose copies take more than that percentage of the copies and one launch. A
-  run given either exits with status 4 when its tests pass and a measurement
-  has no CPU baseline, or no declared copies, to compare, or when it makes no
-  GPU measurement.
+  GPU benchmark given either exits with status 4 when its tests pass and a
+  measurement has no CPU baseline, or no declared copies, to compare, or when
+  the run makes no GPU measurement.
   ([#86](https://github.com/apexedgesystems/vernier/pull/86))
 - `make coverage` writes one report on the host C++ code of its test programs
   and their libraries, test sources aside, from its own run alone, whatever

@@ -786,8 +786,9 @@ column.
 
 ### Requiring a Speedup or a Transfer Overhead
 
-The `EXPECT_GT` in that example is the test's own requirement. Two flags ask
-the same of every GPU measurement of a run, without a line in the tests:
+The `EXPECT_GT` in that example is the test's own requirement. Two flags, which
+`PERF_GPU_MAIN()` reads and `PERF_MAIN()` does not, ask the same of every GPU
+measurement of a run, without a line in the tests:
 
 - `--min-speedup F`: at least this `speedupVsCpu`, a ratio.
 - `--max-transfer-overhead P`: at most this

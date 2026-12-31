@@ -414,12 +414,12 @@ given one makes no GPU measurement
 ([GPU guide](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead)), and the
 tests passed; when tests fail, their status stands. The report then reads
 `[profile] a profile failed`, `[profile] a limit was not checked` or, for both,
-`[profile] a profile failed and a limit was not checked`, and lists each. `bench`
-goes by what the run asked for: with one of those two flags its last line says
-`a limit was not checked`, and with a profile as well
-`the requested profile failed or a limit was not checked`. A benchmark with its
-own `main()` returns this status from `ProfilerRegistry::finishRun()`, called
-after `RUN_ALL_TESTS()` as in [the advanced guide](ADVANCED_GUIDE.md#perf_main-macro).
+`[profile] a profile failed and a limit was not checked`, and lists each.
+`bench run` ends with the `Error:` line above where the run asked for a profile,
+even one that succeeded beside a limit that was not checked, and otherwise with
+`Error: the benchmark exited with status 4`. A benchmark with its own `main()`
+returns this status from `ProfilerRegistry::finishRun()`, called after
+`RUN_ALL_TESTS()` as in [the advanced guide](ADVANCED_GUIDE.md#perf_main-macro).
 
 ---
 

@@ -458,11 +458,13 @@ Status 4 means the tests passed, and a profile failed or a limit was not
 checked: a `--profile` request, unified-memory counters (`--capture-um`) that
 could not be recorded, or a `--min-speedup` or `--max-transfer-overhead` with
 nothing to compare. The benchmark's own `[profile]` report, printed just above,
-lists each. `bench` goes by what the run asked for: given one of those limits
-after `--`, its last line says `a limit was not checked`, and with a profile
-asked for as well, `the requested profile failed or a limit was not checked`. A
-benchmark run directly exits with that status itself (see the exit status 4
-entry in [Troubleshooting](../src/bench/docs/TROUBLESHOOTING.md)).
+lists each. Where the run asked for a profile (`--profile`, or `--capture-um`
+after `--`), `bench` ends with the third line above, and otherwise with
+`Error: the benchmark exited with status 4`. A limit that was not checked beside
+a profile that succeeded, such as one set in the benchmark's code, gets the
+third line too, and the report names the limit. A benchmark run directly exits
+with that status itself (see the exit status 4 entry in
+[Troubleshooting](../src/bench/docs/TROUBLESHOOTING.md)).
 
 When a signal ends `bench run`, Linux sends a SIGTERM to the process it
 started. That ends the benchmark, unless it ignores or blocks SIGTERM, by itself
