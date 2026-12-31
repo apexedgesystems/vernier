@@ -1103,23 +1103,29 @@ public:
     // median, so a run under Nsight Compute, which measured() left untimed,
     // prints none of it. The returned result keeps its numbers.
     if (memProfile.has_value() && !profiledByNcu()) {
+      // A count under a megabyte in bytes: 0.0 MB would not say what it is.
+      const auto AMOUNT = [](std::size_t bytes) {
+        char megabytes[32];
+        std::snprintf(megabytes, sizeof(megabytes), "%.1f MB", static_cast<double>(bytes) / 1e6);
+        return bytes < 1000000 ? std::to_string(bytes) + " bytes" : std::string(megabytes);
+      };
       const double BW = memProfile->bandwidthMBs(result.stats.median);
-      std::printf("  Memory bandwidth: %.1f MB/s (%.1f MB read, %.1f MB written per call)\n", BW,
-                  memProfile->bytesRead / 1e6, memProfile->bytesWritten / 1e6);
+      std::printf("  Memory bandwidth: %.1f MB/s (%s read, %s written per call)\n", BW,
+                  AMOUNT(memProfile->bytesRead).c_str(), AMOUNT(memProfile->bytesWritten).c_str());
 
-      // Estimate theoretical peak (rough heuristic: DDR4-2400 ~19 GB/s per channel)
-      // Users should provide actual peak for their system
-      const double ESTIMATED_PEAK = 12000.0; // MB/s (conservative DDR4 estimate)
-      const double EFF = memProfile->efficiency(result.stats.median, ESTIMATED_PEAK);
-      std::printf("  Estimated efficiency: %.1f%% of theoretical peak (~%.0f MB/s)\n", EFF,
-                  ESTIMATED_PEAK);
+      // One peak for every machine (a DDR4-2400 channel gives about 19 GB/s),
+      // so what follows from it is a heuristic, not a finding on this one.
+      const double ASSUMED_PEAK = 12000.0; // MB/s
+      const double EFF = memProfile->efficiency(result.stats.median, ASSUMED_PEAK);
+      std::printf("  Estimated efficiency: %.1f%% of %.0f MB/s "
+                  "(heuristic: a fixed peak, not this machine's)\n",
+                  EFF, ASSUMED_PEAK);
 
       if (EFF < 10.0) {
-        std::printf(
-            "  Hint: Low bandwidth utilization -> CPU-bound (algorithm optimization needed)\n");
+        std::printf("  Hint: low against that peak -> may be CPU-bound (consider the algorithm)\n");
       } else if (EFF > 50.0) {
         std::printf(
-            "  Hint: High bandwidth utilization -> Memory-bound (consider memory layout)\n");
+            "  Hint: high against that peak -> may be memory-bound (consider memory layout)\n");
       }
     }
 

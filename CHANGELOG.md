@@ -66,6 +66,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `BenchDemo_04_CacheFriendly` sums 400,000 particles instead of 50,000 and
   prints no bandwidth estimate. Re-record a baseline that holds its rows.
   ([#88](https://github.com/apexedgesystems/vernier/pull/88))
+- `throughputLoop()` prints a call's bytes read and written in bytes where they
+  are under a megabyte, and says that its efficiency and hint are a heuristic
+  against a fixed 12,000 MB/s.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make format` and `make format-check` run over the files git tracks. For files
   not added to git, name their folder: `make format PC_SCOPE=<folder>`.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84),
@@ -77,9 +81,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ENABLE_COVERAGE=OFF`, whatever its folder was last configured with. To build
   without the GPU, pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- `BenchmarkCPU_PTEST` has `CacheSweep.LoadCostRisesWithEachLevel` in place of
-  `CacheHierarchy.*`, and no `BranchPrediction.*` cases. Re-record a baseline
-  that holds a removed row.
+- `BenchmarkCPU_PTEST`'s read and payload rows give the bytes a call reads as
+  `msgBytes`, so those of 1 KiB and more are `stable` under a CV of 3% instead
+  of 10%. `CacheSweep.LoadCostRisesWithEachLevel` is in place of
+  `CacheHierarchy.*`, and the `BranchPrediction.*` cases are gone: re-record a
+  baseline that holds a removed row.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84),
   [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The Rust tools build no CUDA bindings where `nvcc` is on PATH, and their

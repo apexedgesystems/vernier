@@ -673,6 +673,29 @@ TEST_F(CsvListenerTest, NsightComputeLeavesTheMemoryBandwidthUnprinted) {
   }
 }
 
+/**
+ * @test The bandwidth line gives a count under a megabyte in bytes and a larger
+ *       one in MB, and the comparison with the peak says it is a heuristic.
+ */
+TEST_F(CsvListenerTest, BandwidthLineGivesSmallCountsInBytes) {
+  const NoNsightSession CLEARED;
+  PerfConfig caseCfg = global_;
+  caseCfg.cycles = 1;
+  caseCfg.repeats = 1;
+  const auto PRINTED = [&caseCfg](const MemoryProfile& profile) {
+    PerfCase perf{"Listener.BandwidthCounts", caseCfg};
+    ::testing::internal::CaptureStdout();
+    (void)perf.throughputLoop([] { spin(10); }, "counts", profile);
+    (void)PerfRegistry::instance().take();
+    return ::testing::internal::GetCapturedStdout();
+  };
+  const std::string SMALL = PRINTED(MemoryProfile{64, 0, 0});
+  EXPECT_NE(SMALL.find("(64 bytes read, 0 bytes written per call)"), std::string::npos) << SMALL;
+  EXPECT_NE(SMALL.find("% of 12000 MB/s (heuristic: "), std::string::npos) << SMALL;
+  const std::string LARGE = PRINTED(MemoryProfile{1048576, 999999, 0});
+  EXPECT_NE(LARGE.find("(1.0 MB read, 999999 bytes written per call)"), std::string::npos) << LARGE;
+}
+
 namespace {
 
 /**

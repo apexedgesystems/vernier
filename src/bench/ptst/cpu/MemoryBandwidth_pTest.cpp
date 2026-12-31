@@ -37,7 +37,10 @@
  * Performance expectations:
  *  - Runtime: ~10 seconds total for each filter
  *  - Pass rate: 100% on stable hardware
- *  - CV: <30% for typical workloads
+ *  - CV: under 30%, for a strided read 50%: loose bounds on the variability,
+ *    which do not make a row `stable`. That takes a CV under its
+ *    `cvThreshold`, which follows `msgBytes`: 3% for the reads, 10% for the
+ *    others.
  *
  * @see PerfCase
  * @see MemoryProfile
@@ -63,16 +66,14 @@ inline const ub::PerfConfig& config() { return ub::detail::getPerfConfig(); }
 /**
  * @brief Times a sum of every byte of a buffer of @p size bytes
  *
- * Adds them up byte by byte. The loop, not the memory, sets the rate: adding a
- * line's bytes takes longer than a cache takes to deliver the line.
+ * Adds them up byte by byte. In the Release build the loop, not the memory,
+ * sets the rate: adding a line's bytes takes longer than a cache takes to
+ * deliver the line.
  *
  * Validates:
  *  - Every call adds up the whole buffer
- *  - The result counts the buffer's bytes as read, in MB/s
- *  - Measurements are stable
- *
- * Expected performance:
- *  - CV <30%
+ *  - The row and the result count the buffer's bytes as read, in MB/s
+ *  - The CV is under a loose 30%
  */
 void sequentialRead(const std::string& name, const std::string& label, int size) {
   const auto DATA = test::makeTestData(size);
@@ -81,6 +82,7 @@ void sequentialRead(const std::string& name, const std::string& label, int size)
   ub::PerfConfig cfg = config();
   cfg.msgBytes = size;
   ub::PerfCase perf{name, cfg};
+  EXPECT_EQ(perf.config().msgBytes, size) << "The row does not say the bytes a call reads";
 
   perf.warmup([&] {
     volatile auto result = test::sumBytes(DATA.data(), DATA.size());
@@ -108,11 +110,8 @@ void sequentialRead(const std::string& name, const std::string& label, int size)
  *
  * Validates:
  *  - Every call adds up one byte of every line
- *  - The result counts those bytes as read, in MB/s
- *  - Measurements are stable
- *
- * Expected performance:
- *  - CV <50%
+ *  - The row and the result count those bytes as read, in MB/s
+ *  - The CV is under a loose 50%
  */
 void stridedRead(const std::string& name, const std::string& label, int size, int bytesRead) {
   const std::size_t STRIDE = 64;
@@ -125,6 +124,7 @@ void stridedRead(const std::string& name, const std::string& label, int size, in
   ub::PerfConfig cfg = config();
   cfg.msgBytes = bytesRead;
   ub::PerfCase perf{name, cfg};
+  EXPECT_EQ(perf.config().msgBytes, bytesRead) << "The row does not say the bytes a call reads";
 
   perf.warmup([&] {
     volatile auto result = test::sumBytesStrided(DATA.data(), DATA.size(), STRIDE);
@@ -176,11 +176,10 @@ PERF_TEST(CacheEffects, StridedAccess) {
  * Validates:
  *  - Write bandwidth measured correctly
  *  - Bandwidth is reasonable
- *  - Measurements are stable
+ *  - The CV is under a loose 30%
  *
  * Expected performance:
  *  - Write bandwidth >100 MB/s
- *  - CV <30%
  */
 PERF_TEST(MemoryBandwidth, WritePattern) {
   ub::PerfCase perf{"MemoryBandwidth.WritePattern", config()};
@@ -218,11 +217,10 @@ PERF_TEST(MemoryBandwidth, WritePattern) {
  * Validates:
  *  - RMW bandwidth measured correctly
  *  - Bandwidth accounts for both read and write
- *  - Measurements are stable
+ *  - The CV is under a loose 30%
  *
  * Expected performance:
  *  - Bandwidth >50 MB/s
- *  - CV <30%
  */
 PERF_TEST(MemoryBandwidth, ReadModifyWrite) {
   ub::PerfCase perf{"MemoryBandwidth.ReadModifyWrite", config()};

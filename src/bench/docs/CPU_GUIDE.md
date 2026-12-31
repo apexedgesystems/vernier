@@ -501,7 +501,7 @@ for rather than anything to fix.
 
 ### Memory Bandwidth Analysis
 
-Understand if your code is CPU-bound or memory-bound:
+Get a first hint whether your code is CPU-bound or memory-bound:
 
 ```cpp
 PERF_TEST(Memory, StreamingCopy) {
@@ -534,8 +534,8 @@ PERF_TEST(Memory, StreamingCopy) {
 
   // Framework automatically prints:
   // - Memory bandwidth (MB/s)
-  // - Bandwidth utilization percentage
-  // - CPU-bound vs memory-bound analysis
+  // - Percentage of a fixed 12,000 MB/s
+  // - A hint: CPU-bound or memory-bound
 }
 ```
 
@@ -549,11 +549,12 @@ Hint: High bandwidth utilization -> Memory-bound (consider memory layout)
 
 A run under Nsight Compute is not timed, and prints none of these lines.
 
-**Interpretation:**
+**Interpretation:** a rule of thumb, because the peak is a fixed 12,000 MB/s and
+not this machine's:
 
-- **Efficiency < 10%:** CPU-bound - optimize algorithms
-- **Efficiency 10-50%:** Mixed - both matter
-- **Efficiency > 50%:** Memory-bound - optimize data layout
+- **Efficiency < 10%:** perhaps CPU-bound - optimize algorithms
+- **Efficiency 10-50%:** perhaps mixed - both matter
+- **Efficiency > 50%:** perhaps memory-bound - optimize data layout
 
 **What to optimize when memory-bound:**
 

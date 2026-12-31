@@ -284,7 +284,7 @@ auto result = perf.throughputLoop([&]{
 
 // Framework automatically prints:
 // - Memory bandwidth (MB/s)
-// - Estimated efficiency (% of theoretical peak)
+// - Estimated efficiency (% of a fixed 12,000 MB/s)
 // - Hints (CPU-bound vs memory-bound)
 ```
 
@@ -302,10 +302,11 @@ Each line divides by the median call time, so a run under Nsight Compute,
 which is not timed, prints none of them; the returned result keeps its
 `memoryProfile`.
 
-**Interpretation:**
+**Interpretation:** a rule of thumb, because the peak is a fixed 12,000 MB/s and
+not this machine's:
 
-- **Efficiency < 10%:** CPU-bound (algorithm optimization needed)
-- **Efficiency > 50%:** Memory-bound (memory layout optimization needed)
+- **Efficiency < 10%:** perhaps CPU-bound (consider the algorithm)
+- **Efficiency > 50%:** perhaps memory-bound (consider the memory layout)
 
 ### Profiler Integration
 
