@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <string>
 
 namespace {
@@ -81,6 +82,32 @@ TEST(GpuLimitsTest, ALimitMetSaysNothing) {
   cfg.minSpeedupVsCpu = 2.5;
   cfg.maxTransferOverhead = 80.0;
   EXPECT_EQ(said(cfg, 2.5, COPIES), "");
+}
+
+/**
+ * @test Each limit passes at its own value and just inside it, and fails just
+ *       past it, where the message gives both figures the digits that tell
+ *       them apart
+ */
+TEST(GpuLimitsTest, ANarrowMissReadsAsAMiss) {
+  PerfGpuConfig speedup;
+  speedup.checkSpeedup = true; // at 1x
+  EXPECT_EQ(said(speedup, 1.0, {}), "");
+  EXPECT_EQ(said(speedup, std::nextafter(1.0, 2.0), {}), "");
+  EXPECT_EQ(said(speedup, 0.9999999, {}),
+            "speedup 0.9999999x is below the limit of 1x (--min-speedup)\n");
+  EXPECT_EQ(said(speedup, std::nextafter(1.0, 0.0), {}),
+            "speedup 0.9999999999999999x is below the limit of 1x (--min-speedup)\n");
+
+  PerfGpuConfig overhead;
+  overhead.checkTransferOverhead = true; // at 50%: copies that take as long as a launch
+  const auto COPYING = [&overhead](double copiesUs) {
+    return said(overhead, 0.0, MemoryTransferProfile{1 << 20, 0, copiesUs, 0.0});
+  };
+  EXPECT_EQ(COPYING(LAUNCH_US), "");
+  EXPECT_EQ(COPYING(std::nextafter(LAUNCH_US, 0.0)), "");
+  EXPECT_EQ(COPYING(LAUNCH_US + 4e-7),
+            "transfer overhead 50.0000005% is above the limit of 50% (--max-transfer-overhead)\n");
 }
 
 /** @test A request without its data, or where nothing is timed, says what is missing */

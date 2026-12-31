@@ -14,7 +14,10 @@
 #include "src/bench/inc/PerfGpuStats.hpp"
 
 #include <cstdio>
+#include <cstring>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vernier {
@@ -30,6 +33,21 @@ struct Verdict {
 };
 
 /**
+ * @brief @p value and @p limit, two numbers that differ, as text that shows it:
+ *        six digits each, or the fewest more that tell the two apart.
+ */
+inline std::pair<std::string, std::string> figures(double value, double limit) {
+  char a[32];
+  char b[32];
+  int digits = 6;
+  do {
+    std::snprintf(a, sizeof(a), "%.*g", digits, value);
+    std::snprintf(b, sizeof(b), "%.*g", digits, limit);
+  } while (std::strcmp(a, b) == 0 && digits++ < std::numeric_limits<double>::max_digits10);
+  return {a, b};
+}
+
+/**
  * @brief The verdicts on one measurement, one for each limit @p cfg asks for,
  *        the speedup's first.
  * @param speedup  Its speedupVsCpu: 0 without a CPU baseline to use.
@@ -40,11 +58,6 @@ struct Verdict {
 inline std::vector<Verdict> compare(const PerfGpuConfig& cfg, double speedup,
                                     const MemoryTransferProfile& copies, double kernelUs,
                                     bool timed) {
-  const auto FIGURE = [](double value) {
-    char text[32];
-    std::snprintf(text, sizeof(text), "%.6g", value);
-    return std::string(text);
-  };
   const std::string UNTIMED = "a time (Nsight Compute profiles this process)";
   std::vector<Verdict> verdicts;
 
@@ -56,24 +69,28 @@ inline std::vector<Verdict> compare(const PerfGpuConfig& cfg, double speedup,
     if (!timed || speedup <= 0.0) {
       least.missing = (timed ? "a CPU baseline" : UNTIMED) + ", so its speedup was not checked";
     } else if (speedup < cfg.minSpeedupVsCpu) {
-      least.unmet = "speedup " + FIGURE(speedup) + "x is below the limit of " +
-                    FIGURE(cfg.minSpeedupVsCpu) + "x (--min-speedup)";
+      const auto [MEASURED, LIMIT] = figures(speedup, cfg.minSpeedupVsCpu);
+      least.unmet =
+          "speedup " + MEASURED + "x is below the limit of " + LIMIT + "x (--min-speedup)";
     }
     verdicts.push_back(least);
   }
 
   if (cfg.checkTransferOverhead) {
     Verdict most{detail::MAX_TRANSFER_OVERHEAD,
-                 "Declare the copies (withHostToDevice(), withDeviceToHost()), and not under "
-                 "Nsight Compute; or run without --max-transfer-overhead (or leave "
+                 "Declare the copies (withHostToDevice(), withDeviceToHost(): cudaKernel() "
+                 "measurements only), and not under Nsight Compute; leave a test without them, "
+                 "such as any cudaKernelMultiGpu() one, out of the run (--gtest_filter=-<test>); "
+                 "or run without --max-transfer-overhead (or leave "
                  "PerfGpuConfig::checkTransferOverhead false)."};
     const double OVERHEAD = copies.transferOverheadPct(kernelUs);
     if (!timed || copies.h2dBytes + copies.d2hBytes == 0) {
       most.missing =
           (timed ? "a declared copy" : UNTIMED) + ", so its transfer overhead was not checked";
     } else if (OVERHEAD > cfg.maxTransferOverhead) {
-      most.unmet = "transfer overhead " + FIGURE(OVERHEAD) + "% is above the limit of " +
-                   FIGURE(cfg.maxTransferOverhead) + "% (--max-transfer-overhead)";
+      const auto [MEASURED, LIMIT] = figures(OVERHEAD, cfg.maxTransferOverhead);
+      most.unmet = "transfer overhead " + MEASURED + "% is above the limit of " + LIMIT +
+                   "% (--max-transfer-overhead)";
     }
     verdicts.push_back(most);
   }

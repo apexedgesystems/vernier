@@ -185,8 +185,9 @@ public:
    * row is published and the after hook does not run.
    *
    * A limit the run asked for is compared with the row's figures, the first
-   * device's, as CudaKernelBuilder::measure() compares it; no copies are
-   * declared here, so a transfer overhead is never there to compare.
+   * device's, as CudaKernelBuilder::measure() compares it. This builder
+   * declares no copies, and measureP2PBandwidth()'s does not count as one, so
+   * a requested transfer overhead is reported as not checked.
    */
   MultiGpuResult measure();
 

@@ -816,6 +816,13 @@ to the tests that have what the limit needs. For a test without a
    The run will fail (exit status 4 if the tests pass).
 ```
 
+Only a `cudaKernel()` measurement can declare the copies that a transfer
+overhead needs, with `withHostToDevice()` and `withDeviceToHost()`.
+`cudaKernelMultiGpu()` declares none, and its copy between two GPUs
+(`measureP2PBandwidth()`) does not count, so leave such a test out of a run
+with `--max-transfer-overhead`, for example with
+`--gtest_filter=-MyKernel.MultiGpu`.
+
 A run that makes no GPU measurement checks neither limit, and exits with status
 4 as well when its tests pass: its filter selects a CPU baseline alone, or
 every selected test skips. Its last lines name each limit it was given:
