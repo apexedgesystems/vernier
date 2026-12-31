@@ -807,8 +807,8 @@ int main(int argc, char** argv) {
   // 7. Warn when --profile was given and the filter matched no test
   VERNIER_WARN_IF_NO_TESTS_RAN_UNDER_PROFILE(cfg);
 
-  // 8. Report each failure of the --profile request and return the run's
-  //    status: the tests' status, or 4 when they passed and the profile failed
+  // 8. Report what failed and return the run's status: the tests' status, or 4
+  //    when they passed and a profile failed or a limit was not checked
   return vernier::bench::ProfilerRegistry::instance().finishRun(
       cfg, rc, ::testing::UnitTest::GetInstance()->test_to_run_count());
 }
@@ -816,6 +816,22 @@ int main(int argc, char** argv) {
 
 Step 8 comes after `RUN_ALL_TESTS()` returns, in its own statement: GoogleTest
 counts the selected tests during the run.
+
+`PERF_GPU_MAIN()` differs in two steps. Step 1 calls
+`vernier::bench::ensureBenchGpuAbi()`, which checks `libbench_cuda` as well,
+and step 2 also reads the GPU flags and makes them the process's settings:
+
+```cpp
+vernier::bench::PerfGpuConfig gpuCfg;
+vernier::bench::parseGpuFlags(gpuCfg, &argc, argv);
+vernier::bench::detail::setGlobalGpuConfig(gpuCfg);
+```
+
+A GPU benchmark's own `main()` takes these lines too. With steps 4 and 8 it
+then returns 4, as `PERF_GPU_MAIN()` does, when its tests passed and a
+requested `--min-speedup` or `--max-transfer-overhead` had nothing to compare,
+or no GPU measurement was made
+([GPU guide](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead)).
 
 **When NOT to use:**
 
@@ -840,6 +856,15 @@ if (cfg.quickMode) {
 std::printf("Running with %d cycles\n", cfg.cycles);
 ```
 
+`perf.config()` gives a test its case's settings. `console`, `nonBlocking` and
+`minLevel` are there for the benchmark alone: Vernier records them in the CSV
+and gives them no meaning of its own. `CoreFeatures.LoggerSettings`
+([`CoreFeatures_pTest.cpp`](../ptst/cpu/CoreFeatures_pTest.cpp)) measures a
+small logger that follows them: given
+`--console --nonblocking --min-level WARNING`, a call logs three lines instead
+of four and keeps them in memory instead of writing each, and the run prints
+the last call's.
+
 ### Command-Line Flag Reference
 
 **Core flags:**
@@ -857,9 +882,9 @@ std::printf("Running with %d cycles\n", cfg.cycles);
 
 ```bash
 --csv PATH        # CSV output file
---console         # Echo to console (default: false)
---nonblocking     # Non-blocking mode
---min-level STR   # Minimum log level (default: INFO)
+--console         # For the benchmark to read, and recorded in the CSV; Vernier does not act on it
+--nonblocking     # As --console
+--min-level STR   # As --console; any text (default: INFO)
 ```
 
 **Profiling flags:**
@@ -880,7 +905,8 @@ std::printf("Running with %d cycles\n", cfg.cycles);
 --gpu-device N      # CUDA device ID (default: 0)
 --gpu-warmup N      # GPU warmup iterations (default: 10)
 --gpu-memory MODE   # Strategy for the tests that read it: explicit|unified|pinned|mapped; others exit 2
---min-speedup F     # Stored in gpuConfig().minSpeedupVsCpu; nothing compares with it
+--min-speedup F     # Fail a GPU measurement whose speedup over its CPU baseline is below F (a ratio)
+--max-transfer-overhead P # Fail one whose copies take over P percent of the copies and one launch
 --capture-um        # Unified-memory counters from CUPTI (where it records them)
 ```
 

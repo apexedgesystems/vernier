@@ -71,6 +71,7 @@
 #include "src/bench/src/NvmlTelemetry.hpp"
 #include "src/bench/utst/CudaHandleRecorder.hpp"
 #include "src/bench/utst/ScopedEnv.hpp"
+#include "src/bench/utst/ScopedGpuConfig.hpp"
 #include "src/bench/utst/StderrCapture.hpp"
 
 namespace ub = vernier::bench;
@@ -972,6 +973,7 @@ TEST_F(PerfGpuHarnessTest, GuardHooksStampTheRowWithTheBackend) {
 namespace {
 
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::ScopedGpuConfig;
 
 /** @brief Clears, for one test, every variable that decides CUPTI's yield. */
 struct YieldEnvCleared {
@@ -1836,27 +1838,6 @@ ub::PerfGpuConfig programmaticCapture() {
   return cfg;
 }
 
-/**
- * @brief Makes @p cfg the process's GPU config, the one a GPU case reads when
- *        it is built, for a scope; the config it found is restored when the
- *        scope ends.
- */
-class ScopedGpuConfig {
-public:
-  explicit ScopedGpuConfig(const ub::PerfGpuConfig& cfg)
-      : saved_(ub::detail::gpuConfigSingleton()) {
-    ub::detail::gpuConfigSingleton() = cfg;
-  }
-
-  ~ScopedGpuConfig() { ub::detail::gpuConfigSingleton() = saved_; }
-
-  ScopedGpuConfig(const ScopedGpuConfig&) = delete;
-  ScopedGpuConfig& operator=(const ScopedGpuConfig&) = delete;
-
-private:
-  ub::PerfGpuConfig saved_;
-};
-
 /** @brief True when @p row carries any unified-memory field. */
 bool hasUnifiedMemoryField(const ub::PerfRow& row) {
   return row.umPageFaults.has_value() || row.umH2DMigrations.has_value() ||
@@ -2389,6 +2370,179 @@ TEST_F(PerfGpuHarnessTest, TheSelectedStrategyReachesTheCase) {
     EXPECT_EQ(perf.gpuConfig().memStrategy, STRATEGY) << VALUE;
     EXPECT_FALSE(perf.gpuConfig().captureUnifiedMemory) << VALUE;
   }
+}
+
+/* ----------------------------- Limits a Run Asks For ----------------------------- */
+
+namespace {
+
+/** @brief The limits the run recorded as not checked, one a line: the name, the test, why. */
+std::string failedRequests() {
+  std::string lines;
+  for (const ub::ProfileFailure& failure : ub::ProfilerRegistry::instance().failures()) {
+    lines += failure.result.stage == ub::ReadinessStage::LIMIT ? "" : "not a limit: ";
+    lines += failure.backend + " (" + failure.test + "): " + failure.result.report.message + "\n";
+  }
+  return lines;
+}
+
+/** @brief States the limits the GPU settings ask for, as a run does when its tests start. */
+void startRun() {
+  ub::detail::SummaryListener(/*takeRows=*/false)
+      .OnTestProgramStart(*::testing::UnitTest::GetInstance());
+}
+
+/** @brief What a measurement of @p builder throws, or "nothing". */
+template <typename Builder> std::string thrownBy(Builder&& builder) {
+  try {
+    static_cast<void>(builder.measure());
+  } catch (const std::runtime_error& e) {
+    return e.what();
+  }
+  return "nothing";
+}
+
+} // namespace
+
+/**
+ * @test A limit is compared when the run asks for it, at its default value
+ *       too, and not otherwise. A round trip that loses to its CPU baseline
+ *       and whose copies dwarf its kernel passes without a request, and under
+ *       limits it meets; under one it does not meet measure() throws, naming
+ *       the test, the row's figure and the limit, with the row published, the
+ *       after hook run and no request failed, at the run's end either
+ */
+TEST_F(PerfGpuHarnessTest, ALimitIsComparedWhenTheRunAsksForIt) {
+  const CopyBuffers COPIES(std::size_t{8} << 20, std::size_t{8} << 20);
+  ASSERT_TRUE(COPIES.ok()) << "pinned or device allocation failed";
+  const auto OVERHEAD = [](const ub::PerfRow& row) {
+    const double COPIES_US = row.transferTimeUs.value_or(0.0);
+    return 100.0 * COPIES_US / (COPIES_US + row.kernelTimeUs.value_or(0.0));
+  };
+  // What a measurement under these flags threw, and its row.
+  const auto MEASURED = [&](const std::vector<std::string>& flags) {
+    const ScopedGpuConfig GPU(parsedGpuFlags(flags));
+    startRun();
+    ub::PerfGpuCase perf{uniqueSuite("GpuLimit") + ".Copies", cfg_};
+    float sum = 0.0F;
+    static_cast<void>(perf.cpuBaseline([&sum] { sum += 1.0F; }));
+    static_cast<void>(lastRow());
+    int hooks = 0;
+    perf.setAfterMeasureHook([&hooks](const ub::PerfGpuCase&, const ub::GpuStats&) { ++hooks; });
+    perf.cudaWarmup(shortSpin);
+    const std::string THROWN =
+        thrownBy(perf.cudaKernel(shortSpin, "copies")
+                     .withHostToDevice(COPIES.hostIn, COPIES.deviceIn, COPIES.h2dBytes)
+                     .withDeviceToHost(COPIES.deviceOut, COPIES.hostOut, COPIES.d2hBytes));
+    const ub::PerfRow ROW = lastRow();
+    EXPECT_LT(ROW.speedupVsCpu.value_or(1.0), 1.0);
+    EXPECT_GT(OVERHEAD(ROW), 50.0);
+    EXPECT_EQ(hooks, 1);
+    EXPECT_EQ(ub::ProfilerRegistry::instance().finishRun(cfg_, /*testStatus=*/0, 1), 0);
+    EXPECT_EQ(failedRequests(), "");
+    return std::pair{THROWN, ROW};
+  };
+
+  EXPECT_EQ(MEASURED({}).first, "nothing");
+  EXPECT_EQ(MEASURED({"--min-speedup", "0", "--max-transfer-overhead", "100"}).first, "nothing");
+  const auto [SLOW, SLOW_ROW] = MEASURED({"--min-speedup", "1.0"});
+  EXPECT_EQ(SLOW, SLOW_ROW.testName + ": speedup " +
+                      csvNumber(SLOW_ROW.speedupVsCpu.value_or(-1.0)) +
+                      "x is below the limit of 1x (--min-speedup)");
+  const auto [COPYING, COPYING_ROW] = MEASURED({"--max-transfer-overhead", "50"});
+  EXPECT_EQ(COPYING, COPYING_ROW.testName + ": transfer overhead " +
+                         csvNumber(OVERHEAD(COPYING_ROW)) +
+                         "% is above the limit of 50% (--max-transfer-overhead)");
+}
+
+/**
+ * @test A multi-GPU measurement is held to the speedup in its row, and has no
+ *       copies for the overhead
+ */
+TEST_F(PerfGpuHarnessTest, AMultiGpuMeasurementIsHeldToItsRowsSpeedup) {
+  const ScopedGpuConfig GPU(
+      parsedGpuFlags({"--min-speedup", "1000000000", "--max-transfer-overhead", "50"}));
+  const std::string SUITE = uniqueSuite("GpuMultiLimit");
+  static_cast<void>(recordBaseline(SUITE, "CpuBaseline", 1));
+  const SaxpyFixtureData DATA;
+  const ub::PerfGpuCase::KernelFn LAUNCH = DATA.launch();
+  ub::PerfGpuCase perf{SUITE + ".MultiGpu", cfg_};
+  const std::string THROWN =
+      thrownBy(perf.cudaKernelMultiGpu(1, [&LAUNCH](int, cudaStream_t s) { LAUNCH(s); }));
+  EXPECT_EQ(THROWN, SUITE + ".MultiGpu: speedup " +
+                        csvNumber(lastRow().speedupVsCpu.value_or(-1.0)) +
+                        "x is below the limit of 1e+09x (--min-speedup)");
+  EXPECT_EQ(failedRequests(), "max-transfer-overhead (" + SUITE +
+                                  ".MultiGpu): missing: a declared copy, so its transfer overhead "
+                                  "was not checked\n");
+}
+
+/**
+ * @test A request with nothing to compare fails the run, not the test: without
+ *       a CPU baseline or a declared copy, and under Nsight Compute, which
+ *       times nothing, measure() throws nothing, each request is recorded
+ *       once, with what is missing, and the run ends with status 4 when its
+ *       tests passed
+ */
+TEST_F(PerfGpuHarnessTest, ALimitWithNothingToCompareFailsTheRun) {
+  const YieldEnvCleared CLEARED;
+  SaxpyFixtureData data;
+  const ScopedGpuConfig GPU(
+      parsedGpuFlags({"--min-speedup", "1.0", "--max-transfer-overhead", "50"}));
+  startRun();
+  const std::string BARE = uniqueSuite("GpuLimitBare") + ".Kernel";
+  ub::PerfGpuCase bare{BARE, cfg_};
+  EXPECT_EQ(thrownBy(bare.cudaKernel(data.launch(), "bare")), "nothing");
+  EXPECT_EQ(ub::ProfilerRegistry::instance().finishRun(cfg_, /*testStatus=*/0, 1), 4);
+  EXPECT_EQ(failedRequests(),
+            "min-speedup (" + BARE +
+                "): missing: a CPU baseline, so its speedup was not checked\n"
+                "max-transfer-overhead (" +
+                BARE + "): missing: a declared copy, so its transfer overhead was not checked\n");
+  ub::ProfilerRegistry::instance().resetFailures();
+
+  const std::string SUITE = uniqueSuite("GpuLimitUnderNcu");
+  static_cast<void>(recordBaseline(SUITE, "CpuBaseline", 1));
+  const ScopedEnv NCU("VERNIER_EXTERNAL_WRAP", "ncu");
+  static_cast<void>(measureUnderSession(cfg_, SUITE, data));
+  const std::string UNTIMED = " (" + SUITE + ".Kernel): missing: a time (Nsight Compute profiles " +
+                              "this process), so its ";
+  EXPECT_EQ(failedRequests(), "min-speedup" + UNTIMED + "speedup was not checked\n" +
+                                  "max-transfer-overhead" + UNTIMED +
+                                  "transfer overhead was not checked\n");
+}
+
+/**
+ * @test A limit set in code, whose settings no flag checked: a declared copy
+ *       in a case with no repeats is not compared, even with 0%, and fails the
+ *       run; a limit that is not a number fails the measurement, naming its
+ *       member
+ */
+TEST_F(PerfGpuHarnessTest, ALimitSetInCodeIsNotPassedUnchecked) {
+  const SaxpyFixtureData DATA;
+  ub::PerfGpuConfig asked;
+  asked.checkTransferOverhead = true;
+  asked.maxTransferOverhead = 0.0;
+  // What measuring a declared copy with these settings throws.
+  const auto THROWN = [&](const std::string& name, int repeats) {
+    const ScopedGpuConfig GPU(asked);
+    ub::PerfConfig cfg = cfg_;
+    cfg.repeats = repeats;
+    ub::PerfGpuCase perf{name, cfg};
+    return thrownBy(perf.cudaKernel(DATA.launch())
+                        .withHostToDevice(DATA.hostX(), DATA.deviceX(), DATA.bytes()));
+  };
+  const std::string EMPTY = uniqueSuite("GpuLimitNoRepeat") + ".Kernel";
+  EXPECT_EQ(THROWN(EMPTY, 0), "nothing");
+  EXPECT_EQ(failedRequests(), "max-transfer-overhead (" + EMPTY +
+                                  "): missing: a time (no repeat timed a launch), so its transfer "
+                                  "overhead was not checked\n");
+  EXPECT_EQ(ub::ProfilerRegistry::instance().finishRun(cfg_, /*testStatus=*/0, 1), 4);
+
+  asked.maxTransferOverhead = std::numeric_limits<double>::quiet_NaN();
+  const std::string UNSET = uniqueSuite("GpuLimitNan") + ".Kernel";
+  EXPECT_EQ(THROWN(UNSET, 1), UNSET + ": PerfGpuConfig::maxTransferOverhead is not a finite "
+                                      "number, so no transfer overhead can meet it");
 }
 
 /* ----------------------------- Where CUPTI Records ----------------------------- */
@@ -3015,6 +3169,49 @@ TEST_F(PerfGpuHarnessTest, ALaunchShapeNoLaunchCanHaveGivesNoOccupancyEstimate) 
     EXPECT_STREQ(factorName(OCC.limitingFactor), "SharedMemory");
     EXPECT_EQ(CELL.value_or(-1.0), 0.0);
   }
+}
+
+/**
+ * @test A capture toggle turned off empties its own cell and no other, the
+ *       copies still counted and timed; with the occupancy toggle off, neither
+ *       builder makes an estimate or says on stderr why there is none
+ */
+TEST_F(PerfGpuHarnessTest, ACaptureToggleOffEmptiesItsCellAlone) {
+  SaxpyFixtureData data;
+  const auto CELLS_WITH = [&](const ub::PerfGpuConfig& gpu) {
+    const ScopedGpuConfig SET(gpu);
+    ub::PerfRegistry::instance().set(
+        measureUnderSession(cfg_, uniqueSuite("GpuToggle"), data).first);
+    return writeRowsAndRead().at(0);
+  };
+  ub::PerfGpuConfig noBandwidth;
+  noBandwidth.captureMemoryBandwidth = false;
+  ub::PerfGpuConfig noOccupancy;
+  noOccupancy.captureOccupancy = false;
+
+  const std::map<std::string, std::string> ON = CELLS_WITH({});
+  for (const auto& [CELL, OFF] : {std::pair{"memBandwidthGBs", CELLS_WITH(noBandwidth)},
+                                  std::pair{"occupancy", CELLS_WITH(noOccupancy)}}) {
+    SCOPED_TRACE(CELL);
+    EXPECT_NE(ON.at(CELL), "");
+    for (const auto& [COLUMN, VALUE] : ON) {
+      EXPECT_EQ(OFF.at(COLUMN).empty(), VALUE.empty() || COLUMN == CELL) << COLUMN;
+    }
+    EXPECT_EQ(OFF.at("h2dBytes"), ON.at("h2dBytes"));
+    EXPECT_EQ(OFF.at("d2hBytes"), ON.at("d2hBytes"));
+    EXPECT_GT(std::stod(OFF.at("transferTimeUs")), 0.0);
+  }
+
+  const ScopedGpuConfig SET(noOccupancy);
+  ub::PerfGpuCase perf{uniqueSuite("GpuToggle") + ".Kernel", cfg_};
+  vernier::bench::test::StderrCapture capture;
+  static_cast<void>(perf.cudaKernel([](cudaStream_t) {}).measure());
+  const ub::MultiGpuResult MULTI = perf.cudaKernelMultiGpu(1, [](int, cudaStream_t) {})
+                                       .withLaunchConfig(GRID, BLOCK_DIM)
+                                       .measure();
+  expectNoEstimate(MULTI.perDevice.at(0).stats.occupancy);
+  const std::string SAID = capture.text();
+  EXPECT_EQ(SAID.find("occupancy"), std::string::npos) << SAID;
 }
 
 /* ----------------------------- Device Selection ----------------------------- */

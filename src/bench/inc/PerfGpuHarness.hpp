@@ -101,6 +101,12 @@ public:
    * left an error waiting in cudaGetLastError(); that error stays there. In
    * each case no row is published and the after hook does not run, but for a
    * switch back to the caller's device refused only after that hook.
+   *
+   * Throws std::runtime_error too, naming the test, the measured value and the
+   * limit, when the measurement does not meet a limit the run asked for
+   * (PerfGpuConfig::checkSpeedup, PerfGpuConfig::checkTransferOverhead), or the
+   * limit's member when nothing can meet it; its row is then published and the
+   * after hook has run.
    */
   PerfGpuResult measure();
 
@@ -178,6 +184,11 @@ public:
    * that failed) ends that device's measurement; once every thread has ended,
    * the first such error, by device, is rethrown here. After any of these no
    * row is published and the after hook does not run.
+   *
+   * A limit the run asked for is compared with the row's figures, the first
+   * device's, as CudaKernelBuilder::measure() compares it. This builder
+   * declares no copies, and measureP2PBandwidth()'s does not count as one, so
+   * a requested transfer overhead is reported as not checked.
    */
   MultiGpuResult measure();
 

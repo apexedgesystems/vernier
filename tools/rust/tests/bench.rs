@@ -2304,20 +2304,15 @@ fn run_wrapped_exports_wrap_folder_to_child() {
 
 /* ----------------------------- Run: Benchmark Exit ----------------------------- */
 
-/// @test bench run names how the benchmark ended -- its status, its signal, or,
-/// for status 4, the failed profile request -- and exits 1 itself each time.
+/// @test bench run names how the benchmark ended -- its status or its signal --
+/// and exits 1 itself each time.
 #[test]
 fn run_reports_the_benchmark_exit_status() {
     let dir = tempfile::tempdir().expect("tempdir");
     for (i, (body, code, expected)) in [
         ("exit 0", 0, ""),
         ("exit 1", 1, "Error: the benchmark exited with status 1\n"),
-        (
-            "exit 4",
-            1,
-            "Error: the requested profile failed (the benchmark's report above says why); \
-             the benchmark exited with status 4\n",
-        ),
+        ("exit 4", 1, "Error: the benchmark exited with status 4\n"),
         (
             "kill -9 $$",
             1,
@@ -2346,6 +2341,40 @@ fn run_reports_the_benchmark_exit_status() {
         );
         assert!(stderr.ends_with(expected), "{body}: {stderr}");
         assert!(!stderr.contains("parse error"), "{body}: {stderr}");
+    }
+}
+
+/// @test For a benchmark's status 4 bench run blames a profile where it asked for
+/// one, and only there. A limit after `--`, or a value that looks like one, does
+/// not change its line.
+#[test]
+fn run_blames_a_profile_for_status_4_where_it_asked_for_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = dir.path().join("fake_bench");
+    write_executable(&fake, "#!/bin/sh\nexit 4\n");
+    let profile = "the requested profile failed (the benchmark's report above says why); ";
+    for (request, what) in [
+        ("--profile nosuch", profile),
+        ("-- --profile nosuch", profile),
+        ("-- --capture-um", ""),
+        ("-- --min-level --capture-um", ""),
+        ("-- --profile nosuch --min-level --min-speedup", profile),
+        ("--profile nosuch -- --min-speedup 10", profile),
+        ("-- --min-speedup 10", ""),
+        ("-- --max-transfer-overhead 5", ""),
+    ] {
+        let out = output_of(
+            Command::new(bin())
+                .args(["run", &fake.to_string_lossy()])
+                .args(request.split(' '))
+                .current_dir(dir.path()),
+        );
+        assert_eq!(out.status.code(), Some(1), "{request}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!("Error: {what}the benchmark exited with status 4\n"),
+            "{request}"
+        );
     }
 }
 

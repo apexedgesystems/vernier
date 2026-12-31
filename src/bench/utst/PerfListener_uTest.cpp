@@ -1,6 +1,7 @@
 /**
  * @file PerfListener_uTest.cpp
- * @brief Unit tests for the CSV listener's row handoff.
+ * @brief Unit tests for the CSV listener's row handoff, and for the summary
+ *        listener's table and the limits it states as a run's tests start.
  *
  * Notes:
  *  - A row describes what its case ran. The cases here deliberately run
@@ -14,6 +15,7 @@
 
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/PerfCsv.hpp"
+#include "src/bench/inc/PerfGpuConfig.hpp"
 #include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/PerfRegistry.hpp"
 #include "src/bench/inc/PerfStats.hpp"
@@ -53,6 +55,7 @@ using vernier::bench::makePerfCaseWithProfiler;
 using vernier::bench::MemoryProfile;
 using vernier::bench::PerfCase;
 using vernier::bench::PerfConfig;
+using vernier::bench::PerfGpuConfig;
 using vernier::bench::PerfRegistry;
 using vernier::bench::PerfResult;
 using vernier::bench::PerfRow;
@@ -65,12 +68,16 @@ using vernier::bench::ReadinessContext;
 using vernier::bench::ReadinessRequest;
 using vernier::bench::ReadinessResult;
 using vernier::bench::readinessResult;
+using vernier::bench::ReadinessStage;
 using vernier::bench::setGlobalPerfConfig;
 using vernier::bench::Stats;
 using vernier::bench::writeCsvHeader;
 using vernier::bench::writeCsvRow;
 using vernier::bench::detail::CsvListener;
+using vernier::bench::detail::gpuConfigSingleton;
+using vernier::bench::detail::SummaryListener;
 using vernier::bench::test::ScopedEnv;
+using vernier::bench::test::StderrCapture;
 
 namespace {
 
@@ -520,6 +527,43 @@ TEST(PrintSummaryTableTest, UntimedRowShowsNoNumbersAndIsCounted) {
             std::string::npos)
       << TABLE;
   EXPECT_EQ(lastLine(TABLE), "2 tests | 1 stable | 0 unstable | 1 not timed");
+}
+
+/* ----------------------------- Limits a Run Asks For ----------------------------- */
+
+/**
+ * @test As the tests start, the summary listener states each limit the GPU
+ *       settings ask for, and no other: a run whose tests passed ends with
+ *       status 4 and names each one no measurement settled, whatever the
+ *       settings are by then
+ */
+TEST(SummaryListenerTest, StatesTheLimitsTheSettingsAskFor) {
+  ProfilerRegistry& run = ProfilerRegistry::instance();
+  PerfGpuConfig& settings = gpuConfigSingleton();
+  const PerfGpuConfig SAVED = settings;
+  const auto ENDED_ASKING = [&](bool speedup, bool overhead) {
+    run.resetFailures();
+    settings.checkSpeedup = speedup;
+    settings.checkTransferOverhead = overhead;
+    SummaryListener(/*takeRows=*/false).OnTestProgramStart(*::testing::UnitTest::GetInstance());
+    settings = SAVED;
+    StderrCapture capture;
+    const int STATUS = run.finishRun(PerfConfig{}, /*testStatus=*/0, /*testsRun=*/1);
+    for (const auto& failure : run.failures()) {
+      EXPECT_EQ(failure.result.stage, ReadinessStage::LIMIT) << failure.backend;
+    }
+    run.resetFailures();
+    return std::to_string(STATUS) + capture.text();
+  };
+  const std::string FAILED = "4\n[profile] a limit was not checked; the run exits with status 4:\n";
+  const std::string SPEEDUP =
+      "[profile]   min-speedup: missing: a GPU measurement, so no speedup was checked\n";
+  const std::string OVERHEAD = "[profile]   max-transfer-overhead: missing: a GPU measurement, so "
+                               "no transfer overhead was checked\n";
+  EXPECT_EQ(ENDED_ASKING(false, false), "0");
+  EXPECT_EQ(ENDED_ASKING(true, false), FAILED + SPEEDUP + "\n");
+  EXPECT_EQ(ENDED_ASKING(false, true), FAILED + OVERHEAD + "\n");
+  EXPECT_EQ(ENDED_ASKING(true, true), FAILED + SPEEDUP + OVERHEAD + "\n");
 }
 
 /* ----------------------------- Under Nsight Compute ----------------------------- */

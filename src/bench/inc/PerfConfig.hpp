@@ -9,10 +9,8 @@
 #include <cmath>    // std::isfinite
 #include <cstdio>   // std::fprintf
 #include <cstdlib>  // std::strtod, std::exit
-#include <cstring>  // std::strstr
 #include <filesystem>
-#include <fstream> // profile-check file reads
-#include <limits>  // std::numeric_limits
+#include <limits> // std::numeric_limits
 #include <optional>
 #include <system_error> // std::errc
 #include <string>
@@ -34,9 +32,9 @@ struct PerfConfig {
   int warmup = 1;                   ///< Warmup repeats (0 = auto-scale: <1k->5, <10k->3, >=10k->1)
   int threads = 1;                  ///< Worker threads
   int msgBytes = 64;                ///< Payload size (bytes) when relevant
-  bool console = false;             ///< Echo to console (when relevant)
-  bool nonBlocking = false;         ///< Non-blocking mode (when relevant)
-  std::string minLevel = "INFO";    ///< DEBUG|INFO|WARNING|ERROR|FATAL
+  bool console = false;             ///< For the benchmark and the CSV; Vernier does not act on it
+  bool nonBlocking = false;         ///< For the benchmark and the CSV; Vernier does not act on it
+  std::string minLevel = "INFO";    ///< As the two above; any text
   std::optional<std::string> csv{}; ///< Optional CSV output path
 
   // ---- Profiling / artifact knobs (default off) ----
@@ -202,8 +200,9 @@ inline bool isUnclaimedOption(std::string_view arg) {
   if (arg.substr(0, 8) == "--gtest_" || arg == "--help") {
     return false;
   }
-  constexpr std::string_view GPU_PARSER_OPTIONS[] = {"--gpu-warmup", "--gpu-device", "--gpu-memory",
-                                                     "--min-speedup", "--capture-um"};
+  constexpr std::string_view GPU_PARSER_OPTIONS[] = {
+      "--gpu-warmup", "--gpu-device", "--gpu-memory", "--min-speedup", "--max-transfer-overhead",
+      "--capture-um"};
   for (const std::string_view OPTION : GPU_PARSER_OPTIONS) {
     if (arg == OPTION) {
       return false;
@@ -525,20 +524,6 @@ inline void parsePerfFlags(PerfConfig& cfg, int* argc, char** argv) {
 
 /* ----------------------------- Profile Check ----------------------------- */
 
-/**
- * @brief Validate the current binary's profiling readiness.
- *
- * Checks:
- *  - Frame pointers (-fno-omit-frame-pointer)
- *  - DWARF version (v4 preferred for gperftools compatibility)
- *  - ASLR status (/proc/sys/kernel/randomize_va_space)
- *  - gperftools linkage (libprofiler)
- *  - Split DWARF (.dwo files)
- *
- * Prints a diagnostic report to stdout and exits.
- *
- * @note NOT RT-safe (file I/O, console I/O).
- */
 /** @brief One readiness-check result; status: 0=ok, 1=warn, 2=fail. */
 struct ReadinessRow {
   int status;
@@ -546,129 +531,28 @@ struct ReadinessRow {
   std::string detail;
 };
 
-/** @brief Run the five binary readiness checks and return their rows.
- *  Shared by the text and JSON renderers so the checks cannot drift. */
-inline std::vector<ReadinessRow> collectReadinessChecks() {
-  std::vector<ReadinessRow> rows;
-  auto pass = [&](const char* label, std::string detail) {
-    rows.push_back(ReadinessRow{0, label, std::move(detail)});
-  };
-  auto warn = [&](const char* label, std::string detail) {
-    rows.push_back(ReadinessRow{1, label, std::move(detail)});
-  };
-  auto fail = [&](const char* label, std::string detail) {
-    rows.push_back(ReadinessRow{2, label, std::move(detail)});
-  };
+/**
+ * @brief Run the five binary readiness checks and return their rows, shared by
+ *        the text and JSON renderers so the checks cannot drift.
+ *
+ *  - Frame pointers: not verified, the row names the build flag
+ *  - Debug info: in the sections of the program's file
+ *  - ASLR status (/proc/sys/kernel/randomize_va_space)
+ *  - gperftools linkage (libprofiler)
+ *  - Split DWARF: whether that debug info is in .dwo files
+ *
+ * The two rows on debug info say "not verified" where the file cannot tell.
+ * Defined in libbench: a program that calls it directly links vernier::bench.
+ *
+ * @note NOT RT-safe (file I/O).
+ */
+std::vector<ReadinessRow> collectReadinessChecks();
 
-  // 1. Frame pointers: simplest runtime probe -- __builtin_frame_address.
-#if defined(__GCC_HAVE_DWARF2_CFI_ASM) || defined(__clang__)
-  {
-    volatile void* fp = __builtin_frame_address(0);
-    if (fp != nullptr) {
-      pass("Frame pointers", "detected (__builtin_frame_address accessible)");
-    } else {
-      fail("Frame pointers", "not detected; add -fno-omit-frame-pointer");
-    }
-  }
-#else
-  warn("Frame pointers", "cannot detect at runtime; ensure -fno-omit-frame-pointer");
-#endif
-
-  // 2. Debug info: search /proc/self/exe for a .debug_info section name.
-  {
-    std::ifstream exe("/proc/self/exe", std::ios::binary);
-    if (exe) {
-      char buf[8192];
-      bool foundDebug = false;
-      while (exe.read(buf, sizeof(buf)) || exe.gcount() > 0) {
-        auto count = exe.gcount();
-        for (std::streamsize i = 0; i <= count - 11; ++i) {
-          if (std::memcmp(buf + i, ".debug_info", 11) == 0) {
-            foundDebug = true;
-            break;
-          }
-        }
-        if (foundDebug) {
-          break;
-        }
-      }
-      if (foundDebug) {
-        pass("Debug info", "present (.debug_info found in binary)");
-      } else {
-        fail("Debug info", "not found; rebuild with -g");
-      }
-    } else {
-      warn("Debug info", "cannot read /proc/self/exe");
-    }
-  }
-
-  // 3. ASLR status
-  {
-    std::ifstream aslr("/proc/sys/kernel/randomize_va_space");
-    if (aslr) {
-      int val = -1;
-      aslr >> val;
-      if (val == 0) {
-        pass("ASLR", "disabled (randomize_va_space=0)");
-      } else {
-        warn("ASLR", "enabled; use 'setarch $(uname -m) -R' for consistent profiles");
-      }
-    } else {
-      warn("ASLR", "cannot read /proc/sys/kernel/randomize_va_space");
-    }
-  }
-
-  // 4. gperftools linkage via /proc/self/maps
-  {
-    std::ifstream maps("/proc/self/maps");
-    if (maps) {
-      std::string line;
-      bool found = false;
-      while (std::getline(maps, line)) {
-        if (line.find("libprofiler") != std::string::npos) {
-          found = true;
-          break;
-        }
-      }
-      if (found) {
-        pass("gperftools", "libprofiler linked");
-      } else {
-        fail("gperftools", "libprofiler not linked; link with -lprofiler");
-      }
-    } else {
-      warn("gperftools", "cannot read /proc/self/maps");
-    }
-  }
-
-  // 5. Split DWARF: .dwo references in the binary
-  {
-    std::ifstream exe("/proc/self/exe", std::ios::binary);
-    bool hasSplitDwarf = false;
-    if (exe) {
-      char buf[8192];
-      while (exe.read(buf, sizeof(buf)) || exe.gcount() > 0) {
-        auto count = exe.gcount();
-        for (std::streamsize i = 0; i <= count - 4; ++i) {
-          if (std::memcmp(buf + i, ".dwo", 4) == 0) {
-            hasSplitDwarf = true;
-            break;
-          }
-        }
-        if (hasSplitDwarf) {
-          break;
-        }
-      }
-    }
-    if (hasSplitDwarf) {
-      warn("Split DWARF", "detected; rebuild without -gsplit-dwarf for profiling");
-    } else {
-      pass("Split DWARF", "not detected (debug info in main binary)");
-    }
-  }
-
-  return rows;
-}
-
+/**
+ * @brief Print these rows, a summary and each backend's doctor row to stdout.
+ *
+ * @note NOT RT-safe (file I/O, console I/O).
+ */
 inline void runProfileCheck() { runProfileCheck(PerfConfig{}); }
 
 /** @brief runProfileCheck() plus the doctor's row for the request @p cfg states. */
@@ -715,11 +599,34 @@ inline void runProfileCheck(const PerfConfig& cfg) {
 }
 
 namespace detail {
-/** @brief Minimal JSON string escaping (quotes, backslashes, control chars). */
+/** @brief Minimal JSON string escaping (quotes, backslashes, control chars).
+ *  The document is UTF-8 and @p in can hold any bytes (an argument, a tool's
+ *  message): one that is part of no well-formed sequence is U+FFFD, escaped. */
 inline std::string jsonEscape(const std::string& in) {
   std::string out;
   out.reserve(in.size() + 8);
-  for (const char C : in) {
+  for (std::size_t at = 0; at < in.size(); ++at) {
+    const char C = in[at];
+    const unsigned LEAD = static_cast<unsigned char>(C);
+    if (LEAD >= 0x80) {
+      // The lead byte gives a sequence's size; each byte after it holds six more bits.
+      const std::size_t SIZE = LEAD < 0xE0 ? 2 : (LEAD < 0xF0 ? 3 : 4);
+      char32_t point = LEAD & (0x7FU >> SIZE);
+      std::size_t read = 1;
+      for (; read < SIZE && at + read < in.size() && (in[at + read] & 0xC0) == 0x80; ++read) {
+        point = (point << 6U) | (in[at + read] & 0x3FU);
+      }
+      // Below the least of its size is an overlong form; D800 to DFFF are surrogates.
+      const char32_t LEAST = SIZE == 2 ? 0x80 : (SIZE == 3 ? 0x800 : 0x10000);
+      if (LEAD >= 0xC0 && LEAD < 0xF8 && read == SIZE && point >= LEAST && point <= 0x10FFFF &&
+          (point < 0xD800 || point > 0xDFFF)) {
+        out.append(in, at, SIZE);
+        at += SIZE - 1;
+      } else {
+        out += "\\ufffd";
+      }
+      continue;
+    }
     switch (C) {
     case '"':
       out += "\\\"";

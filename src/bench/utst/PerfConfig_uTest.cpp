@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <clocale>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -126,10 +127,11 @@ void parseEachAlone(const std::vector<FlagCase>& cases) {
 
 /**
  * @brief Parse `<flag> <value>` with the parser that takes the flag, the GPU
- * parser's for a `--gpu-` flag or `--min-speedup`, then exit 0 (for death tests).
+ * parser's for a `--gpu-` flag or a limit's, then exit 0 (for death tests).
  */
 [[noreturn]] void parseFlagThenExit(const std::string& flag, const std::string& value) {
-  if (flag.rfind("--gpu-", 0) == 0 || flag == "--min-speedup") {
+  if (flag.rfind("--gpu-", 0) == 0 || flag == "--min-speedup" ||
+      flag == "--max-transfer-overhead") {
     PerfGpuConfig cfg;
     ArgvBuilder args(std::vector<std::string>{"prog", flag, value});
     parseGpuFlags(cfg, args.argc(), args.argv());
@@ -155,7 +157,7 @@ bool isWholeNumber(const std::string& text) {
   return parseWholeNumber(text, 0, std::numeric_limits<int>::max()).has_value();
 }
 
-/** @brief Whether --min-speedup's parse function takes @p text. */
+/** @brief Whether the parse function of the two limits' flags takes @p text. */
 bool isDecimal(const std::string& text) { return parseDecimal(text).has_value(); }
 
 /** @brief Whether --target-time's parse function takes @p text, before the flag's range. */
@@ -413,6 +415,12 @@ TEST(PerfConfigNumericFlagTest, MinSpeedupRefusesWhatIsNotANumber) {
                     "a number of 0 or more (digits with an optional fraction)", isDecimal);
 }
 
+/** @test --max-transfer-overhead refuses what is not a percentage: exit 2, naming the value */
+TEST(PerfConfigNumericFlagTest, MaxTransferOverheadRefusesWhatIsNotAPercentage) {
+  expectEachRefused("--max-transfer-overhead", {"abc", "50%", "-1", "100.5"},
+                    "a percentage from 0 to 100 (digits with an optional fraction)", isDecimal);
+}
+
 /**
  * @test Each value the numeric-flag table accepts
  * (tools/rust/tests/fixtures/numeric_flags.tsv, which the CLI's options and
@@ -506,6 +514,47 @@ TEST(PerfConfigTest, NoProfileLeavesItUnset) {
   ArgvBuilder thirty{"prog", "--profile-test-timeout", "30"};
   parsePerfFlags(given, thirty.argc(), thirty.argv());
   EXPECT_EQ(given.profileTestTimeoutSecs, 30);
+}
+
+/* ----------------------------- The Doctor's JSON ----------------------------- */
+
+/**
+ * @test The JSON text of a string keeps ASCII and well-formed UTF-8 and holds
+ * U+FFFD, escaped, for each byte that is part of no well-formed sequence
+ */
+TEST(PerfConfigJsonTest, TextIsUtf8WhateverTheBytes) {
+  using vernier::bench::detail::jsonEscape;
+  EXPECT_EQ(jsonEscape("a \"b\" \\ \n\t\x01~\x7f"), "a \\\"b\\\" \\\\ \\n\\t\\u0001~\x7f");
+  // The first and the last of two, three and four bytes, and those beside the surrogates.
+  const std::string WELL_FORMED = "\u0080\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff";
+  EXPECT_EQ(jsonEscape(WELL_FORMED), WELL_FORMED);
+  // Cut short; no lead byte; overlong; surrogates; above U+10FFFF; no such lead byte.
+  for (const std::string STRAY : {"\xe9", "\xe2\x82", "\xf0\x9f\x98", "\x82\x80", "\xc1\xbf",
+                                  "\xe0\x9f\xbf", "\xf0\x8f\xbf\xbf", "\xed\xa0\x80",
+                                  "\xed\xbf\xbf", "\xf4\x90\x80\x80", "\xf8\x90\x80\x80"}) {
+    std::string marks;
+    for (std::size_t i = 0; i < STRAY.size(); ++i) {
+      marks += "\\ufffd";
+    }
+    // Before ASCII, before a well-formed sequence and at the end of the string.
+    EXPECT_EQ(jsonEscape(STRAY + "b" + STRAY + "\u00e9" + STRAY),
+              marks + "b" + marks + "\u00e9" + marks);
+  }
+}
+
+/** @test With --profile-args that are not UTF-8 the document still is, and marks the byte */
+TEST(PerfConfigJsonTest, DocumentIsUtf8WhateverTheArguments) {
+  const ScopedEnv NO_TOOLS("PATH", "/nonexistent");
+  PerfConfig cfg;
+  ArgvBuilder args{"prog", "--profile", "perf", "--profile-args", "caf\xe9"};
+  parsePerfFlags(cfg, args.argc(), args.argv());
+  testing::internal::CaptureStdout();
+  vernier::bench::runProfileCheckJson(cfg);
+  const std::string JSON = testing::internal::GetCapturedStdout();
+  EXPECT_NE(JSON.find(R"("profileArgs": "caf\ufffd")"), std::string::npos) << JSON;
+  std::setlocale(LC_CTYPE, "C.UTF-8");
+  EXPECT_NE(std::mbstowcs(nullptr, JSON.c_str(), 0), static_cast<std::size_t>(-1)) << "not UTF-8";
+  std::setlocale(LC_CTYPE, "C");
 }
 
 /* ----------------------------- Profile Frequency ----------------------------- */
@@ -771,12 +820,14 @@ TEST(PerfConfigUnknownOptionTest, KnownOptionsDoNotWarn) {
 /** @test Each GPU numeric flag sets its field to the value given, 0 where the flag takes it */
 TEST(PerfGpuConfigTest, NumericFlagsSetTheirFields) {
   PerfGpuConfig cfg;
-  ArgvBuilder args{"prog", "--gpu-warmup", "3", "--gpu-device", "0", "--min-speedup", "2.5"};
+  ArgvBuilder args{"prog", "--gpu-warmup",  "3",  "--gpu-device", "0", "--max-transfer-overhead",
+                   "100",  "--min-speedup", "2.5"};
   cfg.deviceId = 7;
   parseGpuFlags(cfg, args.argc(), args.argv());
   EXPECT_EQ(cfg.gpuWarmup, 3);
   EXPECT_EQ(cfg.deviceId, 0);
   EXPECT_EQ(cfg.minSpeedupVsCpu, 2.5);
+  EXPECT_EQ(cfg.maxTransferOverhead, 100.0);
   EXPECT_EQ(*args.argc(), 1);
 
   ArgvBuilder zero{"prog", "--min-speedup", "0"};
@@ -784,18 +835,43 @@ TEST(PerfGpuConfigTest, NumericFlagsSetTheirFields) {
   EXPECT_EQ(cfg.minSpeedupVsCpu, 0.0);
 }
 
+/** @test A limit's flag asks for its check, also at the default value; no flag asks for neither */
+TEST(PerfGpuConfigTest, ALimitsFlagIsARequestAtTheDefaultValueToo) {
+  const PerfGpuConfig UNASKED;
+  EXPECT_FALSE(UNASKED.checkSpeedup);
+  EXPECT_FALSE(UNASKED.checkTransferOverhead);
+
+  PerfGpuConfig speedup;
+  ArgvBuilder one{"prog", "--min-speedup", "1.0"};
+  parseGpuFlags(speedup, one.argc(), one.argv());
+  EXPECT_EQ(speedup.minSpeedupVsCpu, UNASKED.minSpeedupVsCpu);
+  EXPECT_TRUE(speedup.checkSpeedup);
+  EXPECT_FALSE(speedup.checkTransferOverhead);
+
+  PerfGpuConfig overhead;
+  ArgvBuilder fifty{"prog", "--max-transfer-overhead", "50"};
+  parseGpuFlags(overhead, fifty.argc(), fifty.argv());
+  EXPECT_EQ(overhead.maxTransferOverhead, UNASKED.maxTransferOverhead);
+  EXPECT_TRUE(overhead.checkTransferOverhead);
+  EXPECT_FALSE(overhead.checkSpeedup);
+}
+
 /** @test Passes the GPU parser's options through silently so that parser can consume them */
 TEST(PerfConfigUnknownOptionTest, GpuParserOptionsDoNotWarn) {
   PerfConfig cfg;
-  ArgvBuilder args{"prog",    "--gpu-warmup",  "3",   "--gpu-device", "0", "--gpu-memory",
-                   "unified", "--min-speedup", "2.0", "--capture-um"};
+  ArgvBuilder args{"prog",    "--gpu-warmup",
+                   "3",       "--gpu-device",
+                   "0",       "--gpu-memory",
+                   "unified", "--min-speedup",
+                   "2.0",     "--max-transfer-overhead",
+                   "50",      "--capture-um"};
 
   StderrCapture capture;
   parsePerfFlags(cfg, args.argc(), args.argv());
   const std::string err = capture.text();
 
   EXPECT_EQ(err, "");
-  ASSERT_EQ(*args.argc(), 10);
+  ASSERT_EQ(*args.argc(), 12);
 
   // The GPU parser consumes every one of them: the two lists agree.
   PerfGpuConfig gpuCfg;

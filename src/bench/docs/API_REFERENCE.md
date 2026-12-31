@@ -91,10 +91,13 @@ PERF_MAIN()                              // Main function with CSV export
 `PERF_MAIN()` and `PERF_GPU_MAIN()` return the tests' status, or 4
 (`BENCH_PROFILE_FAILED_EXIT_CODE`) when the tests passed and the requested
 `--profile` failed (or, in a GPU benchmark, `--capture-um` asked for
-unified-memory counters that CUPTI could not record), after a report of each
-failure. A benchmark with its own
-`main()` gets the same status from `ProfilerRegistry::finishRun()`; the
-[advanced guide](ADVANCED_GUIDE.md#perf_main-macro) shows the call.
+unified-memory counters that CUPTI could not record, or `--min-speedup` or
+`--max-transfer-overhead` had nothing to compare in a measurement, or no GPU
+measurement to compare at all), after a report of each failure. A benchmark
+with its own `main()` gets the same status from
+`ProfilerRegistry::finishRun()`; the
+[advanced guide](ADVANCED_GUIDE.md#perf_main-macro) shows the call, and what a
+GPU benchmark's `main()` adds.
 
 ### PerfCase
 
@@ -233,9 +236,9 @@ struct PerfConfig {
   int warmup = 1;                   // Warmup repeats (0 = auto-scale)
   int threads = 1;                  // Worker threads
   int msgBytes = 64;                // Payload size (bytes)
-  bool console = false;             // Echo to console (when relevant)
-  bool nonBlocking = false;         // Non-blocking mode (when relevant)
-  std::string minLevel = "INFO";    // DEBUG|INFO|WARNING|ERROR|FATAL
+  bool console = false;             // For the benchmark and the CSV; Vernier does not act on it
+  bool nonBlocking = false;         // For the benchmark and the CSV; Vernier does not act on it
+  std::string minLevel = "INFO";    // As the two above; any text
   std::optional<std::string> csv{}; // CSV output path
 
   // Profiling knobs (default off)
@@ -889,7 +892,9 @@ them ([Understanding GPU Metrics](GPU_GUIDE.md#understanding-gpu-metrics)),
 and [walkthrough 19](../demo/docs/19_CUPTI_KERNEL_METRICS.md) reads them in
 a run. Under Nsight Compute (ncu) a GPU row also leaves `kernelTimeUs`,
 `transferTimeUs`, `speedupVsCpu`, `memBandwidthGBs`, `multiGpuEfficiency` and
-`p2pBandwidthGBs` empty ([Base Columns](#base-columns)).
+`p2pBandwidthGBs` empty ([Base Columns](#base-columns)). A case built with
+`PerfGpuConfig::captureOccupancy` or `captureMemoryBandwidth` off leaves
+`occupancy` or `memBandwidthGBs` empty.
 
 | Column              | Type   | Description                                                                                                                     |
 | ------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -992,12 +997,12 @@ a run whose tests pass exits with status 4. See the GPU guide's
 
 ### Output Flags
 
-| Flag              | Type   | Default  | Description                                 |
-| ----------------- | ------ | -------- | ------------------------------------------- |
-| `--csv PATH`      | string | -        | CSV output path ([CSV Schema](#csv-schema)) |
-| `--console`       | bool   | false    | Echo to console (when relevant)             |
-| `--nonblocking`   | bool   | false    | Non-blocking mode (when relevant)           |
-| `--min-level STR` | string | `"INFO"` | DEBUG\|INFO\|WARNING\|ERROR\|FATAL          |
+| Flag              | Type   | Default  | Description                                                                                              |
+| ----------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------- |
+| `--csv PATH`      | string | -        | CSV output path ([CSV Schema](#csv-schema))                                                              |
+| `--console`       | bool   | false    | For the benchmark to read (`perf.config().console`), and recorded in the CSV; Vernier does not act on it |
+| `--nonblocking`   | bool   | false    | As `--console` (`perf.config().nonBlocking`)                                                             |
+| `--min-level STR` | string | `"INFO"` | As `--console` (`perf.config().minLevel`); any text                                                      |
 
 ### Profiling Flags
 
@@ -1018,13 +1023,14 @@ a run whose tests pass exits with status 4. See the GPU guide's
 
 ### GPU-Specific Flags
 
-| Flag                  | Type   | Default  | Description                                                                                                                                            |
-| --------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--gpu-device N`      | int    | 0        | CUDA device ID                                                                                                                                         |
-| `--gpu-warmup N`      | int    | 10       | GPU warmup iterations                                                                                                                                  |
-| `--gpu-memory MODE`   | string | explicit | Memory strategy for the tests that read it (`gpuConfig().memStrategy`): explicit\|unified\|pinned\|mapped; any other value stops the run with status 2 |
-| `--min-speedup FLOAT` | double | 1.0      | Stored in `gpuConfig().minSpeedupVsCpu`; nothing in Vernier compares a result with it                                                                  |
-| `--capture-um`        | bool   | false    | Unified-memory counters, where CUPTI records them                                                                                                      |
+| Flag                          | Type   | Default  | Description                                                                                                                                                              |
+| ----------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--gpu-device N`              | int    | 0        | CUDA device ID                                                                                                                                                           |
+| `--gpu-warmup N`              | int    | 10       | GPU warmup iterations                                                                                                                                                    |
+| `--gpu-memory MODE`           | string | explicit | Memory strategy for the tests that read it (`gpuConfig().memStrategy`): explicit\|unified\|pinned\|mapped; any other value stops the run with status 2                   |
+| `--min-speedup FLOAT`         | double | 1.0      | The least `speedupVsCpu` that passes, a ratio; compared only when given ([Requiring a Speedup](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead))                 |
+| `--max-transfer-overhead PCT` | double | 50       | The most transfer overhead that passes, in percent from 0 to 100; compared only when given ([the same section](GPU_GUIDE.md#requiring-a-speedup-or-a-transfer-overhead)) |
+| `--capture-um`                | bool   | false    | Unified-memory counters, where CUPTI records them                                                                                                                        |
 
 ### GoogleTest Integration
 

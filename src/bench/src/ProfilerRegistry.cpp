@@ -90,8 +90,7 @@ std::string failingStatus() {
 
 /** @brief One report to stderr: status, who, message, remedy and consequence. */
 void printReport(const std::string& who, const EnvReport& report, const std::string& consequence) {
-  std::fprintf(stderr, "\n%s Profiler %s: %s\n", tagFor(report.status), who.c_str(),
-               report.message.c_str());
+  std::fprintf(stderr, "\n%s %s: %s\n", tagFor(report.status), who.c_str(), report.message.c_str());
   if (!report.hint.empty()) {
     std::fprintf(stderr, "   %s\n", report.hint.c_str());
   }
@@ -112,7 +111,7 @@ void printNotice(const std::string& name, const ReadinessResult& result) {
                   "run will fail " +
                   failingStatus() + ".";
   }
-  printReport("'" + name + "'", result.report, consequence);
+  printReport("Profiler '" + name + "'", result.report, consequence);
 }
 
 /** @brief A request as the command line states it. */
@@ -166,9 +165,10 @@ std::string failureSubject(const std::string& backend, const std::string& test) 
 
 struct ProfilerRegistry::Outcome {
   std::mutex mutex;
-  std::vector<ProfileFailure> failures; ///< In the order they were first reported.
-  std::set<std::string> recorded;       ///< Backend, test, stage and message of each.
-  std::atomic<bool> created{false};     ///< A backend built a profiler during the run.
+  std::vector<ProfileFailure> failures;  ///< In the order they were first reported.
+  std::set<std::string> recorded;        ///< Backend, test, stage and message of each.
+  std::vector<ProfileFailure> unsettled; ///< The limits asked for that no measurement settled.
+  std::atomic<bool> created{false};      ///< A backend built a profiler during the run.
 };
 
 /* ------------------------------- API ------------------------------- */
@@ -347,8 +347,9 @@ void ProfilerRegistry::reportFailure(const std::string& backend, const std::stri
                                      const ReadinessResult& failure) const noexcept {
   try {
     if (recordFailure(backend, test, failure)) {
-      const std::string WHO = "'" + backend + "'" + (test.empty() ? "" : " (" + test + ")");
-      printReport(WHO, failure.report, "The run will fail " + failingStatus() + ".");
+      const std::string KIND = failure.stage == ReadinessStage::LIMIT ? "Limit" : "Profiler";
+      printReport(KIND + " '" + backend + "'" + (test.empty() ? "" : " (" + test + ")"),
+                  failure.report, "The run will fail " + failingStatus() + ".");
     }
   } catch (...) {
     // Reporting must not end the run: a failure that cannot be recorded
@@ -374,6 +375,18 @@ bool ProfilerRegistry::reportDecision(const std::string& backend,
   return decision.collectionReady();
 }
 
+void ProfilerRegistry::expectLimit(const std::string& limit,
+                                   const ReadinessResult& unreached) const {
+  const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
+  outcome_->unsettled.push_back(ProfileFailure{limit, "", unreached});
+}
+
+void ProfilerRegistry::settleLimit(const std::string& limit) const {
+  const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
+  std::erase_if(outcome_->unsettled,
+                [&limit](const ProfileFailure& asked) { return asked.backend == limit; });
+}
+
 std::vector<ProfileFailure> ProfilerRegistry::failures() const {
   const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
   return outcome_->failures;
@@ -383,6 +396,7 @@ void ProfilerRegistry::resetFailures() {
   const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
   outcome_->failures.clear();
   outcome_->recorded.clear();
+  outcome_->unsettled.clear();
   outcome_->created.store(false);
 }
 
@@ -393,14 +407,29 @@ int ProfilerRegistry::finishRun(const PerfConfig& cfg, int testStatus, int tests
     // An unknown name fails the run even when no case asked for a profiler.
     announce(NAME, unknownResult(NAME, CTX), "unknown;" + NAME);
   }
+  std::vector<ProfileFailure> unsettled;
+  {
+    const std::lock_guard<std::mutex> LOCK(outcome_->mutex);
+    unsettled.swap(outcome_->unsettled);
+  }
+  for (const ProfileFailure& limit : unsettled) {
+    (void)recordFailure(limit.backend, limit.test, limit.result);
+  }
 
   const std::vector<ProfileFailure> FAILED = failures();
-  // The report names the --profile request only when every failure is the
-  // request's own: anything else's (a profiler the benchmark built itself, the
-  // GPU harness's answer to --capture-um) would read as the request's.
+  // The report names the --profile request only when every failed profile is
+  // the request's own: anything else's (a profiler the benchmark built itself,
+  // the GPU harness's answer to --capture-um) would read as the request's.
+  bool profileFailed = false;
   bool othersFailed = false;
+  bool limitUnchecked = false;
   for (const ProfileFailure& failure : FAILED) {
-    othersFailed = othersFailed || failure.backend != NAME;
+    if (failure.result.stage == ReadinessStage::LIMIT) {
+      limitUnchecked = true;
+    } else {
+      profileFailed = true;
+      othersFailed = othersFailed || failure.backend != NAME;
+    }
   }
   const std::string REQUEST =
       NAME.empty() || othersFailed
@@ -408,13 +437,15 @@ int ProfilerRegistry::finishRun(const PerfConfig& cfg, int testStatus, int tests
           : describeRequest(requestFor(NAME, cfg, ReadinessScope::RUNTIME, CTX));
   int status = testStatus;
   if (!FAILED.empty()) {
+    const std::string WHAT = (profileFailed ? REQUEST + " failed" : "") +
+                             (profileFailed && limitUnchecked ? " and " : "") +
+                             (limitUnchecked ? "a limit was not checked" : "");
     if (status == 0) {
       status = BENCH_PROFILE_FAILED_EXIT_CODE;
-      std::fprintf(stderr, "\n[profile] %s failed; the run exits with status %d:\n",
-                   REQUEST.c_str(), status);
+      std::fprintf(stderr, "\n[profile] %s; the run exits with status %d:\n", WHAT.c_str(), status);
     } else {
-      std::fprintf(stderr, "\n[profile] %s failed; the run exits with the tests' status %d:\n",
-                   REQUEST.c_str(), status);
+      std::fprintf(stderr, "\n[profile] %s; the run exits with the tests' status %d:\n",
+                   WHAT.c_str(), status);
     }
     for (const ProfileFailure& failure : FAILED) {
       std::fprintf(stderr, "[profile]   %s: %s\n",

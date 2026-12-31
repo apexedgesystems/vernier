@@ -7,12 +7,13 @@
 include(vernier/All)
 
 # ------------------------------------------------------------------------------
-# Sources (29 files)
+# Sources (30 files)
 # ------------------------------------------------------------------------------
 
 set(UNIT_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfStats_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfGpuStats_uTest.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/GpuLimits_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfAbi_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfCase_uTest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerfMetadata_uTest.cpp"
@@ -521,6 +522,87 @@ if (TARGET TestBench AND TARGET WatchdogHelper)
   )
   add_dependencies(TestBench WatchdogHelper)
 endif ()
+
+# ------------------------------------------------------------------------------
+# Doctor Rows (7 tests)
+# ------------------------------------------------------------------------------
+# DoctorRows.cpp prints the doctor's rows on its own file (0 OK, 1 WARN,
+# 2 FAIL), and text that names debug info. Each program must get the rows its
+# sections call for, whatever its text names. Three are builds: DebugInfo with
+# split debug info, Plain with whole debug info, and Stripped, optimized
+# without any and without frame pointers. Four are changed copies: Compressed
+# is Plain with its debug sections compressed; ZdebugName is Plain with
+# .debug_info renamed as GNU compression names it, its bytes not compressed;
+# Separate is Stripped with a debug link; and Cut is Stripped cut short.
+# ------------------------------------------------------------------------------
+
+foreach (_build IN ITEMS DebugInfo Plain Stripped)
+  vernier_add_test_program(
+    TARGET DoctorRows${_build} SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/DoctorRows.cpp" LINK bench
+  )
+endforeach ()
+target_compile_options(
+  DoctorRowsDebugInfo
+  PRIVATE -g -gsplit-dwarf
+)
+target_compile_options(
+  DoctorRowsPlain
+  PRIVATE -g -gno-split-dwarf
+)
+target_compile_options(
+  DoctorRowsStripped
+  PRIVATE -O2 -g0 -fomit-frame-pointer
+)
+target_link_options(
+  DoctorRowsStripped PRIVATE -s
+)
+
+set(_doctor_rows "$<TARGET_FILE_DIR:DoctorRowsStripped>/DoctorRows")
+add_custom_command(
+  TARGET DoctorRowsPlain
+  POST_BUILD
+  COMMAND "${CMAKE_OBJCOPY}" --compress-debug-sections=zlib "$<TARGET_FILE:DoctorRowsPlain>"
+          "${_doctor_rows}Compressed"
+  COMMAND "${CMAKE_OBJCOPY}" --rename-section .debug_info=.zdebug_info
+          "$<TARGET_FILE:DoctorRowsPlain>" "${_doctor_rows}ZdebugName"
+  VERBATIM
+)
+add_custom_command(
+  TARGET DoctorRowsStripped
+  POST_BUILD
+  # A debug link: a file's name, here one that is not UTF-8, NULs to a multiple of 4, a CRC.
+  COMMAND printf "caf\\351.debug\\0\\0CRC4" > DoctorRows.debuglink
+  COMMAND "${CMAKE_OBJCOPY}" --add-section .gnu_debuglink=DoctorRows.debuglink
+          "$<TARGET_FILE:DoctorRowsStripped>" "${_doctor_rows}Separate"
+  COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:DoctorRowsStripped>" "${_doctor_rows}Cut"
+  COMMAND truncate -s -1 "${_doctor_rows}Cut" # its section headers end past it
+  VERBATIM
+)
+
+function (_doctor_rows_test build debug_info split_dwarf)
+  add_test(NAME DoctorRows.${build} COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
+                                            "${_doctor_rows}${build}"
+  )
+  set_tests_properties(
+    DoctorRows.${build} PROPERTIES LABELS "benchmarking;unit" PASS_REGULAR_EXPRESSION
+                                   "1 Frame pointers: not verified.*${debug_info}.*${split_dwarf}"
+  )
+endfunction ()
+
+_doctor_rows_test(DebugInfo "0 Debug info: present in the binary\n" "1 Split DWARF: detected")
+_doctor_rows_test(Plain "0 Debug info: present in the binary\n" "0 Split DWARF: not detected")
+_doctor_rows_test(
+  Compressed "0 Debug info: present in the binary, compressed" "1 Split DWARF: not verified"
+)
+_doctor_rows_test(
+  ZdebugName "0 Debug info: present in the binary, compressed" "1 Split DWARF: not verified"
+)
+_doctor_rows_test(Stripped "2 Debug info: not found" "0 Split DWARF: not detected")
+_doctor_rows_test(
+  Separate "1 Debug info: not in the binary, which names a separate debug file\n"
+  "1 Split DWARF: not verified"
+)
+_doctor_rows_test(Cut "1 Debug info: not verified" "1 Split DWARF: not verified")
 
 # ------------------------------------------------------------------------------
 # Startup-Fault Fixture

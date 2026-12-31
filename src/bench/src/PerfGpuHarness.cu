@@ -11,6 +11,7 @@
 #include "src/bench/inc/ProfilerEnv.hpp"
 #include "src/bench/inc/ProfilerReadiness.hpp"
 #include "src/bench/inc/ProfilerRegistry.hpp"
+#include "src/bench/src/GpuLimits.hpp"
 #include "src/bench/src/NvmlTelemetry.hpp"
 
 #include <cuda_runtime.h>
@@ -970,7 +971,7 @@ public:
     result.stats.transfers.h2dTimeUs = h2dStats.median;
     result.stats.transfers.d2hTimeUs = d2hStats.median;
 
-    if (hasLaunchConfig) {
+    if (hasLaunchConfig && gpuCfg_.captureOccupancy) {
       calculateOccupancy(result.stats.occupancy, grid, block, sharedMemBytes, dev.prop);
     }
 
@@ -1002,6 +1003,7 @@ public:
     }
     current.restore();
 
+    requireLimits(result);
     return result;
   }
 
@@ -1125,7 +1127,7 @@ public:
             cudaDeviceProp prop;
             CUDA_CHECK(cudaGetDeviceProperties(&prop, dev));
             devResult.stats.deviceInfo = deviceInfoOf(prop, dev);
-            if (hasLaunchConfig) {
+            if (hasLaunchConfig && gpuCfg_.captureOccupancy) {
               calculateOccupancy(devResult.stats.occupancy, grid, block, sharedMemBytes, prop);
             }
 
@@ -1213,6 +1215,7 @@ public:
       afterHook_(*owner_, stats);
     }
 
+    requireLimits(result.perDevice.front());
     return result;
   }
 
@@ -1420,10 +1423,14 @@ private:
   /**
    * @brief Says on stderr why @p occ holds no estimate: no launch shape was
    *        declared, which a kernel passed as a callable does not reveal, or
-   *        no launch can have the declared one.
+   *        no launch can have the declared one. Silent with captureOccupancy
+   *        off, which asks for none.
    */
   void stateMissingOccupancy(bool hasLaunchConfig, dim3 grid, dim3 block,
                              const OccupancyMetrics& occ) const {
+    if (!gpuCfg_.captureOccupancy) {
+      return;
+    }
     if (!hasLaunchConfig) {
       std::fprintf(stderr,
                    "[gpu] %s declares no launch configuration (.withLaunchConfig(grid, block)), "
@@ -1434,6 +1441,37 @@ private:
                    "[gpu] %s declares a launch configuration no launch can have (grid %u x %u x "
                    "%u, block %u x %u x %u), so its occupancy stays empty.\n",
                    testName_.c_str(), grid.x, grid.y, grid.z, block.x, block.y, block.z);
+    }
+  }
+
+  /**
+   * @brief Holds @p result, whose figures the published row carries, against
+   *        the limits the run asked for (gpu_limits::compare()), which settles
+   *        each (ProfilerRegistry::settleLimit()). A request with nothing to
+   *        compare is reported as failed (reportFailure()); then a limit not
+   *        met throws std::runtime_error, naming the test.
+   */
+  void requireLimits(const PerfGpuResult& result) const {
+    if (!gpuCfg_.checkSpeedup && !gpuCfg_.checkTransferOverhead) {
+      return;
+    }
+    const ProfilerRegistry& RUN = ProfilerRegistry::instance();
+    std::string unmet;
+    for (const gpu_limits::Verdict& limit :
+         gpu_limits::compare(gpuCfg_, result.speedupVsCpu, result.stats.transfers,
+                             result.kernelTimeUs, !profiledByNcu())) {
+      RUN.settleLimit(limit.request);
+      if (!limit.missing.empty()) {
+        RUN.reportFailure(limit.request, testName_,
+                          readinessResult(ReadinessCause::MISSING, limit.missing, limit.remedy,
+                                          ReadinessStage::LIMIT));
+      }
+      if (!limit.unmet.empty()) {
+        unmet += (unmet.empty() ? ": " : "; ") + limit.unmet;
+      }
+    }
+    if (!unmet.empty()) {
+      throw std::runtime_error(testName_ + unmet);
     }
   }
 
@@ -1459,7 +1497,8 @@ private:
     // A rate needs bytes moved over a measured time: a test that declares no
     // transfer has no bandwidth cell rather than a 0.
     const MemoryTransferProfile& XFER = result.stats.transfers;
-    if (XFER.h2dBytes + XFER.d2hBytes > 0 && XFER.h2dTimeUs + XFER.d2hTimeUs > 0.0) {
+    if (gpuCfg_.captureMemoryBandwidth && XFER.h2dBytes + XFER.d2hBytes > 0 &&
+        XFER.h2dTimeUs + XFER.d2hTimeUs > 0.0) {
       row.memBandwidthGBs = XFER.bandwidthGBs();
     }
     // Without an estimate (calculateOccupancy()) the block size is 0 and the

@@ -109,8 +109,9 @@ PERF_GPU_MAIN()
 
 `PERF_GPU_MAIN()` is the entry point of a GPU benchmark: it parses the GPU
 flags (`--gpu-device`, `--gpu-memory`, `--gpu-warmup`, `--min-speedup`,
-`--capture-um`) as well as the common ones, and marks the run as a GPU run so
-that the CSV carries the GPU columns whatever the tests are named.
+`--max-transfer-overhead`, `--capture-um`) as well as the common ones, and
+marks the run as a GPU run so that the CSV carries the GPU columns whatever
+the tests are named.
 `PERF_MAIN()` does neither: the GPU flags are passed through unread, and the
 CSV gets its GPU columns only if a test name happens to contain `Gpu`, `GPU`
 or `CUDA`.
@@ -207,6 +208,23 @@ leaves its timing cells and `kernelTimeUs`, `transferTimeUs`, `speedupVsCpu`
 and `memBandwidthGBs` empty, the run says why once, and the result a test
 reads in its code keeps its values
 ([Using Nsight Compute](#using-nsight-compute)).
+
+Two cells can be left out on purpose: `PerfGpuConfig::captureOccupancy` off
+leaves `occupancy` empty, and `captureMemoryBandwidth` off `memBandwidthGBs`;
+the copies are counted and timed either way. No flag sets them. A test gives
+the changed settings to `detail::setGlobalGpuConfig()` before it builds its
+case, and puts the run's own back however the measurement ends, as
+`GpuBasics.CaptureSwitches`
+([`GpuBasics_pTest.cu`](../ptst/gpu/GpuBasics_pTest.cu)) does to measure one
+kernel with both on and with each off. Its rows on an RTX 5000 Ada laptop GPU,
+with the columns picked as under [Measuring Speedup](#measuring-speedup):
+
+```text
+test,h2dBytes,d2hBytes,transferTimeUs,memBandwidthGBs,occupancy
+GpuBasics.CaptureSwitches/both,2097152,1048576,774.527997,4.061477,1.000000
+GpuBasics.CaptureSwitches/no_occupancy,2097152,1048576,782.351986,4.020860,
+GpuBasics.CaptureSwitches/no_copy_rate,2097152,1048576,781.248003,,1.000000
+```
 
 ### PerfGpuResult Structure
 
@@ -365,7 +383,9 @@ laptop GPU reported
 `result.stats.transfers.transferOverheadPct(result.kernelTimeUs)` divides the
 copy medians by their sum with the launch median instead, so it stays within
 100% (99.6% for that run); its three medians are taken separately too, so it
-is not the share of one round trip either.
+is not the share of one round trip either. It is the figure
+`--max-transfer-overhead` compares
+([Requiring a Speedup or a Transfer Overhead](#requiring-a-speedup-or-a-transfer-overhead)).
 
 **Interpretation:**
 
@@ -763,6 +783,67 @@ column.
 - Reporting speedup to stakeholders
 - Identifying whether workload is GPU-suitable
 - Validating optimization efforts
+
+### Requiring a Speedup or a Transfer Overhead
+
+The `EXPECT_GT` in that example is the test's own requirement. Two flags, which
+`PERF_GPU_MAIN()` reads and `PERF_MAIN()` does not, ask the same of every GPU
+measurement of a run, without a line in the tests:
+
+- `--min-speedup F`: at least this `speedupVsCpu`, a ratio.
+- `--max-transfer-overhead P`: at most this
+  `result.stats.transfers.transferOverheadPct(result.kernelTimeUs)`, a
+  percentage from 0 to 100.
+
+A run given neither compares nothing, and a figure equal to its limit passes.
+A measurement that does not meet a limit fails its test, and the run ends with
+status 1: `measure()` publishes the row and throws, so what follows it in the
+test does not run. On an RTX 5000 Ada laptop GPU, the sample
+`GpuSpeedup.SpeedupCalculation` given `--min-speedup 1.0` ended with:
+
+```text
+unknown file: Failure
+C++ exception with description "GpuSpeedup.SpeedupCalculation: speedup 0.970769x is below the limit of 1x (--min-speedup)" thrown in the test body.
+```
+
+A measurement with nothing to compare (no CPU baseline, no declared copies, or
+no times because Nsight Compute profiles the run) is not checked. The run says
+so, its test goes on, and a run whose tests pass exits with status 4, so filter
+to the tests that have what the limit needs. For a test without a
+`cpuBaseline()`:
+
+```text
+[FAIL] Limit 'min-speedup' (GpuBasics.SimpleKernelExecution): missing: a CPU baseline, so its speedup was not checked
+   Measure a cpuBaseline() first, in the test or once in its suite, and not under Nsight Compute; or run without --min-speedup (or leave PerfGpuConfig::checkSpeedup false).
+   The run will fail (exit status 4 if the tests pass).
+```
+
+Only a `cudaKernel()` measurement can declare the copies that a transfer
+overhead needs, with `withHostToDevice()` and `withDeviceToHost()`.
+`cudaKernelMultiGpu()` declares none, and its copy between two GPUs
+(`measureP2PBandwidth()`) does not count, so leave such a test out of a run
+with `--max-transfer-overhead`, for example with
+`--gtest_filter=-MyKernel.MultiGpu`.
+
+A run that makes no GPU measurement checks neither limit, and exits with status
+4 as well when its tests pass: its filter selects a CPU baseline alone, or
+every selected test skips. Its last lines name each limit it was given:
+
+```bash
+./build/native-linux-release/bin/ptests/BenchDemo_Gpu_01_GpuBasicWorkflow --quick \
+  --gtest_filter=GpuBasicWorkflow.CpuBaseline --min-speedup 10 --max-transfer-overhead 50
+```
+
+```text
+[profile] a limit was not checked; the run exits with status 4:
+[profile]   min-speedup: missing: a GPU measurement, so no speedup was checked
+[profile]   max-transfer-overhead: missing: a GPU measurement, so no transfer overhead was checked
+```
+
+A benchmark asks in code with `PerfGpuConfig::checkSpeedup` and
+`minSpeedupVsCpu`, or with `checkTransferOverhead` and `maxTransferOverhead`.
+Code can set what the flags refuse: a limit of NaN fails each measurement,
+naming the member, and a case with no repeats has no time to compare.
 
 ---
 

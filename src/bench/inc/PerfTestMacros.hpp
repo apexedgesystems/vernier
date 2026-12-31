@@ -194,8 +194,8 @@ inline const PerfConfig& getPerfConfig() { return perfConfigSingleton(); }
  *   - Initialize GoogleTest
  *   - Run all tests
  *   - Return ProfilerRegistry::finishRun(): the tests' status, or
- *     BENCH_PROFILE_FAILED_EXIT_CODE (4) when they passed and the requested
- *     profile failed, after a report of each failure
+ *     BENCH_PROFILE_FAILED_EXIT_CODE (4) when they passed and a profile failed
+ *     or a limit was not checked, after a report of each failure
  */
 /// Inline filter-validation: a typo in --gtest_filter under --profile silently
 /// produces empty artifacts; emit a loud warning at end-of-main instead.

@@ -36,9 +36,12 @@ struct PerfGpuConfig {
   MemoryStrategy memStrategy = MemoryStrategy::Explicit;
 
   // ---- Profiling options ----
-  bool captureOccupancy = true;
-  bool captureClockSpeeds = true;
-  bool captureMemoryBandwidth = true;
+  /// What a row holds besides its times: off leaves the cells empty. No flag
+  /// sets these three; a benchmark does, in the configuration it gives
+  /// detail::setGlobalGpuConfig() before it builds the case.
+  bool captureOccupancy = true;       ///< The occupancy estimate (or why there is none, on stderr)
+  bool captureClockSpeeds = true;     ///< NVML's clock, power and temperature readings
+  bool captureMemoryBandwidth = true; ///< The copies' rate; they are counted and timed either way
 
   /// An explicit request for unified-memory counters: --capture-um sets it,
   /// and a caller that sets it makes the same request. Choosing a memory
@@ -63,12 +66,30 @@ struct PerfGpuConfig {
   /// (PerfGpuCase::cudaKernel() says what is not).
   bool useHighPriorityStream = true;
 
-  // ---- Carried, compared by nothing ----
-  /// Set by --min-speedup and carried in the configuration; nothing in
-  /// Vernier compares a result with it.
+  // ---- Limits a run can ask for ----
+  /// The least speedup that passes under checkSpeedup: a ratio, the CPU
+  /// baseline's time per call over the measurement's round trip (the row's
+  /// speedupVsCpu).
   double minSpeedupVsCpu = 1.0;
-  /// No option sets it, and nothing in Vernier reads it.
+  /// The most transfer overhead that passes under checkTransferOverhead: a
+  /// percentage, the declared copies' part of the copies and one launch
+  /// (MemoryTransferProfile::transferOverheadPct()).
   double maxTransferOverhead = 50.0;
+
+  /// Requests for the two limits: --min-speedup and --max-transfer-overhead
+  /// set one with its value, and a caller that sets one makes the same
+  /// request. Without them the limits are compared with nothing. Each GPU
+  /// measurement made with one set is compared once its row is published. One
+  /// that does not meet the limit fails its test: measure() throws, naming the
+  /// measured value and the limit, or the member that holds a limit nothing can
+  /// meet, such as NaN. One with nothing to compare (no CPU baseline, no
+  /// declared copy, or no times: under Nsight Compute, or without a repeat)
+  /// fails the request: the run says what is missing, the test goes on, and a
+  /// run whose tests pass exits with status 4 (ProfilerRegistry::finishRun()).
+  /// So does a run that has one set when its tests start and makes no GPU
+  /// measurement.
+  bool checkSpeedup = false;
+  bool checkTransferOverhead = false;
 
   /**
    * @brief GPU settings derived from @p base: the warmup count, and the
@@ -155,6 +176,17 @@ inline void parseGpuFlags(PerfGpuConfig& cfg, int* argc, char** argv) {
         detail::refuseFlagValue(a, RAW, "a number of 0 or more (digits with an optional fraction)");
       }
       cfg.minSpeedupVsCpu = *SPEEDUP;
+      cfg.checkSpeedup = true;
+      ++i;
+    } else if (a == "--max-transfer-overhead") {
+      const char* RAW = NEED_ARG("--max-transfer-overhead", i);
+      const std::optional<double> PERCENT = parseDecimal(RAW);
+      if (!PERCENT || *PERCENT > 100.0) {
+        detail::refuseFlagValue(a, RAW,
+                                "a percentage from 0 to 100 (digits with an optional fraction)");
+      }
+      cfg.maxTransferOverhead = *PERCENT;
+      cfg.checkTransferOverhead = true;
       ++i;
     } else if (a == "--capture-um") {
       // Asks for unified-memory counters (see captureUnifiedMemory)
@@ -188,6 +220,29 @@ inline bool& gpuModeFlag() {
 
 inline void markGpuMode() { gpuModeFlag() = true; }
 inline bool isGpuModeActive() { return gpuModeFlag(); }
+
+/* ------------------------------ GPU Settings ------------------------------ */
+
+/// The two limits' names in a run's reports: their flags'.
+inline constexpr const char* MIN_SPEEDUP = "min-speedup";
+inline constexpr const char* MAX_TRANSFER_OVERHEAD = "max-transfer-overhead";
+
+// Global GPU config storage (similar to perfConfigSingleton). It is read where
+// each GPU case is built, and by PerfListener's summary listener for the
+// limits a run asks for.
+inline PerfGpuConfig& gpuConfigSingleton() {
+  static PerfGpuConfig cfg{};
+  return cfg;
+}
+
+inline void setGlobalGpuConfig(const PerfGpuConfig& cfg) {
+  gpuConfigSingleton() = cfg;
+  // Mark this binary as a GPU run so PerfListener / other CUDA-free
+  // consumers emit the GPU section of the CSV / pick GPU-aware defaults.
+  markGpuMode();
+}
+
+inline const PerfGpuConfig& getGlobalGpuConfig() { return gpuConfigSingleton(); }
 
 } // namespace detail
 

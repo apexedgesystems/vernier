@@ -91,7 +91,8 @@ enum class LaunchContext : std::uint8_t {
 enum class ReadinessStage : std::uint8_t {
   COLLECTION, ///< Capturing data; an Error here means nothing is collected.
   ANALYSIS,   ///< A promised analysis; an Error here still collects and keeps the raw data.
-  COMPLETION  ///< The capture's finished output; outcomes only, never a decision.
+  COMPLETION, ///< The capture's finished output; outcomes only, never a decision.
+  LIMIT       ///< No profiler: a limit the run asked its measurements to meet; outcomes only.
 };
 
 /** @brief Why a decision came out as it did; selects the status and the message prefix. */

@@ -40,8 +40,9 @@ use super::{
     SanitizerFailure,
 };
 
-/// Exit status of a benchmark whose tests passed and whose requested profile
-/// failed: libbench's `BENCH_PROFILE_FAILED_EXIT_CODE` (ProfilerRegistry.hpp).
+/// Exit status of a benchmark whose tests passed and in which a profile failed
+/// or a limit was not checked: libbench's `BENCH_PROFILE_FAILED_EXIT_CODE`
+/// (ProfilerRegistry.hpp).
 pub const PROFILE_FAILED_EXIT_CODE: i32 = 4;
 
 /// Exit status the compute-sanitizer route asks the tool to return when it
@@ -270,7 +271,11 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
             &kept_output(&r.tool, &r.dir, r.outputs),
         )?,
         _ => {
-            if let Some(end) = benchmark_exit(status) {
+            if let Some(mut end) = benchmark_exit(status) {
+                // Status 4 is no profile's failure in a run that asked for none.
+                if end == BenchmarkExit::ProfileFailed && cfg.profile.is_none() {
+                    end = BenchmarkExit::Status(PROFILE_FAILED_EXIT_CODE);
+                }
                 if let Some(ref r) = route {
                     println!("[bench] {}", kept_output(&r.tool, &r.dir, r.outputs));
                 }

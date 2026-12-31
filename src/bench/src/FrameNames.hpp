@@ -17,6 +17,9 @@
  * [start, start + size) of a function. An address no loaded object holds,
  * or none of its symbols does, has no name.
  *
+ * The doctor's rows on the program file (ProfileCheck.cpp) read its sections
+ * here too.
+ *
  * Internal to libbench; not installed.
  */
 
@@ -31,12 +34,14 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -162,6 +167,83 @@ inline std::string buildIdIn(std::string_view notes) {
   return {};
 }
 
+/** @brief One section of an ELF image; its name and bytes are views into the image. */
+struct Section {
+  ElfW(Shdr) header;
+  std::string_view name;  ///< Empty when the image's section names do not hold it.
+  std::string_view bytes; ///< Empty when they do not all lie within the image.
+};
+
+/**
+ * @brief The sections of @p image, an ELF file's bytes. An image that is not an
+ * ELF file of this process's class and byte order, or whose headers do not
+ * lie within it, has none.
+ */
+inline std::vector<Section> sectionsOf(std::string_view image) {
+  ElfW(Ehdr) header{};
+  if (!readAt(image, 0, header) || std::memcmp(header.e_ident, ELFMAG, SELFMAG) != 0 ||
+      header.e_ident[EI_CLASS] != (sizeof(void*) == 8 ? ELFCLASS64 : ELFCLASS32) ||
+      header.e_ident[EI_DATA] !=
+          (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ? ELFDATA2LSB : ELFDATA2MSB) ||
+      header.e_shentsize != sizeof(ElfW(Shdr))) {
+    return {};
+  }
+  std::vector<Section> sections(header.e_shnum);
+  for (std::size_t i = 0; i < sections.size(); ++i) {
+    ElfW(Shdr) & read = sections[i].header;
+    if (!readAt(image, header.e_shoff + i * sizeof(ElfW(Shdr)), read)) {
+      return {};
+    }
+    sections[i].bytes = within(image, read.sh_offset, read.sh_size);
+  }
+  if (header.e_shstrndx < sections.size()) {
+    const std::string_view NAMES = sections[header.e_shstrndx].bytes;
+    for (Section& section : sections) {
+      const std::size_t START = std::min<std::size_t>(section.header.sh_name, NAMES.size());
+      section.name = NAMES.substr(START, NAMES.find('\0', START) - START);
+    }
+  }
+  return sections;
+}
+
+/**
+ * @brief Whether the units of @p info, a .debug_info section's bytes, leave
+ * their debug info in .dwo files; nothing when one does not hold the header of
+ * its kind or its kind is not known, whatever the others say, or when they do
+ * not say. A DWARF 5 unit's type says it. An older unit has no type, but only
+ * a split one uses .debug_addr: @p debugAddr, that the image holds one, says
+ * it, unless a DWARF 5 unit, split or not, may be the one that uses it.
+ */
+inline std::optional<bool> splitUnits(std::string_view info, bool debugAddr) {
+  constexpr std::uint8_t SKELETON = 4; // DW_UT_skeleton
+  // The bytes a header takes after its unit's length: of a DWARF 5 unit of type 1 (compile),
+  // 2 (type), 3 (partial) and 4 (skeleton), and of a DWARF 2 to 4 unit.
+  constexpr std::array<std::size_t, SKELETON> HEADERS{8, 20, 8, 16};
+  constexpr std::size_t OLDER_HEADER = 7;
+  bool skeleton = false;
+  bool older = false;
+  bool newer = false;
+  for (std::uint64_t at = 0; at < info.size();) {
+    std::uint32_t length = 0;
+    std::uint16_t version = 0;
+    std::uint8_t type = 0;
+    const std::string_view UNIT =
+        readAt(info, at, length) ? within(info, at + 4, length) : std::string_view{};
+    if (!readAt(UNIT, 0, version) || !readAt(UNIT, 2, type) || version < 2 || version > 5 ||
+        (version == 5 && (type < 1 || type > SKELETON)) ||
+        UNIT.size() < (version == 5 ? HEADERS[type - 1] : OLDER_HEADER)) {
+      return std::nullopt;
+    }
+    skeleton = skeleton || (version == 5 && type == SKELETON);
+    (version == 5 ? newer : older) = true;
+    at += 4 + std::uint64_t{length};
+  }
+  if (skeleton || !older || !debugAddr) {
+    return skeleton;
+  }
+  return newer ? std::nullopt : std::optional<bool>{true};
+}
+
 /** @brief What an ELF image holds that names its functions. */
 struct ImageSymbols {
   std::string buildId;         ///< Its GNU build id, from its note sections; empty without one.
@@ -177,36 +259,21 @@ struct ImageSymbols {
  */
 inline ImageSymbols imageSymbols(std::string_view image) {
   ImageSymbols read;
-  ElfW(Ehdr) header{};
-  if (!readAt(image, 0, header) || std::memcmp(header.e_ident, ELFMAG, SELFMAG) != 0 ||
-      header.e_ident[EI_CLASS] != (sizeof(void*) == 8 ? ELFCLASS64 : ELFCLASS32) ||
-      header.e_ident[EI_DATA] !=
-          (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ? ELFDATA2LSB : ELFDATA2MSB) ||
-      header.e_shentsize != sizeof(ElfW(Shdr))) {
-    return read;
-  }
-  std::vector<ElfW(Shdr)> sections(header.e_shnum);
-  for (std::size_t i = 0; i < sections.size(); ++i) {
-    if (!readAt(image, header.e_shoff + i * sizeof(ElfW(Shdr)), sections[i])) {
-      return read;
-    }
-  }
-  for (const ElfW(Shdr) & section : sections) {
+  const std::vector<Section> SECTIONS = sectionsOf(image);
+  for (const auto& [section, name, bytes] : SECTIONS) {
     if (section.sh_type == SHT_NOTE) {
-      const std::string ID = buildIdIn(within(image, section.sh_offset, section.sh_size));
+      const std::string ID = buildIdIn(bytes);
       if (!ID.empty()) {
         read.buildId = ID;
       }
     }
     if ((section.sh_type != SHT_SYMTAB && section.sh_type != SHT_DYNSYM) ||
-        section.sh_entsize != sizeof(ElfW(Sym)) || section.sh_link >= sections.size()) {
+        section.sh_entsize != sizeof(ElfW(Sym)) || section.sh_link >= SECTIONS.size()) {
       continue;
     }
-    const ElfW(Shdr) & STRINGS = sections.at(section.sh_link);
-    const std::string_view NAMES = within(image, STRINGS.sh_offset, STRINGS.sh_size);
-    const std::string_view TABLE = within(image, section.sh_offset, section.sh_size);
+    const std::string_view NAMES = SECTIONS[section.sh_link].bytes;
     ElfW(Sym) symbol{};
-    for (std::uint64_t at = 0; readAt(TABLE, at, symbol); at += sizeof(ElfW(Sym))) {
+    for (std::uint64_t at = 0; readAt(bytes, at, symbol); at += sizeof(ElfW(Sym))) {
       const unsigned TYPE = symbol.st_info & 0xFU;
       const unsigned BINDING = symbol.st_info >> 4U;
       if ((TYPE != STT_FUNC && TYPE != STT_GNU_IFUNC) || symbol.st_shndx == SHN_UNDEF ||
@@ -226,26 +293,32 @@ inline ImageSymbols imageSymbols(std::string_view image) {
   return read;
 }
 
-/** @brief imageSymbols() of the file at @p path, mapped for the reading; none when it cannot be
- * read. */
-inline ImageSymbols fileSymbols(const std::string& path) {
+/** @brief What @p read makes of the bytes of the file at @p path, mapped for the reading; of no
+ * bytes when it cannot be read. */
+template <typename Read> auto fromFile(const std::string& path, const Read& read) {
   const int FD = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (FD < 0) {
-    return {};
+    return read(std::string_view{});
   }
   struct stat info{};
-  ImageSymbols read;
+  std::string_view bytes;
   if (::fstat(FD, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0) {
     const auto SIZE = static_cast<std::size_t>(info.st_size);
     void* const MAPPED = ::mmap(nullptr, SIZE, PROT_READ, MAP_PRIVATE, FD, 0);
     if (MAPPED != MAP_FAILED) {
-      read = imageSymbols(std::string_view(static_cast<const char*>(MAPPED), SIZE));
-      ::munmap(MAPPED, SIZE);
+      bytes = std::string_view(static_cast<const char*>(MAPPED), SIZE);
     }
   }
   ::close(FD);
-  return read;
+  auto made = read(bytes);
+  if (!bytes.empty()) {
+    ::munmap(const_cast<char*>(bytes.data()), bytes.size());
+  }
+  return made;
 }
+
+/** @brief imageSymbols() of the file at @p path; none when it cannot be read. */
+inline ImageSymbols fileSymbols(const std::string& path) { return fromFile(path, imageSymbols); }
 
 /* ----------------------------- This process ----------------------------- */
 
