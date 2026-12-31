@@ -129,14 +129,14 @@ fn fixture(name: &str) -> String {
 /* ----------------------------- Library ----------------------------- */
 
 /// @test Another crate can load a CSV, take a median and a percentile, compare,
-/// ask for a regression, test two samples, return its own gate's error and
-/// check the host by the names under `bench`, all of which the command line
-/// itself does not use.
+/// ask for a regression, test two samples, return its own gate's error, check
+/// the host, find a benchmark and lock the clocks by the names under `bench`,
+/// most of which the command line itself does not use.
 #[test]
 fn the_library_offers_its_helpers() {
     use vernier_rust_tools::bench::{compare_runs, has_regressions, load_csv, mann_whitney_u};
+    use vernier_rust_tools::bench::{gpu_lock, workflow, CheckResult, Error};
     use vernier_rust_tools::bench::{median, percentile, report, run_checks, validate};
-    use vernier_rust_tools::bench::{CheckResult, Error};
 
     let rows = load_csv(Path::new(&fixture("sample_bench.csv"))).expect("load the CSV");
     let medians: Vec<f64> = rows.iter().map(|row| row.wall_median).collect();
@@ -146,10 +146,33 @@ fn the_library_offers_its_helpers() {
     assert!(!has_regressions(&same.results));
     assert_eq!(mann_whitney_u(&medians, &medians), 1.0);
     assert_eq!(Error::Regression(2).to_string(), "2 regression(s) detected");
-    // Named and not called: the first starts every tool on this host's PATH.
+    // Named and not called: most of them run this host's tools.
     let _: fn() -> Vec<CheckResult> = run_checks;
     let _: fn(&[CheckResult]) = validate::print_results;
     let _: fn(&[CheckResult]) -> String = report::validate_to_json;
+    let _: fn(&str) -> Result<PathBuf, Error> = workflow::resolve_binary;
+    let _: fn(&gpu_lock::LockConfig) -> Result<(), Error> = gpu_lock::lock_clocks;
+    let _: fn(u32) -> Result<(), Error> = gpu_lock::reset_clocks;
+    let _: fn(&gpu_lock::WrapConfig) -> Result<i32, Error> = gpu_lock::wrap_command;
+}
+
+/// @test The library's `doctor` on a binary alone runs its `--profile-check`
+/// with no other argument and gives that status; without a binary it is an
+/// error that asks for one.
+#[test]
+fn the_library_doctor_needs_a_binary_alone() {
+    use vernier_rust_tools::bench::workflow::doctor;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let binary = dir.path().join("Some_PTEST");
+    write_executable(
+        &binary,
+        "#!/bin/sh\n[ \"$*\" = --profile-check ] && exit 3\n",
+    );
+    let _gate = START_GATE.read().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(doctor(Some(&binary)).expect("a status"), 3);
+    let err = doctor(None).expect_err("no binary");
+    assert!(err.to_string().contains("no binary given"), "{err}");
 }
 
 /// @test A run through the library names a binary that is not there, before it

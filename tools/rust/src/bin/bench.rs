@@ -580,7 +580,7 @@ fn run(args: Args) -> Result<u8, Error> {
             // Accept either a full path or a short name, looked for where
             // the environment, else the file, else the default says.
             let search = bench::workflow::BinSearch::new(&file_cfg, file.as_deref());
-            let resolved = bench::workflow::resolve_binary(&binary, &search)?;
+            let resolved = bench::workflow::resolve_binary_with(&binary, &search)?;
             let cfg = bench::runner::RunConfig {
                 binary: resolved,
                 csv: csv.clone(),
@@ -634,11 +634,7 @@ fn run(args: Args) -> Result<u8, Error> {
                 freq,
                 command,
             } => {
-                let lock_cfg = bench::gpu_lock::LockConfig {
-                    device,
-                    freq,
-                    tool: bench::gpu_lock::Tool::default(),
-                };
+                let lock_cfg = bench::gpu_lock::LockConfig { device, freq };
 
                 if command.is_empty() {
                     // Standalone lock mode
@@ -651,11 +647,12 @@ fn run(args: Args) -> Result<u8, Error> {
                         lock: lock_cfg,
                         command,
                     };
-                    return bench::gpu_lock::wrap_command(&wrap_cfg);
+                    let tool = bench::gpu_lock::Tool::default();
+                    return bench::gpu_lock::wrap_command_with(&wrap_cfg, &tool);
                 }
             }
             GpuLockAction::Reset { device } => {
-                bench::gpu_lock::reset_clocks(device, &bench::gpu_lock::Tool::default())?;
+                bench::gpu_lock::reset_clocks(device)?;
             }
         },
 
@@ -735,7 +732,7 @@ fn run(args: Args) -> Result<u8, Error> {
                 extra_args,
                 ..Default::default()
             };
-            let rc = bench::workflow::doctor(&binary, &request, json, &require)?;
+            let rc = bench::workflow::doctor_with(&binary, &request, json, &require)?;
             std::process::exit(rc);
         }
 
@@ -757,7 +754,7 @@ fn run(args: Args) -> Result<u8, Error> {
             // as for bench run.
             let (file, file_cfg) = project_defaults()?;
             let search = bench::workflow::BinSearch::new(&file_cfg, file.as_deref());
-            let resolved = bench::workflow::resolve_binary(&binary, &search)?;
+            let resolved = bench::workflow::resolve_binary_with(&binary, &search)?;
             let sizes = file_sizes(&file_cfg, quick);
             let parsed_profilers = profilers
                 .map(|s| {
