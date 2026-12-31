@@ -516,7 +516,7 @@ fn run(args: Args) -> Result<u8, Error> {
             if json {
                 println!("{}", bench::to_json(&comparison));
             } else if markdown {
-                print!("{}", bench::to_markdown(&comparison));
+                anstream::print!("{}", bench::to_markdown(&comparison));
             } else {
                 bench::print_comparison_table(&comparison);
             }
@@ -575,20 +575,19 @@ fn run(args: Args) -> Result<u8, Error> {
             )?;
             // Pull defaults from .bench.yaml if one exists; unset CLI flags
             // win from the file. CLI takes precedence when both are set, and
-            // a --quick given here over the file's sizes.
+            // a --quick over the file's sizes, given here or after `--`.
             let (file, file_cfg) = project_defaults()?;
             // Accept either a full path or a short name, looked for where
             // the environment, else the file, else the default says.
             let search = bench::workflow::BinSearch::new(&file_cfg, file.as_deref());
             let resolved = bench::workflow::resolve_binary(&binary, &search)?;
-            let sizes = file_sizes(&file_cfg, quick);
             let cfg = bench::runner::RunConfig {
                 binary: resolved,
                 csv: csv.clone(),
                 quick,
-                cycles: cycles.or(sizes.cycles),
-                target_time: target_time.or(sizes.target_time),
-                repeats: repeats.or(sizes.repeats),
+                cycles,
+                target_time,
+                repeats,
                 profile,
                 profile_args,
                 profile_frequency,
@@ -599,9 +598,17 @@ fn run(args: Args) -> Result<u8, Error> {
                 profile_analyze,
                 taskset,
                 // Given unless a filter follows `--` (runner::configured_filter).
-                gtest_filter: file_cfg.gtest_filter,
+                gtest_filter: file_cfg.gtest_filter.clone(),
                 extra_args,
             };
+            // A --quick after `--` is looked for once the options read there
+            // have their values, so that a CSV may have that name.
+            let mut cfg = bench::runner::effective_request(&cfg, "bench run")?;
+            let any_quick = quick || cfg.extra_args.iter().any(|arg| arg == "--quick");
+            let sizes = file_sizes(&file_cfg, any_quick);
+            cfg.cycles = cfg.cycles.or(sizes.cycles);
+            cfg.target_time = cfg.target_time.or(sizes.target_time);
+            cfg.repeats = cfg.repeats.or(sizes.repeats);
 
             // The summary is of the run's timing, which a run under Nsight
             // Compute does not have: refused before the run starts.
@@ -613,8 +620,7 @@ fn run(args: Args) -> Result<u8, Error> {
             if analyze {
                 if let Some(ref path) = csv_path {
                     let rows = bench::load_csv_strict(path, &bench::report::SUMMARY_COLUMNS)?;
-                    println!();
-                    println!("--- Post-run analysis ---");
+                    anstream::println!("\n--- Post-run analysis ---");
                     bench::print_summary_table(&rows, SortColumn::Name);
                 } else {
                     lossy_eprintln!("Warning: --analyze requires --csv to produce output");
@@ -693,6 +699,9 @@ fn run(args: Args) -> Result<u8, Error> {
             } else {
                 bench::gpu_env::print_results(&results);
             }
+            if bench::gpu_env::has_failures(&results) {
+                return Ok(1);
+            }
         }
 
         Command::GpuTopo { json } => {
@@ -701,6 +710,9 @@ fn run(args: Args) -> Result<u8, Error> {
                 bench::gpu_topo::print_results_json(&report);
             } else {
                 bench::gpu_topo::print_results(&report);
+            }
+            if report.gpus.is_empty() {
+                return Ok(1);
             }
         }
 
@@ -784,7 +796,7 @@ fn run(args: Args) -> Result<u8, Error> {
 
         Command::Init { path, force } => {
             bench::config::write_template(&path, force)?;
-            println!("[bench] wrote scaffold to {}", path.display());
+            anstream::println!("[bench] wrote scaffold to {}", path.display());
         }
 
         Command::ConfigValidate { path } => {

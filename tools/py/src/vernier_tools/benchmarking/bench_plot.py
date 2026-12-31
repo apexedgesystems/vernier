@@ -416,7 +416,7 @@ def setup_plot_style():
 
 
 def plot_latency_distribution(df: pd.DataFrame, output_path: Path):
-    """Box plot showing latency distribution (p10/median/p90)."""
+    """Box plot showing latency distribution (p10/median/p90, min and max)."""
     setup_plot_style()
 
     fig, ax = plt.subplots(figsize=(14, 8))
@@ -427,16 +427,17 @@ def plot_latency_distribution(df: pd.DataFrame, output_path: Path):
     box_data = []
     for _, row in df.iterrows():
         box_data.append(
-            [
-                row["wallMin"],
-                row["wallP10"],
-                row["wallMedian"],
-                row["wallP90"],
-                row["wallMax"],
-            ]
+            {
+                "whislo": row["wallMin"],
+                "q1": row["wallP10"],
+                "med": row["wallMedian"],
+                "q3": row["wallP90"],
+                "whishi": row["wallMax"],
+            }
         )
 
-    bp = ax.boxplot(
+    # bxp draws the statistics as given; boxplot computes its own from samples.
+    bp = ax.bxp(
         box_data,
         positions=positions,
         widths=0.6,
@@ -451,7 +452,7 @@ def plot_latency_distribution(df: pd.DataFrame, output_path: Path):
     ax.set_xticks(positions)
     ax.set_xticklabels(tests, rotation=45, ha="right")
     ax.set_ylabel("Latency (us/call)")
-    ax.set_title("Latency Distribution (p10/median/p90)")
+    ax.set_title("Latency Distribution (box p10/median/p90, whiskers min/max)")
     ax.grid(True, alpha=0.3)
 
     plt.tight_layout()
@@ -855,43 +856,22 @@ def _plot_scaling_plotly(df: pd.DataFrame, output_path: Path):
 
 
 def create_interactive_dashboard(df: pd.DataFrame, output_path: Path):
-    """Generate interactive HTML dashboard with Plotly."""
+    """Generate interactive HTML dashboard with Plotly; without it, the report
+    in a folder named after the page, beside it."""
     if not HAS_PLOTLY:
+        report_dir = output_path.with_suffix("")
         print("  plotly not installed. Install with: pip install plotly")
-        print("  Falling back to static report.")
-        generate_report(df, output_path.parent)
+        print(f"  Falling back to a static report: {report_dir}")
+        generate_report(df, report_dir)
         return
 
-    has_gpu = has_gpu_rows(df)
-
-    if has_gpu:
-        fig = make_subplots(
-            rows=4,
-            cols=2,
-            subplot_titles=[
-                "Latency Distribution",
-                "Throughput",
-                "Jitter (CV%)",
-                "GPU Breakdown",
-                "GPU Speedup",
-                "GPU Occupancy",
-                "Transfer Overhead",
-                "Memory Bandwidth",
-            ],
-        )
-    else:
-        fig = make_subplots(
-            rows=3,
-            cols=2,
-            subplot_titles=[
-                "Latency Distribution",
-                "Throughput",
-                "Jitter (CV%)",
-                "P10/P90 Range",
-                "Calls/Second Distribution",
-                "Summary Stats",
-            ],
-        )
+    # One titled panel for each trace below, and none in the fourth cell.
+    fig = make_subplots(
+        rows=2,
+        cols=2,
+        specs=[[{}, {}], [{}, None]],
+        subplot_titles=["Latency Distribution", "Throughput", "Jitter (CV%)"],
+    )
 
     # Latency box-like trace
     fig.add_trace(
@@ -937,7 +917,7 @@ def create_interactive_dashboard(df: pd.DataFrame, output_path: Path):
     )
 
     fig.update_layout(
-        height=800 if not has_gpu else 1200,
+        height=800,
         title_text="Benchmark Analysis Dashboard",
         showlegend=False,
     )

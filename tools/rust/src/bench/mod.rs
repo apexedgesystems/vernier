@@ -235,6 +235,12 @@ impl From<compare::CompareError> for Error {
     }
 }
 
+/// @p e, of its kind, as bench says that it cannot @p act (read, write) the
+/// file @p path.
+pub(crate) fn cannot(act: &str, path: &Path, e: std::io::Error) -> std::io::Error {
+    std::io::Error::new(e.kind(), format!("cannot {act} {}: {e}", path.display()))
+}
+
 /* ----------------------------- Classification ----------------------------- */
 
 /// Regression/improvement classification for a single test.

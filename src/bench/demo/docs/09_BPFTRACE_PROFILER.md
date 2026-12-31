@@ -612,12 +612,19 @@ cat bpf-sizes/BpftraceProfiler.WriteBatched.bpf/write_sizes.out.text
 Captured output of the run, with GoogleTest's lines cut to `...`:
 
 ```
-Running: taskset -c 3 ./build/bin/ptests/BenchDemo_09_BpftraceProfiler --cycles 20 --repeats 2 --profile bpftrace --profile-output-dir bpf-sizes --bpf ./write_sizes.bt --gtest_filter=BpftraceProfiler.Write*
+Running: taskset -c 3 ./build/bin/ptests/BenchDemo_09_BpftraceProfiler --cycles 20 --repeats 2 --profile bpftrace --profile-output-dir bpf-sizes --bpf ./write_sizes.bt '--gtest_filter=BpftraceProfiler.Write*'
 ...
-[BpftraceProfiler.WritePerLine]  802.738 us/call  CV=0.6%  ~1.2K calls/s  (p10=798.682 p90=806.795 sd=5.071)
+[BpftraceProfiler.WritePerLine]  809.262 us/call  CV=0.3%  ~1.2K calls/s  (p10=807.053 p90=811.472 sd=2.762)
 ...
-[BpftraceProfiler.WriteBatched]  1.020 us/call  CV=19.9%  ~980.1K calls/s  (p10=0.858 p90=1.183 sd=0.203) [UNSTABLE]
+[BpftraceProfiler.WriteBatched]  1.041 us/call  CV=20.1%  ~960.8K calls/s  (p10=0.873 p90=1.208 sd=0.209) [UNSTABLE]
 ...
+===============================================================================
+Test                            Median (us)     CV%     Calls/s  Status
+-------------------------------------------------------------------------------
+BpftraceProfiler.WritePerLine       809.262    0.3%        1.2K  OK
+BpftraceProfiler.WriteBatched         1.041   20.1%      960.8K  UNSTABLE
+-------------------------------------------------------------------------------
+2 tests | 1 stable | 1 unstable
 ```
 
 and of the two reports:
@@ -647,7 +654,7 @@ The per-line version's 40 calls asked for 40,000 writes of 4 to 15 bytes:
 19,680 of 4 to 7 and 20,320 of 8 to 15, one per word and its newline. The
 batched version's 40 calls asked for 40 writes of 4K to 8K, each the
 7,490-byte text. The sizes alone tell the two versions apart. One probe and a
-histogram cost the per-line version about 0.3 us per `write()`: 802.7 us per
+histogram cost the per-line version about 0.3 us per `write()`: 809.3 us per
 call, against 532.0 untraced, where step 2's script cost 1.6 us.
 
 To keep your scripts in a directory of their own and name them as the bundled

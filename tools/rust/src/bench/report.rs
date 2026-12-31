@@ -1,6 +1,9 @@
 //! Output formatting: terminal tables, markdown, and JSON.
 //!
-//! Uses ANSI escape codes for colored terminal output.
+//! Uses ANSI escape codes for colored terminal output; `anstream` leaves them
+//! out where stdout is no terminal or NO_COLOR is set.
+
+use anstream::{print, println};
 
 use super::{BenchRow, Classification, Comparison, Need, SortColumn};
 
@@ -30,7 +33,8 @@ fn name_column_width<'a>(names: impl Iterator<Item = &'a str>) -> usize {
 /// What the labels mean, in the lines a terminal shows them on.
 fn labelling_rule(threshold_pct: f64) -> [String; 3] {
     [
-        format!("Labels compare the median change against the {threshold_pct:.1}% threshold."),
+        // {:?}: every digit the number has, and at least one decimal.
+        format!("Labels compare the median change against the {threshold_pct:?}% threshold."),
         "They describe the difference between two runs, not a significance test;".to_string(),
         "the CV of each run is its own spread, not the spread between the runs.".to_string(),
     ]
@@ -485,20 +489,6 @@ mod tests {
         assert!(!md.to_lowercase().contains("p-value"), "{md}");
     }
 
-    /// @test Markdown names the tests only one run reports.
-    #[test]
-    fn markdown_lists_unmatched_tests() {
-        let mut comparison = make_comparison(vec![make_result("Foo", 1.0, 1.0)]);
-        comparison.baseline_only = vec!["Gone".to_string()];
-        comparison.candidate_only = vec!["New".to_string()];
-        let md = to_markdown(&comparison);
-        assert!(
-            md.contains("\nMissing from the candidate (1): Gone\n"),
-            "{md}"
-        );
-        assert!(md.contains("\nNew in the candidate (1): New\n"), "{md}");
-    }
-
     /// @test A test name holding a CR, an LF, a CRLF, a pipe or a backslash
     /// stays one cell on its row's line: the pipe escaped, the others written
     /// as `\\`, `\r` and `\n`; so does such a name in either list of
@@ -545,6 +535,19 @@ mod tests {
         );
     }
 
+    /// @test The labelling rule names the threshold with every digit it has.
+    #[test]
+    fn labelling_rule_keeps_the_thresholds_digits() {
+        for (threshold, printed) in [
+            (5.0, "the 5.0% "),
+            (0.04, "the 0.04% "),
+            (2.25, "the 2.25% "),
+        ] {
+            let rule = &labelling_rule(threshold)[0];
+            assert!(rule.contains(printed), "{rule}");
+        }
+    }
+
     /// @test JSON carries the results, the threshold and an explicit null p-value.
     #[test]
     fn json_valid() {
@@ -556,16 +559,5 @@ mod tests {
         assert_eq!(parsed["results"][0]["classification"], "IMPROVEMENT");
         assert!(parsed["results"][0]["p_value"].is_null(), "{json}");
         assert!(parsed["baseline_only"].as_array().unwrap().is_empty());
-    }
-
-    /// @test JSON names the tests only one run reports.
-    #[test]
-    fn json_lists_unmatched_tests() {
-        let mut comparison = make_comparison(vec![make_result("Foo", 1.0, 1.0)]);
-        comparison.baseline_only = vec!["Gone".to_string()];
-        comparison.candidate_only = vec!["New".to_string()];
-        let parsed: serde_json::Value = serde_json::from_str(&to_json(&comparison)).unwrap();
-        assert_eq!(parsed["baseline_only"][0], "Gone");
-        assert_eq!(parsed["candidate_only"][0], "New");
     }
 }

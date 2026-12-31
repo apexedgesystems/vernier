@@ -9,6 +9,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `bench gpu-monitor` records `null` for a reading nvidia-smi
+  cannot give, which `diff` shows as `unreadable` where it compares that
+  reading. Read a device's fields, `index` and `name` apart, as a value or
+  `null` in the JSON and as an `Option` in the Rust crate's `DeviceState`;
+  earlier snapshots still load.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
   headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
@@ -71,6 +77,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and `MemoryBandwidth.StridedRead`, and no `BranchPrediction.*` cases.
   Re-record a baseline that holds a removed row.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- The Rust tools build no CUDA bindings where `nvcc` is on PATH, and their
+  `cuda` feature selects nothing.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - `make format-check` fails on a Make-file line over 100 columns and on the
   common forms of an inline program.
   ([#80](https://github.com/apexedgesystems/vernier/pull/80))
@@ -455,6 +464,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 
 ### Fixed
 
+- **Breaking:** `bench gpu-env` exits 1 where a check fails, and
+  `bench gpu-topo` where it finds no GPU. Have a script that runs either on
+  such a host accept that status; the report is still printed.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- **Breaking:** `bench run` reads a `--csv` given after `--` as its own:
+  `--analyze` summarises that file, and two different paths are refused. Give
+  the path once. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - **Breaking:** The benchmark's numeric flags exit 2 on a value that is not a
   number in their range, naming the flag and the value, and `bench run` and
   `bench profile-all` refuse such a value before anything starts. Pass each
@@ -481,6 +497,42 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
 - `bench init` writes a `.bench.yaml` whose commented `gtest_filter` example
   names cases `BenchmarkCPU_PTEST` has.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `bench run` names the profile that a wrapped tool wrote when the benchmark
+  under it fails. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- `bench run`'s `Running:` line quotes every word a shell would change or drop.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- On Linux the process that `bench run` or `bench profile-all` started is sent
+  SIGTERM when a signal ends them. A benchmark that ignores or blocks it, has
+  file capabilities or runs under heaptrack, nsys, ncu or compute-sanitizer may
+  run on. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- `bench`'s text reports hold colour codes on a terminal only, none where
+  `NO_COLOR` is set, and keep their exit status when their reader closes the
+  pipe. Set `CLICOLOR_FORCE=1` to keep the codes in a pipe.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- `bench summary`, `bench compare`, `bench gpu-monitor` and `bench init` name
+  the file they cannot read or write, and `bench gpu-monitor snapshot` names
+  nvidia-smi and gives its message where that fails.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- `bench gpu-monitor` records the power limit in force, reads the throttle
+  reasons of older drivers too, and in `diff` takes a change of the GPU-idle or
+  display-clock bit alone as none.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- `bench gpu-env` warns of an nsys or ncu that is on PATH and does not run,
+  reports NVLink only where it joins two of the GPUs, and makes no claim about
+  peer access or nsys traces, which it does not try.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- `bench gpu-topo` shows each GPU's NUMA node, CPU affinity and peer links as
+  sysfs and `nvidia-smi topo -m` give them, and recommends the CPU affinity for
+  a GPU on no NUMA node (`recommended_cpu_source` in `--json` says which it
+  took). ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- `bench-plot dashboard` without plotly writes its report into a folder beside
+  the page, named after it (`dashboard/` for `dashboard.html`), and with plotly
+  titles only the panels it draws. Have a script that reads the report's files
+  take them from that folder.
+  ([#85](https://github.com/apexedgesystems/vernier/pull/85))
+- `bench-plot`'s latency plot draws each test's box from `wallP10` to
+  `wallP90` and its whiskers to `wallMin` and `wallMax`, so a far maximum
+  shows. ([#85](https://github.com/apexedgesystems/vernier/pull/85))
 - `MultiGpuMetrics::p2pEnabled` is true only when, after `withP2PAccess()`, a
   pair of the measured devices has peer access, and the console's
   `P2P enabled:` line then reads `yes`, otherwise `no`.
@@ -650,7 +702,8 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   the file's `gtest_filter` takes precedence over `GTEST_FILTER`, so remove it
   to filter through the environment.
   ([#73](https://github.com/apexedgesystems/vernier/pull/73),
-  [#81](https://github.com/apexedgesystems/vernier/pull/81))
+  [#81](https://github.com/apexedgesystems/vernier/pull/81),
+  [#85](https://github.com/apexedgesystems/vernier/pull/85))
 - `bench run --profile ncu` passes Nsight Compute the set, sections and
   metrics asked for; a replay asks for its metric list, and the run names each
   asked metric its report does not hold. A run under ncu publishes no timing:
