@@ -28,7 +28,7 @@ namespace gpu_limits {
 struct Verdict {
   const char* request;   ///< The request's name in a report: its flag's
   const char* remedy;    ///< What to do about a missing part
-  std::string unmet{};   ///< The measured value and the limit it does not meet
+  std::string unmet{};   ///< The value and the limit it does not meet, or a limit nothing meets
   std::string missing{}; ///< What the comparison needs and the measurement does not have
 };
 
@@ -49,16 +49,26 @@ inline std::pair<std::string, std::string> figures(double value, double limit) {
 
 /**
  * @brief The verdicts on one measurement, one for each limit @p cfg asks for,
- *        the speedup's first.
+ *        the speedup's first. A limit nothing can meet (NaN, an infinite
+ *        speedup, an overhead of minus infinity), which the flags refuse and
+ *        code can set, is unmet whatever was measured.
  * @param speedup  Its speedupVsCpu: 0 without a CPU baseline to use.
  * @param copies   Its declared copies, no bytes without any.
- * @param kernelUs Its time for one launch (us).
+ * @param kernelUs Its time for one launch (us): 0 without a repeat, and no
+ *                 finite number without a launch in one.
  * @param timed    False under Nsight Compute, where no measurement is timed.
  */
 inline std::vector<Verdict> compare(const PerfGpuConfig& cfg, double speedup,
                                     const MemoryTransferProfile& copies, double kernelUs,
                                     bool timed) {
-  const std::string UNTIMED = "a time (Nsight Compute profiles this process)";
+  constexpr double INF = std::numeric_limits<double>::infinity();
+  const double ROUND_TRIP_US = kernelUs + copies.h2dTimeUs + copies.d2hTimeUs;
+  std::string untimed;
+  if (!timed) {
+    untimed = "a time (Nsight Compute profiles this process)";
+  } else if (!(ROUND_TRIP_US > 0.0 && ROUND_TRIP_US < INF)) {
+    untimed = "a time (no repeat timed a launch)";
+  }
   std::vector<Verdict> verdicts;
 
   if (cfg.checkSpeedup) {
@@ -66,8 +76,12 @@ inline std::vector<Verdict> compare(const PerfGpuConfig& cfg, double speedup,
                   "Measure a cpuBaseline() first, in the test or once in its suite, and not under "
                   "Nsight Compute; or run without --min-speedup (or leave "
                   "PerfGpuConfig::checkSpeedup false)."};
-    if (!timed || speedup <= 0.0) {
-      least.missing = (timed ? "a CPU baseline" : UNTIMED) + ", so its speedup was not checked";
+    if (!(cfg.minSpeedupVsCpu < INF)) {
+      least.unmet =
+          "PerfGpuConfig::minSpeedupVsCpu is not a finite number, so no speedup can meet it";
+    } else if (!untimed.empty() || speedup <= 0.0) {
+      least.missing =
+          (untimed.empty() ? "a CPU baseline" : untimed) + ", so its speedup was not checked";
     } else if (speedup < cfg.minSpeedupVsCpu) {
       const auto [MEASURED, LIMIT] = figures(speedup, cfg.minSpeedupVsCpu);
       least.unmet =
@@ -84,9 +98,12 @@ inline std::vector<Verdict> compare(const PerfGpuConfig& cfg, double speedup,
                  "or run without --max-transfer-overhead (or leave "
                  "PerfGpuConfig::checkTransferOverhead false)."};
     const double OVERHEAD = copies.transferOverheadPct(kernelUs);
-    if (!timed || copies.h2dBytes + copies.d2hBytes == 0) {
-      most.missing =
-          (timed ? "a declared copy" : UNTIMED) + ", so its transfer overhead was not checked";
+    if (!(cfg.maxTransferOverhead > -INF)) {
+      most.unmet = "PerfGpuConfig::maxTransferOverhead is not a finite number, so no transfer "
+                   "overhead can meet it";
+    } else if (!untimed.empty() || copies.h2dBytes + copies.d2hBytes == 0) {
+      most.missing = (untimed.empty() ? "a declared copy" : untimed) +
+                     ", so its transfer overhead was not checked";
     } else if (OVERHEAD > cfg.maxTransferOverhead) {
       const auto [MEASURED, LIMIT] = figures(OVERHEAD, cfg.maxTransferOverhead);
       most.unmet = "transfer overhead " + MEASURED + "% is above the limit of " + LIMIT +

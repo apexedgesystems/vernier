@@ -842,6 +842,8 @@ every selected test skips. Its last lines name each limit it was given:
 
 A benchmark asks in code with `PerfGpuConfig::checkSpeedup` and
 `minSpeedupVsCpu`, or with `checkTransferOverhead` and `maxTransferOverhead`.
+Code can set what the flags refuse: a limit of NaN fails each measurement,
+naming the member, and a case with no repeats has no time to compare.
 
 ---
 

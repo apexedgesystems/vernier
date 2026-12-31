@@ -81,11 +81,13 @@ struct PerfGpuConfig {
   /// request. Without them the limits are compared with nothing. Each GPU
   /// measurement made with one set is compared once its row is published. One
   /// that does not meet the limit fails its test: measure() throws, naming the
-  /// measured value and the limit. One with nothing to compare (no CPU
-  /// baseline, no declared copy, or no times, under Nsight Compute) fails the
-  /// request: the run says what is missing, the test goes on, and a run whose
-  /// tests pass exits with status 4 (ProfilerRegistry::finishRun()). So does a
-  /// run that has one set when its tests start and makes no GPU measurement.
+  /// measured value and the limit, or the member that holds a limit nothing can
+  /// meet, such as NaN. One with nothing to compare (no CPU baseline, no
+  /// declared copy, or no times: under Nsight Compute, or without a repeat)
+  /// fails the request: the run says what is missing, the test goes on, and a
+  /// run whose tests pass exits with status 4 (ProfilerRegistry::finishRun()).
+  /// So does a run that has one set when its tests start and makes no GPU
+  /// measurement.
   bool checkSpeedup = false;
   bool checkTransferOverhead = false;
 

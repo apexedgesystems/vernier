@@ -2512,6 +2512,39 @@ TEST_F(PerfGpuHarnessTest, ALimitWithNothingToCompareFailsTheRun) {
                                   "transfer overhead was not checked\n");
 }
 
+/**
+ * @test A limit set in code, whose settings no flag checked: a declared copy
+ *       in a case with no repeats is not compared, even with 0%, and fails the
+ *       run; a limit that is not a number fails the measurement, naming its
+ *       member
+ */
+TEST_F(PerfGpuHarnessTest, ALimitSetInCodeIsNotPassedUnchecked) {
+  const SaxpyFixtureData DATA;
+  ub::PerfGpuConfig asked;
+  asked.checkTransferOverhead = true;
+  asked.maxTransferOverhead = 0.0;
+  // What measuring a declared copy with these settings throws.
+  const auto THROWN = [&](const std::string& name, int repeats) {
+    const ScopedGpuConfig GPU(asked);
+    ub::PerfConfig cfg = cfg_;
+    cfg.repeats = repeats;
+    ub::PerfGpuCase perf{name, cfg};
+    return thrownBy(perf.cudaKernel(DATA.launch())
+                        .withHostToDevice(DATA.hostX(), DATA.deviceX(), DATA.bytes()));
+  };
+  const std::string EMPTY = uniqueSuite("GpuLimitNoRepeat") + ".Kernel";
+  EXPECT_EQ(THROWN(EMPTY, 0), "nothing");
+  EXPECT_EQ(failedRequests(), "max-transfer-overhead (" + EMPTY +
+                                  "): missing: a time (no repeat timed a launch), so its transfer "
+                                  "overhead was not checked\n");
+  EXPECT_EQ(ub::ProfilerRegistry::instance().finishRun(cfg_, /*testStatus=*/0, 1), 4);
+
+  asked.maxTransferOverhead = std::numeric_limits<double>::quiet_NaN();
+  const std::string UNSET = uniqueSuite("GpuLimitNan") + ".Kernel";
+  EXPECT_EQ(THROWN(UNSET, 1), UNSET + ": PerfGpuConfig::maxTransferOverhead is not a finite "
+                                      "number, so no transfer overhead can meet it");
+}
+
 /* ----------------------------- Where CUPTI Records ----------------------------- */
 
 namespace {

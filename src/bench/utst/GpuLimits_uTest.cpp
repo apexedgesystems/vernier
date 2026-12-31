@@ -6,12 +6,15 @@
  *        PerfGpuHarness_uTest.cu's.
  */
 
+#include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/src/GpuLimits.hpp"
 
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -22,6 +25,9 @@ using vernier::bench::gpu_limits::Verdict;
 /// Copies that take 60 and 20 us: 80% of them and a launch of LAUNCH_US.
 constexpr MemoryTransferProfile COPIES{1 << 20, 1 << 20, 60.0, 20.0};
 constexpr double LAUNCH_US = 20.0;
+
+constexpr double INF = std::numeric_limits<double>::infinity();
+constexpr double NOT_A_NUMBER = std::numeric_limits<double>::quiet_NaN();
 
 /** @brief The default configuration with both limits asked for. */
 PerfGpuConfig bothAsked() {
@@ -34,10 +40,10 @@ PerfGpuConfig bothAsked() {
 /** @brief What the two verdicts say, one text a line, each request's missing part after its name.
  */
 std::string said(const PerfGpuConfig& cfg, double speedup, const MemoryTransferProfile& copies,
-                 bool timed = true) {
+                 bool timed = true, double kernelUs = LAUNCH_US) {
   std::string lines;
   for (const Verdict& limit :
-       vernier::bench::gpu_limits::compare(cfg, speedup, copies, LAUNCH_US, timed)) {
+       vernier::bench::gpu_limits::compare(cfg, speedup, copies, kernelUs, timed)) {
     lines += limit.unmet.empty() ? "" : limit.unmet + "\n";
     lines += limit.missing.empty() ? "" : limit.request + (": " + limit.missing) + "\n";
   }
@@ -120,4 +126,51 @@ TEST(GpuLimitsTest, ARequestWithoutItsDataSaysWhatIsMissing) {
             "checked\n"
             "max-transfer-overhead: a time (Nsight Compute profiles this process), so its "
             "transfer overhead was not checked\n");
+}
+
+/**
+ * @test No repeat, whose summary is empty, and no launch in one, whose time is
+ *       no finite number, leave nothing to compare, declared copies or not. A
+ *       time of 0 for the copies or for the launch alone is compared
+ */
+TEST(GpuLimitsTest, ARequestWithoutASampleIsNotChecked) {
+  PerfGpuConfig cfg = bothAsked();
+  cfg.maxTransferOverhead = 0.0;
+  std::vector<double> none;
+  const double EMPTY = vernier::bench::summarize(none).median;
+  for (const double KERNEL_US : {EMPTY, INF, NOT_A_NUMBER}) {
+    EXPECT_EQ(said(cfg, 0.0, {1024, 0, EMPTY, EMPTY}, /*timed=*/true, KERNEL_US),
+              "min-speedup: a time (no repeat timed a launch), so its speedup was not checked\n"
+              "max-transfer-overhead: a time (no repeat timed a launch), so its transfer overhead "
+              "was not checked\n")
+        << KERNEL_US;
+  }
+  cfg.checkSpeedup = false;
+  EXPECT_EQ(said(cfg, 0.0, {1024, 0, 0.0, 0.0}), "");
+  EXPECT_EQ(said(cfg, 0.0, {1024, 0, 1.0, 0.0}, /*timed=*/true, 0.0),
+            "transfer overhead 100% is above the limit of 0% (--max-transfer-overhead)\n");
+}
+
+/**
+ * @test A limit nothing can meet, NaN or the infinity out of reach, fails the
+ *       measurement and names its member, whatever there is to compare; the
+ *       other infinity is met by every figure
+ */
+TEST(GpuLimitsTest, ALimitNothingCanMeetNamesItsMember) {
+  PerfGpuConfig cfg = bothAsked();
+  const auto LIMITS = [&cfg](double least, double most) {
+    cfg.minSpeedupVsCpu = least;
+    cfg.maxTransferOverhead = most;
+  };
+  const std::string REFUSED =
+      "PerfGpuConfig::minSpeedupVsCpu is not a finite number, so no speedup can meet it\n"
+      "PerfGpuConfig::maxTransferOverhead is not a finite number, so no transfer overhead can meet "
+      "it\n";
+  LIMITS(NOT_A_NUMBER, NOT_A_NUMBER);
+  EXPECT_EQ(said(cfg, 2.0, COPIES), REFUSED);
+  EXPECT_EQ(said(cfg, 0.0, {}, /*timed=*/false), REFUSED);
+  LIMITS(INF, -INF);
+  EXPECT_EQ(said(cfg, 2.0, COPIES), REFUSED);
+  LIMITS(-INF, INF);
+  EXPECT_EQ(said(cfg, 0.5, COPIES), "");
 }

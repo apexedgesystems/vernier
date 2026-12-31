@@ -104,8 +104,9 @@ public:
    *
    * Throws std::runtime_error too, naming the test, the measured value and the
    * limit, when the measurement does not meet a limit the run asked for
-   * (PerfGpuConfig::checkSpeedup, PerfGpuConfig::checkTransferOverhead); its
-   * row is then published and the after hook has run.
+   * (PerfGpuConfig::checkSpeedup, PerfGpuConfig::checkTransferOverhead), or the
+   * limit's member when nothing can meet it; its row is then published and the
+   * after hook has run.
    */
   PerfGpuResult measure();
 
