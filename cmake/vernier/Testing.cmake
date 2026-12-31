@@ -42,6 +42,7 @@ include_guard(GLOBAL)
 #   LINK            <libs...>        optional
 #   COVERAGE_FOR    <lib_target>     optional (overrides auto-detection)
 #   INC             <dir>            optional
+#   DEFS            <defs...>        optional (private to the program)
 #   LABELS          <labels...>      optional
 #   CLASS           <unit|component> optional (the program's class; unit)
 #   COMPONENT_PATTERNS <regex...>    optional (its tests that are component)
@@ -68,7 +69,7 @@ function (vernier_add_gtest)
     GT
     "TIMING_ALL;NO_COVERAGE;NO_REGISTER;_PLAIN_PROGRAM;_COMPONENT"
     "TARGET;INC;WORKING_DIR;RESOURCE_LOCK;COVERAGE_FOR;REQUIRES_THREADS;CLASS"
-    "SOURCES;WORKER_SOURCES;CUDA;LINK;LABELS;TIMING_TESTS;TIMING_PATTERNS;COMPONENT_PATTERNS;RIG_PATTERNS;EXPORT_SYMBOLS"
+    "SOURCES;WORKER_SOURCES;CUDA;LINK;DEFS;LABELS;TIMING_TESTS;TIMING_PATTERNS;COMPONENT_PATTERNS;RIG_PATTERNS;EXPORT_SYMBOLS"
     ${ARGN}
   )
   vernier_require(GT_TARGET GT_SOURCES)
@@ -122,6 +123,10 @@ function (vernier_add_gtest)
 
   if (GT_INC)
     target_include_directories(${GT_TARGET} PRIVATE "${GT_INC}")
+  endif ()
+
+  if (GT_DEFS)
+    target_compile_definitions(${GT_TARGET} PRIVATE ${GT_DEFS})
   endif ()
 
   # CUDA sources
@@ -443,6 +448,7 @@ endfunction ()
 #   LINK            <libs...>        optional
 #   COVERAGE_FOR    <lib_target>     optional (overrides auto-detection)
 #   INC             <dir>            optional
+#   DEFS            <defs...>        optional (private to the program)
 #   NO_COVERAGE                      optional flag (skip coverage)
 #   EXPORT_SYMBOLS  <names...>       optional (exported from the program by name)
 # ------------------------------------------------------------------------------

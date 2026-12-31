@@ -27,7 +27,7 @@
 #
 # 4. It configures, nothing is registered but the owner's test, which runs it
 #    from bin/tests; it links its LINK libraries alone; no install rule names
-#    it; it builds and runs.
+#    it; it builds with its DEFS, which give its exit status, and runs.
 # 5. With coverage on, it links the coverage flags and is mapped for the
 #    report, with no coverage run.
 # 6. LABELS beside it stops configuration, naming the option.
@@ -89,7 +89,7 @@ if (ENABLE_COVERAGE)
 endif ()
 
 if (PLAIN)
-  vernier_add_test_program(TARGET Plain SOURCES Plain.cpp LINK probe_lib)
+  vernier_add_test_program(TARGET Plain SOURCES Plain.cpp LINK probe_lib DEFS PROBE_EXIT=0)
   add_test(NAME PlainController COMMAND Plain)
 else ()
   add_library(GTest::gtest_main INTERFACE IMPORTED)
@@ -139,7 +139,9 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 file(WRITE "${_src}/CMakeLists.txt" "${_project}")
 file(WRITE "${_src}/Probe_uTest.cpp" "TEST(Probe, Case) {}\n")
 file(WRITE "${_src}/Lib.cpp" "")
-file(WRITE "${_src}/Plain.cpp" "#if 0\nTEST(Plain, Case) {}\n#endif\nint main() { return 0; }\n")
+file(WRITE "${_src}/Plain.cpp"
+     "#if 0\nTEST(Plain, Case) {}\n#endif\nint main() { return PROBE_EXIT; }\n"
+)
 file(WRITE "${_src}/Mixed_uTest.cpp" "TEST(Mixed, Pure) {}\nTEST(Mixed, Tool) {}\n")
 file(WRITE "${_src}/Whole_uTest.cpp" "TEST(Whole, Case) {}\n")
 file(WRITE "${_src}/Refused_uTest.cpp" "TEST(Refused, Case) {}\n")

@@ -47,7 +47,7 @@ vernier_add_gtest(
   NO_REGISTER
 )
 
-# The same cases with PERF_GPU_MAIN(), which the definition set below selects.
+# The same cases with PERF_GPU_MAIN(), which the definition selects.
 if (TARGET bench_cuda)
   vernier_add_gtest(
     TARGET
@@ -57,6 +57,8 @@ if (TARGET bench_cuda)
     LINK
     bench
     bench_cuda
+    DEFS
+    VERNIER_READINESS_GPU_MAIN
     NO_REGISTER
   )
 endif ()
@@ -95,6 +97,8 @@ vernier_add_gtest(
   "${CMAKE_CURRENT_LIST_DIR}/ReadinessFixtureRun_uTest.cpp"
   LINK
   bench
+  DEFS
+  $<$<TARGET_EXISTS:ReadinessGpuMainTarget>:VERNIER_READINESS_GPU_MAIN_TARGET="$<TARGET_FILE:ReadinessGpuMainTarget>">
   LABELS
   benchmarking
   readiness
@@ -118,11 +122,6 @@ add_dependencies(
   HeaptrackPreloadStandIn
 )
 if (TARGET ReadinessGpuMainTarget)
-  target_compile_definitions(ReadinessGpuMainTarget PRIVATE VERNIER_READINESS_GPU_MAIN)
-  target_compile_definitions(
-    TestBenchReadinessRun
-    PRIVATE VERNIER_READINESS_GPU_MAIN_TARGET="$<TARGET_FILE:ReadinessGpuMainTarget>"
-  )
   add_dependencies(TestBenchReadinessRun ReadinessGpuMainTarget)
 endif ()
 
