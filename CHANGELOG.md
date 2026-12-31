@@ -783,6 +783,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   test. libbench asks helgrind to leave them unchecked, so a race-free test
   reports nothing; with a libbench built without valgrind's client requests
   helgrind can still report them.
+  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - **bpftrace waits for its tracers to attach and traces threaded tests to their
   end** -- a run waits before its measured repeats, the doctor before it passes
   a script, and `wakeup_latency.bt` counts wakeups completed on another CPU.
@@ -825,11 +826,13 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   `--profile callgrind` prints outside valgrind recorded nothing
   (`Collected : 0`). The backend now switches instrumentation on for each
   measured window and off after it, in a container too, so the profile holds
-  the measured window and none of the test's work around it.
-  `bench run --profile callgrind` still records the whole process. A libbench
-  built without valgrind's client requests switches it with
-  `callgrind_control`; without that on PATH, its hint leaves out
-  `--instr-atstart=no` and says the profile covers the whole process.
+  the measured window and none of the test's work around it. With a libbench
+  built without valgrind's client requests, that requires `callgrind_control`
+  on PATH, working access to valgrind's gdbserver and `--instr-atstart=no`;
+  where `callgrind_control` is missing the hint leaves that option out, and the
+  run warns what its profile holds. `bench run --profile callgrind` still
+  records the whole process.
+  ([#87](https://github.com/apexedgesystems/vernier/pull/87))
 - **`vernier::monitor` keeps the samples that are still queued at `stop()`** --
   the drain thread's loop condition popped a sample once the running flag had
   cleared and then dropped it: the body popped again and processed only what it
