@@ -492,7 +492,7 @@ fn run(args: Args) -> Result<u8, Error> {
             let rows = bench::load_csv_strict(&csv, &bench::report::SUMMARY_COLUMNS)?;
 
             if json {
-                println!("{}", bench::report::summary_to_json(&rows));
+                anstream::println!("{}", bench::report::summary_to_json(&rows));
             } else {
                 bench::print_summary_table(&rows, sort_col);
             }
@@ -514,7 +514,7 @@ fn run(args: Args) -> Result<u8, Error> {
             let comparison = bench::compare_runs(&base_rows, &cand_rows, threshold)?;
 
             if json {
-                println!("{}", bench::to_json(&comparison));
+                anstream::println!("{}", bench::to_json(&comparison));
             } else if markdown {
                 anstream::print!("{}", bench::to_markdown(&comparison));
             } else {
@@ -540,7 +540,7 @@ fn run(args: Args) -> Result<u8, Error> {
             };
 
             if json {
-                println!("{}", bench::report::validate_to_json(&rows));
+                anstream::println!("{}", bench::report::validate_to_json(&rows));
             } else {
                 bench::validate::print_results(&rows, binary.as_deref());
             }
@@ -669,7 +669,7 @@ fn run(args: Args) -> Result<u8, Error> {
                     bench::gpu_monitor::save_snapshot(&snapshot, &path)?;
                     lossy_eprintln!("Snapshot saved to {}", path.display());
                 } else {
-                    println!("{json}");
+                    anstream::println!("{json}");
                 }
             }
             GpuMonitorAction::Diff {
@@ -684,7 +684,7 @@ fn run(args: Args) -> Result<u8, Error> {
                 if json {
                     let json_str = serde_json::to_string_pretty(&diffs)
                         .map_err(|e| Error::Parse(e.to_string()))?;
-                    println!("{json_str}");
+                    anstream::println!("{json_str}");
                 } else {
                     bench::gpu_monitor::print_diff(&before_snap, &after_snap, &diffs);
                 }
@@ -695,7 +695,7 @@ fn run(args: Args) -> Result<u8, Error> {
             let results = bench::gpu_env::run_checks();
 
             if json {
-                println!("{}", bench::report::gpu_env_to_json(&results));
+                anstream::println!("{}", bench::report::gpu_env_to_json(&results));
             } else {
                 bench::gpu_env::print_results(&results);
             }

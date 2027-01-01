@@ -448,11 +448,15 @@ fn an_error_keeps_its_status_with_a_stderr_no_one_reads() {
 }
 
 /// @test A command that prints text keeps its status, its own failure's too,
-/// with a stdout no one reads.
+/// with a stdout no one reads; so do summary, compare and the doctor with
+/// their JSON documents, and the doctor under a heaptrack that drops the
+/// benchmark's exit status, where bench prints the binary's text.
 #[test]
 fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let doctor = doctor_stand_in(dir.path(), DOCTOR_DOC);
+    let rig = route_rig(&["heaptrack"]);
+    let dir = rig.dir.path();
+    let path = format!("{}/tools:/usr/bin:/bin", dir.display());
+    let doctor = doctor_stand_in(dir, DOCTOR_DOC);
     let doctor = doctor.to_str().expect("UTF-8");
     let same = fixture("sample_bench.csv");
     let slower = fixture("sample_bench_regressed.csv");
@@ -464,14 +468,27 @@ fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
         (vec!["run", "/bin/false", "--csv", &same, "--analyze"], 1),
         (vec!["profile-summarize", "."], 0),
         (vec!["profile-summarize", "not-there"], 1),
+        (vec!["doctor", doctor], 0),
         (vec!["doctor", doctor, "--require", "perf"], 0),
         (vec!["doctor", doctor, "--require", "perf,offcpu"], 1),
+        (vec!["doctor", doctor, "--json"], 0),
+        (
+            vec!["doctor", doctor, "--json", "--require", "perf,offcpu"],
+            1,
+        ),
+        (vec!["summary", &same, "--json"], 0),
+        (vec!["compare", &same, &same, "--json"], 0),
+        (
+            vec!["compare", &same, &slower, "--json", "--fail-on-regression"],
+            1,
+        ),
         (vec!["init"], 0),
         (vec!["config-validate"], 0),
         (vec!["config-validate", doctor], 1),
     ] {
         let mut command = Command::new(bin());
-        command.args(&args).current_dir(dir.path());
+        command.args(&args).current_dir(dir).env("PATH", &path);
+        command.env("FAKE_HEAPTRACK", "drops-status");
         let out = output_to(&mut command, no_one_reads(), Stdio::piped());
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(status), "{args:?}: {err}");
@@ -2643,6 +2660,21 @@ fn route_rig(programs: &[&str]) -> RouteRig {
         let script = format!(
             r#"#!/bin/sh
 echo "{name} wrap=$VERNIER_EXTERNAL_WRAP $*" >> '{log}'
+# heaptrack's options that keep its viewer closed; without them it opens the
+# heaptrack_gui beside it once it has recorded, as its script does at its end.
+if [ "{name}" = heaptrack ]; then
+  viewer="${{0%/*}}/heaptrack_gui"
+  interpreter="${{FAKE_HEAPTRACK_INTERPRETER:-$0}}"
+  case "$1" in
+    --help) echo "$FAKE_HEAPTRACK_HELP"; exit 0 ;;
+    --record-only) viewer=""; shift ;;
+    --raw) viewer=""; raw=.raw; shift; echo "  gzip -dc < trace | $interpreter | gzip -c > trace" ;;
+  esac
+  if [ -z "$raw" ] && [ ! -f "$interpreter" ]; then
+    echo "Could not find heaptrack interpreter executable: $interpreter"
+    exit 1
+  fi
+fi
 if [ "{name}" = nsys ] && [ "$1" = stats ]; then
   if [ "$FAKE_NSYS_STATS" = fail ]; then echo "fake nsys: cannot export the report" >&2; exit 1; fi
   if [ "$FAKE_NSYS_STATS" = no-kernels ]; then /bin/cat '{no_kernels}'; exit 0; fi
@@ -2690,7 +2722,7 @@ for a in "$@"; do
   case "$prev" in
     --log-file) out="$a" ;;
     --metrics) metrics="$a" ;;
-    -o) case "{name}" in nsys) out="$a.nsys-rep" ;; ncu) out="$a.ncu-rep" ;; heaptrack) out="$a.gz" ;; esac ;;
+    -o) case "{name}" in nsys) out="$a.nsys-rep" ;; ncu) out="$a.ncu-rep" ;; heaptrack) out="$a$raw.gz" ;; esac ;;
   esac
   prev="$a"
 done
@@ -2753,6 +2785,7 @@ if [ "{name}" = heaptrack ] && [ "$1" = -o ]; then
   shift
   if [ -n "${{BASH_VERSION:-}}" ]; then shell=bash; else shell=sh; fi
   echo "heaptrack ran $client under $shell" >> '{log}'
+  if [ -x "$viewer" ]; then trap '"$viewer" "$out"' EXIT; fi
   case "$client" in /bin/false | /bin/true | /bin/sh) probe=yes ;; *) probe=no ;; esac
   case "$FAKE_HEAPTRACK:$probe" in
     drops-status-unkeyed:* | drops-status-unkeyed-benchmark:no)
@@ -3773,6 +3806,107 @@ fn run_heaptrack_whose_shell_reports_a_wrong_status_is_refused() {
         "{err}"
     );
     assert!(!log.contains("bench "), "the benchmark ran: {log}");
+}
+
+/// @test A heaptrack that records nothing is refused before anything is
+/// created or the benchmark started, so that its own status is not given as
+/// the benchmark's: one that lacks its library, which exits 1 and starts
+/// nothing, and one that leaves an empty trace.
+#[test]
+fn run_heaptrack_that_records_nothing_is_refused() {
+    for lacks_its_library in [true, false] {
+        let rig = route_rig(&["heaptrack"]);
+        if lacks_its_library {
+            write_executable(
+                &rig.dir.path().join("tools/heaptrack"),
+                "#!/bin/sh\necho 'Could not find heaptrack preload library'\nexit 1\n",
+            );
+        }
+        let (rc, stdout, err, log) = run_rig_env(
+            &rig,
+            &["--profile", "heaptrack"],
+            &[("FAKE_WRITE", "empty")],
+        );
+        assert_eq!(rc, 1, "{stdout}{err}");
+        assert!(
+            err.contains(
+                "Error: tool not found: heaptrack records nothing here (heaptrack -o <private \
+                 folder>/probe /bin/false exited with status 1 and wrote no trace). Run it by \
+                 hand to see why; bench doctor <binary> --profile heaptrack checks it\n"
+            ),
+            "{err}"
+        );
+        assert!(!log.contains("bench "), "the benchmark ran: {log}");
+        assert!(
+            !rig.dir.path().join("bench-out").exists(),
+            "nothing may be created"
+        );
+    }
+}
+
+/// @test A heaptrack that lacks its interpreter is refused the same way where
+/// a viewer has the probe take --raw, which skips heaptrack's look for it.
+#[test]
+fn run_heaptrack_without_its_interpreter_is_refused_with_a_viewer_too() {
+    let rig = route_rig(&["heaptrack", "heaptrack_gui"]);
+    let (rc, stdout, err, log) = run_rig_env(
+        &rig,
+        &["--profile", "heaptrack"],
+        &[
+            ("FAKE_HEAPTRACK_HELP", "--raw"),
+            ("FAKE_HEAPTRACK_INTERPRETER", "/nowhere/heaptrack_interpret"),
+        ],
+    );
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains(
+            "heaptrack records nothing here (heaptrack -o <private folder>/probe /bin/false \
+             exited with status 1 and wrote no trace)"
+        ),
+        "{err}"
+    );
+    assert!(!log.contains("heaptrack_gui"), "a viewer opened: {log}");
+}
+
+/// @test With heaptrack's viewer installed beside it, no probe of bench doctor,
+/// for its text or its JSON document, or of bench run opens it: each takes the
+/// option that keeps it closed, --record-only, or --raw where heaptrack's
+/// --help names that alone, as 1.3's does. The run itself keeps heaptrack's own
+/// behaviour: the viewer opens on its trace.
+#[test]
+fn no_probe_opens_heaptracks_viewer() {
+    for (help, mode, option) in [
+        ("--raw --record-only", "", "--record-only"),
+        ("--raw", "drops-status", "--raw"),
+    ] {
+        let rig = route_rig(&["heaptrack", "heaptrack_gui"]);
+        let bench = doctor_stand_in(rig.dir.path(), HEAPTRACK_DOC);
+        let env = [("FAKE_HEAPTRACK_HELP", help), ("FAKE_HEAPTRACK", mode)];
+        let path = format!("{}/tools:/usr/bin:/bin", rig.dir.path().display());
+        for form in [&[][..], &["--json"]] {
+            let mut command = Command::new(bin());
+            command.arg("doctor").arg(&bench).args(form).envs(env);
+            let out = output_of(command.env("PATH", &path));
+            assert_eq!(out.status.code(), Some(0), "{option}: {form:?}");
+        }
+        let (rc, stdout, err, log) = run_rig_env(&rig, &["--profile", "heaptrack"], &env);
+        assert_eq!(rc, 0, "{option}: {stdout}{err}");
+        let started = |name: &str| -> Vec<&str> {
+            log.lines().filter(|line| line.starts_with(name)).collect()
+        };
+        assert_eq!(
+            started("heaptrack_gui "),
+            ["heaptrack_gui wrap=heaptrack bench-out/fake_bench.heaptrack/run.gz"],
+            "{option}: {log}"
+        );
+        assert!(
+            started("heaptrack wrap= ").iter().all(|line| {
+                line.ends_with("--help")
+                    || line.starts_with(&format!("heaptrack wrap= {option} -o "))
+            }),
+            "{option}: {log}"
+        );
+    }
 }
 
 /// @test Without bash on PATH, a heaptrack that drops its program's status is
@@ -6460,19 +6594,22 @@ fn run_heaptrack_output_folder_with_percent() {
 const DOCTOR_DOC: &str = r#"{"binary": {"frameInfo": "ok"}, "backendScope": "default-mode", "backends": [{"name": "perf", "status": "ok", "message": "perf stat counted", "hint": ""}, {"name": "offcpu", "status": "fail", "message": "missing: bpftrace not found on PATH", "hint": "apt install bpftrace"}]}
 "#;
 
-/// A stand-in benchmark whose doctor prints @p doc for --profile-check-json
-/// and a line of text for --profile-check, and appends its arguments to
-/// `argv.log` beside it; returns its path.
+/// A stand-in benchmark whose doctor prints @p doc, kept in `doc.json` beside
+/// it, for --profile-check-json and `text.txt`, a line of text, for
+/// --profile-check, and appends its arguments to `argv.log`; returns its path.
 fn doctor_stand_in(dir: &Path, doc: &str) -> PathBuf {
     let doc_file = dir.join("doc.json");
+    let text_file = dir.join("text.txt");
     std::fs::write(&doc_file, doc).expect("write the document");
+    std::fs::write(&text_file, "text doctor\n").expect("write the text");
     let bench = dir.join("doctor_bench");
     write_executable(
         &bench,
         &format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in\n  *--profile-check-json*) cat '{}' ;;\n  *--profile-check*) echo 'text doctor' ;;\nesac\n",
+            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in\n  *--profile-check-json*) cat '{}' ;;\n  *--profile-check*) cat '{}' ;;\nesac\n",
             dir.join("argv.log").display(),
-            doc_file.display()
+            doc_file.display(),
+            text_file.display()
         ),
     );
     bench
@@ -6754,6 +6891,107 @@ fn doctor_require_needs_the_requests_own_row() {
         assert_eq!(out, doc, "selected {name}: stdout is the document");
         assert!(err.contains(verdict), "selected {name}: {err}");
     }
+}
+
+/// A doctor document whose heaptrack rows, the default mode's and the
+/// request's, are ready, and whose other row is not.
+const HEAPTRACK_DOC: &str = r#"{"backends": [{"name": "heaptrack", "status": "ok", "message": "heaptrack records", "hint": ""}, {"name": "offcpu", "status": "fail", "message": "missing", "hint": ""}], "backendFailures": 1, "selected": {"name": "heaptrack", "profileArgs": "", "status": "ok", "message": "heaptrack records", "hint": ""}}
+"#;
+
+/// @test The doctor judges heaptrack as bench run uses it here. Where heaptrack
+/// drops the benchmark's exit status, the text, both JSON rows and --require
+/// say how bench run takes it from heaptrack's shell, or fail with the refusal
+/// bench run gives, which the text's count and the document's both hold. Where
+/// heaptrack passes the status through, or the binary's heaptrack row fails
+/// already, the binary's own words stand alone.
+#[test]
+fn doctor_judges_heaptrack_as_bench_run_uses_it() {
+    const TAKEN: &str = "runs under bash, whose trap takes the benchmark's status from the shell \
+         that waits on it (checked: /bin/false 1, /bin/true 0, a program ended by SIGKILL 137)";
+    const REFUSED: &str = "unusable: heaptrack exits 0 for a program that fails (heaptrack -o \
+         <private folder>/probe /bin/false exited 0), and the shell that runs it under bash did \
+         not report the status of the program it started (/bin/false: no status, not 1), so \
+         whether a benchmark passed under it cannot be known";
+    const REMEDY: &str = "Use a heaptrack that passes the exit status of the program it runs \
+         through, as heaptrack 1.5.0 does, or run the benchmark under heaptrack by hand and read \
+         whether it passed in its own output.";
+    let text = |tag: &str, fails: u32| {
+        format!(
+            "  {tag} heaptrack  heaptrack records\n  [FAIL] offcpu     missing\n\n  \
+             2 backend(s), {fails} fail.\n\n"
+        )
+    };
+    let rig = route_rig(&["heaptrack"]);
+    let bench = doctor_stand_in(rig.dir.path(), HEAPTRACK_DOC);
+    let write = |name: &str, text: &str| {
+        std::fs::write(rig.dir.path().join(name), text).expect("write what the doctor prints")
+    };
+    write("text.txt", &text("[OK]  ", 1));
+    let path = format!("{}/tools:/usr/bin:/bin", rig.dir.path().display());
+    let doctor = |mode: &str, args: &[&str]| {
+        let mut command = Command::new(bin());
+        command.arg("doctor").arg(&bench).args(args);
+        let out = output_of(command.env("PATH", &path).env("FAKE_HEAPTRACK", mode));
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        (out.status.code(), stdout)
+    };
+    let ok = |stdout: &str| (Some(0), stdout.to_string());
+
+    assert_eq!(doctor("", &[]), ok(&text("[OK]  ", 1)));
+    assert_eq!(doctor("", &["--json"]), ok(HEAPTRACK_DOC));
+    let met = ok("[require] heaptrack: OK\n");
+    assert_eq!(doctor("", &["--require", "heaptrack"]), met);
+
+    let unmet = format!(
+        "[require] heaptrack: NOT READY ({REFUSED})\n          {REMEDY}\n\
+         [require] 1 requirement(s) unmet\n"
+    );
+    for (mode, row, required, status, message, hint, failures) in [
+        (
+            "drops-status",
+            format!("[OK]   heaptrack  it {TAKEN}"),
+            met,
+            "ok",
+            format!("heaptrack records; under bench run it {TAKEN}"),
+            "",
+            1,
+        ),
+        (
+            "drops-status-unkeyed",
+            format!("[FAIL] heaptrack  {REFUSED}\n             {REMEDY}"),
+            (Some(1), unmet),
+            "fail",
+            REFUSED.to_string(),
+            REMEDY,
+            2,
+        ),
+    ] {
+        let text = text("[OK]  ", failures);
+        let added = format!("{text}  Under bench run:\n  {row}\n\n");
+        assert_eq!(doctor(mode, &[]), ok(&added), "{mode}");
+        assert_eq!(
+            doctor(mode, &["--require", "heaptrack"]),
+            required,
+            "{mode}"
+        );
+        let (code, json) = doctor(mode, &["--json"]);
+        assert_eq!(code, Some(0), "{mode}");
+        let doc: serde_json::Value = serde_json::from_str(&json).expect("one document");
+        for row in [&doc["backends"][0], &doc["selected"]] {
+            assert_eq!(row["status"], status, "{mode}");
+            assert_eq!(row["message"], *message, "{mode}");
+            assert_eq!(row["hint"], hint, "{mode}");
+        }
+        assert_eq!(doc["backendFailures"], failures, "{mode}");
+    }
+
+    let failing = HEAPTRACK_DOC
+        .replace(r#""status": "ok""#, r#""status": "fail""#)
+        .replace(r#""backendFailures": 1"#, r#""backendFailures": 2"#);
+    write("doc.json", &failing);
+    write("text.txt", &text("[FAIL]", 2));
+    assert_eq!(doctor("drops-status-unkeyed", &[]), ok(&text("[FAIL]", 2)));
+    assert_eq!(doctor("drops-status-unkeyed", &["--json"]), ok(&failing));
 }
 
 /// `bench validate <args>` with PATH set to @p path and SIGINT at its default

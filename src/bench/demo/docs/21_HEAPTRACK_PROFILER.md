@@ -420,8 +420,8 @@ of `joinV0`'s allocations are filed under `joinV0` itself (step 3).
   compressor's status, not the benchmark's, which `bench run` finds before
   each run. It then runs heaptrack's script under bash, whose trap takes the
   benchmark's status from the shell that waits on it, once three runs show
-  the trap reports a failure, a success and a kill; the doctor's heaptrack
-  row runs the same checks. The benchmark's status then decides the run as
+  the trap reports a failure, a success and a kill; `bench doctor` runs the
+  same checks. The benchmark's status then decides the run as
   under heaptrack 1.5: a benchmark that fails, crashes or is killed, also
   after its tests passed, fails it with the status that shell saw, such as
   `the benchmark exited with status 134` for an abort, after a line of

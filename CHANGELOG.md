@@ -471,6 +471,10 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- `bench run --profile heaptrack` refuses a heaptrack that records nothing,
+  such as one that lacks its library, before the benchmark starts, instead of
+  giving heaptrack's own exit status as the benchmark's.
+  ([#89](https://github.com/apexedgesystems/vernier/pull/89))
 - `make coverage` writes one report on the host C++ code of its test programs
   and their libraries, test sources aside, from its own run alone, whatever
   `GTEST_FILTER` is set to, and fails when a test fails. Read it in the build
@@ -1375,7 +1379,8 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose
   benchmark failed or crashed, with the benchmark's exit status, instead of
   reporting the run as a capture.
-  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#89](https://github.com/apexedgesystems/vernier/pull/89))
 - `make asan`, `make tsan` and `make ubsan` run named CPU-only checks in
   their own build trees, fail on any sanitizer report, and leave the debug
   build's configuration as it was.

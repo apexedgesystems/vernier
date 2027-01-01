@@ -90,8 +90,7 @@ inline constexpr int HEAPTRACK_PROBE_TIMEOUT_MS = 30000;
 
 /**
  * @brief heaptrack's arguments writing its trace into @p dir, before the
- * benchmark: the route `bench run` starts (tools/rust/src/bench/runner.rs),
- * pinned by the shared route table.
+ * benchmark, as `bench run` gives them.
  */
 std::vector<std::string> heaptrackWrapArguments(const std::string& dir);
 
@@ -106,12 +105,17 @@ bool heaptrackMapped(const std::string& mapsText);
  * @brief The heaptrack backend's readiness decision for @p request in @p ctx.
  *
  * The doctor's scopes run `heaptrack -o <private directory>/probe /bin/true`,
- * which must exit 0 and write a trace; with libtcmalloc loaded in the process
- * it is a caveat (C++ allocations do not reach heaptrack). A run reads its own
- * memory map for heaptrack's library and fails without it, printing the wrap
- * command. heaptrack takes no mode. --profile-analyze is an analysis-stage
- * error: heaptrack has no automatic analysis (heaptrack_print reads the
- * trace). On success the result's plan is a HeaptrackPlan.
+ * which must exit 0 and write a trace, then the same on /bin/false: the row
+ * of a heaptrack that exits 0 for it, as heaptrack 1.3 does, says that its
+ * exit status does not tell whether a benchmark passed. Where heaptrack_gui is
+ * installed beside heaptrack, both take the option that keeps heaptrack from
+ * opening it on their traces (--record-only, or --raw). With libtcmalloc
+ * loaded in the process it is a caveat (C++ allocations do not reach
+ * heaptrack). A run reads its own memory map for heaptrack's library and
+ * fails without it, printing the wrap command. heaptrack takes no mode.
+ * --profile-analyze is an analysis-stage error: heaptrack has no automatic
+ * analysis (heaptrack_print reads the trace). On success the result's plan is
+ * a HeaptrackPlan.
  */
 ReadinessResult checkHeaptrackRequest(const ReadinessRequest& request, const ReadinessContext& ctx);
 

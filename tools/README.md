@@ -341,11 +341,13 @@ folder holding either before anything starts; any other `%` reaches
 heaptrack as it is. heaptrack 1.5.0 passes the benchmark's exit status
 through; heaptrack 1.3's script exits with its trace compressor's status
 instead. So before a heaptrack run `bench run` runs `heaptrack -o <a private
-folder>/probe /bin/false` once, and when that exits 0 it runs heaptrack's
-script under bash, with a trap given as `BASH_ENV` that writes the status of
-the program the script starts, as the shell that waited on it read it, into
-the file `VERNIER_HEAPTRACK_STATUS` names, in a private folder; the trap
-keeps both variables from the program. First the script runs `/bin/false`,
+folder>/probe /bin/false` once. A heaptrack that writes no trace there, such
+as one that lacks its library or its interpreter, is refused before anything
+starts. When that run exits 0, `bench run` runs heaptrack's script under bash,
+with a trap given as `BASH_ENV` that writes the status of the program the
+script starts, as the shell that waited on it read it, into the file
+`VERNIER_HEAPTRACK_STATUS` names, in a private folder; the trap keeps both
+variables from the program. First the script runs `/bin/false`,
 `/bin/true` and `/bin/sh -c 'kill -KILL $$'` so, and their reports must read
 1, 0 and 137; then `bench run` says so, runs the benchmark the same way, as
 its `Running:` line shows, and takes the benchmark's status from the trap's
@@ -359,6 +361,15 @@ hold something: the run prints `[bench] <tool> wrote <file> (<n> bytes)`, and
 otherwise fails with `completion: <file> was not written` (or `is empty`).
 After one that fails, as when one of its tests does, the file is named, not
 analysed: `[bench] <tool>'s output is kept: <file> (<n> bytes)`.
+
+Where `heaptrack_gui` is installed beside it, heaptrack 1.3 and later open the
+trace in it once they have recorded, and end when it is closed. So does the
+benchmark's run, and `bench run` waits for it. The runs before it keep the
+viewer closed, with the option `heaptrack --help` names for that:
+`--record-only`, or `--raw` in heaptrack 1.3 and 1.4. `bench` looks for the
+viewer beside the `heaptrack` on PATH, links followed: behind a wrapper script
+in another folder it finds none, and the viewer opens in those runs too.
+
 When the run under ncu named metrics (a replay, or `--metrics`), `bench run`
 then reads the report back with ncu's per-kernel summary in ncu's own units,
 `ncu --import <report> --csv --print-summary per-kernel` (the summary
@@ -485,6 +496,15 @@ and prints one `[require]` line per backend: on stderr when `--json` is also
 given, so that stdout stays one document, and on stdout otherwise. A binary
 whose doctor prints no valid document is an error (exit 1).
 
+A binary's heaptrack row says whether heaptrack records here, and whether it
+passes the exit status of the program it runs through. Where it does not,
+`bench doctor` checks itself what `bench run` does about it
+([above](#run---execute-benchmark-binary)), and adds it: after the text, as a
+section `Under bench run`, and in the heaptrack rows of the JSON document,
+which `--require` and `bench validate` read. A heaptrack `bench run` refuses is
+a `[FAIL]` there, with the same words and remedy, and is one more in the count
+of backends that fail.
+
 `--profile`, `--profile-args`, `--profile-frequency`, `--profile-analyze` and
 the arguments after `--` make the request `bench run` would make of them, and
 are passed to the binary as `bench run` passes them, with the
@@ -503,21 +523,23 @@ report that never fails on them.
 **What the doctor runs, and what it costs.** To say whether each profiler can
 run here, the doctor starts most of the tools once, one after another: each
 valgrind tool and heaptrack on `/bin/true` (heaptrack also on `/bin/false`,
-which shows whether it passes its program's exit status through, and where
-it does not, three more times under bash with `bench run`'s trap), a short
+which shows whether it passes its program's exit status through), a short
 `perf stat` of its own process, the
 bpftrace and off-CPU probe scripts, and `--version` of nsys, ncu and
-compute-sanitizer. Those starts take most of its time, which depends on
+compute-sanitizer. `bench doctor` and `bench validate <binary>` start heaptrack
+on `/bin/false` once more, to know what `bench run` would do, and, where the
+status is not passed through, three more times under bash with `bench run`'s
+trap. Those starts take most of its time, which depends on
 the machine and on the tools installed; no time is promised. One run of this
 release's `bench doctor build/bin/ptests/BenchmarkCPU_PTEST` on each rig,
-timed on core 3 after one untimed run, without heaptrack's start on
+timed on core 3 after one untimed run, without heaptrack's two starts on
 `/bin/false`: on the
 [Raspberry Pi 4 rig](../src/bench/docs/rigs/RIG_PI4.md), with the governor at
 performance, 3.96 s, and 8.60 s with `BENCH_SUDO=1`, under which the
 bpftrace and off-CPU probes attach and run; on the
 [Jetson AGX Thor rig](../src/bench/docs/rigs/RIG_THOR_AGX.md), with its clocks
-left to the governor, 1.35 s, and 3.26 s with `BENCH_SUDO=1`. That start adds one
-heaptrack start: in the project's CPU image on an x86-64 laptop, with
+left to the governor, 1.35 s, and 3.26 s with `BENCH_SUDO=1`. Each of those two
+adds one heaptrack start: in the project's CPU image on an x86-64 laptop, with
 heaptrack 1.5.0, 41.9 ms (the median of 21 runs, 40.3 to 47.5 ms), as long as
 its start on `/bin/true` there. Where heaptrack does not pass the status
 through, the three runs under bash, the doctor's and those `bench run` makes
@@ -525,7 +547,10 @@ before each run, took 472 ms in all on that laptop's own heaptrack 1.3.0
 package, outside the image (the median of 21 rounds, 438 to 968 ms, with a
 load average near 13 on its 22 CPUs), where one heaptrack start on
 `/bin/true` took 207 ms. Other runs and machines take their own time. A
-benchmark run checks only its own request.
+benchmark run checks only its own request. Where `heaptrack_gui` is beside the
+`heaptrack` on PATH, the binary's doctor and `bench` each run
+`heaptrack --help` too, for the option that keeps the viewer closed in these
+starts.
 
 ### profile-all - Iterate Every Profiler
 
