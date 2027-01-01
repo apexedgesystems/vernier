@@ -125,11 +125,14 @@ if (VERNIER_BUILD_GPU)
     # nvcc names these files after the source alone, so each target keeps its
     # own, in its object folder: in one folder for all, two compiles of one
     # source write over each other's. ccache and sccache can answer a compile
-    # without running nvcc, so the option takes them out of CUDA's launcher and
-    # leaves whatever else is in it.
+    # without running nvcc, so the option takes them out of CUDA's launcher,
+    # where it can tell one from an argument, and leaves whatever else is in it.
     option(CUDA_KEEP_INTERMEDIATES "Keep nvcc's intermediate files, a folder per target" OFF)
     if (CUDA_KEEP_INTERMEDIATES)
-      list(FILTER CMAKE_CUDA_COMPILER_LAUNCHER EXCLUDE REGEX "(^|/)s?ccache$")
+      include(vernier/Cuda)
+      vernier_cuda_launcher_without_cache(
+        CMAKE_CUDA_COMPILER_LAUNCHER ${CMAKE_CUDA_COMPILER_LAUNCHER}
+      )
       set(_keep_dir "$<TARGET_PROPERTY:BINARY_DIR>/CMakeFiles/$<TARGET_PROPERTY:NAME>.dir")
       add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:--keep;--keep-dir=${_keep_dir}>")
     endif ()

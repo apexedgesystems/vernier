@@ -66,6 +66,40 @@ function (vernier_cuda_sources _target)
   endif ()
 endfunction ()
 
+# ------------------------------------------------------------------------------
+# vernier_cuda_launcher_without_cache(<out> [<word>...])
+#
+# Give a CUDA compiler launcher back without the ccache or sccache it runs: a
+# cache can answer a compile without running nvcc. Only a command is taken out,
+# the launcher's first word or the first after env, or cmake -E env, and its
+# NAME=VALUE words. An option, an assignment and every other word stay. A
+# cache's name behind another command may be an argument of that command as well
+# as a cache it runs: the launcher then comes back as given, with a warning.
+# ------------------------------------------------------------------------------
+function (vernier_cuda_launcher_without_cache _out)
+  set(_env "(([^;]*/)?cmake;-E;|[^;]*/)?env")
+  set(_assignment "[A-Za-z_][A-Za-z0-9_]*=[^;]*")
+  set(_kept "")
+  foreach (_word IN LISTS ARGN)
+    if (_word MATCHES "^(-|${_assignment})" OR NOT _word MATCHES "(^|/)s?ccache$")
+      list(APPEND _kept "${_word}")
+    elseif (NOT "${_kept}" MATCHES "^(${_env})?(;?${_assignment})*$")
+      message(
+        WARNING "CUDA_KEEP_INTERMEDIATES: '${_word}' may be a compiler cache or an argument of the "
+                "command before it, so CMAKE_CUDA_COMPILER_LAUNCHER='${ARGN}' stays as given. A "
+                "compile that a cache answers keeps no intermediate files: to have the cache taken "
+                "out, put it first in the launcher or directly behind env."
+      )
+      set(_kept "${ARGN}")
+      break()
+    endif ()
+  endforeach ()
+  set(${_out}
+      "${_kept}"
+      PARENT_SCOPE
+  )
+endfunction ()
+
 # ==============================================================================
 # NVML and CUPTI Integration
 # ==============================================================================

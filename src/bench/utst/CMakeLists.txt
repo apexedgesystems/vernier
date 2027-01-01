@@ -365,16 +365,17 @@ target_compile_options(
 )
 
 # ------------------------------------------------------------------------------
-# Build Logic Tests (3)
+# Build Logic Tests (4)
 # ------------------------------------------------------------------------------
 # Script-mode tests of configure logic; they need no toolkit and no GPU, so
 # every configuration has them, CPU-only ones included: the CUDA architecture
-# rules (unit); what vernier_add_gtest's NO_REGISTER and WORKER_SOURCES
-# register and the class labels it gives (component: a scratch project is
-# configured with this build's generator and compiler, once per case, and one
-# plain program in it is built and run); and the skip expression it gives each
-# case (component: a scratch project with GoogleTest, built from the source
-# this build fetched, is built and its cases run through CTest).
+# rules (unit); what CUDA_KEEP_INTERMEDIATES leaves of a compiler launcher
+# (unit); what vernier_add_gtest's NO_REGISTER and WORKER_SOURCES register and
+# the class labels it gives (component: a scratch project is configured with
+# this build's generator and compiler, once per case, and one plain program in
+# it is built and run); and the skip expression it gives each case (component: a
+# scratch project with GoogleTest, built from the source this build fetched, is
+# built and its cases run through CTest).
 # ------------------------------------------------------------------------------
 
 add_test(NAME CudaArchitecturesResolveTest
@@ -382,6 +383,12 @@ add_test(NAME CudaArchitecturesResolveTest
                  "${PROJECT_SOURCE_DIR}/cmake/vernier/utst/CudaArchitectures_test.cmake"
 )
 set_tests_properties(CudaArchitecturesResolveTest PROPERTIES LABELS "benchmarking;cmake;unit")
+
+add_test(NAME CudaLauncherWithoutCacheTest
+         COMMAND "${CMAKE_COMMAND}" -P
+                 "${PROJECT_SOURCE_DIR}/cmake/vernier/utst/CudaLauncher_test.cmake"
+)
+set_tests_properties(CudaLauncherWithoutCacheTest PROPERTIES LABELS "benchmarking;cmake;unit")
 
 add_test(
   NAME AddGtestNoRegisterTest

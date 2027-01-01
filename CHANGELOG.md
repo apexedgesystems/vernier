@@ -11,7 +11,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Breaking:** `CUDA_KEEP_INTERMEDIATES` is off by default. To keep nvcc's
   intermediate files, a folder per target and without ccache or sccache for
-  CUDA, configure with `-DCUDA_KEEP_INTERMEDIATES=ON`.
+  CUDA, configure with `-DCUDA_KEEP_INTERMEDIATES=ON`; a launcher that may run
+  such a cache through another command than `env` stays as given, with a
+  warning.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84),
   [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - **Breaking:** `perf_watchdog::handler(int)` is gone, because the watchdog no
