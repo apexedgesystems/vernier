@@ -376,6 +376,12 @@ store-exclusive instruction pairs (MIPS and ARM64 only): on this board, three
 identical counting runs of V0 gave totals up to 10 instructions apart without
 that hint, and the same total three times with it.
 
+Ten more times through steps 2 and 5 on this rig, the join functions and the
+allocator counted the same in both runs. `memcpy` did eight times. The other two
+times the number of processes changed between the runs, and `memcpy` moved with
+it, by 48 instructions a process: libbench's probes read `/proc`
+([What Should Reproduce](#what-should-reproduce)).
+
 ## What Should Reproduce
 
 | Reading                                   | On this rig                                                    | Elsewhere                                                                   |
@@ -383,7 +389,7 @@ that hint, and the same total three times with it.
 | V0 / V1 instructions per call (step 4)    | 33.5x: 2,128,633 against 63,576                                | same direction; the ratio depends on the compiler, its options and the CPU  |
 | the same count, run again                 | identical                                                      | identical for the same binary, machine, environment and working directory   |
 | where V0's instructions go (step 3)       | `memcpy` 38%, glibc's allocator 37%                            | the same functions; the shares depend on the C library and CPU              |
-| a profile run again (step 5)              | join functions and allocator: identical; setup and probes vary | the same                                                                    |
+| a profile run again (step 5)              | join functions, allocator: identical in ten pairs; others vary | join functions: identical; compare the rest with step 5's `diff`            |
 | V0 / V1 time (step 1)                     | 51x here; 47.8x to 55.6x over seven runs                       | tens of times in an optimized build                                         |
 | slowdown under callgrind                  | 50x (V0) and 94x (V1)                                          | tens of times                                                               |
 | call graph (`=>` lines, inclusive, calls) | wrong for this program                                         | check it against the calls the program makes before reading inclusive costs |
@@ -420,7 +426,7 @@ valgrind's callgrind runs the process, and valgrind does not run this one`,
   measured window, so the profile holds the measured calls and the harness's
   work around them and not the rest of the process: for `JoinV0` alone
   (`--gtest_filter=CallgrindProfiler.JoinV0`), about 21.35 million
-  instructions for its ten measured calls, and about 10,900 fewer with
+  instructions for its ten measured calls, and about 11,000 fewer with
   `--profile-test-timeout 0`: the watchdog's arming falls inside the window,
   most of it the dynamic linker binding the functions it calls for the first
   time. Both figures move by a thousand or so from one run to the next.
@@ -486,8 +492,8 @@ are the same binary on the same board. Both rows moved by more than their own
 spread (the `Base CV` and `Cand CV` columns, 0.1% to 2.2%): a fresh process
 measures a little differently, and over the seven runs V0's median moved by
 9.8% and V1's by 8.3%, as walkthrough 01 shows at length for its own runs. A timing moves
-between runs; step 4's instruction counts do not, and neither do step 5's for
-the join functions and the allocator.
+between runs; step 4's instruction counts do not, and neither did step 5's for
+the join functions and the allocator in ten pairs of runs.
 
 ## What Keeps This Page True
 
