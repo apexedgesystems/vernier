@@ -27,8 +27,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `null` in the JSON and as an `Option` in the Rust crate's `DeviceState`;
   earlier snapshots still load.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
-- **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
-  headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- **Breaking:** `BENCH_ABI_VERSION` is 11. Rebuild benchmarks against these
+  headers, and a GPU benchmark together with its `libbench_cuda`.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
   takes `PERF_BPF_FMT` only as `text` or `json`, in any case, or empty for
   `text`. Pass `--profile-output-dir <dir>` instead of `PERF_BPF_OUT`, and set
@@ -738,8 +740,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   asked metric its report does not hold. A run under ncu publishes no timing:
   `bench summary`, `bench compare` and `bench doctor` say so, and `--analyze`
   is refused under ncu. **Action needed:** measure performance in a run
-  without ncu, and rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 9).
+  without ncu, and rebuild benchmarks against these headers.
   ([#73](https://github.com/apexedgesystems/vernier/pull/73),
   [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - The CSV tools keep test names as written: `bench summary` and
@@ -1305,7 +1306,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   and a test that measures once keeps its name. **Migration:** re-record a
   baseline taken from a test that measured more than once, since
   `bench compare --fail-on-regression` reports its single old row missing, and
-  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 9).
+  rebuild benchmarks against these headers.
   ([#58](https://github.com/apexedgesystems/vernier/pull/58),
   [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **The end-of-run table counts rows and tests apart** -- when a test published
@@ -1403,8 +1404,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   say so on stderr; a failed write also gives the most records that can be
   missing. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - A benchmark compiled without gperftools' headers lays out `GperfProfiler` as
-  libbench does. **Action needed:** rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 9).
+  libbench does. **Action needed:** rebuild benchmarks against these headers.
   ([#77](https://github.com/apexedgesystems/vernier/pull/77),
   [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose

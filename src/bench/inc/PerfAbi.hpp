@@ -30,6 +30,12 @@
  * these headers against a library from before Profiler's last added slot and
  * requires the check to stop it.
  *
+ * So does a change to the watchdog's state, or to what it holds. The program
+ * and libbench_cuda, whose CPU baseline is measured under the same watchdog,
+ * are both compiled from its header (PerfHarness.hpp) and share its inline
+ * variables, one of each in the process: no object of them is handed across
+ * and no compared size shows them.
+ *
  * Not covered: a benchmark built from headers older than this check never
  * calls it, and one that constructs a PerfGpuCase without PERF_GPU_MAIN or the
  * GPU guard reaches libbench_cuda unchecked. The SONAME of libbench and
@@ -69,10 +75,11 @@ namespace bench {
 /// (CudaKernelBuilder, MultiGpuKernelBuilder: header code sets its members,
 /// libbench_cuda's measure() reads them), of a profiler class these headers
 /// declare (a benchmark may construct one itself, in storage of the size its
-/// headers give, through a constructor libbench runs), or of a readiness plan
-/// such a profiler takes (BpftracePlan, OffCpuPlan): added (also at the end),
-/// removed, reordered or retyped; and for every change to
-/// Profiler's virtual functions, which no compared size shows.
+/// headers give, through a constructor libbench runs), of a readiness plan
+/// such a profiler takes (BpftracePlan, OffCpuPlan), or of the watchdog's
+/// shared state (perf_watchdog's State, TimerState and inline variables):
+/// added (also at the end), removed, reordered or retyped; and for every
+/// change to Profiler's virtual functions, which no compared size shows.
 /// 3: Profiler::abortMeasure(). 4: JemallocProfiler's members;
 /// OffCpuProfiler's outcome member.
 /// 5: UnifiedMemoryProfile::h2dBytes and d2hBytes, in GpuStats.
@@ -81,7 +88,9 @@ namespace bench {
 /// (the replay metric list is one constant, REPLAY_METRICS).
 /// 8: GperfProfiler's members, the same whatever headers a benchmark sees.
 /// 9: BpftracePlan without outputDir; OffCpuPlan's PID namespace reader.
-inline constexpr std::uint32_t BENCH_ABI_VERSION = 9;
+/// 11: the watchdog records each arming for its readers (perf_watchdog's
+/// g_testName, g_profileTool, g_timeoutSecs and armed()).
+inline constexpr std::uint32_t BENCH_ABI_VERSION = 11;
 
 /// Exit status of a process ended by a failed check.
 inline constexpr int BENCH_ABI_MISMATCH_EXIT_CODE = 3;

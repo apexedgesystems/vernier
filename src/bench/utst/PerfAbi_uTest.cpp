@@ -24,6 +24,7 @@
 #include "src/bench/inc/PerfConfig.hpp"
 #include "src/bench/inc/PerfGpuConfig.hpp"
 #include "src/bench/inc/PerfGpuStats.hpp"
+#include "src/bench/inc/PerfHarness.hpp"
 #include "src/bench/inc/PerfStats.hpp"
 #include "src/bench/inc/PerfRegistry.hpp"
 #include "src/bench/inc/ProfilerBpftrace.hpp"
@@ -32,11 +33,14 @@
 #include "src/bench/inc/ProfilerNsight.hpp"
 #include "src/bench/inc/ProfilerOffCpu.hpp"
 #include "src/bench/inc/ProfilerRAPL.hpp"
+#include "src/bench/src/PerfGpuAbi.cu" // libbench_cuda's side of the check; it makes no CUDA call
 
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdint>
 
+#include <mutex>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -46,6 +50,7 @@ using vernier::bench::BENCH_ABI_MISMATCH_EXIT_CODE;
 using vernier::bench::BENCH_ABI_VERSION;
 using vernier::bench::BpftracePlan;
 using vernier::bench::checkBenchAbi;
+using vernier::bench::checkBenchGpuAbi;
 using vernier::bench::GperfProfiler;
 using vernier::bench::JemallocProfiler;
 using vernier::bench::NsightProfiler;
@@ -121,7 +126,10 @@ template <std::size_t N> void expectContiguousFromZero(const Member (&members)[N
 // benchmark is compiled with; its size is pinned with the others.
 // Version 9 dropped BpftracePlan::outputDir and gave OffCpuPlan a reader of
 // the PID namespace; both plans' sizes are pinned with the others.
-static_assert(BENCH_ABI_VERSION == 9,
+// Version 11 has the watchdog record each arming in variables the program and
+// libbench_cuda share; the sizes of the watchdog's state are pinned with the
+// others.
+static_assert(BENCH_ABI_VERSION == 11,
               "BENCH_ABI_VERSION changed: update the member bindings, tables and sizes in this "
               "file to the layout of the new version, then update this assertion");
 
@@ -191,7 +199,8 @@ TEST(PerfConfigLayoutTest, NewMembersAreAppended) {
 
 #if defined(__GLIBCXX__) && defined(__LP64__)
 /** @test On 64-bit libstdc++ the shared structs, JemallocProfiler, RAPLProfiler,
- * GperfProfiler and the bpftrace and offcpu plans have this version's sizes */
+ * GperfProfiler, the bpftrace and offcpu plans and the watchdog's state have
+ * this version's sizes */
 TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   EXPECT_EQ(sizeof(PerfConfig), 240U);
   EXPECT_EQ(sizeof(Stats), 80U);
@@ -230,6 +239,16 @@ TEST(PerfConfigLayoutTest, SizesOfThisAbiVersion) {
   // namespace reader.
   EXPECT_EQ(sizeof(BpftracePlan), 384U);
   EXPECT_EQ(sizeof(OffCpuPlan), 296U);
+  // The watchdog's state, one of each in the process: the program arms it
+  // from the header, and so does libbench_cuda around a CPU baseline. A change
+  // that moves a size fails here: raise BENCH_ABI_VERSION, then pin the new
+  // one. The mutex's own size differs between machines.
+  namespace perf_watchdog = vernier::bench::perf_watchdog;
+  EXPECT_EQ(sizeof(perf_watchdog::State), sizeof(std::mutex) + 272U);
+  EXPECT_EQ(sizeof(perf_watchdog::Armed), 196U);
+#if VERNIER_WATCHDOG_TIMER
+  EXPECT_EQ(sizeof(perf_watchdog::TimerState), 224U);
+#endif
 }
 
 /** @test The rows end with `timed`, version 7's member, true unless set otherwise */
@@ -409,6 +428,26 @@ TEST_F(BenchAbiCheckTest, VersionMismatchReportsBothSidesAndExits) {
                                "libbench that matches the benchmark's headers\\. Exiting\\.\n$";
   EXPECT_EXIT(checkBenchAbi(BENCH_ABI_VERSION + 1, sizeof(PerfConfig), sizeof(Stats)),
               ::testing::ExitedWithCode(BENCH_ABI_MISMATCH_EXIT_CODE), EXPECTED);
+}
+
+/**
+ * @test The GPU guard's check, libbench's side and then libbench_cuda's: a pair
+ * built from these headers passes; a benchmark of an earlier version, and a
+ * libbench_cuda of one, end the process with the mismatch status, all sizes
+ * being equal.
+ */
+TEST_F(BenchAbiCheckTest, GpuGuardPassesItsOwnVersionAlone) {
+  vernier::bench::ensureBenchGpuAbi();
+  const auto MESSAGE = [](std::uint32_t benchmark) {
+    return "the libbench_cuda it loaded were built from different vernier headers "
+           "\\(ABI version: benchmark " +
+           std::to_string(benchmark) + ", library " + std::to_string(BENCH_ABI_VERSION) + "\\)";
+  };
+  for (const std::uint32_t BENCHMARK : {BENCH_ABI_VERSION - 1, BENCH_ABI_VERSION + 1}) {
+    EXPECT_EXIT(
+        checkBenchGpuAbi(BENCHMARK, sizeof(PerfConfig), sizeof(PerfGpuConfig), sizeof(Stats)),
+        ::testing::ExitedWithCode(BENCH_ABI_MISMATCH_EXIT_CODE), MESSAGE(BENCHMARK));
+  }
 }
 
 /** @test A benchmark built with a smaller PerfConfig than the library reads is refused */

@@ -6,11 +6,12 @@
 # profilers that header code compiled into a benchmark calls through, so a
 # slot added to Profiler changes the interface between the two binaries
 # without changing the size of any struct the check compares. Two small
-# shared libraries stand for libbench's side (the check, PerfAbi.cpp, and a
-# profiler it builds, AbiProfilerLibrary.cpp): one built from this tree's
-# headers, one from a copy as they were before Profiler had its
-# abortMeasure() slot. One client, built from this tree's headers, is linked
-# against each.
+# shared libraries stand for the bench libraries' side (both checks, libbench's
+# PerfAbi.cpp and libbench_cuda's PerfGpuAbi.cu, and a profiler libbench builds,
+# AbiProfilerLibrary.cpp): one built from this tree's headers, one from a copy
+# as they were before Profiler had its abortMeasure() slot. One client, built
+# from this tree's headers, is linked against each and runs the check the GPU
+# guard runs.
 #
 # Targets:
 #   AbiProfilerLibraryCurrent, AbiProfilerLibraryBeforeSlot  - the libraries
