@@ -41,6 +41,56 @@ ReadinessResult heaptrackMissing() {
                          "apt install heaptrack (and optionally heaptrack-gui).");
 }
 
+/**
+ * @brief The option that keeps heaptrack's viewer closed under a probe of @p tool: heaptrack 1.3
+ * and later, once they have recorded, run the heaptrack_gui beside their script and wait for it.
+ * --record-only where `heaptrack --help` names it (1.5), else --raw (1.3, 1.4); none where there
+ * is no viewer, or for a heaptrack that names neither, which opens none.
+ */
+std::string noViewerOption(const std::string& tool, const ReadinessContext& ctx) {
+  std::error_code ec;
+  const std::filesystem::path SCRIPT = std::filesystem::canonical(tool, ec);
+  const auto VIEWER = resolveExecutable((SCRIPT.parent_path() / "heaptrack_gui").string(), ctx);
+  if (!VIEWER || !VIEWER->executable) {
+    return "";
+  }
+  const std::string HELP = runBoundedProbe({tool, "--help"}, 5000, ctx).output;
+  for (const char* OPTION : {"--record-only", "--raw"}) {
+    if (HELP.find(OPTION) != std::string::npos) {
+      return OPTION;
+    }
+  }
+  return "";
+}
+
+/// One probe: its command, as the row names it, and how it ended.
+struct HeaptrackProbe {
+  std::string command;
+  ProbeResult result;
+};
+
+/// @p tool records @p program into @p dir, with @p option (noViewerOption()).
+HeaptrackProbe runProbe(const std::string& tool, const std::string& option,
+                        const std::string& program, const std::string& dir,
+                        const ReadinessContext& ctx) {
+  std::vector<std::string> argv{tool, "-o", dir + "/probe", program};
+  if (!option.empty()) {
+    argv.insert(argv.begin() + 1, option);
+  }
+  return {tool + (option.empty() ? "" : " " + option) + " -o <private directory>/probe " + program,
+          runBoundedProbe(argv, HEAPTRACK_PROBE_TIMEOUT_MS, ctx)};
+}
+
+/// Whether the interpreter of a trace is there: @p printed, what heaptrack --raw printed, names it
+/// between the two pipes of the command that reads the trace.
+bool interpreterThere(const std::string& printed, const ReadinessContext& ctx) {
+  const std::string PIPE = " | ";
+  const std::size_t FROM = printed.find(PIPE);
+  const std::size_t TO = printed.rfind(PIPE);
+  return FROM != TO &&
+         resolveExecutable(printed.substr(FROM + PIPE.size(), TO - FROM - PIPE.size()), ctx);
+}
+
 /// What the doctor's status probe found.
 struct StatusProbe {
   /// Set when the probe could not tell: the row's result.
@@ -53,12 +103,13 @@ struct StatusProbe {
 
 /**
  * @brief The doctor's status probe: @p tool, the heaptrack the first probe
- * ran, runs /bin/false into a private directory. A heaptrack that exits 0 for
- * it drops the status of the program it runs (heaptrack 1.3's script ends
- * with its trace compressor's status; 1.5 passes the program's through); one
- * whose end cannot be read is UNUSABLE.
+ * ran, runs /bin/false into a private directory, with @p option as there. A
+ * heaptrack that exits 0 for it drops the status of the program it runs
+ * (heaptrack 1.3's script ends with its trace compressor's status; 1.5 passes
+ * the program's through); one whose end cannot be read is UNUSABLE.
  */
-StatusProbe probeStatus(const std::string& tool, const ReadinessContext& ctx) {
+StatusProbe probeStatus(const std::string& tool, const std::string& option,
+                        const ReadinessContext& ctx) {
   StatusProbe status;
   const auto FALSE_PROGRAM = resolveExecutable("/bin/false", ctx);
   if (!FALSE_PROGRAM || !FALSE_PROGRAM->executable) {
@@ -76,9 +127,8 @@ StatusProbe probeStatus(const std::string& tool, const ReadinessContext& ctx) {
                         "Check that TMPDIR (or /tmp) is writable.");
     return status;
   }
-  const std::vector<std::string> ARGV{tool, "-o", SCRATCH.path() + "/probe", FALSE_PROGRAM->path};
-  status.command = tool + " -o <private directory>/probe " + FALSE_PROGRAM->path;
-  const ProbeResult PROBE = runBoundedProbe(ARGV, HEAPTRACK_PROBE_TIMEOUT_MS, ctx);
+  const auto [COMMAND, PROBE] = runProbe(tool, option, FALSE_PROGRAM->path, SCRATCH.path(), ctx);
+  status.command = COMMAND;
   if (auto unseen = unobservedProbe("heaptrack's status probe, " + status.command, PROBE)) {
     status.failure = std::move(unseen);
     return status;
@@ -125,10 +175,15 @@ ReadinessResult probeHeaptrack(const ReadinessContext& ctx) {
                            "no private directory could be created for heaptrack's probe",
                            "Check that TMPDIR (or /tmp) is writable.");
   }
-  const std::string OUTPUT = SCRATCH.path() + "/probe";
-  const std::vector<std::string> ARGV{TOOL->path, "-o", OUTPUT, TRUE_PROGRAM->path};
-  const std::string COMMAND = TOOL->path + " -o <private directory>/probe " + TRUE_PROGRAM->path;
-  const ProbeResult PROBE = runBoundedProbe(ARGV, HEAPTRACK_PROBE_TIMEOUT_MS, ctx);
+  const std::string OPTION = noViewerOption(TOOL->path, ctx);
+  HeaptrackProbe probe = runProbe(TOOL->path, OPTION, TRUE_PROGRAM->path, SCRATCH.path(), ctx);
+  if (OPTION == "--raw" && probe.result.succeeded() &&
+      !interpreterThere(probe.result.output, ctx)) {
+    // --raw skips heaptrack's own look for its interpreter; without the option heaptrack names
+    // the one it lacks and stops before it opens its viewer.
+    probe = runProbe(TOOL->path, "", TRUE_PROGRAM->path, SCRATCH.path(), ctx);
+  }
+  const auto& [COMMAND, PROBE] = probe;
   if (auto unseen = unobservedProbe("heaptrack's probe, " + COMMAND, PROBE)) {
     return *unseen;
   }
@@ -140,11 +195,11 @@ ReadinessResult probeHeaptrack(const ReadinessContext& ctx) {
                            "Run heaptrack /bin/true by hand to see why; reinstall heaptrack if its "
                            "libraries are missing.");
   }
-  // heaptrack appends the suffix of the compression it was built with.
-  for (const char* SUFFIX : {".zst", ".gz"}) {
+  // heaptrack appends the suffix of the compression it was built with, after .raw with --raw.
+  for (const char* SUFFIX : {".zst", ".gz", ".raw.zst", ".raw.gz"}) {
     std::error_code ec;
-    if (std::filesystem::file_size(OUTPUT + SUFFIX, ec) > 0 && !ec) {
-      const StatusProbe STATUS = probeStatus(TOOL->path, ctx);
+    if (std::filesystem::file_size(SCRATCH.path() + "/probe" + SUFFIX, ec) > 0 && !ec) {
+      const StatusProbe STATUS = probeStatus(TOOL->path, OPTION, ctx);
       if (STATUS.failure) {
         return *STATUS.failure;
       }

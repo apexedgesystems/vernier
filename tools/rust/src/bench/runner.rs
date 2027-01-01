@@ -36,8 +36,8 @@ use anstream::println;
 
 use super::workflow::canonical_backend;
 use super::{
-    cannot, find_in_path, lookup_in_path, BenchmarkExit, Error, InPath, PrivateDir, ProfileFailure,
-    SanitizerFailure,
+    cannot, find_in_path, is_executable, lookup_in_path, BenchmarkExit, Error, InPath, PrivateDir,
+    ProfileFailure, SanitizerFailure,
 };
 
 /// Exit status of a benchmark whose tests passed and whose requested profile
@@ -172,10 +172,11 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
         })?,
         _ => None,
     };
-    if shell_status.is_some() {
+    if let Some(ref shell) = shell_status {
         println!(
             "[bench] heaptrack does not pass the benchmark's exit status through \
-             ({HEAPTRACK_PROBE} exited 0): it {}",
+             ({} exited 0): it {}",
+            shell.probe,
             status_from_shell()
         );
     }
@@ -913,6 +914,8 @@ struct ShellStatus {
     folder: PrivateDir,
     /// heaptrack's script, as PATH finds it: bash runs it by this path.
     heaptrack: PathBuf,
+    /// The probe that showed heaptrack drops the status, as messages name it.
+    probe: String,
 }
 
 impl ShellStatus {
@@ -920,25 +923,26 @@ impl ShellStatus {
     /// on this host; `None` for one that passes it through
     /// (`heaptrack_drops_status`).
     fn needed() -> Result<Option<Self>, Refusal> {
-        if heaptrack_drops_status()? {
-            Self::confirmed().map(Some)
+        let option = no_viewer_option();
+        if heaptrack_drops_status(option)? {
+            Self::confirmed(option).map(Some)
         } else {
             Ok(None)
         }
     }
 
-    /// The report, set up and confirmed on this host: heaptrack's script runs
-    /// each of `SHELL_CHECKS` under bash with the trap, as owned runs, and
-    /// each report must hold the status the check names. Without bash on
-    /// PATH, with a report that does not, or with a check that cannot start or
-    /// does not end within `HEAPTRACK_PROBE_BOUND`, heaptrack is refused before
-    /// anything is created or started, naming what the check saw and the
-    /// remedy.
-    fn confirmed() -> Result<Self, Refusal> {
+    /// The report, set up and confirmed on this host: heaptrack's script, with
+    /// @p option (`no_viewer_option`), runs each of `SHELL_CHECKS` under bash
+    /// with the trap, as owned runs, and each report must hold the status the
+    /// check names. Without bash on PATH, with a report that does not, or with
+    /// a check that cannot start or does not end within
+    /// `HEAPTRACK_PROBE_BOUND`, heaptrack is refused before anything is created
+    /// or started, naming what the check saw and the remedy.
+    fn confirmed(option: Option<&str>) -> Result<Self, Refusal> {
+        let probe = probe_named("heaptrack", option, "/bin/false");
         let refusal = |what: String, remedy: String| Refusal {
             why: format!(
-                "heaptrack exits 0 for a program that fails ({HEAPTRACK_PROBE} exited 0), and \
-                 {what}"
+                "heaptrack exits 0 for a program that fails ({probe} exited 0), and {what}"
             ),
             remedy,
         };
@@ -963,24 +967,23 @@ impl ShellStatus {
         let shell = ShellStatus {
             folder,
             heaptrack: find_in_path("heaptrack").unwrap_or_else(|| "heaptrack".into()),
+            probe: probe.clone(),
         };
         for (n, check) in SHELL_CHECKS.iter().enumerate() {
             let report = shell.folder.path().join(format!("check-{n}"));
             let mut command = Command::new("bash");
             command
                 .arg(&shell.heaptrack)
+                .args(option)
                 .arg("-o")
                 .arg(shell.folder.path().join(format!("probe-{n}")))
                 .arg(check.program)
                 .args(check.args)
                 .envs(shell.env_for(&report));
-            let what = format!(
-                "bash {} -o <private folder>/probe {}",
-                shell.heaptrack.display(),
-                std::iter::once(check.program)
-                    .chain(check.args.iter().copied())
-                    .collect::<Vec<_>>()
-                    .join(" ")
+            let what = probe_named(
+                &format!("bash {}", shell.heaptrack.display()),
+                option,
+                &[&[check.program], check.args].concat().join(" "),
             );
             run_to_its_end(&mut command, &what)
                 .map_err(|ended| refusal(ended, BY_HAND_REMEDY.to_string()))?;
@@ -1939,21 +1942,18 @@ fn jemalloc_preload_refusal() -> Result<Option<String>, Error> {
 /// How long heaptrack's status probe may take.
 const HEAPTRACK_PROBE_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// heaptrack's status probe, as messages name it.
-const HEAPTRACK_PROBE: &str = "heaptrack -o <private folder>/probe /bin/false";
-
 /// The remedy where a private folder cannot be made.
 const TMPDIR_REMEDY: &str = "Check that TMPDIR (or /tmp) is writable";
 
 /// The remedy where one of heaptrack's checks does not run to its end.
 const BY_HAND_REMEDY: &str = "Run it by hand to see why";
 
-/// Run one of heaptrack's checks, @p what, as an owned run: how it ended, or
-/// why it has no end: it could not start, or did not end within
-/// `HEAPTRACK_PROBE_BOUND`.
-fn run_to_its_end(command: &mut Command, what: &str) -> Result<ExitStatus, String> {
+/// Run one of heaptrack's checks, @p what, as an owned run: how it ended and
+/// what it printed on stdout, or why it has no end: it could not start, or did
+/// not end within `HEAPTRACK_PROBE_BOUND`.
+fn run_to_its_end(command: &mut Command, what: &str) -> Result<(ExitStatus, String), String> {
     match run_owned(command, what, HEAPTRACK_PROBE_BOUND) {
-        Ok(OwnedEnd::Exited(status, _, _)) => Ok(status),
+        Ok(OwnedEnd::Exited(status, stdout, _)) => Ok((status, stdout)),
         Ok(OwnedEnd::TimedOut) => Err(format!(
             "{what} did not end within {} s",
             HEAPTRACK_PROBE_BOUND.as_secs()
@@ -1962,16 +1962,41 @@ fn run_to_its_end(command: &mut Command, what: &str) -> Result<ExitStatus, Strin
     }
 }
 
+/// The option that keeps heaptrack's viewer closed under a probe: heaptrack
+/// 1.3 and later, once they have recorded, run the `heaptrack_gui` beside
+/// their script and wait for it. `--record-only` where `heaptrack --help`
+/// names it (1.5), else `--raw` (1.3, 1.4); none where there is no viewer, or
+/// for a heaptrack that names neither, which opens none.
+fn no_viewer_option() -> Option<&'static str> {
+    let script = find_in_path("heaptrack")?.canonicalize().ok()?;
+    let viewer = fs::metadata(script.with_file_name("heaptrack_gui")).ok()?;
+    if !is_executable(&viewer) {
+        return None;
+    }
+    let mut command = Command::new("heaptrack");
+    let (_, help) = run_to_its_end(command.arg("--help"), "heaptrack --help").ok()?;
+    ["--record-only", "--raw"]
+        .into_iter()
+        .find(|option| help.contains(option))
+}
+
+/// A probe as messages name it: @p heaptrack runs @p program with @p option
+/// (`no_viewer_option`).
+fn probe_named(heaptrack: &str, option: Option<&str>, program: &str) -> String {
+    let option = option.map_or(String::new(), |option| format!(" {option}"));
+    format!("{heaptrack}{option} -o <private folder>/probe {program}")
+}
+
 /// Whether the heaptrack on PATH ends with a status of its own instead of the
 /// program's it runs: heaptrack 1.3's script exits with its trace
 /// compressor's status, 1.5 passes the program's through. The probe, an
-/// owned run, is `heaptrack -o <private folder>/probe /bin/false`, which
-/// exits 0 only under a heaptrack that drops the status; the folder goes with
-/// the probe. A probe that does not run to its end is a refusal: where the
-/// benchmark's status would come from is not known. So is one that leaves no
-/// trace: a heaptrack that lacks its library or its interpreter starts no
-/// program, and the status is its own.
-fn heaptrack_drops_status() -> Result<bool, Refusal> {
+/// owned run, is `heaptrack [<option>] -o <private folder>/probe /bin/false`,
+/// @p option being `no_viewer_option`'s; it exits 0 only under a heaptrack
+/// that drops the status, and the folder goes with it. A probe that does not
+/// run to its end is a refusal: where the benchmark's status would come from
+/// is not known. So is one that leaves no trace: a heaptrack that lacks its
+/// library or its interpreter starts no program, and the status is its own.
+fn heaptrack_drops_status(option: Option<&str>) -> Result<bool, Refusal> {
     let refusal = |why: String, remedy: &str| Refusal {
         why: format!(
             "{why}, so whether heaptrack passes the benchmark's exit status through is not known"
@@ -1984,24 +2009,33 @@ fn heaptrack_drops_status() -> Result<bool, Refusal> {
             TMPDIR_REMEDY,
         )
     })?;
+    let probe = probe_named("heaptrack", option, "/bin/false");
     let mut command = Command::new("heaptrack");
     command
+        .args(option)
         .arg("-o")
         .arg(folder.path().join("probe"))
         .arg("/bin/false");
-    let status = run_to_its_end(&mut command, HEAPTRACK_PROBE)
-        .map_err(|ended| refusal(ended, BY_HAND_REMEDY))?;
-    let recorded = ["probe.zst", "probe.gz"]
+    let (status, printed) =
+        run_to_its_end(&mut command, &probe).map_err(|ended| refusal(ended, BY_HAND_REMEDY))?;
+    let recorded = ["probe.zst", "probe.gz", "probe.raw.zst", "probe.raw.gz"]
         .iter()
         .any(|trace| fs::metadata(folder.path().join(trace)).is_ok_and(|meta| meta.len() > 0));
     if !recorded {
         return Err(Refusal {
             why: format!(
-                "heaptrack records nothing here ({HEAPTRACK_PROBE} {} and wrote no trace)",
+                "heaptrack records nothing here ({probe} {} and wrote no trace)",
                 describe_status(status)
             ),
             remedy: BY_HAND_REMEDY.to_string(),
         });
+    }
+    // --raw skips heaptrack's own look for its interpreter; the command it
+    // prints names it between two pipes. Without the option, a heaptrack that
+    // lacks it stops before it records, or opens its viewer.
+    let interpreter = printed.split(" | ").nth(1).unwrap_or_default();
+    if option == Some("--raw") && !Path::new(interpreter).is_file() {
+        return heaptrack_drops_status(None);
     }
     Ok(status.success())
 }

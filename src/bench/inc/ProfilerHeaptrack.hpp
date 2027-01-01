@@ -107,7 +107,9 @@ bool heaptrackMapped(const std::string& mapsText);
  * The doctor's scopes run `heaptrack -o <private directory>/probe /bin/true`,
  * which must exit 0 and write a trace, then the same on /bin/false: the row
  * of a heaptrack that exits 0 for it, as heaptrack 1.3 does, says that its
- * exit status does not tell whether a benchmark passed. With libtcmalloc
+ * exit status does not tell whether a benchmark passed. Where heaptrack_gui is
+ * installed beside heaptrack, both take the option that keeps heaptrack from
+ * opening it on their traces (--record-only, or --raw). With libtcmalloc
  * loaded in the process it is a caveat (C++ allocations do not reach
  * heaptrack). A run reads its own memory map for heaptrack's library and
  * fails without it, printing the wrap command. heaptrack takes no mode.

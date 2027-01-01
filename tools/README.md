@@ -361,6 +361,13 @@ hold something: the run prints `[bench] <tool> wrote <file> (<n> bytes)`, and
 otherwise fails with `completion: <file> was not written` (or `is empty`).
 After one that fails, as when one of its tests does, the file is named, not
 analysed: `[bench] <tool>'s output is kept: <file> (<n> bytes)`.
+
+Where `heaptrack_gui` is installed beside it, heaptrack 1.3 and later open the
+trace in it once they have recorded, and end when it is closed. So does the
+benchmark's run, and `bench run` waits for it. The runs before it keep the
+viewer closed, with the option `heaptrack --help` names for that:
+`--record-only`, or `--raw` in heaptrack 1.3 and 1.4.
+
 When the run under ncu named metrics (a replay, or `--metrics`), `bench run`
 then reads the report back with ncu's per-kernel summary in ncu's own units,
 `ncu --import <report> --csv --print-summary per-kernel` (the summary
@@ -538,7 +545,10 @@ before each run, took 472 ms in all on that laptop's own heaptrack 1.3.0
 package, outside the image (the median of 21 rounds, 438 to 968 ms, with a
 load average near 13 on its 22 CPUs), where one heaptrack start on
 `/bin/true` took 207 ms. Other runs and machines take their own time. A
-benchmark run checks only its own request.
+benchmark run checks only its own request. None of these starts opens
+heaptrack's viewer: where `heaptrack_gui` is installed, the binary's doctor
+and `bench` each run `heaptrack --help` too, for the option that keeps it
+closed.
 
 ### profile-all - Iterate Every Profiler
 

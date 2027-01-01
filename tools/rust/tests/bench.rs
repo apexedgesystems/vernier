@@ -2654,6 +2654,21 @@ fn route_rig(programs: &[&str]) -> RouteRig {
         let script = format!(
             r#"#!/bin/sh
 echo "{name} wrap=$VERNIER_EXTERNAL_WRAP $*" >> '{log}'
+# heaptrack's options that keep its viewer closed; without them it opens the
+# heaptrack_gui beside it once it has recorded, as its script does at its end.
+if [ "{name}" = heaptrack ]; then
+  viewer="${{0%/*}}/heaptrack_gui"
+  interpreter="${{FAKE_HEAPTRACK_INTERPRETER:-$0}}"
+  case "$1" in
+    --help) echo "$FAKE_HEAPTRACK_HELP"; exit 0 ;;
+    --record-only) viewer=""; shift ;;
+    --raw) viewer=""; raw=.raw; shift; echo "  gzip -dc < trace | $interpreter | gzip -c > trace" ;;
+  esac
+  if [ -z "$raw" ] && [ ! -f "$interpreter" ]; then
+    echo "Could not find heaptrack interpreter executable: $interpreter"
+    exit 1
+  fi
+fi
 if [ "{name}" = nsys ] && [ "$1" = stats ]; then
   if [ "$FAKE_NSYS_STATS" = fail ]; then echo "fake nsys: cannot export the report" >&2; exit 1; fi
   if [ "$FAKE_NSYS_STATS" = no-kernels ]; then /bin/cat '{no_kernels}'; exit 0; fi
@@ -2701,7 +2716,7 @@ for a in "$@"; do
   case "$prev" in
     --log-file) out="$a" ;;
     --metrics) metrics="$a" ;;
-    -o) case "{name}" in nsys) out="$a.nsys-rep" ;; ncu) out="$a.ncu-rep" ;; heaptrack) out="$a.gz" ;; esac ;;
+    -o) case "{name}" in nsys) out="$a.nsys-rep" ;; ncu) out="$a.ncu-rep" ;; heaptrack) out="$a$raw.gz" ;; esac ;;
   esac
   prev="$a"
 done
@@ -2764,6 +2779,7 @@ if [ "{name}" = heaptrack ] && [ "$1" = -o ]; then
   shift
   if [ -n "${{BASH_VERSION:-}}" ]; then shell=bash; else shell=sh; fi
   echo "heaptrack ran $client under $shell" >> '{log}'
+  if [ -x "$viewer" ]; then trap '"$viewer" "$out"' EXIT; fi
   case "$client" in /bin/false | /bin/true | /bin/sh) probe=yes ;; *) probe=no ;; esac
   case "$FAKE_HEAPTRACK:$probe" in
     drops-status-unkeyed:* | drops-status-unkeyed-benchmark:no)
@@ -3818,6 +3834,71 @@ fn run_heaptrack_that_records_nothing_is_refused() {
         assert!(
             !rig.dir.path().join("bench-out").exists(),
             "nothing may be created"
+        );
+    }
+}
+
+/// @test A heaptrack that lacks its interpreter is refused the same way where
+/// a viewer has the probe take --raw, which skips heaptrack's look for it.
+#[test]
+fn run_heaptrack_without_its_interpreter_is_refused_with_a_viewer_too() {
+    let rig = route_rig(&["heaptrack", "heaptrack_gui"]);
+    let (rc, stdout, err, log) = run_rig_env(
+        &rig,
+        &["--profile", "heaptrack"],
+        &[
+            ("FAKE_HEAPTRACK_HELP", "--raw"),
+            ("FAKE_HEAPTRACK_INTERPRETER", "/nowhere/heaptrack_interpret"),
+        ],
+    );
+    assert_eq!(rc, 1, "{stdout}{err}");
+    assert!(
+        err.contains(
+            "heaptrack records nothing here (heaptrack -o <private folder>/probe /bin/false \
+             exited with status 1 and wrote no trace)"
+        ),
+        "{err}"
+    );
+    assert!(!log.contains("heaptrack_gui"), "a viewer opened: {log}");
+}
+
+/// @test With heaptrack's viewer installed beside it, no probe of bench doctor,
+/// for its text or its JSON document, or of bench run opens it: each takes the
+/// option that keeps it closed, --record-only, or --raw where heaptrack's
+/// --help names that alone, as 1.3's does. The run itself keeps heaptrack's own
+/// behaviour: the viewer opens on its trace.
+#[test]
+fn no_probe_opens_heaptracks_viewer() {
+    for (help, mode, option) in [
+        ("--raw --record-only", "", "--record-only"),
+        ("--raw", "drops-status", "--raw"),
+    ] {
+        let rig = route_rig(&["heaptrack", "heaptrack_gui"]);
+        let bench = doctor_stand_in(rig.dir.path(), HEAPTRACK_DOC);
+        let env = [("FAKE_HEAPTRACK_HELP", help), ("FAKE_HEAPTRACK", mode)];
+        let path = format!("{}/tools:/usr/bin:/bin", rig.dir.path().display());
+        for form in [&[][..], &["--json"]] {
+            let mut command = Command::new(bin());
+            command.arg("doctor").arg(&bench).args(form).envs(env);
+            let out = output_of(command.env("PATH", &path));
+            assert_eq!(out.status.code(), Some(0), "{option}: {form:?}");
+        }
+        let (rc, stdout, err, log) = run_rig_env(&rig, &["--profile", "heaptrack"], &env);
+        assert_eq!(rc, 0, "{option}: {stdout}{err}");
+        let started = |name: &str| -> Vec<&str> {
+            log.lines().filter(|line| line.starts_with(name)).collect()
+        };
+        assert_eq!(
+            started("heaptrack_gui "),
+            ["heaptrack_gui wrap=heaptrack bench-out/fake_bench.heaptrack/run.gz"],
+            "{option}: {log}"
+        );
+        assert!(
+            started("heaptrack wrap= ").iter().all(|line| {
+                line.ends_with("--help")
+                    || line.starts_with(&format!("heaptrack wrap= {option} -o "))
+            }),
+            "{option}: {log}"
         );
     }
 }

@@ -848,6 +848,48 @@ TEST(HeaptrackCheck, StatusDroppedIsSaid) {
   EXPECT_EQ(dir.logLines("heaptrack ").size(), 2U) << dir.log();
 }
 
+/**
+ * @test With heaptrack's viewer installed beside it, the doctor's probes take the option that
+ * keeps heaptrack from opening it, --record-only, or --raw where its --help names that alone, as
+ * heaptrack 1.3's does, and the row names it.
+ */
+TEST(HeaptrackCheck, ProbesOpenNoViewer) {
+  for (const std::string OPTION : {"--record-only", "--raw"}) {
+    FakeToolDir dir;
+    ASSERT_TRUE(dir.ok());
+    const std::string TOOL = dir.install("fake_heaptrack.sh", "heaptrack");
+    dir.install("fake_helper.sh", "heaptrack_gui");
+    const ReadinessResult RESULT = vernier::bench::checkHeaptrackRequestWithMaps(
+        requestFor("heaptrack", ReadinessScope::DEFAULT_INVENTORY),
+        dir.context({{"FAKE_HEAPTRACK_HELP", "--raw " + OPTION}}), "");
+    EXPECT_EQ(RESULT.report.message, "heaptrack records /bin/true (probe: " + TOOL + " " + OPTION +
+                                         " -o <private directory>/probe /bin/true, which wrote "
+                                         "probe." +
+                                         (OPTION == "--raw" ? "raw." : "") + "zst)");
+    EXPECT_TRUE(dir.logLines("helper ").empty()) << "the viewer was started: " << dir.log();
+  }
+}
+
+/**
+ * @test A heaptrack that lacks its interpreter is UNUSABLE, in its own words, also where a viewer
+ * has the probe take --raw, which skips heaptrack's look for it; the viewer stays closed.
+ */
+TEST(HeaptrackCheck, MissingInterpreterFailsWithAViewerToo) {
+  FakeToolDir dir;
+  ASSERT_TRUE(dir.ok());
+  dir.install("fake_heaptrack.sh", "heaptrack");
+  dir.install("fake_helper.sh", "heaptrack_gui");
+  const ReadinessResult RESULT = vernier::bench::checkHeaptrackRequestWithMaps(
+      requestFor("heaptrack", ReadinessScope::DEFAULT_INVENTORY),
+      dir.context({{"FAKE_HEAPTRACK_MODE", "no-interpreter"}, {"FAKE_HEAPTRACK_HELP", "--raw"}}),
+      "");
+  EXPECT_EQ(RESULT.cause, ReadinessCause::UNUSABLE);
+  EXPECT_NE(RESULT.report.message.find("Could not find heaptrack interpreter executable"),
+            std::string::npos)
+      << RESULT.report.message;
+  EXPECT_TRUE(dir.logLines("helper ").empty()) << "the viewer was started: " << dir.log();
+}
+
 /** @test With libtcmalloc in the process, the doctor's heaptrack row is a caveat naming it. */
 TEST(HeaptrackCheck, TcmallocInTheProcessIsACaveat) {
   FakeToolDir dir;
