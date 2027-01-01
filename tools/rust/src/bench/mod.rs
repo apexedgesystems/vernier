@@ -331,8 +331,18 @@ pub enum InPath {
 /// `/bin:/usr/bin`, as `execvp` does; an empty entry is the current
 /// directory.
 pub fn lookup_in_path(name: &str) -> InPath {
-    let search = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
-    lookup_in(&search, name)
+    lookup_in(&search_path(), name)
+}
+
+/// Whether PATH has a regular file named `name`, with an execute bit or
+/// without one. A directory of that name is none.
+pub(crate) fn file_in_path(name: &str) -> bool {
+    std::env::split_paths(&search_path()).any(|dir| dir.join(name).is_file())
+}
+
+/// The PATH value the lookups search.
+fn search_path() -> std::ffi::OsString {
+    std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into())
 }
 
 /// @p binary as the path that starts it: a bare file name becomes

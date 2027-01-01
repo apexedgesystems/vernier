@@ -1751,39 +1751,103 @@ fn validate_without_binary_reports_facts() {
     );
 }
 
-/// @test The library's `has_failures` on the rows validate reports: true
-/// where PATH has no perf or no pprof analyzer, and false where it has both,
-/// though that perf does not run. A FAIL result alone is true.
+/// @test The library's `run_checks` and `has_failures` on a PATH of their own,
+/// in a child of this test: a missing perf or pprof analyzer is FAIL and a
+/// failure, and a directory of that name is no program. One that is there
+/// further on, that does not run or that lacks the execute bit is not missing.
+/// `bench validate` gives the same rows, WARN for FAIL, and exits 0. A result's
+/// text decides nothing.
 #[test]
 fn has_failures_where_perf_or_the_analyzer_is_missing() {
-    use vernier_rust_tools::bench::{validate::has_failures, CheckResult, CheckStatus};
+    use vernier_rust_tools::bench::validate::has_failures;
+    use vernier_rust_tools::bench::{report, run_checks, CheckResult, CheckStatus};
 
-    let result = |status, detail: &str| CheckResult {
-        label: "a tool".to_string(),
-        status,
-        detail: detail.to_string(),
-    };
-    let dir = tempfile::tempdir().expect("tempdir");
-    for (tools, missing) in [
-        (vec!["perf", "pprof"], false),
-        (vec!["perf"], true),
-        (vec!["pprof"], true),
-    ] {
-        let path = dir.path().join(tools.join("-"));
-        std::fs::create_dir(&path).expect("mkdir");
-        for tool in &tools {
-            write_executable(&path.join(tool), "#!/bin/sh\nexit 2\n");
-        }
-        let (code, out, err) = run_validate_with_path(&path, &["--json"]);
-        assert_eq!(code, 0, "{err}");
-        let rows: Vec<serde_json::Value> = serde_json::from_str(&out).expect("one JSON array");
-        let warnings = rows.iter().filter(|row| row["status"] == "warn");
-        let results: Vec<CheckResult> = warnings
-            .map(|row| result(CheckStatus::Warn, row["detail"].as_str().expect("a detail")))
-            .collect();
-        assert_eq!(has_failures(&results), missing, "{tools:?}: {out}");
+    const RESULTS: &str = "VERNIER_TEST_RESULTS_FILE"; // set for the child
+    if let Some(file) = std::env::var_os(RESULTS) {
+        let results = run_checks();
+        let json = report::validate_to_json(&results);
+        return std::fs::write(file, format!("{}\n{json}", has_failures(&results))).expect("write");
     }
-    assert!(has_failures(&[result(CheckStatus::Fail, "bad")]));
+
+    // A PATH is a list of these directories, each with one entry.
+    let root = tempfile::tempdir().expect("tempdir");
+    let entry = |dir: &str, name: &str| {
+        std::fs::create_dir(root.path().join(dir)).expect("mkdir");
+        root.path().join(dir).join(name)
+    };
+    for name in ["perf", "pprof"] {
+        write_executable(&entry(name, name), "#!/bin/sh\necho tool 1.2\n");
+        std::fs::write(entry(&format!("{name}-file"), name), "").expect("write");
+        std::fs::create_dir(entry(&format!("{name}-folder"), name)).expect("mkdir");
+    }
+    write_executable(&entry("broken-perf", "perf"), "#!/bin/sh\nexit 2\n");
+
+    for (dirs, perf, analyzer) in [
+        ("perf pprof", "ok", "ok"),
+        ("broken-perf pprof", "warn", "ok"),
+        ("pprof", "fail", "ok"),
+        ("perf", "ok", "fail"),
+        ("perf-folder pprof", "fail", "ok"),
+        ("perf pprof-folder", "ok", "fail"),
+        ("perf-folder pprof-folder perf pprof", "ok", "ok"),
+        ("perf-file pprof-file", "warn", "warn"),
+        (
+            "perf-folder pprof-folder perf-file pprof-file",
+            "warn",
+            "warn",
+        ),
+    ] {
+        let path = std::env::join_paths(dirs.split(' ').map(|dir| root.path().join(dir)));
+        let path = path.expect("join");
+        let file = root.path().join("results");
+        let child = output_of(
+            Command::new(std::env::current_exe().expect("this test binary"))
+                .args([
+                    "--exact",
+                    "has_failures_where_perf_or_the_analyzer_is_missing",
+                ])
+                .env("PATH", &path)
+                .env(RESULTS, &file),
+        );
+        assert!(child.status.success(), "{dirs}: {child:?}");
+        let text = std::fs::read_to_string(&file).expect("the child's results");
+        let (failures, json) = text.split_once('\n').expect("two parts");
+        let results: serde_json::Value = serde_json::from_str(json).expect("one JSON array");
+        assert_eq!(
+            validate_row(&results, "perf")["status"],
+            perf,
+            "{dirs}: {json}"
+        );
+        assert_eq!(
+            validate_row(&results, "gperftools")["status"],
+            analyzer,
+            "{dirs}: {json}"
+        );
+        let missing = perf == "fail" || analyzer == "fail";
+        assert_eq!(failures, missing.to_string(), "{dirs}: {json}");
+
+        let (code, out, err) = run_validate_with_path(Path::new(&path), &["--json"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            out.trim_end(),
+            json.replace("\"fail\"", "\"warn\""),
+            "{dirs}"
+        );
+    }
+
+    let judged = |status, detail: &str| {
+        let (label, detail) = ("perf".to_string(), detail.to_string());
+        has_failures(&[CheckResult {
+            label,
+            status,
+            detail,
+        }])
+    };
+    assert!(judged(CheckStatus::Fail, "no perf on this host"));
+    assert!(!judged(
+        CheckStatus::Warn,
+        "perf not found on PATH; install linux-tools-common"
+    ));
 }
 
 /// @test With a binary validate shows the host facts and the binary's own
