@@ -291,7 +291,7 @@ pub fn doctor(
         .output()
         .map_err(|e| did_not_start(&bin, e))?;
     let text = String::from_utf8_lossy(&out.stdout);
-    print!("{}", with_heaptrack_run(&text, &run));
+    anstream::print!("{}", with_heaptrack_run(&text, &run));
     Ok(out.status.code().unwrap_or(1))
 }
 

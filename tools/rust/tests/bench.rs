@@ -448,11 +448,14 @@ fn an_error_keeps_its_status_with_a_stderr_no_one_reads() {
 }
 
 /// @test A command that prints text keeps its status, its own failure's too,
-/// with a stdout no one reads.
+/// with a stdout no one reads; so does the doctor under a heaptrack that drops
+/// the benchmark's exit status, where bench prints the binary's text.
 #[test]
 fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let doctor = doctor_stand_in(dir.path(), DOCTOR_DOC);
+    let rig = route_rig(&["heaptrack"]);
+    let dir = rig.dir.path();
+    let path = format!("{}/tools:/usr/bin:/bin", dir.display());
+    let doctor = doctor_stand_in(dir, DOCTOR_DOC);
     let doctor = doctor.to_str().expect("UTF-8");
     let same = fixture("sample_bench.csv");
     let slower = fixture("sample_bench_regressed.csv");
@@ -464,6 +467,7 @@ fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
         (vec!["run", "/bin/false", "--csv", &same, "--analyze"], 1),
         (vec!["profile-summarize", "."], 0),
         (vec!["profile-summarize", "not-there"], 1),
+        (vec!["doctor", doctor], 0),
         (vec!["doctor", doctor, "--require", "perf"], 0),
         (vec!["doctor", doctor, "--require", "perf,offcpu"], 1),
         (vec!["init"], 0),
@@ -471,7 +475,8 @@ fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
         (vec!["config-validate", doctor], 1),
     ] {
         let mut command = Command::new(bin());
-        command.args(&args).current_dir(dir.path());
+        command.args(&args).current_dir(dir).env("PATH", &path);
+        command.env("FAKE_HEAPTRACK", "drops-status");
         let out = output_to(&mut command, no_one_reads(), Stdio::piped());
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(status), "{args:?}: {err}");
