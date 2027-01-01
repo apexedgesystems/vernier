@@ -49,9 +49,13 @@ pub fn percentile(values: &[f64], pct: f64) -> f64 {
 /// approximate p-value.
 ///
 /// Uses the normal approximation with continuity correction, meant for 8 or
-/// more observations a side; its variance is not corrected for ties. Returns
-/// 1.0 when either sample is empty or U lies within the correction of its mean,
-/// as with two equal samples, and NaN when a value is not finite.
+/// more observations a side; its variance is not corrected for ties. Equal
+/// observations tie, and no others do, so a change of unit that keeps them
+/// apart leaves the p-value as it is.
+///
+/// An empty sample gives 1. With both samples nonempty, a value that is not
+/// finite gives NaN. For finite values the result is 1 where U lies within 0.5,
+/// the continuity correction, of its mean, as it does for two equal samples.
 ///
 /// A results CSV holds a summary of each test's observations and not the
 /// observations, so `bench compare` does not use this test.
@@ -73,7 +77,7 @@ pub fn mann_whitney_u(a: &[f64], b: &[f64]) -> f64 {
     let mut i = 0;
     while i < combined.len() {
         let mut j = i;
-        while j < combined.len() && (combined[j].0 - combined[i].0).abs() < f64::EPSILON {
+        while j < combined.len() && combined[j].0 == combined[i].0 {
             j += 1;
         }
         let of_a = combined[i..j].iter().filter(|(_, is_a)| *is_a).count();
@@ -185,6 +189,21 @@ mod tests {
         }
     }
 
+    /// @test Equal observations tie, and only those, in any unit: 1 to 8 against
+    /// 9 to 16, and against 8 to 15 with its one tie, give the p-value worked out
+    /// with erfc, and give it again when every value is multiplied by 2^-57.
+    #[test]
+    fn mann_whitney_ties_equal_observations_alone() {
+        for unit in [1.0, 2f64.powi(-57)] {
+            let eight =
+                |first| -> Vec<f64> { (first..first + 8).map(|v| f64::from(v) * unit).collect() };
+            for (first, expected) in [(9, 0.000939), (8, 0.001131)] {
+                let p = mann_whitney_u(&eight(1), &eight(first));
+                assert!((p - expected).abs() < 1e-6, "{first}, {unit:e}: {p}");
+            }
+        }
+    }
+
     /// @test Two equal samples, of one value or of several, and an empty one
     /// beside any other give 1.
     #[test]
@@ -196,7 +215,8 @@ mod tests {
         assert_eq!(mann_whitney_u(&[f64::NAN], &[]), 1.0);
     }
 
-    /// @test A value that is not finite, in either sample, gives NaN.
+    /// @test A value that is not finite, in either of two samples that hold
+    /// values, gives NaN.
     #[test]
     fn mann_whitney_of_a_value_not_finite_is_nan() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
