@@ -366,7 +366,9 @@ Where `heaptrack_gui` is installed beside it, heaptrack 1.3 and later open the
 trace in it once they have recorded, and end when it is closed. So does the
 benchmark's run, and `bench run` waits for it. The runs before it keep the
 viewer closed, with the option `heaptrack --help` names for that:
-`--record-only`, or `--raw` in heaptrack 1.3 and 1.4.
+`--record-only`, or `--raw` in heaptrack 1.3 and 1.4. `bench` looks for the
+viewer beside the `heaptrack` on PATH, links followed: behind a wrapper script
+in another folder it finds none, and the viewer opens in those runs too.
 
 When the run under ncu named metrics (a replay, or `--metrics`), `bench run`
 then reads the report back with ncu's per-kernel summary in ncu's own units,
@@ -545,10 +547,10 @@ before each run, took 472 ms in all on that laptop's own heaptrack 1.3.0
 package, outside the image (the median of 21 rounds, 438 to 968 ms, with a
 load average near 13 on its 22 CPUs), where one heaptrack start on
 `/bin/true` took 207 ms. Other runs and machines take their own time. A
-benchmark run checks only its own request. None of these starts opens
-heaptrack's viewer: where `heaptrack_gui` is installed, the binary's doctor
-and `bench` each run `heaptrack --help` too, for the option that keeps it
-closed.
+benchmark run checks only its own request. Where `heaptrack_gui` is beside the
+`heaptrack` on PATH, the binary's doctor and `bench` each run
+`heaptrack --help` too, for the option that keeps the viewer closed in these
+starts.
 
 ### profile-all - Iterate Every Profiler
 
