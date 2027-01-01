@@ -35,10 +35,16 @@
  *   names <test> <tool>   the watchdog armed for 0.1 s with these names
  *   null-names            the watchdog armed for 0.1 s with no names
  *   disarmed              armed for 0.1 s and disarmed; then armed for 0.1 s
- *                         and, before that passes, armed again for 10 s; a
+ *                         and, before that passes, armed again for 10 s; then
+ *                         armed for 0.1 s and armed again with 0 seconds; a
  *                         wait past 0.1 s after each, with the timer's
  *                         signal blocked after a disarm so one it raised
  *                         stays pending and is named; prints "still running"
+ *   handoff               armed for 0.1 s as Watchdog.First; its expiry, held
+ *                         once the first part of its message is written, goes
+ *                         on when a second thread has armed the watchdog for
+ *                         10 s as Watchdog.Second (exits 4 if that deadline
+ *                         does not pass)
  *   fork                  the watchdog armed and disarmed here, then a child
  *                         of fork() makes a timer of its own (the timer
  *                         engine's builds) and arms the watchdog for 0.1 s
@@ -117,7 +123,8 @@
  * The program defines timer_settime() itself, where the timer engine is
  * built: each call is recorded and forwarded to the C library's, so every
  * mode runs as with the library's alone and the settime mode can print the
- * order of the calls.
+ * order of the calls. It defines write() too, which makes each call as it is
+ * given and, in the handoff mode, holds the expiry's first.
  *
  * Where the watchdog should end the program, the program waits 5 s for it,
  * then says it did not and exits 0. Where it waits for the watchdog's thread
@@ -142,6 +149,7 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -210,6 +218,33 @@ extern "C" int timer_settime(timer_t timer, int flags, const struct itimerspec* 
   return LIBRARY(timer, flags, value, old);
 }
 #endif
+
+namespace {
+
+/// The handoff mode's hold on an expiry: none, asked for, in place, over.
+enum class Hold { NONE, NEXT, HELD, RELEASED };
+std::atomic<Hold> g_hold{Hold::NONE};
+
+} // namespace
+
+/**
+ * The program's own write(), which the watchdog's expiry calls, bound to it as
+ * timer_settime() is: makes the system call, then, where the handoff mode asked
+ * for it, waits after the first write to stderr until the second arming is
+ * made. The timer engine's signal handler calls it, so nothing here is unsafe
+ * in one.
+ */
+extern "C" ssize_t write(int fd, const void* data, std::size_t size) {
+  const ssize_t WRITTEN = ::syscall(SYS_write, fd, data, size);
+  Hold asked = Hold::NEXT;
+  if (fd == STDERR_FILENO && g_hold.compare_exchange_strong(asked, Hold::HELD)) {
+    while (g_hold.load() != Hold::RELEASED) {
+      const timespec MS{0, 1000000};
+      ::nanosleep(&MS, nullptr);
+    }
+  }
+  return WRITTEN;
+}
 
 using vernier::bench::PerfCase;
 using vernier::bench::PerfConfig;
@@ -669,9 +704,31 @@ int disarmed() {
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   perf_watchdog::armFor("Watchdog.Rearmed", "perf", std::chrono::seconds(10));
   std::this_thread::sleep_for(PAST_SHORT);
+  perf_watchdog::armFor("Watchdog.Cancelled", "perf", SHORT);
+  perf_watchdog::arm("Watchdog.Cancelled", "perf", 0U);
+  std::this_thread::sleep_for(PAST_SHORT);
   perf_watchdog::disarm();
   std::puts("still running");
   return 0;
+}
+
+int handoff() {
+  g_hold.store(Hold::NEXT);
+  perf_watchdog::armFor("Watchdog.First", "perf", SHORT);
+  std::thread([] {
+    const auto UNTIL = std::chrono::steady_clock::now() + WAIT_BOUND;
+    while (g_hold.load() != Hold::HELD) {
+      if (std::chrono::steady_clock::now() >= UNTIL) {
+        std::puts("the first deadline did not pass within 2 s");
+        std::fflush(stdout);
+        ::_exit(4);
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    perf_watchdog::armFor("Watchdog.Second", "callgrind", LONG);
+    g_hold.store(Hold::RELEASED);
+  }).detach();
+  return waitForTheWatchdog();
 }
 
 int forked() {
@@ -965,6 +1022,9 @@ int main(int argc, char** argv) {
   if (MODE == "disarmed") {
     return disarmed();
   }
+  if (MODE == "handoff") {
+    return handoff();
+  }
   if (MODE == "fork") {
     return forked();
   }
@@ -989,7 +1049,7 @@ int main(int argc, char** argv) {
   std::fprintf(stderr,
                "usage: %s [--threaded] hang <flags>|hang-blocked <flags>|hang-timed <flags>|"
                "hang-joined <flags>|hang-later <flags>|later|"
-               "shorten|names <test> <tool>|null-names|disarmed|fork|signals|thread-name|"
+               "shorten|names <test> <tool>|null-names|disarmed|handoff|fork|signals|thread-name|"
                "first-signal|takeover|"
                "foreign|"
                "switch between|during|stale thread|hang|timer|no-thread <flags>|"

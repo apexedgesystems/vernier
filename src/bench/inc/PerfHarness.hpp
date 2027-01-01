@@ -8,6 +8,7 @@
  * and the PerfCase class that drives warmup/measure/teardown phases.
  */
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -20,6 +21,7 @@
 #include <ctime>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -258,16 +260,17 @@ inline constexpr const char* WATCH_THREAD = "vernier-watch";
 inline std::atomic<bool> g_armed{false};
 
 /// What the last arm() was given: the case and the profiler ("?" for a null
-/// name) and the timeout in seconds, rounded up, 0 for none; disarm() leaves
-/// them. Both engines name the case from them when a deadline passes. They are
-/// plain variables: a read on another thread beside an arm() is a data race and
-/// can get parts of two names, as can one in a signal handler that interrupts
-/// arm(). armed() is the read for those places.
+/// name), cut to 159 and 31 bytes, and the timeout in seconds, rounded up, 0
+/// for none; disarm() leaves them. They are plain variables, for a reader no
+/// arm() runs beside: a read beside one, on another thread or in a signal
+/// handler that interrupts it, can get parts of two armings. armed() is the
+/// read for those places. An expiry is not reported from them: each engine
+/// keeps the names of the deadline it has set.
 inline char g_testName[160] = {0};
 inline char g_profileTool[32] = {0};
 inline unsigned int g_timeoutSecs = 0;
 
-/// What one arm() was given, as armed() returns it.
+/// What one arm() was given, as armed() returns it, the names cut as above.
 struct Armed {
   char testName[160] = {0};
   char profileTool[32] = {0};
@@ -277,34 +280,35 @@ struct Armed {
 /// armed()'s copies of the last two armings, in words that may be loaded while
 /// they are stored, and the count of armings: the last is in slot
 /// g_arming % 2. Every access keeps the default, sequentially consistent
-/// order, on which armed()'s second look at the count relies.
+/// order, on which armed()'s second look at the count relies. That look takes
+/// the count never to come round to one value twice during a read, which would
+/// take 2^64 armings.
 inline constexpr std::size_t ARMED_WORDS = sizeof(Armed) / sizeof(std::uint32_t);
 inline std::atomic<std::uint32_t> g_slots[2][ARMED_WORDS];
-inline std::atomic<std::uint32_t> g_arming{0};
-static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
-              "a signal handler may call armed(), which needs a lock-free atomic");
+inline std::atomic<std::uint64_t> g_arming{0};
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free &&
+                  std::atomic<std::uint64_t>::is_always_lock_free,
+              "a signal handler may call armed(), which needs lock-free atomics");
 
-// Records what an arming was given. Each engine calls it with no deadline
-// running and no other arm() beside it: the timer engine in a process of one
-// thread, the thread engine under its lock. The words go to the slot the last
-// arming is not in, which armed() does not read until they are counted.
+// Records what an arming was given, for the readers of the names above and of
+// armed(). One call at a time: a process on the timer engine has one thread,
+// and the thread engine's call is under its lock. The words go to the slot the
+// last arming is not in, which armed() does not read until they are counted.
 inline void recordArming(const char* testName, const char* profileTool,
                          std::chrono::steady_clock::duration timeout) {
   Armed given;
   std::strncpy(given.testName, testName != nullptr ? testName : "?", sizeof(given.testName) - 1);
   std::strncpy(given.profileTool, profileTool != nullptr ? profileTool : "?",
                sizeof(given.profileTool) - 1);
-  if (timeout > timeout.zero()) {
-    given.timeoutSecs =
-        static_cast<unsigned int>(std::chrono::ceil<std::chrono::seconds>(timeout).count());
-  }
+  given.timeoutSecs =
+      static_cast<unsigned int>(std::chrono::ceil<std::chrono::seconds>(timeout).count());
   std::memcpy(g_testName, given.testName, sizeof(g_testName));
   std::memcpy(g_profileTool, given.profileTool, sizeof(g_profileTool));
   g_timeoutSecs = given.timeoutSecs;
 
   std::uint32_t words[ARMED_WORDS];
   std::memcpy(words, &given, sizeof(words));
-  const std::uint32_t ARMING = g_arming.load() + 1;
+  const std::uint64_t ARMING = g_arming.load() + 1;
   for (std::size_t i = 0; i < ARMED_WORDS; ++i) {
     g_slots[ARMING % 2][i].store(words[i]);
   }
@@ -312,15 +316,18 @@ inline void recordArming(const char* testName, const char* profileTool,
 }
 
 /**
- * @brief What the last arm() was given, all of it from that one call; empty
- * before the first, and unchanged by disarm(). For any thread, and for a
- * signal handler, one that interrupts arm() included.
- * @note RT-safe (lock-free, no allocation; copies again when an arm() ended
- * during its copy).
+ * @brief One consistent snapshot of what the last arm() was given: every field
+ * from that one call, the case's name cut to 159 bytes and the profiler's to
+ * 31. Empty before the first, and unchanged by disarm(). For any thread, and
+ * for a signal handler, one that interrupts arm() included.
+ * @note RT-DEPENDS on what arms beside it; lock-free and without allocation in
+ * any case. One pass when no arm() can end during the read, as in a handler
+ * that interrupts the only thread that arms. Beside a thread that keeps arming
+ * it copies again after each arm() that ended during its copy, with no bound.
  */
 [[nodiscard]] inline Armed armed() noexcept {
   std::uint32_t words[ARMED_WORDS];
-  std::uint32_t arming = 0;
+  std::uint64_t arming = 0;
   do {
     arming = g_arming.load();
     for (std::size_t i = 0; i < ARMED_WORDS; ++i) {
@@ -382,8 +389,11 @@ struct State {
   std::condition_variable changed; ///< Notified by arm() and disarm().
   bool watching = false;           ///< The thread is started.
   bool armed = false;
+  std::uint64_t arming = 0; ///< Counts arm() calls: a re-arm restarts the wait.
   std::chrono::steady_clock::time_point deadline{};
-  pid_t pid = 0; ///< The process this state belongs to.
+  char testName[160] = {0};   ///< A fixed buffer, so the expiry does not allocate.
+  char profileTool[32] = {0}; ///< Likewise.
+  pid_t pid = 0;              ///< The process this state belongs to.
 };
 
 /// This process's state: none before its first arm(), the parent's in a child of fork().
@@ -397,15 +407,15 @@ inline void watch(State* state) {
   std::unique_lock<std::mutex> lock(state->mutex);
   for (;;) {
     state->changed.wait(lock, [state] { return state->armed; });
-    const std::uint32_t ARMING = g_arming.load(); // a re-arm restarts the wait
+    const std::uint64_t ARMING = state->arming;
     const auto DEADLINE = state->deadline;
     const bool ENDED = state->changed.wait_until(
-        lock, DEADLINE, [state, ARMING] { return !state->armed || g_arming.load() != ARMING; });
+        lock, DEADLINE, [state, ARMING] { return !state->armed || state->arming != ARMING; });
     if (!ENDED) {
-      char testName[sizeof(g_testName)];
-      char profileTool[sizeof(g_profileTool)];
-      std::memcpy(testName, g_testName, sizeof(testName));
-      std::memcpy(profileTool, g_profileTool, sizeof(profileTool));
+      char testName[sizeof(state->testName)];
+      char profileTool[sizeof(state->profileTool)];
+      std::memcpy(testName, state->testName, sizeof(testName));
+      std::memcpy(profileTool, state->profileTool, sizeof(profileTool));
       lock.unlock();
       expire(testName, profileTool);
     }
@@ -472,8 +482,12 @@ inline void armThread(const char* testName, const char* profileTool,
     startWatching(state);
     state->watching = true;
   }
+  std::strncpy(state->testName, testName != nullptr ? testName : "?", sizeof(state->testName) - 1);
+  std::strncpy(state->profileTool, profileTool != nullptr ? profileTool : "?",
+               sizeof(state->profileTool) - 1);
   recordArming(testName, profileTool, timeout);
   state->deadline = std::chrono::steady_clock::now() + timeout;
+  ++state->arming;
   state->armed = DEADLINE;
   // Signalled with the lock held, as disarm() does: a race checker the
   // benchmark runs under (helgrind) then has nothing of the watchdog's to
@@ -505,7 +519,9 @@ struct TimerState {
   int signo = 0;        ///< The real-time signal taken; 0 before the first.
   bool created = false; ///< The timer exists in this process.
   timer_t timer{};
-  pid_t tid = 0; ///< The thread the timer signals: the last arming thread.
+  pid_t tid = 0;              ///< The thread the timer signals: the last arming thread.
+  char testName[160] = {0};   ///< Fixed buffers, read by the signal handler.
+  char profileTool[32] = {0}; ///< Likewise.
   /// The timer is the engine armed now: set by armTimer(), cleared by
   /// disarmTimer(). Not g_armed, which an arming on the thread sets too, so a
   /// signal an overrun left pending ends no later loop armed on the thread.
@@ -529,7 +545,7 @@ inline TimerState g_timer;
 inline void onTimer(int /*signo*/, siginfo_t* info, void* /*context*/) {
   if (info != nullptr && info->si_code == SI_TIMER && info->si_value.sival_ptr == &g_timer &&
       g_timer.armed.load(std::memory_order_acquire)) {
-    expire(g_testName, g_profileTool);
+    expire(g_timer.testName, g_timer.profileTool);
   }
 }
 
@@ -615,7 +631,9 @@ inline bool armTimer(const char* testName, const char* profileTool,
   // handler's acquire load. The handler runs on this thread.
   state.armed.store(false, std::memory_order_relaxed);
   std::atomic_signal_fence(std::memory_order_seq_cst);
-  recordArming(testName, profileTool, timeout);
+  std::strncpy(state.testName, testName != nullptr ? testName : "?", sizeof(state.testName) - 1);
+  std::strncpy(state.profileTool, profileTool != nullptr ? profileTool : "?",
+               sizeof(state.profileTool) - 1);
   std::atomic_signal_fence(std::memory_order_seq_cst);
   state.armed.store(true, std::memory_order_relaxed); // before the timer can fire
   const long long NS = std::chrono::duration_cast<std::chrono::nanoseconds>(timeout).count();
@@ -648,17 +666,23 @@ inline void disarmTimer() {
  * @brief Arm the watchdog: unless disarm() comes first, @p timeout from now
  * it writes its message naming @p testName and @p profileTool ("?" for a null
  * name) and ends the process with exit status 2. A later arming replaces the
- * deadline and the names; a timeout of zero or less cancels the deadline and
- * sets none, as alarm(0) does. The program's own alarm() is not touched. The
- * engine is chosen at each arming (see the namespace's comment). When it is the
- * thread and the thread cannot be started, throws std::system_error; nothing is
- * armed then.
+ * deadline and the names. @p timeout is taken between zero, which cancels the
+ * deadline and sets none, as alarm(0) does, and the longest arm() can be given,
+ * 4,294,967,295 s (136 years): a shorter or longer one counts as the nearer of
+ * the two, so the seconds recorded are the deadline's. The program's own
+ * alarm() is not touched. The engine is chosen at each arming (see the
+ * namespace's comment). When it is the thread and the thread cannot be started,
+ * throws std::system_error; nothing is armed then.
  */
 inline void armFor(const char* testName, const char* profileTool,
                    std::chrono::steady_clock::duration timeout) {
+  constexpr std::chrono::steady_clock::duration LONGEST =
+      std::chrono::seconds(std::numeric_limits<unsigned int>::max());
+  timeout = std::clamp(timeout, timeout.zero(), LONGEST);
 #if VERNIER_WATCHDOG_TIMER
   if (timeout > timeout.zero() && __libc_single_threaded != 0 &&
       armTimer(testName, profileTool, timeout)) {
+    recordArming(testName, profileTool, timeout);
     g_armed.store(true, std::memory_order_relaxed);
     return;
   }

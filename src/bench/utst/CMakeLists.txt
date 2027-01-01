@@ -53,8 +53,10 @@ set(UNIT_TEST_SOURCES
 # watchdog cases that start the helper program and check its protocol end to
 # end in either engine (a deadline, a re-arm, a fork, the signal mask, a
 # blocked, taken or foreign signal, a process that starts a thread, a thread
-# that cannot start, the threads of a run, its thread's name, under callgrind
-# and helgrind), whatever they take; those that check it in-process are unit.
+# that cannot start, an expiry under way, the threads of a run, its thread's
+# name, under callgrind and helgrind), whatever they take, and the one that
+# reads its record in the handler of real alarms; those that check its state
+# in-process are unit.
 # PerfContentionTest's cases are component too: they start real workers
 # and take a run through a worker that throws or cannot start (under a
 # resource limit) to the abort hook. So are five perf checks, named below,
@@ -82,7 +84,9 @@ vernier_add_gtest(
   "^PerfWatchdogTest\\.ShorterRearm(OnTheThread)?FiresAtTheNewDeadline$"
   "^PerfWatchdogTest\\.TimeoutNamesTestAndToolThenExits$"
   "^PerfWatchdogTest\\.NullNamesBecomePlaceholders$"
-  "^PerfWatchdogTest\\.DisarmAndRearmReplaceTheDeadline$"
+  "^PerfWatchdogTest\\.DisarmAndRearm(OnTheThread)?ReplaceTheDeadline$"
+  "^PerfWatchdogTest\\.ExpiryUnderWay(OnTheThread)?KeepsItsNames$"
+  "/PerfWatchdogEngineTest\\.ArmedInAHandlerIsOneArming/"
   "^PerfWatchdogTest\\.RearmBeforeADisarmStopsTheTimerFirst$"
   "^PerfWatchdogTest\\.ForkedChild(OfAThreadedProcess)?ArmsItsOwnWatchdog$"
   "^PerfWatchdogTest\\.ItsThreadTakesNoSignal$"

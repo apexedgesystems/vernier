@@ -6,8 +6,8 @@
  *  - The watchdog ends the process it guards, so each case in which it fires,
  *    or must not, runs WatchdogHelper as a child and reads how it ended.
  *  - Those children wait on real timers: 0.1 s for a direct arm, 0.3 s past
- *    a deadline that must not fire (twice in the disarm and re-arm case),
- *    and the 1 s of --profile-test-timeout 1 for the hung loops.
+ *    a deadline that must not fire (three times in the disarm and re-arm
+ *    cases), and the 1 s of --profile-test-timeout 1 for the hung loops.
  *  - The helper is single-threaded, so the watchdog takes its timer engine
  *    where it is built (VERNIER_WATCHDOG_TIMER); run with --threaded, the
  *    helper first starts a thread of its own and the watchdog takes its
@@ -17,15 +17,16 @@
  *    again: an arming the thread does not see at once is then never seen.
  *  - The helper defines timer_settime() itself, recording each call and
  *    passing it on to the C library's; one case reads the order of the timer
- *    engine's calls from it.
+ *    engine's calls from it. It defines write() too, with which two cases hold
+ *    an expiry half way through its message.
  *  - The PerfWatchdogTest cases in this process arm through a measured loop
  *    for 30 s or more and read the watchdog's flag; none waits for it.
  *  - The PerfWatchdogEngineTest cases arm in this process, each in both
- *    engines, and wait 0.2 s past a deadline that must not fire: one that
- *    fires ends the test program with exit status 2.
- *  - The cases that read armed() beside an arming do so in this process, under
- *    2,000 alarms a few microseconds in or from a second thread, for well
- *    under 0.1 s each.
+ *    engines, for 30 s or more, and read the deadline each engine has; none
+ *    waits for it.
+ *  - The cases that read armed() beside an arming do so in this process, in the
+ *    handler of 1,000 alarms (a component case, as it raises a signal) or on a
+ *    second thread, for well under 0.1 s each.
  *  - The valgrind cases run the helper through the line `bench run` writes:
  *    one four times under callgrind, under a second each; four once each,
  *    a hung loop with a thread of its own under callgrind or memcheck, about
@@ -46,7 +47,12 @@
 
 #include <gtest/gtest.h>
 
+#include <signal.h>
+#if __has_include(<sys/single_threaded.h>)
+#include <sys/single_threaded.h>
+#endif
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -62,6 +68,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -295,15 +303,45 @@ TEST(PerfWatchdogTest, NullNamesBecomePlaceholders) {
 
 /**
  * @test A watchdog disarmed before its deadline does not fire, leaves no timer
- * running (its signal, blocked past the deadline, is not pending), and a
- * re-arm replaces the deadline: the program runs past both 0.1 s deadlines and
- * exits 0.
+ * running (its signal, blocked past the deadline, is not pending), a re-arm
+ * replaces the deadline, and a re-arm with 0 seconds cancels it: the program
+ * runs past the three 0.1 s deadlines and exits 0.
  */
 TEST(PerfWatchdogTest, DisarmAndRearmReplaceTheDeadline) {
   const ProbeResult RUN = runHelper({"disarmed"});
   EXPECT_TRUE(RUN.succeeded()) << RUN.describe() << "\n" << RUN.output << RUN.errorOutput;
   EXPECT_EQ(RUN.output, "still running\n");
   EXPECT_EQ(RUN.errorOutput, "");
+}
+
+/** @test The same on the watchdog's thread */
+TEST(PerfWatchdogTest, DisarmAndRearmOnTheThreadReplaceTheDeadline) {
+  const ProbeResult RUN = runThreaded({"disarmed"});
+  EXPECT_TRUE(RUN.succeeded()) << RUN.describe() << "\n" << RUN.output << RUN.errorOutput;
+  EXPECT_EQ(RUN.output, "still running\n");
+  EXPECT_EQ(RUN.errorOutput, "");
+}
+
+/**
+ * @test An expiry under way keeps the names of its own arming: held once the
+ * first part of its message is written, while a second thread arms the
+ * watchdog for another case, it then names the first case and ends the program
+ * with exit status 2. In the single-threaded helper that is the timer's signal
+ * handler, and the second arming takes the watchdog's thread.
+ */
+TEST(PerfWatchdogTest, ExpiryUnderWayKeepsItsNames) {
+  const ProbeResult RUN = runHelper({"handoff"});
+  ASSERT_TRUE(RUN.exited) << RUN.describe() << "\n" << RUN.output << RUN.errorOutput;
+  EXPECT_EQ(RUN.exitCode, 2) << RUN.output;
+  EXPECT_EQ(RUN.errorOutput, timeoutMessage("Watchdog.First", "perf"));
+}
+
+/** @test The same where both armings are on the watchdog's thread */
+TEST(PerfWatchdogTest, ExpiryUnderWayOnTheThreadKeepsItsNames) {
+  const ProbeResult RUN = runThreaded({"handoff"});
+  ASSERT_TRUE(RUN.exited) << RUN.describe() << "\n" << RUN.output << RUN.errorOutput;
+  EXPECT_EQ(RUN.exitCode, 2) << RUN.output;
+  EXPECT_EQ(RUN.errorOutput, timeoutMessage("Watchdog.First", "perf"));
 }
 
 /**
@@ -1029,25 +1067,64 @@ TEST(PerfWatchdogTest, ThrowingCallbackTurnsTheWatchdogOff) {
 
 namespace {
 
-/// A deadline the engine cases set and then replace, cancel or disarm.
-constexpr std::chrono::milliseconds DEADLINE{150};
-
-/// Waits until DEADLINE has passed.
-void passDeadline() { std::this_thread::sleep_for(DEADLINE + std::chrono::milliseconds(50)); }
+/// Checks that the three names, and armed(), say what an arming was given.
+void expectNames(const std::string& testName, const std::string& profileTool,
+                 unsigned int timeoutSecs) {
+  const perf_watchdog::Armed ARMED = perf_watchdog::armed();
+  EXPECT_STREQ(perf_watchdog::g_testName, testName.c_str());
+  EXPECT_STREQ(perf_watchdog::g_profileTool, profileTool.c_str());
+  EXPECT_EQ(perf_watchdog::g_timeoutSecs, timeoutSecs);
+  EXPECT_STREQ(ARMED.testName, testName.c_str());
+  EXPECT_STREQ(ARMED.profileTool, profileTool.c_str());
+  EXPECT_EQ(ARMED.timeoutSecs, timeoutSecs);
+}
 
 } // namespace
 
 /**
- * The watchdog's entries in each engine: a process with one thread takes the
+ * The watchdog's entries in each engine. A process with one thread takes the
  * timer, where it is built; one that has started another takes the thread and
- * does not go back, so the single-threaded case is the first of the two.
+ * does not go back. CTest runs a case in a process of its own, its
+ * single-threaded half first; in a process that has started a thread already
+ * that half would not reach the timer, and skips.
  */
 class PerfWatchdogEngineTest : public ::testing::TestWithParam<bool> {
 protected:
   void SetUp() override {
     if (GetParam()) {
       std::thread([] {}).join(); // glibc counts the process multi-threaded from here on
+      return;
     }
+#if VERNIER_WATCHDOG_TIMER
+    if (__libc_single_threaded == 0) {
+      GTEST_SKIP() << "this process has started a thread, so it does not take the timer";
+    }
+#endif
+  }
+
+  /// Checks that the engine under test has a deadline @p secs from now, set
+  /// just before, or none for 0, and that the other engine has none.
+  static void expectDeadline(unsigned int secs) {
+    std::chrono::duration<double> timer{0};
+    std::chrono::duration<double> thread{0};
+#if VERNIER_WATCHDOG_TIMER
+    itimerspec left{};
+    if (perf_watchdog::g_timer.armed.load()) {
+      EXPECT_EQ(::timer_gettime(perf_watchdog::g_timer.timer, &left), 0);
+      timer = std::chrono::seconds(left.it_value.tv_sec) +
+              std::chrono::nanoseconds(left.it_value.tv_nsec);
+    }
+#endif
+    if (perf_watchdog::State* state = perf_watchdog::g_state.load(); state != nullptr) {
+      const std::lock_guard<std::mutex> LOCK(state->mutex);
+      if (state->armed) {
+        thread = state->deadline - std::chrono::steady_clock::now();
+      }
+    }
+    const bool TIMER = VERNIER_WATCHDOG_TIMER && !GetParam();
+    EXPECT_LE((TIMER ? timer : thread).count(), secs);
+    EXPECT_GE((TIMER ? timer : thread).count(), secs - 5.0);
+    EXPECT_EQ((TIMER ? thread : timer).count(), 0) << "the other engine has a deadline";
   }
 };
 
@@ -1063,61 +1140,45 @@ INSTANTIATE_TEST_SUITE_P(Process, PerfWatchdogEngineTest, ::testing::Bool(), [](
 TEST_P(PerfWatchdogEngineTest, ZeroSecondsCancel) {
   const auto ARM = &perf_watchdog::arm;
   ARM("Engine.Zero", "demo", 0U);
-  perf_watchdog::armFor("Engine.Cancelled", "demo", DEADLINE);
+  expectDeadline(0);
+  ARM("Engine.Cancelled", "demo", 30U);
+  expectDeadline(30);
   ARM("Engine.Zero", "demo", 0U);
-  passDeadline();
+  expectDeadline(0);
   EXPECT_TRUE(perf_watchdog::g_armed.load());
   perf_watchdog::disarm();
   EXPECT_FALSE(perf_watchdog::g_armed.load());
 }
 
-/** @test A later arming replaces the deadline: the earlier one passes and ends nothing. */
-TEST_P(PerfWatchdogEngineTest, LaterArmingReplacesTheDeadline) {
-  perf_watchdog::armFor("Engine.Replaced", "demo", DEADLINE);
-  perf_watchdog::arm("Engine.Later", "demo", 30U);
-  passDeadline();
+/** @test A later arming replaces the deadline, and a disarm leaves none. */
+TEST_P(PerfWatchdogEngineTest, RearmReplacesTheDeadlineAndDisarmStopsIt) {
+  perf_watchdog::arm("Engine.First", "demo", 30U);
+  expectDeadline(30);
+  perf_watchdog::arm("Engine.Later", "demo", 90U);
+  expectDeadline(90);
   perf_watchdog::disarm();
-}
-
-/** @test A disarmed deadline passes and ends nothing. */
-TEST_P(PerfWatchdogEngineTest, DisarmStopsTheDeadline) {
-  perf_watchdog::armFor("Engine.Disarmed", "demo", DEADLINE);
-  perf_watchdog::disarm();
-  passDeadline();
+  expectDeadline(0);
 }
 
 /**
- * @test A deadline that passes ends the process with exit status 2, naming the
- * case and the profiler. Through armFor(): the seconds entry's shortest is one
- * second, which HungLoopEndsWithStatusTwo waits for.
+ * @test The longest timeout is the seconds entry's largest count, kept whole;
+ * armFor() takes a longer one, up to the longest the clock can say, as that
+ * one, so that the seconds recorded are the deadline's.
  */
-TEST_P(PerfWatchdogEngineTest, PassedDeadlineEndsTheProcess) {
-  GTEST_FLAG_SET(death_test_style, "threadsafe"); // the child takes its engine as this process did
-  EXPECT_EXIT(
-      {
-        perf_watchdog::armFor("Engine.Passed", "demo", std::chrono::milliseconds(10));
-        for (;;) {
-          ::pause();
-        }
-      },
-      ::testing::ExitedWithCode(2), "test 'Engine.Passed' under --profile demo exceeded");
+TEST_P(PerfWatchdogEngineTest, TimeoutPastTheLongestIsTheLongest) {
+  using Timeout = std::chrono::steady_clock::duration;
+  constexpr unsigned int LONGEST = std::numeric_limits<unsigned int>::max();
+  perf_watchdog::arm("Engine.Longest", "demo", LONGEST);
+  expectDeadline(LONGEST);
+  expectNames("Engine.Longest", "demo", LONGEST);
+  constexpr Timeout EDGE = std::chrono::seconds(LONGEST);
+  for (const Timeout PAST : {EDGE + Timeout(1), EDGE + std::chrono::seconds(1), Timeout::max()}) {
+    perf_watchdog::armFor("Engine.Past", "demo", PAST);
+    expectDeadline(LONGEST);
+    expectNames("Engine.Past", "demo", LONGEST);
+  }
+  perf_watchdog::disarm();
 }
-
-namespace {
-
-/// Checks that the three names, and armed(), say what an arming was given.
-void expectNames(const std::string& testName, const std::string& profileTool,
-                 unsigned int timeoutSecs) {
-  const perf_watchdog::Armed ARMED = perf_watchdog::armed();
-  EXPECT_STREQ(perf_watchdog::g_testName, testName.c_str());
-  EXPECT_STREQ(perf_watchdog::g_profileTool, profileTool.c_str());
-  EXPECT_EQ(perf_watchdog::g_timeoutSecs, timeoutSecs);
-  EXPECT_STREQ(ARMED.testName, testName.c_str());
-  EXPECT_STREQ(ARMED.profileTool, profileTool.c_str());
-  EXPECT_EQ(ARMED.timeoutSecs, timeoutSecs);
-}
-
-} // namespace
 
 /**
  * @test The three names and armed() say what the last arming was given, and
@@ -1152,17 +1213,17 @@ constexpr perf_watchdog::Armed ARMINGS[] = {{"Engine.First", "perf", 100U},
                                             {"Suite.Second", "callgrind", 200U},
                                             {"Case.Third", "demo", 300U}};
 
-/// Arms with each of ARMINGS in turn.
-void armNext() {
+/// Each of ARMINGS in turn.
+const perf_watchdog::Armed& nextArming() {
   static std::size_t next = 0;
-  const perf_watchdog::Armed& GIVEN = ARMINGS[next++ % std::size(ARMINGS)];
-  perf_watchdog::arm(GIVEN.testName, GIVEN.profileTool, GIVEN.timeoutSecs);
+  return ARMINGS[next++ % std::size(ARMINGS)];
 }
 
-/// How many reads of armed() were none of ARMINGS.
+/// How many reads of armed() there were, and how many were none of ARMINGS.
+std::atomic<int> g_reads{0};
 std::atomic<int> g_mixedReads{0};
 
-/// Reads armed() once.
+/// Reads armed() once; a signal handler may call it.
 void readArmed() {
   const perf_watchdog::Armed READ = perf_watchdog::armed();
   if (std::none_of(std::begin(ARMINGS), std::end(ARMINGS), [&READ](const auto& given) {
@@ -1170,62 +1231,68 @@ void readArmed() {
       })) {
     g_mixedReads.fetch_add(1);
   }
-}
-
-/// What the SIGALRM handler below does, and how often it has.
-void (*g_inHandler)() = nullptr;
-std::atomic<int> g_alarmsTaken{0};
-
-void onAlarm(int /*sig*/) {
-  g_inHandler();
-  g_alarmsTaken.fetch_add(1);
-}
-
-/// Raises 1,000 alarms, each a few microseconds into repeats of @p work that
-/// go on until its handler has run @p inHandler.
-void interrupt(void (*work)(), void (*inHandler)()) {
-  g_inHandler = inHandler;
-  struct sigaction own{};
-  own.sa_handler = onAlarm;
-  own.sa_flags = SA_RESTART;
-  ::sigemptyset(&own.sa_mask);
-  struct sigaction previous{};
-  ASSERT_EQ(::sigaction(SIGALRM, &own, &previous), 0);
-  for (int i = 0; i < 1000; ++i) {
-    const int BEFORE = g_alarmsTaken.load();
-    itimerval once{};
-    once.it_value.tv_usec = 1 + i % 10;
-    ::setitimer(ITIMER_REAL, &once, nullptr);
-    while (g_alarmsTaken.load() == BEFORE) {
-      work();
-    }
-  }
-  ASSERT_EQ(::sigaction(SIGALRM, &previous, nullptr), 0);
+  g_reads.fetch_add(1);
 }
 
 } // namespace
 
 /**
- * @test armed() where the plain names cannot be read: in a signal handler that
- * interrupts arm(), and in a read that a handler interrupts to arm twice. Each
- * read is one arming, whole.
+ * @test armed() in a signal handler that interrupts arm(), where the plain
+ * names cannot be read: this thread arms until a handler that does nothing but
+ * read has run for 1,000 alarms, 20 microseconds apart, or 5 s have passed.
+ * Each read is one arming's.
  */
-TEST_P(PerfWatchdogEngineTest, ArmedIsWholeInAHandlerAndUnderOne) {
+TEST_P(PerfWatchdogEngineTest, ArmedInAHandlerIsOneArming) {
+  g_reads.store(0);
   g_mixedReads.store(0);
-  armNext();
-  interrupt(armNext, readArmed);
-  interrupt(readArmed, [] {
-    armNext();
-    armNext();
-  });
+  const auto ARM_NEXT = [] {
+    const perf_watchdog::Armed& GIVEN = nextArming();
+    perf_watchdog::arm(GIVEN.testName, GIVEN.profileTool, GIVEN.timeoutSecs);
+    return GIVEN.timeoutSecs;
+  };
+  expectDeadline(ARM_NEXT());
+
+  struct sigaction reader{};
+  reader.sa_handler = [](int) { readArmed(); };
+  reader.sa_flags = SA_RESTART;
+  ::sigemptyset(&reader.sa_mask);
+  struct sigaction previous{};
+  ASSERT_EQ(::sigaction(SIGALRM, &reader, &previous), 0);
+  sigset_t alarm; // unblocked here, in case the parent had it blocked
+  sigset_t mask;
+  ::sigemptyset(&alarm);
+  ::sigaddset(&alarm, SIGALRM);
+  EXPECT_EQ(::pthread_sigmask(SIG_UNBLOCK, &alarm, &mask), 0);
+  const itimerval EVERY{{0, 20}, {0, 20}};
+  EXPECT_EQ(::setitimer(ITIMER_REAL, &EVERY, nullptr), 0);
+
+  const auto UNTIL = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (g_reads.load() < 1000 && std::chrono::steady_clock::now() < UNTIL) {
+    ARM_NEXT();
+  }
+
+  const itimerval NEVER{};
+  EXPECT_EQ(::setitimer(ITIMER_REAL, &NEVER, nullptr), 0);
+  EXPECT_EQ(::pthread_sigmask(SIG_SETMASK, &mask, nullptr), 0);
+  EXPECT_EQ(::sigaction(SIGALRM, &previous, nullptr), 0);
   perf_watchdog::disarm();
+  EXPECT_GE(g_reads.load(), 1000) << "the alarms did not come";
   EXPECT_EQ(g_mixedReads.load(), 0);
 }
 
-/** @test The same on another thread, while this one arms. */
-TEST(PerfWatchdogTest, ArmedIsWholeOnAnotherThread) {
+/**
+ * @test armed() on another thread, beside one that records armings without a
+ * pause through the function both engines record them by: two of them can end
+ * during one read, which armed() then makes again. Each read is one arming's.
+ */
+TEST(PerfWatchdogTest, ArmedOnAnotherThreadIsOneArming) {
   g_mixedReads.store(0);
-  armNext();
+  const auto RECORD_NEXT = [] {
+    const perf_watchdog::Armed& GIVEN = nextArming();
+    perf_watchdog::recordArming(GIVEN.testName, GIVEN.profileTool,
+                                std::chrono::seconds(GIVEN.timeoutSecs));
+  };
+  RECORD_NEXT();
   std::atomic<bool> done{false};
   std::thread reader([&done] {
     for (int i = 0; i < 20000; ++i) {
@@ -1233,10 +1300,10 @@ TEST(PerfWatchdogTest, ArmedIsWholeOnAnotherThread) {
     }
     done.store(true);
   });
-  while (!done.load()) {
-    armNext();
+  // A bounded number: a read may copy again for as long as this goes on.
+  for (int i = 0; i < 1000000 && !done.load(); ++i) {
+    RECORD_NEXT();
   }
   reader.join();
-  perf_watchdog::disarm();
   EXPECT_EQ(g_mixedReads.load(), 0);
 }
