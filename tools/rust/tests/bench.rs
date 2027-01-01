@@ -448,9 +448,9 @@ fn an_error_keeps_its_status_with_a_stderr_no_one_reads() {
 }
 
 /// @test A command that prints text keeps its status, its own failure's too,
-/// with a stdout no one reads; so does the doctor with its JSON document, and
-/// under a heaptrack that drops the benchmark's exit status, where bench
-/// prints the binary's text.
+/// with a stdout no one reads; so do summary, compare and the doctor with
+/// their JSON documents, and the doctor under a heaptrack that drops the
+/// benchmark's exit status, where bench prints the binary's text.
 #[test]
 fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
     let rig = route_rig(&["heaptrack"]);
@@ -474,6 +474,12 @@ fn a_text_report_keeps_its_status_with_a_stdout_no_one_reads() {
         (vec!["doctor", doctor, "--json"], 0),
         (
             vec!["doctor", doctor, "--json", "--require", "perf,offcpu"],
+            1,
+        ),
+        (vec!["summary", &same, "--json"], 0),
+        (vec!["compare", &same, &same, "--json"], 0),
+        (
+            vec!["compare", &same, &slower, "--json", "--fail-on-regression"],
             1,
         ),
         (vec!["init"], 0),
