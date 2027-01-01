@@ -17,7 +17,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anstream::println;
 
@@ -230,13 +230,16 @@ pub(crate) fn canonical_backend(name: &str) -> &str {
 /// (`runner::effective_request`, `runner::profile_request_args`, then its
 /// other arguments after `--`), and with the start-up setting `bench run`
 /// would give the request (`runner::startup_env`) added to the binary's
-/// environment. Text mode streams the human report. `json` prints the binary's JSON document, once it parses, and
-/// nothing else on stdout (fleet capability records). `require` reads that
-/// document and exits 1 unless every named backend reports OK -- warn is not
-/// good enough for a profile lane; the requested backend is judged by the
-/// document's `selected` row, the others by their default-mode rows. Its
-/// verdict lines go to stderr with `json`, to stdout without it. A document
-/// that does not parse is an error.
+/// environment. Text mode streams the human report; where heaptrack drops the
+/// benchmark's exit status, it prints the report once the binary has ended,
+/// with what `bench run` does about it (`with_heaptrack_run`). `json` prints
+/// the binary's JSON document, once it parses, with the same in its heaptrack
+/// rows (`add_heaptrack_run`), and nothing else on stdout (fleet capability
+/// records). `require` reads that document and exits 1 unless every named
+/// backend reports OK -- warn is not good enough for a profile lane; the
+/// requested backend is judged by the document's `selected` row, the others by
+/// their default-mode rows. Its verdict lines go to stderr with `json`, to
+/// stdout without it. A document that does not parse is an error.
 pub fn doctor(
     binary: &Path,
     request: &super::runner::RunConfig,
@@ -274,13 +277,91 @@ pub fn doctor(
         }
         return Ok(verdict.status);
     }
-    let status = Command::new(&bin)
+    let mut command = Command::new(&bin);
+    command
         .arg("--profile-check")
         .args(&request_args)
-        .envs(env.iter().map(|(k, v)| (k, v)))
-        .status()
+        .envs(env.iter().map(|(k, v)| (k, v)));
+    let Some(run) = super::runner::heaptrack_run() else {
+        let status = command.status().map_err(|e| did_not_start(&bin, e))?;
+        return Ok(status.code().unwrap_or(1));
+    };
+    let out = command
+        .stderr(Stdio::inherit())
+        .output()
         .map_err(|e| did_not_start(&bin, e))?;
-    Ok(status.code().unwrap_or(1))
+    let text = String::from_utf8_lossy(&out.stdout);
+    print!("{}", with_heaptrack_run(&text, &run));
+    Ok(out.status.code().unwrap_or(1))
+}
+
+/// The doctor's report @p text with what `bench run` does where heaptrack
+/// drops the benchmark's exit status (@p run) in a section after it, by
+/// `add_heaptrack_run`'s rule: only for a heaptrack row that does not fail
+/// already, and a refusal is one more backend in the count of those that fail.
+fn with_heaptrack_run(text: &str, run: &Result<String, super::runner::Refusal>) -> String {
+    let (rows, count) = text.split_once(" backend(s), ").unwrap_or((text, ""));
+    let stands = |row: &str| {
+        row.starts_with("  [OK]   heaptrack ") || row.starts_with("  [WARN] heaptrack ")
+    };
+    if !rows.lines().any(stands) {
+        return text.to_string();
+    }
+    match run {
+        Ok(how) => format!("{text}  Under bench run:\n  [OK]   heaptrack  it {how}\n\n"),
+        Err(refusal) => {
+            let counted = count.split_once(" fail.").and_then(|(fails, rest)| {
+                let fails = fails.parse::<usize>().ok()? + 1;
+                Some(format!("{rows} backend(s), {fails} fail.{rest}"))
+            });
+            format!(
+                "{}  Under bench run:\n  [FAIL] heaptrack  unusable: {}\n             {}.\n\n",
+                counted.as_deref().unwrap_or(text),
+                refusal.why,
+                refusal.remedy
+            )
+        }
+    }
+}
+
+/// Add what `bench run` does where heaptrack drops the benchmark's exit status
+/// (`runner::heaptrack_run`) to the heaptrack rows of the doctor document
+/// @p doc that do not fail already: how it takes the status, or its refusal,
+/// which fails the row. False when nothing was added.
+fn add_heaptrack_run(doc: &mut serde_json::Value) -> bool {
+    let mut rows = Vec::new();
+    for (member, value) in doc.as_object_mut().into_iter().flatten() {
+        match (member.as_str(), value) {
+            ("backends", serde_json::Value::Array(backends)) => rows.extend(backends),
+            ("selected", row) => rows.push(row),
+            _ => {}
+        }
+    }
+    rows.retain(|row| row["name"] == "heaptrack" && row["status"] != "fail");
+    if rows.is_empty() {
+        return false;
+    }
+    let Some(run) = super::runner::heaptrack_run() else {
+        return false;
+    };
+    for row in rows {
+        match &run {
+            Ok(how) => {
+                let message = row["message"].as_str().unwrap_or_default();
+                row["message"] = format!("{message}; under bench run it {how}").into();
+            }
+            Err(refusal) => {
+                row["status"] = "fail".into();
+                row["message"] = format!("unusable: {}", refusal.why).into();
+                row["hint"] = format!("{}.", refusal.remedy).into();
+            }
+        }
+    }
+    let failed = doc["backends"].as_array().map_or(0, |rows| {
+        rows.iter().filter(|r| r["status"] == "fail").count()
+    });
+    doc["backendFailures"] = failed.into();
+    true
 }
 
 /// A spawn failure, naming the binary that did not start.
@@ -315,9 +396,10 @@ fn require_binary(binary: &Path) -> Result<PathBuf, Error> {
 
 /// Run `<binary> --profile-check-json <args>` with @p env added to its
 /// environment (the start-up setting `bench doctor` gives a request; `bench
-/// validate` adds none), and parse what it prints: the doctor's reader, shared
-/// by `bench doctor` and `bench validate <binary>`. A binary that is not a file
-/// or does not start, and output that is not a JSON document, are errors.
+/// validate` adds none), and parse what it prints, with `add_heaptrack_run`'s
+/// additions: the doctor's reader, shared by `bench doctor` and `bench validate
+/// <binary>`. A binary that is not a file or does not start, and output that is
+/// not a JSON document, are errors.
 pub(crate) fn read_doctor_document(
     binary: &Path,
     args: &[String],
@@ -330,8 +412,8 @@ pub(crate) fn read_doctor_document(
         .envs(env.iter().map(|(k, v)| (k, v)))
         .output()
         .map_err(|e| did_not_start(&bin, e))?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let value = serde_json::from_str(&text).map_err(|e| {
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut value = serde_json::from_str(&text).map_err(|e| {
         // How it ended and its last word, for a binary that could not load
         // or run its doctor.
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -349,6 +431,9 @@ pub(crate) fn read_doctor_document(
             bin.display()
         ))
     })?;
+    if add_heaptrack_run(&mut value) {
+        text = format!("{value:#}\n");
+    }
     Ok(DoctorDocument {
         text,
         value,

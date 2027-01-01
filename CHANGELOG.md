@@ -1375,7 +1375,8 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
 - Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose
   benchmark failed or crashed, with the benchmark's exit status, instead of
   reporting the run as a capture.
-  ([#77](https://github.com/apexedgesystems/vernier/pull/77))
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#89](https://github.com/apexedgesystems/vernier/pull/89))
 - `make asan`, `make tsan` and `make ubsan` run named CPU-only checks in
   their own build trees, fail on any sanitizer report, and leave the debug
   build's configuration as it was.

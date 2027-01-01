@@ -161,22 +161,24 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<Option<PathBuf>, Error> {
     )?;
 
     // heaptrack's exit status stands for the benchmark's (`benchmark_exit`)
-    // unless this heaptrack drops it: then heaptrack's script runs under
-    // bash, whose trap reports the status of the program the script starts
-    // (`ShellStatus`), and the run takes the benchmark's status from there.
+    // unless this heaptrack drops it: then the run takes it from heaptrack's
+    // shell, or is refused (`ShellStatus::needed`).
     let shell_status = match route {
-        Some(ref r) if r.program == "heaptrack" && heaptrack_drops_status()? => {
-            let shell = ShellStatus::confirmed()?;
-            println!(
-                "[bench] heaptrack does not pass the benchmark's exit status through \
-                 ({HEAPTRACK_PROBE} exited 0): it runs under bash, whose trap takes the \
-                 benchmark's status from the shell that waits on it (checked: {})",
-                checked_statuses()
-            );
-            Some(shell)
-        }
+        Some(ref r) if r.program == "heaptrack" => ShellStatus::needed().map_err(|refusal| {
+            Error::ToolNotFound(format!(
+                "{}. {}; bench doctor <binary> --profile heaptrack checks it",
+                refusal.why, refusal.remedy
+            ))
+        })?,
         _ => None,
     };
+    if shell_status.is_some() {
+        println!(
+            "[bench] heaptrack does not pass the benchmark's exit status through \
+             ({HEAPTRACK_PROBE} exited 0): it {}",
+            status_from_shell()
+        );
+    }
 
     // The route's folder exists and holds none of the files this run's wrap
     // will write, so what is there after the run is this run's. The
@@ -831,13 +833,11 @@ fn exit_of_code(code: i32) -> Option<BenchmarkExit> {
 
 /* ----------------------------- heaptrack's shell ----------------------------- */
 
-/// The variable that names the file the trap writes the status into:
-/// libbench's `heaptrack_status::STATUS_VARIABLE` (HeaptrackStatusTrap.hpp).
+/// The variable that names the file the trap writes the status into.
 const HEAPTRACK_STATUS_VARIABLE: &str = "VERNIER_HEAPTRACK_STATUS";
 
 /// What bash reads as it starts (BASH_ENV) when heaptrack's script runs under
-/// it; the file says what the trap does. libbench's doctor gives bash the same
-/// text (HeaptrackStatusTrap.hpp), which a C++ unit test holds to the file.
+/// it; the file says what the trap does.
 const HEAPTRACK_STATUS_TRAP: &str = include_str!("heaptrack_status.bash");
 
 /// One run the shell's report is checked with: the program heaptrack's script
@@ -873,13 +873,34 @@ const SHELL_CHECKS: [ShellCheck; 3] = [
     },
 ];
 
-/// The checks as messages name them: "/bin/false 1, /bin/true 0, ...".
-fn checked_statuses() -> String {
-    SHELL_CHECKS
+/// How a run takes the benchmark's status from heaptrack's shell, as messages
+/// say it, with the checks that showed it does: "/bin/false 1, ...".
+fn status_from_shell() -> String {
+    let checked: Vec<String> = SHELL_CHECKS
         .iter()
         .map(|check| format!("{} {}", check.name, check.status))
-        .collect::<Vec<_>>()
-        .join(", ")
+        .collect();
+    format!(
+        "runs under bash, whose trap takes the benchmark's status from the shell that waits on \
+         it (checked: {})",
+        checked.join(", ")
+    )
+}
+
+/// Why `bench run` refuses the heaptrack on PATH, and the remedy.
+pub(super) struct Refusal {
+    pub why: String,
+    pub remedy: String,
+}
+
+/// What the doctor says of `bench run --profile heaptrack` on this host: how
+/// the run takes the benchmark's status from a heaptrack that drops it, or the
+/// refusal the run gives; `None` where there is nothing to say, without a
+/// heaptrack on PATH or with one that passes the status through.
+pub(super) fn heaptrack_run() -> Option<Result<String, Refusal>> {
+    find_in_path("heaptrack")?;
+    let needed = ShellStatus::needed().transpose()?;
+    Some(needed.map(|_| status_from_shell()))
 }
 
 /// Where the shell that runs heaptrack's script under bash reports the exit
@@ -895,19 +916,31 @@ struct ShellStatus {
 }
 
 impl ShellStatus {
+    /// The report for a heaptrack that drops its program's status, confirmed
+    /// on this host; `None` for one that passes it through
+    /// (`heaptrack_drops_status`).
+    fn needed() -> Result<Option<Self>, Refusal> {
+        if heaptrack_drops_status()? {
+            Self::confirmed().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// The report, set up and confirmed on this host: heaptrack's script runs
     /// each of `SHELL_CHECKS` under bash with the trap, as owned runs, and
     /// each report must hold the status the check names. Without bash on
-    /// PATH, or with a report that does not, heaptrack is refused before
+    /// PATH, with a report that does not, or with a check that cannot start or
+    /// does not end within `HEAPTRACK_PROBE_BOUND`, heaptrack is refused before
     /// anything is created or started, naming what the check saw and the
-    /// remedy; a check that cannot start or does not end within
-    /// `HEAPTRACK_PROBE_BOUND` is an error.
-    fn confirmed() -> Result<Self, Error> {
-        let refusal = |what: String, remedy: &str| {
-            Error::ToolNotFound(format!(
+    /// remedy.
+    fn confirmed() -> Result<Self, Refusal> {
+        let refusal = |what: String, remedy: String| Refusal {
+            why: format!(
                 "heaptrack exits 0 for a program that fails ({HEAPTRACK_PROBE} exited 0), and \
-                 {what}. {remedy}; bench doctor <binary> --profile heaptrack checks it"
-            ))
+                 {what}"
+            ),
+            remedy,
         };
         let passes = "a heaptrack that passes the exit status of the program it runs through, \
                       as heaptrack 1.5.0 does";
@@ -916,21 +949,21 @@ impl ShellStatus {
                 "bash, under which bench run takes the benchmark's status from the shell that \
                  waits on it, is not on PATH"
                     .to_string(),
-                &format!("Install bash, or use {passes}"),
+                format!("Install bash, or use {passes}"),
             ));
         }
-        let Some(heaptrack) = find_in_path("heaptrack") else {
-            return Err(Error::ToolNotFound("heaptrack is not on PATH".to_string()));
-        };
         let private = |e: std::io::Error| {
-            Error::Io(std::io::Error::new(
-                e.kind(),
-                format!("a private folder for the status heaptrack's shell reports: {e}"),
-            ))
+            refusal(
+                format!("the status its shell reports has no private folder: {e}"),
+                TMPDIR_REMEDY.to_string(),
+            )
         };
         let folder = PrivateDir::create("heaptrack-status").map_err(private)?;
         fs::write(folder.path().join("trap.bash"), HEAPTRACK_STATUS_TRAP).map_err(private)?;
-        let shell = ShellStatus { folder, heaptrack };
+        let shell = ShellStatus {
+            folder,
+            heaptrack: find_in_path("heaptrack").unwrap_or_else(|| "heaptrack".into()),
+        };
         for (n, check) in SHELL_CHECKS.iter().enumerate() {
             let report = shell.folder.path().join(format!("check-{n}"));
             let mut command = Command::new("bash");
@@ -949,22 +982,8 @@ impl ShellStatus {
                     .collect::<Vec<_>>()
                     .join(" ")
             );
-            match run_owned(&mut command, &what, HEAPTRACK_PROBE_BOUND) {
-                Ok(OwnedEnd::Exited(..)) => {}
-                Ok(OwnedEnd::TimedOut) => {
-                    return Err(Error::ToolNotFound(format!(
-                        "{what} did not end within {} s, so whether the shell that runs \
-                         heaptrack reports the benchmark's exit status is not known",
-                        HEAPTRACK_PROBE_BOUND.as_secs()
-                    )))
-                }
-                Err(OwnedError::Start(e) | OwnedError::Wait(e)) => {
-                    return Err(Error::Io(std::io::Error::new(
-                        e.kind(),
-                        format!("{what}: {e}"),
-                    )))
-                }
-            }
+            run_to_its_end(&mut command, &what)
+                .map_err(|ended| refusal(ended, BY_HAND_REMEDY.to_string()))?;
             let reported = read_reported(&report);
             if reported != Some(check.status) {
                 return Err(refusal(
@@ -976,7 +995,7 @@ impl ShellStatus {
                         reported.map_or("no status".to_string(), |s| s.to_string()),
                         check.status
                     ),
-                    &format!(
+                    format!(
                         "Use {passes}, or run the benchmark under heaptrack by hand and read \
                          whether it passed in its own output"
                     ),
@@ -1923,40 +1942,54 @@ const HEAPTRACK_PROBE_BOUND: std::time::Duration = std::time::Duration::from_sec
 /// heaptrack's status probe, as messages name it.
 const HEAPTRACK_PROBE: &str = "heaptrack -o <private folder>/probe /bin/false";
 
+/// The remedy where a private folder cannot be made.
+const TMPDIR_REMEDY: &str = "Check that TMPDIR (or /tmp) is writable";
+
+/// The remedy where one of heaptrack's checks does not run to its end.
+const BY_HAND_REMEDY: &str = "Run it by hand to see why";
+
+/// Run one of heaptrack's checks, @p what, as an owned run: how it ended, or
+/// why it has no end: it could not start, or did not end within
+/// `HEAPTRACK_PROBE_BOUND`.
+fn run_to_its_end(command: &mut Command, what: &str) -> Result<ExitStatus, String> {
+    match run_owned(command, what, HEAPTRACK_PROBE_BOUND) {
+        Ok(OwnedEnd::Exited(status, _, _)) => Ok(status),
+        Ok(OwnedEnd::TimedOut) => Err(format!(
+            "{what} did not end within {} s",
+            HEAPTRACK_PROBE_BOUND.as_secs()
+        )),
+        Err(OwnedError::Start(e) | OwnedError::Wait(e)) => Err(format!("{what}: {e}")),
+    }
+}
+
 /// Whether the heaptrack on PATH ends with a status of its own instead of the
 /// program's it runs: heaptrack 1.3's script exits with its trace
 /// compressor's status, 1.5 passes the program's through. The probe, an
 /// owned run, is `heaptrack -o <private folder>/probe /bin/false`, which
 /// exits 0 only under a heaptrack that drops the status; the folder goes with
-/// the probe. A probe that cannot start, or does not end within
-/// `HEAPTRACK_PROBE_BOUND`, is an error: where the benchmark's status would
-/// come from is not known.
-fn heaptrack_drops_status() -> Result<bool, Error> {
+/// the probe. A probe that does not run to its end is a refusal: where the
+/// benchmark's status would come from is not known.
+fn heaptrack_drops_status() -> Result<bool, Refusal> {
+    let refusal = |why: String, remedy: &str| Refusal {
+        why: format!(
+            "{why}, so whether heaptrack passes the benchmark's exit status through is not known"
+        ),
+        remedy: remedy.to_string(),
+    };
     let folder = PrivateDir::create("heaptrack-probe").map_err(|e| {
-        Error::Io(std::io::Error::new(
-            e.kind(),
-            format!("a private folder for heaptrack's status probe: {e}"),
-        ))
+        refusal(
+            format!("heaptrack's status probe has no private folder: {e}"),
+            TMPDIR_REMEDY,
+        )
     })?;
     let mut command = Command::new("heaptrack");
     command
         .arg("-o")
         .arg(folder.path().join("probe"))
         .arg("/bin/false");
-    let end = run_owned(&mut command, HEAPTRACK_PROBE, HEAPTRACK_PROBE_BOUND);
-    drop(folder);
-    match end {
-        Ok(OwnedEnd::Exited(status, _, _)) => Ok(status.success()),
-        Ok(OwnedEnd::TimedOut) => Err(Error::ToolNotFound(format!(
-            "{HEAPTRACK_PROBE} did not end within {} s, so whether heaptrack passes the \
-             benchmark's exit status through is not known",
-            HEAPTRACK_PROBE_BOUND.as_secs()
-        ))),
-        Err(OwnedError::Start(e) | OwnedError::Wait(e)) => Err(Error::Io(std::io::Error::new(
-            e.kind(),
-            format!("{HEAPTRACK_PROBE}: {e}"),
-        ))),
-    }
+    run_to_its_end(&mut command, HEAPTRACK_PROBE)
+        .map(|status| status.success())
+        .map_err(|ended| refusal(ended, BY_HAND_REMEDY))
 }
 
 /// How long `callgrind_annotate` may take on one profile.

@@ -485,6 +485,15 @@ and prints one `[require]` line per backend: on stderr when `--json` is also
 given, so that stdout stays one document, and on stdout otherwise. A binary
 whose doctor prints no valid document is an error (exit 1).
 
+A binary's heaptrack row says whether heaptrack records here, and whether it
+passes the exit status of the program it runs through. Where it does not,
+`bench doctor` checks itself what `bench run` does about it
+([above](#run---execute-benchmark-binary)), and adds it: after the text, as a
+section `Under bench run`, and in the heaptrack rows of the JSON document,
+which `--require` and `bench validate` read. A heaptrack `bench run` refuses is
+a `[FAIL]` there, with the same words and remedy, and is one more in the count
+of backends that fail.
+
 `--profile`, `--profile-args`, `--profile-frequency`, `--profile-analyze` and
 the arguments after `--` make the request `bench run` would make of them, and
 are passed to the binary as `bench run` passes them, with the
@@ -503,21 +512,23 @@ report that never fails on them.
 **What the doctor runs, and what it costs.** To say whether each profiler can
 run here, the doctor starts most of the tools once, one after another: each
 valgrind tool and heaptrack on `/bin/true` (heaptrack also on `/bin/false`,
-which shows whether it passes its program's exit status through, and where
-it does not, three more times under bash with `bench run`'s trap), a short
+which shows whether it passes its program's exit status through), a short
 `perf stat` of its own process, the
 bpftrace and off-CPU probe scripts, and `--version` of nsys, ncu and
-compute-sanitizer. Those starts take most of its time, which depends on
+compute-sanitizer. `bench doctor` and `bench validate <binary>` start heaptrack
+on `/bin/false` once more, to know what `bench run` would do, and, where the
+status is not passed through, three more times under bash with `bench run`'s
+trap. Those starts take most of its time, which depends on
 the machine and on the tools installed; no time is promised. One run of this
 release's `bench doctor build/bin/ptests/BenchmarkCPU_PTEST` on each rig,
-timed on core 3 after one untimed run, without heaptrack's start on
+timed on core 3 after one untimed run, without heaptrack's two starts on
 `/bin/false`: on the
 [Raspberry Pi 4 rig](../src/bench/docs/rigs/RIG_PI4.md), with the governor at
 performance, 3.96 s, and 8.60 s with `BENCH_SUDO=1`, under which the
 bpftrace and off-CPU probes attach and run; on the
 [Jetson AGX Thor rig](../src/bench/docs/rigs/RIG_THOR_AGX.md), with its clocks
-left to the governor, 1.35 s, and 3.26 s with `BENCH_SUDO=1`. That start adds one
-heaptrack start: in the project's CPU image on an x86-64 laptop, with
+left to the governor, 1.35 s, and 3.26 s with `BENCH_SUDO=1`. Each of those two
+adds one heaptrack start: in the project's CPU image on an x86-64 laptop, with
 heaptrack 1.5.0, 41.9 ms (the median of 21 runs, 40.3 to 47.5 ms), as long as
 its start on `/bin/true` there. Where heaptrack does not pass the status
 through, the three runs under bash, the doctor's and those `bench run` makes
