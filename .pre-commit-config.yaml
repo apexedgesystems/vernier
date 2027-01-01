@@ -157,9 +157,14 @@ repos:
         language: system
         files: \.(c|cc|cpp|cxx|cu|cuh|h|hh|hpp|hxx|tpp)$
 
+      # Each file through stdin: given its name, rustfmt also rewrites the files
+      # it declares as modules. The settings are found from the file's own folder.
       - id: rustfmt-local
         name: rustfmt (local)
-        entry: rustfmt
+        entry: >-
+          bash -c 'new=$(mktemp); rc=0; for f; do
+          if (cd "$(dirname "$f")" && rustfmt) < "$f" > "$new"; then cmp -s "$new" "$f" || cp "$new" "$f" || rc=1;
+          else echo "not formatted: $f" >&2; rc=1; fi; done; rm "$new"; exit $rc' --
         language: system
         files: \.rs$
 
@@ -205,3 +210,18 @@ repos:
         entry: shfmt -w
         language: system
         types_or: [shell]
+
+      # Reports the includes each C++ source of src/ lacks or does not use, as the
+      # compile database of the debug tree, or of BUILD_DIR, lists them; without
+      # one listed it fails. It takes minutes, so nothing runs it but a request:
+      # pre-commit run iwyu-local --hook-stage manual --all-files
+      - id: iwyu-local
+        name: include-what-you-use (local)
+        entry: >-
+          bash -c 'set -o pipefail; db="${BUILD_DIR:-build/native-linux-debug}";
+          python3 tools/build/py/bin/compiled-sources.py "$db/compile_commands.json" src |
+          xargs -r -d "\n" run-clang-tidy-21 -quiet -p "$db" -checks="-*,misc-include-cleaner" -warnings-as-errors="*"'
+        language: system
+        stages: [manual]
+        always_run: true
+        pass_filenames: false

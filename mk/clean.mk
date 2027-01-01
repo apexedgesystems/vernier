@@ -31,6 +31,11 @@ clean-ninja:
 	  printf '  -> build/ not found; skipping\n'; \
 	fi
 
+# Remove UPX-compressed copies across all builds, or fail and name what stayed
+clean-upx:
+	$(call log,clean,Removing UPX artifacts)
+	@[ ! -d build ] || find build -type f -name '*.upx' -delete
+
 # Remove generated docs across all builds
 clean-docs:
 	$(call log,clean,Removing generated documentation)
@@ -89,8 +94,9 @@ clean-rust: clean-rust-build clean-rust-local
 # Aggregate Clean Targets
 # ------------------------------------------------------------------------------
 
-# Main clean target
+# Main clean target; clean-upx walks folders the others delete, so it comes after
 clean: clean-ninja clean-docs clean-py clean-rust coverage-clean
+	@$(MAKE) clean-upx
 	$(call log,clean,Done)
 
 # Deep clean - remove entire build directory
@@ -102,7 +108,7 @@ distclean: clean-py-src clean-rust-local
 # Phony Declarations
 # ------------------------------------------------------------------------------
 
-.PHONY: clean clean-ninja clean-docs distclean
+.PHONY: clean clean-ninja clean-upx clean-docs distclean
 .PHONY: clean-py clean-py-src clean-py-build
 .PHONY: clean-rust clean-rust-build clean-rust-local
 

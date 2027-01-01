@@ -115,8 +115,9 @@ TEST(ScopeStatsTest, KeepsEveryValueUpToTheCap) {
 
 /**
  * @test Past the cap a row's storage stops growing with the count: 10^5
- * values store as much as 10^4 of the same spread; the count, sum and maximum
- * stay exact, and the median and P99 lie within 1/128 of the exact values
+ * values store as much as 10^4 of the same spread; the count, sum, minimum and
+ * maximum stay exact, and the median and P99 lie within 1/128 of the exact
+ * values
  */
 TEST(ScopeStatsTest, StorageIsBoundedPastTheExactCap) {
   ScopeStats stats;
@@ -141,11 +142,39 @@ TEST(ScopeStatsTest, StorageIsBoundedPastTheExactCap) {
   EXPECT_LT(storedAt10k, ScopeStats::EXACT_VALUES);
   EXPECT_EQ(stats.count, 100000u);
   EXPECT_EQ(stats.sum, sum);
+  EXPECT_EQ(stats.minVal, *std::min_element(all.begin(), all.end()));
   EXPECT_EQ(stats.maxVal, *std::max_element(all.begin(), all.end()));
 
   const auto [MEDIAN, P99] = exactMedianAndP99(all);
   EXPECT_NEAR(stats.median(), MEDIAN, MEDIAN / 128.0);
   EXPECT_NEAR(stats.p99(), P99, P99 / 128.0);
+}
+
+/** @test The minimum is the least value wherever it comes, past the cap and above 1e18 too */
+TEST(ScopeStatsTest, MinimumIsTheLeastValueWhereverItComes) {
+  for (const int LEAST_AT : {0, 10, 5000}) {
+    ScopeStats stats;
+    for (int i = 0; i < 6000; ++i) {
+      stats.record(i == LEAST_AT ? 2e18 : 3e18, false);
+    }
+    EXPECT_EQ(stats.minVal, 2e18) << "the least at " << LEAST_AT;
+  }
+}
+
+/**
+ * @test A NaN leaves the minimum and the maximum to the other values, first or
+ * among them, and is both only in a row without any
+ */
+TEST(ScopeStatsTest, NanBoundsNoOtherValue) {
+  const double NOT_A_NUMBER = std::numeric_limits<double>::quiet_NaN();
+  ScopeStats stats;
+  stats.record(NOT_A_NUMBER, false);
+  EXPECT_TRUE(std::isnan(stats.minVal) && std::isnan(stats.maxVal));
+  for (const double V : {-4.0, NOT_A_NUMBER, 6.0}) {
+    stats.record(V, false);
+  }
+  EXPECT_EQ(stats.minVal, -4.0);
+  EXPECT_EQ(stats.maxVal, 6.0);
 }
 
 /**
@@ -263,6 +292,7 @@ TEST(MonitorSummaryTest, ScopeAccumulation) {
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_EQ(IT->second.count, 3u);
   EXPECT_DOUBLE_EQ(IT->second.median(), 2.0); // 2ms median
+  EXPECT_DOUBLE_EQ(IT->second.minVal, 1.0);
   EXPECT_DOUBLE_EQ(IT->second.maxVal, 3.0);
 }
 
@@ -287,6 +317,7 @@ TEST(MonitorSummaryTest, GaugeValues) {
   const auto IT = ENTRIES.find("g/3::depth (g)");
   ASSERT_NE(IT, ENTRIES.end());
   EXPECT_DOUBLE_EQ(IT->second.median(), -5.0);
+  EXPECT_DOUBLE_EQ(IT->second.minVal, -9.0);
   EXPECT_DOUBLE_EQ(IT->second.maxVal, -3.0);
 }
 

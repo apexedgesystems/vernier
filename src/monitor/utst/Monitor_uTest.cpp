@@ -148,14 +148,12 @@ public:
   std::string text() {
     restore();
     std::string out;
-    if (file_ == nullptr) {
+    if (file_ == nullptr || std::fseek(file_, 0, SEEK_SET) != 0) {
       return out;
     }
-    std::rewind(file_);
     char buf[256];
-    std::size_t got = 0;
-    while ((got = std::fread(buf, 1, sizeof(buf), file_)) > 0) {
-      out.append(buf, got);
+    while (std::feof(file_) == 0 && std::ferror(file_) == 0) {
+      out.append(buf, std::fread(buf, 1, sizeof(buf), file_));
     }
     return out;
   }

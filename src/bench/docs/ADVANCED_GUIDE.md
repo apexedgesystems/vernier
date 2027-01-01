@@ -32,7 +32,7 @@ own code.
 
 ### Understanding MemoryProfile
 
-`MemoryProfile` tracks memory operations to calculate bandwidth and identify CPU-bound vs memory-bound code.
+`MemoryProfile` holds the bytes one call reads and writes. `throughputLoop()` prints the bandwidth they give at the median call time and compares it with a fixed 12,000 MB/s. That comparison is a heuristic: the peak is not your machine's, and neither figure says what limits the code.
 
 ```cpp
 struct MemoryProfile {
@@ -158,7 +158,7 @@ PERF_TEST(Codec, Encode) {
   // Output shows:
   // - Throughput: 1000 MB/s of input processed
   // - Bandwidth: 3000 MB/s total memory traffic (1MB read + 2MB write)
-  // - Efficiency: 25% of DDR4 peak (~12 GB/s)
+  // - Efficiency: 25% of a fixed 12,000 MB/s
 
   (void)sink;
 }
@@ -182,7 +182,7 @@ auto result = perf.throughputLoop([&] {
 
 **Include when:**
 
-- Analyzing memory-bound code
+- Changing how much a call reads or writes
 - Need bandwidth in reports
 - Identifying cache effects
 - Production benchmarks
@@ -1169,7 +1169,7 @@ ncu-ui bench-out/test.nsight/kernel_replay.ncu-rep
 
 1. **Use `PERF_GUARD`**, or call `attachProfilerHooks()` on a `PerfCase` you
    construct, so that `--profile` reaches the test
-2. **Use `MemoryProfile`** for memory-bound code analysis
+2. **Use `MemoryProfile`** to print the bandwidth of the bytes a call moves
 3. **Set `cfg.msgBytes`** to actual payload size in parameterized tests
 4. **Use `--quick`** during development, full config for production
 5. **Check CV%** with `EXPECT_STABLE_CV_CPU` for result stability

@@ -3,16 +3,17 @@
 /**
  * @file HardwareCounter.hpp
  * @brief Test helper: one hardware event counted on the calling thread,
- *        through the kernel's perf interface, for the examples' tests.
+ *        through the kernel's perf interface, for the demos' tests.
  *
- * A test that an example still shows what its walkthrough reads from the
+ * A test that a demo still shows what its walkthrough reads from the
  * counters needs those counts on exactly the calls the test makes:
  * instructions per call of one version against another, branch misses on
- * random input against sorted. perf stat reports them for a whole process
- * from outside; this counter reads the same hardware event from inside,
- * around one callable, with no perf binary involved. It counts user-space
- * work only, as an unprivileged perf stat does. It is test support, linked
- * into no demo: a demo reads the counters through --profile perf.
+ * random input against sorted, cache misses over one layout against another.
+ * perf stat reports them for a whole process from outside; this counter reads
+ * the same hardware event from inside, around one callable, with no perf
+ * binary involved. It counts user-space work only, as an unprivileged perf
+ * stat does. It is test support, linked into no demo: a demo reads the
+ * counters through --profile perf.
  *
  * Linux only. Opening the counter can fail: the kernel refuses an unprivileged
  * process above kernel.perf_event_paranoid 2, a container's default seccomp
@@ -59,9 +60,9 @@ namespace test {
 
 /* ----------------------------- HardwareEvent ----------------------------- */
 
-/// The generic hardware events perf names instructions and branch-misses: the
-/// two the examples' tests read.
-enum class HardwareEvent : std::uint8_t { INSTRUCTIONS, BRANCH_MISSES };
+/// The generic hardware events perf names instructions, branch-misses and
+/// L1-dcache-load-misses: the three the demos' tests read.
+enum class HardwareEvent : std::uint8_t { INSTRUCTIONS, BRANCH_MISSES, L1D_LOAD_MISSES };
 
 /// perf's name for @p event, as perf stat prints it.
 inline const char* toString(HardwareEvent event) noexcept {
@@ -70,6 +71,8 @@ inline const char* toString(HardwareEvent event) noexcept {
     return "instructions";
   case HardwareEvent::BRANCH_MISSES:
     return "branch-misses";
+  case HardwareEvent::L1D_LOAD_MISSES:
+    return "L1-dcache-load-misses";
   }
   return "unknown";
 }
@@ -289,6 +292,11 @@ inline HardwareCounter::HardwareCounter(HardwareEvent event) {
     break;
   case HardwareEvent::BRANCH_MISSES:
     attr.config = PERF_COUNT_HW_BRANCH_MISSES;
+    break;
+  case HardwareEvent::L1D_LOAD_MISSES:
+    attr.type = PERF_TYPE_HW_CACHE;
+    attr.config = PERF_COUNT_HW_CACHE_L1D | (PERF_COUNT_HW_CACHE_OP_READ << 8) |
+                  (PERF_COUNT_HW_CACHE_RESULT_MISS << 16);
     break;
   }
   attr.disabled = 1;

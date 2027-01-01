@@ -53,9 +53,11 @@ set(UNIT_TEST_SOURCES
 # watchdog cases that start the helper program and check its protocol end to
 # end in either engine (a deadline, a re-arm, a fork, the signal mask, a
 # blocked, taken or foreign signal, a process that starts a thread, a thread
-# that cannot start, the threads of a run, its thread's name, under callgrind
-# and helgrind), whatever they take; the three that check it in-process are
-# unit. PerfContentionTest's cases are component too: they start real workers
+# that cannot start, an expiry under way, the threads of a run, its thread's
+# name, under callgrind and helgrind), whatever they take, and the one that
+# reads its record in the handler of real alarms; those that check its state
+# in-process are unit.
+# PerfContentionTest's cases are component too: they start real workers
 # and take a run through a worker that throws or cannot start (under a
 # resource limit) to the abort hook. So are five perf checks, named below,
 # that take the stand-in perf through its probes or a launch, and three gperf
@@ -82,7 +84,9 @@ vernier_add_gtest(
   "^PerfWatchdogTest\\.ShorterRearm(OnTheThread)?FiresAtTheNewDeadline$"
   "^PerfWatchdogTest\\.TimeoutNamesTestAndToolThenExits$"
   "^PerfWatchdogTest\\.NullNamesBecomePlaceholders$"
-  "^PerfWatchdogTest\\.DisarmAndRearmReplaceTheDeadline$"
+  "^PerfWatchdogTest\\.DisarmAndRearm(OnTheThread)?ReplaceTheDeadline$"
+  "^PerfWatchdogTest\\.ExpiryUnderWay(OnTheThread)?KeepsItsNames$"
+  "/PerfWatchdogEngineTest\\.ArmedInAHandlerIsOneArming/"
   "^PerfWatchdogTest\\.RearmBeforeADisarmStopsTheTimerFirst$"
   "^PerfWatchdogTest\\.ForkedChild(OfAThreadedProcess)?ArmsItsOwnWatchdog$"
   "^PerfWatchdogTest\\.ItsThreadTakesNoSignal$"
@@ -361,16 +365,17 @@ target_compile_options(
 )
 
 # ------------------------------------------------------------------------------
-# Build Logic Tests (3)
+# Build Logic Tests (4)
 # ------------------------------------------------------------------------------
 # Script-mode tests of configure logic; they need no toolkit and no GPU, so
 # every configuration has them, CPU-only ones included: the CUDA architecture
-# rules (unit); what vernier_add_gtest's NO_REGISTER and WORKER_SOURCES
-# register and the class labels it gives (component: a scratch project is
-# configured with this build's generator and compiler, once per case, and one
-# plain program in it is built and run); and the skip expression it gives each
-# case (component: a scratch project with GoogleTest, built from the source
-# this build fetched, is built and its cases run through CTest).
+# rules (unit); what CUDA_KEEP_INTERMEDIATES leaves of a compiler launcher
+# (unit); what vernier_add_gtest's NO_REGISTER and WORKER_SOURCES register and
+# the class labels it gives (component: a scratch project is configured with
+# this build's generator and compiler, once per case, and one plain program in
+# it is built and run); and the skip expression it gives each case (component: a
+# scratch project with GoogleTest, built from the source this build fetched, is
+# built and its cases run through CTest).
 # ------------------------------------------------------------------------------
 
 add_test(NAME CudaArchitecturesResolveTest
@@ -378,6 +383,12 @@ add_test(NAME CudaArchitecturesResolveTest
                  "${PROJECT_SOURCE_DIR}/cmake/vernier/utst/CudaArchitectures_test.cmake"
 )
 set_tests_properties(CudaArchitecturesResolveTest PROPERTIES LABELS "benchmarking;cmake;unit")
+
+add_test(NAME CudaLauncherWithoutCacheTest
+         COMMAND "${CMAKE_COMMAND}" -P
+                 "${PROJECT_SOURCE_DIR}/cmake/vernier/utst/CudaLauncher_test.cmake"
+)
+set_tests_properties(CudaLauncherWithoutCacheTest PROPERTIES LABELS "benchmarking;cmake;unit")
 
 add_test(
   NAME AddGtestNoRegisterTest

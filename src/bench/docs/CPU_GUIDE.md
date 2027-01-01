@@ -501,7 +501,7 @@ for rather than anything to fix.
 
 ### Memory Bandwidth Analysis
 
-Understand if your code is CPU-bound or memory-bound:
+Get a first hint whether your code is CPU-bound or memory-bound:
 
 ```cpp
 PERF_TEST(Memory, StreamingCopy) {
@@ -534,31 +534,36 @@ PERF_TEST(Memory, StreamingCopy) {
 
   // Framework automatically prints:
   // - Memory bandwidth (MB/s)
-  // - Bandwidth utilization percentage
-  // - CPU-bound vs memory-bound analysis
+  // - Percentage of a fixed 12,000 MB/s
+  // - A hint: CPU-bound or memory-bound
 }
 ```
 
-**Output example:**
+**Output example,** from one core of an Intel Core Ultra 7 165H:
 
 ```
-Memory bandwidth: 9403.3 MB/s (1.0 MB read, 1.0 MB written per call)
-Estimated efficiency: 78.4% of theoretical peak (~12000 MB/s)
-Hint: High bandwidth utilization -> Memory-bound (consider memory layout)
+  Memory bandwidth: 75023.8 MB/s (1.0 MB read, 1.0 MB written per call)
+  Estimated efficiency: 625.2% of 12000 MB/s (heuristic: a fixed peak, not this machine's)
+  Hint: high against that peak -> may be memory-bound (consider memory layout)
 ```
+
+Both buffers fit in that processor's 24 MB last cache, so this is the speed of
+its caches. To measure memory, copy more than the last cache holds.
 
 A run under Nsight Compute is not timed, and prints none of these lines.
 
-**Interpretation:**
+**Interpretation:** a rule of thumb, because the peak is a fixed 12,000 MB/s and
+not this machine's:
 
-- **Efficiency < 10%:** CPU-bound - optimize algorithms
-- **Efficiency 10-50%:** Mixed - both matter
-- **Efficiency > 50%:** Memory-bound - optimize data layout
+- **Efficiency < 10%:** perhaps CPU-bound - optimize algorithms
+- **Efficiency 10-50%:** perhaps mixed - both matter
+- **Efficiency > 50%:** perhaps memory-bound - optimize data layout
 
 **What to optimize when memory-bound:**
 
 - Reduce memory footprint (cache blocking)
-- Improve spatial locality (array-of-structs vs struct-of-arrays)
+- Improve spatial locality (array-of-structs vs struct-of-arrays: walkthrough 04,
+  `04_CACHE_FRIENDLY.md`)
 - Use SIMD for parallel loads/stores
 - Prefetch data before use
 

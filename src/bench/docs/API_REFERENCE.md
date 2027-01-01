@@ -284,28 +284,22 @@ auto result = perf.throughputLoop([&]{
 
 // Framework automatically prints:
 // - Memory bandwidth (MB/s)
-// - Estimated efficiency (% of theoretical peak)
+// - Estimated efficiency (% of a fixed 12,000 MB/s)
 // - Hints (CPU-bound vs memory-bound)
 ```
 
 **Currently supported by:** `throughputLoop()` only
 
-**Output example:**
+The [CPU guide](CPU_GUIDE.md#memory-bandwidth-analysis) has an example of the
+lines it prints. Each line divides by the median call time, so a run under
+Nsight Compute, which is not timed, prints none of them; the returned result
+keeps its `memoryProfile`.
 
-```
-Memory bandwidth: 9403.3 MB/s (1.0 MB read, 1.0 MB written per call)
-Estimated efficiency: 78.4% of theoretical peak (~12000 MB/s)
-Hint: High bandwidth utilization -> Memory-bound (consider memory layout)
-```
+**Interpretation:** a rule of thumb, because the peak is a fixed 12,000 MB/s and
+not this machine's:
 
-Each line divides by the median call time, so a run under Nsight Compute,
-which is not timed, prints none of them; the returned result keeps its
-`memoryProfile`.
-
-**Interpretation:**
-
-- **Efficiency < 10%:** CPU-bound (algorithm optimization needed)
-- **Efficiency > 50%:** Memory-bound (memory layout optimization needed)
+- **Efficiency < 10%:** perhaps CPU-bound (consider the algorithm)
+- **Efficiency > 50%:** perhaps memory-bound (consider the memory layout)
 
 ### Profiler Integration
 

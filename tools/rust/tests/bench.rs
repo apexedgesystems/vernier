@@ -128,14 +128,15 @@ fn fixture(name: &str) -> String {
 
 /* ----------------------------- Library ----------------------------- */
 
-/// @test Another crate can load a CSV, take a median and a percentile, compare
-/// and ask for a regression by the names under `bench`, all of which the
-/// command line itself does not use.
+/// @test Another crate can load a CSV, take a median and a percentile, compare,
+/// ask for a regression, test two samples, return its own gate's error, check
+/// the host, find a benchmark and lock the clocks by the names under `bench`,
+/// most of which the command line itself does not use.
 #[test]
 fn the_library_offers_its_helpers() {
-    use vernier_rust_tools::bench::validate::Row;
-    use vernier_rust_tools::bench::{compare_runs, has_regressions, load_csv};
-    use vernier_rust_tools::bench::{median, percentile, run_checks};
+    use vernier_rust_tools::bench::{compare_runs, has_regressions, load_csv, mann_whitney_u};
+    use vernier_rust_tools::bench::{gpu_lock, workflow, CheckResult, Error};
+    use vernier_rust_tools::bench::{median, percentile, report, run_checks, validate};
 
     let rows = load_csv(Path::new(&fixture("sample_bench.csv"))).expect("load the CSV");
     let medians: Vec<f64> = rows.iter().map(|row| row.wall_median).collect();
@@ -143,8 +144,35 @@ fn the_library_offers_its_helpers() {
     assert_eq!(percentile(&medians, 100.0), 0.08);
     let same = compare_runs(&rows, &rows, 5.0).expect("comparable");
     assert!(!has_regressions(&same.results));
-    // Named and not called: it starts every tool on this host's PATH.
-    let _: fn() -> Vec<Row> = run_checks;
+    assert_eq!(mann_whitney_u(&medians, &medians), 1.0);
+    assert_eq!(Error::Regression(2).to_string(), "2 regression(s) detected");
+    // Named and not called: most of them run this host's tools.
+    let _: fn() -> Vec<CheckResult> = run_checks;
+    let _: fn(&[CheckResult]) = validate::print_results;
+    let _: fn(&[CheckResult]) -> String = report::validate_to_json;
+    let _: fn(&str) -> Result<PathBuf, Error> = workflow::resolve_binary;
+    let _: fn(&gpu_lock::LockConfig) -> Result<(), Error> = gpu_lock::lock_clocks;
+    let _: fn(u32) -> Result<(), Error> = gpu_lock::reset_clocks;
+    let _: fn(&gpu_lock::WrapConfig) -> Result<i32, Error> = gpu_lock::wrap_command;
+}
+
+/// @test The library's `doctor` on a binary alone runs its `--profile-check`
+/// with no other argument and gives that status; without a binary it is an
+/// error that asks for one.
+#[test]
+fn the_library_doctor_needs_a_binary_alone() {
+    use vernier_rust_tools::bench::workflow::doctor;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let binary = dir.path().join("Some_PTEST");
+    write_executable(
+        &binary,
+        "#!/bin/sh\n[ \"$*\" = --profile-check ] && exit 3\n",
+    );
+    let _gate = START_GATE.read().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(doctor(Some(&binary)).expect("a status"), 3);
+    let err = doctor(None).expect_err("no binary");
+    assert!(err.to_string().contains("no binary given"), "{err}");
 }
 
 /// @test A run through the library names a binary that is not there, before it
@@ -1721,6 +1749,105 @@ fn validate_without_binary_reports_facts() {
             later.display()
         )
     );
+}
+
+/// @test The library's `run_checks` and `has_failures` on a PATH of their own,
+/// in a child of this test: a missing perf or pprof analyzer is FAIL and a
+/// failure, and a directory of that name is no program. One that is there
+/// further on, that does not run or that lacks the execute bit is not missing.
+/// `bench validate` gives the same rows, WARN for FAIL, and exits 0. A result's
+/// text decides nothing.
+#[test]
+fn has_failures_where_perf_or_the_analyzer_is_missing() {
+    use vernier_rust_tools::bench::validate::has_failures;
+    use vernier_rust_tools::bench::{report, run_checks, CheckResult, CheckStatus};
+
+    const RESULTS: &str = "VERNIER_TEST_RESULTS_FILE"; // set for the child
+    if let Some(file) = std::env::var_os(RESULTS) {
+        let results = run_checks();
+        let json = report::validate_to_json(&results);
+        return std::fs::write(file, format!("{}\n{json}", has_failures(&results))).expect("write");
+    }
+
+    // A PATH is a list of these directories, each with one entry.
+    let root = tempfile::tempdir().expect("tempdir");
+    let entry = |dir: &str, name: &str| {
+        std::fs::create_dir(root.path().join(dir)).expect("mkdir");
+        root.path().join(dir).join(name)
+    };
+    for name in ["perf", "pprof"] {
+        write_executable(&entry(name, name), "#!/bin/sh\necho tool 1.2\n");
+        std::fs::write(entry(&format!("{name}-file"), name), "").expect("write");
+        std::fs::create_dir(entry(&format!("{name}-folder"), name)).expect("mkdir");
+    }
+    write_executable(&entry("broken-perf", "perf"), "#!/bin/sh\nexit 2\n");
+
+    for (dirs, perf, analyzer) in [
+        ("perf pprof", "ok", "ok"),
+        ("broken-perf pprof", "warn", "ok"),
+        ("pprof", "fail", "ok"),
+        ("perf", "ok", "fail"),
+        ("perf-folder pprof", "fail", "ok"),
+        ("perf pprof-folder", "ok", "fail"),
+        ("perf-folder pprof-folder perf pprof", "ok", "ok"),
+        ("perf-file pprof-file", "warn", "warn"),
+        (
+            "perf-folder pprof-folder perf-file pprof-file",
+            "warn",
+            "warn",
+        ),
+    ] {
+        let path = std::env::join_paths(dirs.split(' ').map(|dir| root.path().join(dir)));
+        let path = path.expect("join");
+        let file = root.path().join("results");
+        let child = output_of(
+            Command::new(std::env::current_exe().expect("this test binary"))
+                .args([
+                    "--exact",
+                    "has_failures_where_perf_or_the_analyzer_is_missing",
+                ])
+                .env("PATH", &path)
+                .env(RESULTS, &file),
+        );
+        assert!(child.status.success(), "{dirs}: {child:?}");
+        let text = std::fs::read_to_string(&file).expect("the child's results");
+        let (failures, json) = text.split_once('\n').expect("two parts");
+        let results: serde_json::Value = serde_json::from_str(json).expect("one JSON array");
+        assert_eq!(
+            validate_row(&results, "perf")["status"],
+            perf,
+            "{dirs}: {json}"
+        );
+        assert_eq!(
+            validate_row(&results, "gperftools")["status"],
+            analyzer,
+            "{dirs}: {json}"
+        );
+        let missing = perf == "fail" || analyzer == "fail";
+        assert_eq!(failures, missing.to_string(), "{dirs}: {json}");
+
+        let (code, out, err) = run_validate_with_path(Path::new(&path), &["--json"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            out.trim_end(),
+            json.replace("\"fail\"", "\"warn\""),
+            "{dirs}"
+        );
+    }
+
+    let judged = |status, detail: &str| {
+        let (label, detail) = ("perf".to_string(), detail.to_string());
+        has_failures(&[CheckResult {
+            label,
+            status,
+            detail,
+        }])
+    };
+    assert!(judged(CheckStatus::Fail, "no perf on this host"));
+    assert!(!judged(
+        CheckStatus::Warn,
+        "perf not found on PATH; install linux-tools-common"
+    ));
 }
 
 /// @test With a binary validate shows the host facts and the binary's own

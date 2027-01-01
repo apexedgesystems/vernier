@@ -9,14 +9,30 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `CUDA_KEEP_INTERMEDIATES` is off by default. To keep nvcc's
+  intermediate files, a folder per target and without ccache or sccache for
+  CUDA, configure with `-DCUDA_KEEP_INTERMEDIATES=ON`; a launcher that may run
+  such a cache through another command than `env` stays as given, with a
+  warning.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
+- **Breaking:** `perf_watchdog::handler(int)` is gone, because the watchdog no
+  longer uses the application's alarm. Leave a case's timeout to
+  `--profile-test-timeout`, or to `arm()` and `disarm()`; where you install a
+  SIGALRM handler, supply your own function, which can read the case from
+  `perf_watchdog::armed()`.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - **Breaking:** `bench gpu-monitor` records `null` for a reading nvidia-smi
   cannot give, which `diff` shows as `unreadable` where it compares that
   reading. Read a device's fields, `index` and `name` apart, as a value or
   `null` in the JSON and as an `Option` in the Rust crate's `DeviceState`;
   earlier snapshots still load.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
-- **Breaking:** `BENCH_ABI_VERSION` is 9. Rebuild benchmarks against these
-  headers. ([#82](https://github.com/apexedgesystems/vernier/pull/82))
+- **Breaking:** `BENCH_ABI_VERSION` is 11. Rebuild benchmarks against these
+  headers, and a GPU benchmark together with its `libbench_cuda`.
+  ([#82](https://github.com/apexedgesystems/vernier/pull/82),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - **Breaking:** `--profile bpftrace` refuses a nonempty `PERF_BPF_OUT`, and
   takes `PERF_BPF_FMT` only as `text` or `json`, in any case, or empty for
   `text`. Pass `--profile-output-dir <dir>` instead of `PERF_BPF_OUT`, and set
@@ -50,14 +66,24 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a monitor, so the file holds one run's records. Give each run its own path
   (`VERNIER_MONITOR_FILE` or `filePath`) to keep earlier runs' records.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
-- **Breaking:** The monitor summary's `ScopeStats` drops `minVal`, and keeps a
-  row's values exactly up to 4096 (`values`) and as a histogram past them
-  (`buckets`), so the row's memory stops growing. Code that read `minVal`
-  keeps the minimum itself; past 4096 values `values` is empty, and `p99()`
-  and `median()` are within 1/128 of the exact values of normal size, but a
-  median whose two middle values lie either side of zero only within 1/256 of
-  their magnitudes added.
-  ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- **Breaking:** The monitor summary's `ScopeStats` keeps a row's values exactly
+  while there are at most 4096. Past that `values` is empty, and `p99()` and
+  `median()` are approximate, from `buckets`. Keep samples of your own for exact
+  percentiles of more values, fill a `ScopeStats` through `record()` or by field
+  name, and rebuild all code that shares the type.
+  ([#81](https://github.com/apexedgesystems/vernier/pull/81),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
+- `BenchDemo_04_CacheFriendly` sums 400,000 particles instead of 50,000 and
+  prints no bandwidth estimate. Re-record a baseline that holds its rows.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
+- `throughputLoop()` prints a call's bytes read and written in bytes where they
+  are under a megabyte, and says that its efficiency and hint are a heuristic
+  against a fixed 12,000 MB/s.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
+- `make format` and `make format-check` run over the files git tracks. For files
+  not added to git, name their folder: `make format PC_SCOPE=<folder>`.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make format-check` also reads the workflows, the compose files and
   `CMakePresets.json`, and fails on a dependency tag that can move, such as
   `v1` or `1.x`. ([#84](https://github.com/apexedgesystems/vernier/pull/84))
@@ -65,12 +91,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ENABLE_COVERAGE=OFF`, whatever its folder was last configured with. To build
   without the GPU, pass `CMAKE_EXTRA_ARGS="-DVERNIER_BUILD_GPU=OFF"` each time.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- `BenchmarkCPU_PTEST` has one cache case,
-  `CacheSweep.LoadCostRisesWithEachLevel`, in place of `CacheEffects.*`,
-  `CacheHierarchy.*`, `Sizes/PayloadScaling.*`, `MemoryBandwidth.SequentialRead`
-  and `MemoryBandwidth.StridedRead`, and no `BranchPrediction.*` cases.
-  Re-record a baseline that holds a removed row.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
+- `BenchmarkCPU_PTEST`'s read and payload rows give the bytes a call reads as
+  `msgBytes`, so those of 1 KiB and more are `stable` under a CV of 3% instead
+  of 10% by default, and of 4.5% instead of 15% under `--quick`.
+  `CacheSweep.LoadCostRisesWithEachLevel` is in place of `CacheHierarchy.*`, and
+  the `BranchPrediction.*` cases are gone: re-record a baseline that holds a
+  removed row.
+  ([#84](https://github.com/apexedgesystems/vernier/pull/84),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The Rust tools build no CUDA bindings where `nvcc` is on PATH, and their
   `cuda` feature selects nothing.
   ([#85](https://github.com/apexedgesystems/vernier/pull/85))
@@ -200,10 +228,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   into demo 02 as the filter example, and its standalone executable,
   `BenchDemo_05_BranchOptimization`, is removed. Demo 02's cases are renamed,
   so its CSVs need fresh baselines, and demo 05's CSVs have no successor.
-- **Demo 04 (cache-friendly layout) removed** -- `BenchDemo_04_CacheFriendly`
-  and its walkthrough, `src/bench/demo/docs/04_CACHE_FRIENDLY.md`, are gone,
-  and the particle workloads only it used (`ParticleAoS`, `ParticleSoA` and
-  their helpers) leave `helpers/DemoWorkloads.hpp`. Its CSVs have no successor.
 - **Demo 12 (memcheck) measures the shared `join` example and carries a bug
   for memcheck to find** -- `BenchDemo_12_MemcheckProfiler` measures `joinV0`
   and `joinV1`, one version per test, instead of a workload written for the
@@ -437,25 +461,6 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   the Rust CI job and `make verify` run it after the Rust tests.
   ([#74](https://github.com/apexedgesystems/vernier/pull/74))
 
-### Removed
-
-- **Breaking:** The `PC_SCOPE` variable of `make format` and
-  `make format-check`, which run over the files git tracks. Add a new file to
-  git to have it checked, and for part of the tree run
-  `pre-commit run --hook-stage manual --files <files>`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- **Breaking:** The `CUDA_KEEP_INTERMEDIATES` option; GPU builds keep no nvcc
-  intermediates. To keep them, configure with
-  `-DCMAKE_CUDA_FLAGS="--keep --keep-dir=<an existing folder>"`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- **Breaking:** `make clean-upx`. `make clean` removes the UPX copies with the
-  rest of each build; to remove them alone, run
-  `find build -name '*.upx' -delete`.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-- **Breaking:** `make static` and `make compose-static` are removed. Drop
-  those calls or run scan-build around a build.
-  ([#84](https://github.com/apexedgesystems/vernier/pull/84))
-
 ### Fixed
 
 - **Breaking:** `bench gpu-env` exits 1 where a check fails, and
@@ -471,6 +476,39 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   flag a value in its range; `--cycles 0` and `--gpu-warmup 0`, which ran
   as 1, are refused.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
+- The Rust crate's `stats::mann_whitney_u` takes only equal observations as tied
+  and gives a p-value of 1 where U is within 0.5 of its mean, as for two equal
+  samples. With both samples nonempty, a value that is not finite gives NaN; an
+  empty sample still gives 1.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
+- The replay metric list (`ReplayMetrics`, `--profile-args replay`) asks ncu for
+  `smsp__thread_inst_executed_per_inst_executed.pct`,
+  `smsp__inst_executed_pipe_alu.avg.pct_of_peak_sustained_elapsed` and
+  `smsp__inst_executed_pipe_fma.avg.pct_of_peak_sustained_elapsed` in place of
+  `smsp__average_warps_issue_stalled_per_issue_active.pct`,
+  `smsp__inst_executed_pipe_alu_pred_on.avg.pct_of_peak_sustained_elapsed` and
+  `smsp__inst_executed_pipe_fma_type_fp32.avg.pct_of_peak_sustained_elapsed`,
+  which ncu leaves out of its report without an error. Use the new names in a
+  metric list of your own.
+  ([#73](https://github.com/apexedgesystems/vernier/pull/73),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
+- `ScopeStats::minVal` is the least value of a monitor row whose values are all
+  above 1e18, instead of 1e18. For a row of NaN alone it and `maxVal` are NaN,
+  instead of 1e18 and 0.
+  ([#77](https://github.com/apexedgesystems/vernier/pull/77),
+  [#88](https://github.com/apexedgesystems/vernier/pull/88))
+- The `iwyu-local` pre-commit hook names, through clang-tidy, the includes each
+  C++ source of `src/` in the selected compile database lacks or does not use.
+  It fails without that tool or such a source; the database is the debug
+  tree's, or that of `BUILD_DIR`. It runs only on request:
+  `pre-commit run iwyu-local --hook-stage manual --all-files`.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
+- `make static` and `make compose-static` analyze each C and C++ source they
+  build with Clang's scan-build, in `build/static`, and fail on a finding or
+  when scan-build is not installed.
+  ([#88](https://github.com/apexedgesystems/vernier/pull/88))
+- `make clean-upx`, which `make clean` runs, fails and names a compressed copy
+  it cannot remove. ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make coverage` writes one report on the host C++ code of its test programs
   and their libraries, test sources aside, from its own run alone, whatever
   `GTEST_FILTER` is set to, and fails when a test fails. Read it in the build
@@ -703,8 +741,7 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   asked metric its report does not hold. A run under ncu publishes no timing:
   `bench summary`, `bench compare` and `bench doctor` say so, and `--analyze`
   is refused under ncu. **Action needed:** measure performance in a run
-  without ncu, and rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 9).
+  without ncu, and rebuild benchmarks against these headers.
   ([#73](https://github.com/apexedgesystems/vernier/pull/73),
   [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - The CSV tools keep test names as written: `bench summary` and
@@ -1270,7 +1307,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   and a test that measures once keeps its name. **Migration:** re-record a
   baseline taken from a test that measured more than once, since
   `bench compare --fail-on-regression` reports its single old row missing, and
-  rebuild benchmarks against these headers (`BENCH_ABI_VERSION` is 9).
+  rebuild benchmarks against these headers.
   ([#58](https://github.com/apexedgesystems/vernier/pull/58),
   [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - **The end-of-run table counts rows and tests apart** -- when a test published
@@ -1368,8 +1405,7 @@ summary`, `bench compare` and `bench run --analyze` now exit 1 on such a
   say so on stderr; a failed write also gives the most records that can be
   missing. ([#77](https://github.com/apexedgesystems/vernier/pull/77))
 - A benchmark compiled without gperftools' headers lays out `GperfProfiler` as
-  libbench does. **Action needed:** rebuild benchmarks against these headers
-  (`BENCH_ABI_VERSION` is 9).
+  libbench does. **Action needed:** rebuild benchmarks against these headers.
   ([#77](https://github.com/apexedgesystems/vernier/pull/77),
   [#82](https://github.com/apexedgesystems/vernier/pull/82))
 - Under heaptrack 1.3, `bench run --profile heaptrack` fails a run whose

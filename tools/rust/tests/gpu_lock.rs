@@ -24,7 +24,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use vernier_rust_tools::bench::gpu_lock::{self, LockConfig, Tool};
+use vernier_rust_tools::bench::gpu_lock::{self, LockConfig, Tool, WrapConfig};
 
 /* ----------------------------- Fixtures ----------------------------- */
 
@@ -630,6 +630,26 @@ fn a_command_that_cannot_start_is_named_and_the_clocks_reset() {
         "{}",
         rig.stderr()
     );
+    assert_eq!(rig.events(), [LOCK, "lock done", RESET, "reset done"]);
+}
+
+/// @test The library's wrapper locks and resets the clocks through the
+/// nvidia-smi it is given, and returns the command's status.
+#[test]
+fn the_library_wrapper_uses_the_tool_it_is_given() {
+    let rig = Rig::new();
+    let tool = Tool {
+        program: rig.path("nvidia-smi"),
+        ..Tool::default()
+    };
+    let cfg = WrapConfig {
+        lock: LockConfig {
+            device: 0,
+            freq: Some(1000),
+        },
+        command: ["/bin/sh", "-c", "exit 3"].map(String::from).to_vec(),
+    };
+    assert_eq!(gpu_lock::wrap_command_with(&cfg, &tool).expect("it ran"), 3);
     assert_eq!(rig.events(), [LOCK, "lock done", RESET, "reset done"]);
 }
 
@@ -1399,9 +1419,9 @@ fn a_lock_past_its_bound_is_ended_and_reset() {
     let cfg = LockConfig {
         device: 0,
         freq: Some(1000),
-        tool: short_tool(&rig),
     };
-    let err = gpu_lock::lock_clocks(&cfg).expect_err("a lock past its bound");
+    let err =
+        gpu_lock::lock_clocks_with(&cfg, &short_tool(&rig)).expect_err("a lock past its bound");
     assert_eq!(
         err.to_string(),
         "nvidia-smi -lgc did not finish within 0.2 s and was ended; the clocks were reset, \
@@ -1420,7 +1440,8 @@ fn a_lock_past_its_bound_is_ended_and_reset() {
 fn a_reset_past_its_bound_says_how_to_reset_by_hand() {
     let rig = Rig::new();
     rig.hang("reset");
-    let err = gpu_lock::reset_clocks(0, &short_tool(&rig)).expect_err("a reset past its bound");
+    let err =
+        gpu_lock::reset_clocks_with(0, &short_tool(&rig)).expect_err("a reset past its bound");
     assert_eq!(
         err.to_string(),
         "the clocks of GPU 0 were not reset: nvidia-smi -rgc did not finish within 0.2 s and \

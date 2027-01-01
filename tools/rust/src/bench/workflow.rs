@@ -11,9 +11,9 @@
 //!   profile-all         iterate a set of profilers, one run each
 //!   profile-summarize   walk an artifact directory and tabulate
 //!
-//! `resolve_binary` lets `bench run SLIP` and `bench profile-all SLIP` find
-//! `build/native-linux-debug/bin/ptests/SLIP_PTEST`, where `BinSearch` says to
-//! look.
+//! `resolve_binary_with` lets `bench run SLIP` and `bench profile-all SLIP`
+//! find `build/native-linux-debug/bin/ptests/SLIP_PTEST`, where `BinSearch`
+//! says to look.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -132,6 +132,13 @@ impl BinSearch {
     }
 }
 
+/// Find the binary @p name names: `resolve_binary_with` the search that the
+/// environment, else the default, gives. No `.bench.yaml` is read.
+pub fn resolve_binary(name: &str) -> Result<PathBuf, Error> {
+    let search = BinSearch::new(&super::config::Config::default(), None);
+    resolve_binary_with(name, &search)
+}
+
 /// Find the binary @p name names: the file itself when it is one, else a
 /// file under @p search's roots and subfolders named `name`, `name_PTEST`,
 /// `name_pTest` or `BenchDemo_name`. The roots are tried in the order listed,
@@ -142,7 +149,7 @@ impl BinSearch {
 /// Example for a project that builds into `out/<preset>/` with `tests/` only:
 ///   VERNIER_BENCH_BIN_ROOTS=out/* VERNIER_BENCH_BIN_SUBDIRS=tests bench run Foo
 /// or, in its `.bench.yaml`, `bin_roots: ["out/*"]` and `bin_subdirs: ["tests"]`.
-pub fn resolve_binary(name: &str, search: &BinSearch) -> Result<PathBuf, Error> {
+pub fn resolve_binary_with(name: &str, search: &BinSearch) -> Result<PathBuf, Error> {
     // Exact path first: respect any explicit override. A bare name found in
     // the working directory is that file (`launch_path`), which must be
     // executable: started as it is, a bare name would run whatever PATH holds.
@@ -225,6 +232,21 @@ pub(crate) fn canonical_backend(name: &str) -> &str {
     }
 }
 
+/// Run a binary's `--profile-check` and return its status: `doctor_with` no
+/// request, as text, with no backend required. Without a binary, an error that
+/// asks for one.
+pub fn doctor(binary: Option<&Path>) -> Result<i32, Error> {
+    let Some(binary) = binary else {
+        return Err(Error::InvalidArgs(
+            "no binary given. Pass a ptest binary path, e.g. \
+             `bench doctor build/native-linux-debug/bin/ptests/BenchDemo_01_BasicWorkflow`."
+                .to_string(),
+        ));
+    };
+    let request = super::runner::RunConfig::default();
+    doctor_with(binary, &request, false, &[])
+}
+
 /// Run a binary's `--profile-check` (binary readiness + backend doctor),
 /// with @p request's profile flags spelled as `bench run` passes them
 /// (`runner::effective_request`, `runner::profile_request_args`, then its
@@ -237,7 +259,7 @@ pub(crate) fn canonical_backend(name: &str) -> &str {
 /// document's `selected` row, the others by their default-mode rows. Its
 /// verdict lines go to stderr with `json`, to stdout without it. A document
 /// that does not parse is an error.
-pub fn doctor(
+pub fn doctor_with(
     binary: &Path,
     request: &super::runner::RunConfig,
     json: bool,
@@ -698,8 +720,8 @@ mod binary_tests {
             &config(&["out/*"], &["bin/ptests"]),
             Some(&file),
         );
-        let found = resolve_binary("Short", &search).map_err(|e| e.to_string());
-        let missing = resolve_binary("Missing", &search).map_err(|e| e.to_string());
+        let found = resolve_binary_with("Short", &search).map_err(|e| e.to_string());
+        let missing = resolve_binary_with("Missing", &search).map_err(|e| e.to_string());
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(found, Ok(binary));
         let err = missing.expect_err("a name found nowhere");
@@ -730,7 +752,7 @@ mod binary_tests {
         let pick = |roots: &[&str]| {
             let search =
                 BinSearch::from_sources(None, None, &config(roots, &["bin/ptests"]), Some(&file));
-            resolve_binary("Short", &search).map_err(|e| e.to_string())
+            resolve_binary_with("Short", &search).map_err(|e| e.to_string())
         };
         let picked = [
             pick(&["rel", "dbg"]),

@@ -8,6 +8,7 @@
  * and the PerfCase class that drives warmup/measure/teardown phases.
  */
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -20,6 +21,7 @@
 #include <ctime>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -253,8 +255,89 @@ namespace perf_watchdog {
 /// not record (ProfilerOffCpu.hpp).
 inline constexpr const char* WATCH_THREAD = "vernier-watch";
 
-/// Whether a measured loop is under the watchdog: set by arm(), cleared by disarm().
+/// Set by arm() and cleared by disarm(). It says which came last, not that a
+/// deadline is running: arm() with a timeout of 0 sets it and leaves none.
 inline std::atomic<bool> g_armed{false};
+
+/// What the last arm() was given: the case and the profiler ("?" for a null
+/// name), cut to 159 and 31 bytes, and the timeout in seconds, rounded up, 0
+/// for none; disarm() leaves them. They are plain variables, for a reader no
+/// arm() runs beside: a read beside one, on another thread or in a signal
+/// handler that interrupts it, can get parts of two armings. armed() is the
+/// read for those places. An expiry is not reported from them: each engine
+/// keeps the names of the deadline it has set.
+inline char g_testName[160] = {0};
+inline char g_profileTool[32] = {0};
+inline unsigned int g_timeoutSecs = 0;
+
+/// What one arm() was given, as armed() returns it, the names cut as above.
+struct Armed {
+  char testName[160] = {0};
+  char profileTool[32] = {0};
+  unsigned int timeoutSecs = 0;
+};
+
+/// armed()'s copies of the last two armings, in words that may be loaded while
+/// they are stored, and the count of armings: the last is in slot
+/// g_arming % 2. Every access keeps the default, sequentially consistent
+/// order, on which armed()'s second look at the count relies. That look takes
+/// the count never to come round to one value twice during a read, which would
+/// take 2^64 armings.
+inline constexpr std::size_t ARMED_WORDS = sizeof(Armed) / sizeof(std::uint32_t);
+inline std::atomic<std::uint32_t> g_slots[2][ARMED_WORDS];
+inline std::atomic<std::uint64_t> g_arming{0};
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free &&
+                  std::atomic<std::uint64_t>::is_always_lock_free,
+              "a signal handler may call armed(), which needs lock-free atomics");
+
+// Records what an arming was given, for the readers of the names above and of
+// armed(). One call at a time: a process on the timer engine has one thread,
+// and the thread engine's call is under its lock. The words go to the slot the
+// last arming is not in, which armed() does not read until they are counted.
+inline void recordArming(const char* testName, const char* profileTool,
+                         std::chrono::steady_clock::duration timeout) {
+  Armed given;
+  std::strncpy(given.testName, testName != nullptr ? testName : "?", sizeof(given.testName) - 1);
+  std::strncpy(given.profileTool, profileTool != nullptr ? profileTool : "?",
+               sizeof(given.profileTool) - 1);
+  given.timeoutSecs =
+      static_cast<unsigned int>(std::chrono::ceil<std::chrono::seconds>(timeout).count());
+  std::memcpy(g_testName, given.testName, sizeof(g_testName));
+  std::memcpy(g_profileTool, given.profileTool, sizeof(g_profileTool));
+  g_timeoutSecs = given.timeoutSecs;
+
+  std::uint32_t words[ARMED_WORDS];
+  std::memcpy(words, &given, sizeof(words));
+  const std::uint64_t ARMING = g_arming.load() + 1;
+  for (std::size_t i = 0; i < ARMED_WORDS; ++i) {
+    g_slots[ARMING % 2][i].store(words[i]);
+  }
+  g_arming.store(ARMING);
+}
+
+/**
+ * @brief One consistent snapshot of what the last arm() was given: every field
+ * from that one call, the case's name cut to 159 bytes and the profiler's to
+ * 31. Empty before the first, and unchanged by disarm(). For any thread, and
+ * for a signal handler, one that interrupts arm() included.
+ * @note RT-DEPENDS on what arms beside it; lock-free and without allocation in
+ * any case. One pass when no arm() can end during the read, as in a handler
+ * that interrupts the only thread that arms. Beside a thread that keeps arming
+ * it copies again after each arm() that ended during its copy, with no bound.
+ */
+[[nodiscard]] inline Armed armed() noexcept {
+  std::uint32_t words[ARMED_WORDS];
+  std::uint64_t arming = 0;
+  do {
+    arming = g_arming.load();
+    for (std::size_t i = 0; i < ARMED_WORDS; ++i) {
+      words[i] = g_slots[arming % 2][i].load();
+    }
+  } while (g_arming.load() != arming); // the second arming from here writes this slot again
+  Armed last;
+  std::memcpy(&last, words, sizeof(last));
+  return last;
+}
 
 // Writes the whole buffer to stderr, resuming after a short write or EINTR.
 // Any other failure ends the attempt: the caller is about to _exit and has no
@@ -388,21 +471,24 @@ inline State* processState() {
 }
 
 // Arms the thread engine, starting its thread at the first arming that needs
-// it; throws std::system_error when the thread cannot be started.
+// it; throws std::system_error when the thread cannot be started. A timeout of
+// zero needs none: it records the names and leaves no deadline.
 inline void armThread(const char* testName, const char* profileTool,
                       std::chrono::steady_clock::duration timeout) {
+  const bool DEADLINE = timeout > timeout.zero();
   State* state = processState();
   const std::lock_guard<std::mutex> LOCK(state->mutex);
-  if (!state->watching) {
+  if (DEADLINE && !state->watching) {
     startWatching(state);
     state->watching = true;
   }
   std::strncpy(state->testName, testName != nullptr ? testName : "?", sizeof(state->testName) - 1);
   std::strncpy(state->profileTool, profileTool != nullptr ? profileTool : "?",
                sizeof(state->profileTool) - 1);
+  recordArming(testName, profileTool, timeout);
   state->deadline = std::chrono::steady_clock::now() + timeout;
   ++state->arming;
-  state->armed = true;
+  state->armed = DEADLINE;
   // Signalled with the lock held, as disarm() does: a race checker the
   // benchmark runs under (helgrind) then has nothing of the watchdog's to
   // report.
@@ -554,9 +640,6 @@ inline bool armTimer(const char* testName, const char* profileTool,
   struct itimerspec when{};
   when.it_value.tv_sec = static_cast<time_t>(NS / 1000000000LL);
   when.it_value.tv_nsec = static_cast<long>(NS % 1000000000LL);
-  if (when.it_value.tv_sec == 0 && when.it_value.tv_nsec <= 0) {
-    when.it_value.tv_nsec = 1; // a zero value would disarm the timer
-  }
   if (::timer_settime(state.timer, 0, &when, nullptr) != 0) {
     state.armed.store(false, std::memory_order_relaxed);
     return false;
@@ -582,15 +665,24 @@ inline void disarmTimer() {
 /**
  * @brief Arm the watchdog: unless disarm() comes first, @p timeout from now
  * it writes its message naming @p testName and @p profileTool ("?" for a null
- * name) and ends the process with exit status 2. A later arm() replaces the
- * deadline and the names. The engine is chosen at each arming (see the
- * namespace's comment). When it is the thread and the thread cannot be
- * started, throws std::system_error; nothing is armed then.
+ * name) and ends the process with exit status 2. A later arming replaces the
+ * deadline and the names. @p timeout is taken between zero, which cancels the
+ * deadline and sets none, as alarm(0) does, and the longest arm() can be given,
+ * 4,294,967,295 s (136 years): a shorter or longer one counts as the nearer of
+ * the two, so the seconds recorded are the deadline's. The program's own
+ * alarm() is not touched. The engine is chosen at each arming (see the
+ * namespace's comment). When it is the thread and the thread cannot be started,
+ * throws std::system_error; nothing is armed then.
  */
-inline void arm(const char* testName, const char* profileTool,
-                std::chrono::steady_clock::duration timeout) {
+inline void armFor(const char* testName, const char* profileTool,
+                   std::chrono::steady_clock::duration timeout) {
+  constexpr std::chrono::steady_clock::duration LONGEST =
+      std::chrono::seconds(std::numeric_limits<unsigned int>::max());
+  timeout = std::clamp(timeout, timeout.zero(), LONGEST);
 #if VERNIER_WATCHDOG_TIMER
-  if (__libc_single_threaded != 0 && armTimer(testName, profileTool, timeout)) {
+  if (timeout > timeout.zero() && __libc_single_threaded != 0 &&
+      armTimer(testName, profileTool, timeout)) {
+    recordArming(testName, profileTool, timeout);
     g_armed.store(true, std::memory_order_relaxed);
     return;
   }
@@ -600,9 +692,9 @@ inline void arm(const char* testName, const char* profileTool,
   g_armed.store(true, std::memory_order_relaxed);
 }
 
-/** @brief arm() for @p timeoutSecs whole seconds, as --profile-test-timeout gives them. */
+/** @brief armFor() with @p timeoutSecs whole seconds, as --profile-test-timeout gives them. */
 inline void arm(const char* testName, const char* profileTool, unsigned int timeoutSecs) {
-  arm(testName, profileTool, std::chrono::seconds(timeoutSecs));
+  armFor(testName, profileTool, std::chrono::seconds(timeoutSecs));
 }
 
 /** @brief Disarm the watchdog: its timer stops, or its thread parks until the next arm(). */
@@ -738,10 +830,11 @@ captureMetadata(bool cacheMetadata = true) {
 /* ----------------------------- MemoryProfile ----------------------------- */
 
 /**
- * @brief Memory profile for bandwidth analysis.
+ * @brief The bytes one operation reads and writes, for its bandwidth.
  *
- * Describes memory access patterns for an operation to enable
- * bandwidth calculations and CPU-bound vs memory-bound analysis.
+ * throughputLoop() prints the bandwidth they give at the median call time and
+ * compares it with a fixed peak: a heuristic, which does not say what limits
+ * the operation on this machine.
  */
 struct MemoryProfile {
   size_t bytesRead = 0;      ///< Input data size per operation (bytes)
@@ -766,7 +859,7 @@ struct MemoryProfile {
    * @brief Calculate efficiency vs theoretical peak.
    * @param durationUs Duration in microseconds
    * @param peakMBs Theoretical peak bandwidth (MB/s)
-   * @return Efficiency percentage [0-100]
+   * @return Bandwidth as a percentage of @p peakMBs; it can be over 100
    * @note RT-safe (pure calculation, no allocations).
    */
   [[nodiscard]] double efficiency(double durationUs, double peakMBs) const {
@@ -1093,23 +1186,29 @@ public:
     // median, so a run under Nsight Compute, which measured() left untimed,
     // prints none of it. The returned result keeps its numbers.
     if (memProfile.has_value() && !profiledByNcu()) {
+      // A count under a megabyte in bytes: 0.0 MB would not say what it is.
+      const auto AMOUNT = [](std::size_t bytes) {
+        char megabytes[32];
+        std::snprintf(megabytes, sizeof(megabytes), "%.1f MB", static_cast<double>(bytes) / 1e6);
+        return bytes < 1000000 ? std::to_string(bytes) + " bytes" : std::string(megabytes);
+      };
       const double BW = memProfile->bandwidthMBs(result.stats.median);
-      std::printf("  Memory bandwidth: %.1f MB/s (%.1f MB read, %.1f MB written per call)\n", BW,
-                  memProfile->bytesRead / 1e6, memProfile->bytesWritten / 1e6);
+      std::printf("  Memory bandwidth: %.1f MB/s (%s read, %s written per call)\n", BW,
+                  AMOUNT(memProfile->bytesRead).c_str(), AMOUNT(memProfile->bytesWritten).c_str());
 
-      // Estimate theoretical peak (rough heuristic: DDR4-2400 ~19 GB/s per channel)
-      // Users should provide actual peak for their system
-      const double ESTIMATED_PEAK = 12000.0; // MB/s (conservative DDR4 estimate)
-      const double EFF = memProfile->efficiency(result.stats.median, ESTIMATED_PEAK);
-      std::printf("  Estimated efficiency: %.1f%% of theoretical peak (~%.0f MB/s)\n", EFF,
-                  ESTIMATED_PEAK);
+      // One peak for every machine (a DDR4-2400 channel gives about 19 GB/s),
+      // so what follows from it is a heuristic, not a finding on this one.
+      const double ASSUMED_PEAK = 12000.0; // MB/s
+      const double EFF = memProfile->efficiency(result.stats.median, ASSUMED_PEAK);
+      std::printf("  Estimated efficiency: %.1f%% of %.0f MB/s "
+                  "(heuristic: a fixed peak, not this machine's)\n",
+                  EFF, ASSUMED_PEAK);
 
       if (EFF < 10.0) {
-        std::printf(
-            "  Hint: Low bandwidth utilization -> CPU-bound (algorithm optimization needed)\n");
+        std::printf("  Hint: low against that peak -> may be CPU-bound (consider the algorithm)\n");
       } else if (EFF > 50.0) {
         std::printf(
-            "  Hint: High bandwidth utilization -> Memory-bound (consider memory layout)\n");
+            "  Hint: high against that peak -> may be memory-bound (consider memory layout)\n");
       }
     }
 

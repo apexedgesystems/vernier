@@ -1,7 +1,8 @@
 /**
  * @file AbiProfilerClient.cpp
- * @brief A benchmark built from this tree's headers that runs the start-up
- * check, then calls Profiler::abortMeasure() on a profiler its library built.
+ * @brief A benchmark built from this tree's headers that runs the GPU guard's
+ * start-up check, libbench's and libbench_cuda's sides of it, then calls
+ * Profiler::abortMeasure() on a profiler its library built.
  *
  * Linked once against a library built from the same headers (the matching
  * pair) and once against one built before the abortMeasure() slot existed
@@ -37,7 +38,7 @@ int main() {
   (void)std::signal(SIGSEGV, onCrash);
   (void)std::signal(SIGBUS, onCrash);
   (void)std::signal(SIGILL, onCrash);
-  vernier::bench::ensureBenchAbi();
+  vernier::bench::ensureBenchGpuAbi();
   std::fprintf(stderr, "client: the start-up check passed\n");
   vernier::bench::Profiler* profiler = abiLibraryProfiler();
   std::fprintf(stderr, "client: constructed '%s'\n", profiler->toolName().c_str());

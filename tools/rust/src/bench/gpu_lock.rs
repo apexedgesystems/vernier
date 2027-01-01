@@ -99,9 +99,6 @@ pub struct LockConfig {
 
     /// Target frequency in MHz. If None, locks to max reported clock.
     pub freq: Option<u32>,
-
-    /// The nvidia-smi that locks and resets the clocks.
-    pub tool: Tool,
 }
 
 /// Configuration for the wrapper mode (lock --> run --> reset).
@@ -126,7 +123,8 @@ enum Call {
 /// Resets the clocks if it is dropped while armed: on a panic between the
 /// lock and the wrapper's own reset.
 struct ResetOnUnwind<'a> {
-    lock: &'a LockConfig,
+    device: u32,
+    tool: &'a Tool,
     armed: bool,
 }
 
@@ -399,7 +397,7 @@ fn pass_on(_child: &Child, _signal: i32) -> bool {
 impl Drop for ResetOnUnwind<'_> {
     fn drop(&mut self) {
         if self.armed {
-            if let Err(e) = reset_clocks(self.lock.device, &self.lock.tool) {
+            if let Err(e) = reset_clocks_with(self.device, self.tool) {
                 say(&format!("Error: {e}"));
             }
         }
@@ -412,8 +410,8 @@ impl Drop for ResetOnUnwind<'_> {
 /// created ends the command as it starts, as a terminal's signal that
 /// reaches bench's group a moment later reaches the command itself
 /// (`owned_run::end_if_already_signalled`). @p before_spawn runs right
-/// before the start: nothing, in `wrap_command`; a signal, in a test of that
-/// moment. Returns how the command ended, or why it could not start.
+/// before the start: nothing, in `wrap_command_with`; a signal, in a test of
+/// that moment. Returns how the command ended, or why it could not start.
 fn run_command(
     program: &str,
     args: &[String],
@@ -452,21 +450,38 @@ fn run_command(
 
 /* ----------------------------- API ----------------------------- */
 
-/// Lock GPU clocks to a fixed frequency. A lock nvidia-smi refuses leaves
-/// nothing to reset; one still running at the tool's bound may have taken
-/// effect before it was ended, so the clocks are then reset.
+/// Lock GPU clocks to a fixed frequency: `lock_clocks_with` the default `Tool`.
 pub fn lock_clocks(cfg: &LockConfig) -> Result<(), Error> {
+    lock_clocks_with(cfg, &Tool::default())
+}
+
+/// Reset GPU clocks to default (driver-managed) state: `reset_clocks_with` the
+/// default `Tool`.
+pub fn reset_clocks(device: u32) -> Result<(), Error> {
+    reset_clocks_with(device, &Tool::default())
+}
+
+/// Lock the clocks, run the command and reset the clocks: `wrap_command_with`
+/// the default `Tool`.
+pub fn wrap_command(cfg: &WrapConfig) -> Result<i32, Error> {
+    wrap_command_with(cfg, &Tool::default()).map(i32::from)
+}
+
+/// Lock GPU clocks to a fixed frequency through @p tool. A lock nvidia-smi
+/// refuses leaves nothing to reset; one still running at the tool's bound may
+/// have taken effect before it was ended, so the clocks are then reset.
+pub fn lock_clocks_with(cfg: &LockConfig, tool: &Tool) -> Result<(), Error> {
     let freq = match cfg.freq {
         Some(f) => f,
-        None => query_max_graphics_clock(cfg.device, &cfg.tool)?,
+        None => query_max_graphics_clock(cfg.device, tool)?,
     };
 
     // Ensure persistence mode is on (required for clock locking)
-    ensure_persistence_mode(cfg.device, &cfg.tool)?;
+    ensure_persistence_mode(cfg.device, tool)?;
 
     let device_str = cfg.device.to_string();
     let pair = format!("{freq},{freq}");
-    match call(&cfg.tool, &["-i", &device_str, "-lgc", &pair])? {
+    match call(tool, &["-i", &device_str, "-lgc", &pair])? {
         Call::Done(_) => {
             say(&format!("GPU {}: clocks locked to {freq} MHz", cfg.device));
             Ok(())
@@ -476,21 +491,21 @@ pub fn lock_clocks(cfg: &LockConfig) -> Result<(), Error> {
             cfg.device
         ))),
         Call::TimedOut => {
-            let reset = match reset_clocks(cfg.device, &cfg.tool) {
+            let reset = match reset_clocks_with(cfg.device, tool) {
                 Ok(()) => "the clocks were reset, since it may have taken effect".to_string(),
                 Err(e) => e.to_string(),
             };
             Err(Error::GpuLock(format!(
                 "nvidia-smi -lgc did not finish within {} and was ended; {reset}",
-                seconds(cfg.tool.bound)
+                seconds(tool.bound)
             )))
         }
     }
 }
 
-/// Reset GPU clocks to default (driver-managed) state. A reset that does not
-/// happen names the commands that reset the clocks by hand.
-pub fn reset_clocks(device: u32, tool: &Tool) -> Result<(), Error> {
+/// Reset GPU clocks to default (driver-managed) state through @p tool. A reset
+/// that does not happen names the commands that reset the clocks by hand.
+pub fn reset_clocks_with(device: u32, tool: &Tool) -> Result<(), Error> {
     let device_str = device.to_string();
     let why = match call(tool, &["-i", &device_str, "-rgc"]) {
         Ok(Call::Done(_)) => {
@@ -511,8 +526,8 @@ pub fn reset_clocks(device: u32, tool: &Tool) -> Result<(), Error> {
     )))
 }
 
-/// Lock the clocks, run the command, and reset the clocks once the command
-/// has ended, however it ends and however long it takes.
+/// Lock the clocks through @p tool, run the command, and reset the clocks once
+/// the command has ended, however it ends and however long it takes.
 ///
 /// SIGINT, SIGTERM and SIGHUP are recorded from before the lock until after
 /// the reset (each one whose action is the default; one ignored stays
@@ -530,7 +545,7 @@ pub fn reset_clocks(device: u32, tool: &Tool) -> Result<(), Error> {
 /// that did not start, the reset that did not happen) is an error naming
 /// each problem, the command's status among them when it is not 0, which
 /// bench ends with status `WRAPPER_FAILED`.
-pub fn wrap_command(cfg: &WrapConfig) -> Result<u8, Error> {
+pub fn wrap_command_with(cfg: &WrapConfig, tool: &Tool) -> Result<u8, Error> {
     let Some((program, args)) = cfg.command.split_first() else {
         return Err(Error::InvalidArgs(
             "no command provided after '--'".to_string(),
@@ -541,11 +556,12 @@ pub fn wrap_command(cfg: &WrapConfig) -> Result<u8, Error> {
     // are being locked is acted on as soon as the lock is in place.
     let watch = owned_run::Watch::start();
 
-    let outcome = match lock_clocks(&cfg.lock) {
+    let outcome = match lock_clocks_with(&cfg.lock, tool) {
         Err(e) => Err(Error::GpuLockWrap(e.to_string())),
         Ok(()) => {
             let mut guard = ResetOnUnwind {
-                lock: &cfg.lock,
+                device: cfg.lock.device,
+                tool,
                 armed: true,
             };
             let ran = if watch.first().is_some() {
@@ -561,7 +577,7 @@ pub fn wrap_command(cfg: &WrapConfig) -> Result<u8, Error> {
                 Some(run_command(program, args, &watch, || {}))
             };
             guard.armed = false;
-            let reset = reset_clocks(cfg.lock.device, &cfg.lock.tool);
+            let reset = reset_clocks_with(cfg.lock.device, tool);
             let mut problems = Vec::new();
             let mut ended = None;
             match ran {
@@ -637,7 +653,6 @@ mod tests {
             lock: LockConfig {
                 device: 0,
                 freq: Some(1000),
-                tool: Tool::default(),
             },
             command: vec![],
         };
@@ -719,7 +734,7 @@ mod tests {
     /// `a_signal_before_the_command_starts_ends_it`, which runs this test
     /// binary for it in a process of its own, once for each signal; without
     /// that test's variables it does nothing. The signal is raised where
-    /// `wrap_command` has just found none recorded and the command is not
+    /// `wrap_command_with` has just found none recorded and the command is not
     /// started yet (`run_command`'s @p before_spawn); the command, `sleep 2`,
     /// ends by the signal as it starts if the record reaches it, and after 2 s
     /// otherwise. The report says how it ended; the process then ends by the

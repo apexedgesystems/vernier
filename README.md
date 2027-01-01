@@ -291,7 +291,7 @@ See [tools/README.md](tools/README.md) for full CLI documentation.
 | [CI/CD Integration](src/bench/docs/CI_CD_INTEGRATION.md) | Automated regression detection                                           |
 | [Docker Setup](src/bench/docs/DOCKER_SETUP.md)           | Container build and profiling setup                                      |
 | [Troubleshooting](src/bench/docs/TROUBLESHOOTING.md)     | Common issues and solutions                                              |
-| [Demo Walkthroughs](src/bench/demo/docs/)                | 20 step-by-step walkthroughs: 13 on the CPU, 6 on the GPU, and rocprof's |
+| [Demo Walkthroughs](src/bench/demo/docs/)                | 21 step-by-step walkthroughs: 14 on the CPU, 6 on the GPU, and rocprof's |
 | [Reference Rigs](src/bench/docs/rigs/README.md)          | The machines and conditions the walkthrough outputs were captured on     |
 | [Monitor Guide](src/monitor/docs/MONITOR_GUIDE.md)       | Runtime instrumentation library                                          |
 
@@ -445,7 +445,7 @@ vernier/
       utst/                   Unit tests
       dtst/                   Component tests (backend and probe lifecycles)
       ptst/                   Performance tests (CPU + GPU)
-      demo/                   13 CPU and 5 GPU demo programs, 20 walkthroughs in docs/
+      demo/                   14 CPU and 5 GPU demo programs, 21 walkthroughs in docs/
       docs/                   Library documentation
     monitor/                  Runtime instrumentation library (vernier::monitor)
       inc/                    Public headers (Monitor.hpp, MonitorConfig.hpp)

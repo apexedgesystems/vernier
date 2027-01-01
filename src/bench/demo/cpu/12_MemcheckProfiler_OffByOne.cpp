@@ -20,9 +20,9 @@ std::string joinOffByOne(const std::vector<std::string>& parts, char sep) {
   for (const std::string& part : parts) {
     total += part.size() + 1;
   }
-
-  // Room for the characters, none for the terminator: the bug
-  char* buf = new char[total];
+  if (total == 0)
+    return {};
+  char* buf = new char[total]; // Room for the characters, none for the terminator: the bug
   char* at = buf;
   for (const std::string& part : parts) {
     std::memcpy(at, part.data(), part.size());

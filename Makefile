@@ -167,6 +167,7 @@ help:
 	@printf '  %-28s %s\n' "make verify" \
 	  "Run a pull request's CI lanes locally, no GPU (pre-PR gate)"
 	@printf '  %-28s %s\n' "make coverage" "Generate code coverage report"
+	@printf '  %-28s %s\n' "make static" "Run static analysis (scan-build)"
 	@printf '  %-28s %s\n' "make asan" "AddressSanitizer: unit selection in build/asan (CPU)"
 	@printf '  %-28s %s\n' "make asan-component" \
 	  "AddressSanitizer: component selection (CPU, nightly)"
@@ -190,6 +191,7 @@ help:
 	@printf '  %-28s %s\n' "make compose-testp" "Run the unit tests (parallel) via dev-cuda"
 	@printf '  %-28s %s\n' "make compose-coverage" "Coverage report via dev-cuda"
 	@printf '  %-28s %s\n' "make compose-format" "Format code via dev-cuda"
+	@printf '  %-28s %s\n' "make compose-static" "Static analysis via dev-cuda"
 	@printf '  %-28s %s\n' "make compose-asan" "AddressSanitizer via dev"
 	@printf '  %-28s %s\n' "make compose-tsan" "ThreadSanitizer via dev"
 	@printf '  %-28s %s\n' "make compose-ubsan" "UBSanitizer via dev"
@@ -216,6 +218,7 @@ help:
 	@printf '\n'
 	@printf '%s\n' "Cleanup:"
 	@printf '  %-28s %s\n' "make clean" "Clean build artifacts"
+	@printf '  %-28s %s\n' "make clean-upx" "Remove the UPX-compressed copies alone"
 	@printf '  %-28s %s\n' "make distclean" "Remove build/ entirely"
 	@printf '  %-28s %s\n' "make docker-clean" "Clean Docker dangling images"
 	@printf '  %-28s %s\n' "make docker-prune" "Remove all vernier.* images"
@@ -233,6 +236,7 @@ help:
 	@printf '  %-28s %s\n' "CMAKE_EXTRA_ARGS=\"...\"" "Pass extra CMake arguments"
 	@printf '  %-28s %s\n' "BUILD_DIR=path" "Override build directory"
 	@printf '  %-28s %s\n' "PRE_COMMIT_INSTALL=yes" "Install pre-commit hooks during prep"
+	@printf '  %-28s %s\n' "PC_SCOPE=\"...\"" "Paths for make format, their new files included"
 
 # ==============================================================================
 # Prep

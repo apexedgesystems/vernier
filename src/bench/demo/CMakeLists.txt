@@ -27,6 +27,7 @@ set(CPU_DEMOS
     01_BasicWorkflow
     02_PerfProfiler
     03_GperfProfiler
+    04_CacheFriendly
     06_ThreadScaling
     07_CallgrindProfiler
     08_RaplProfiler
@@ -485,6 +486,30 @@ if (TARGET BenchDemo_Gpu_05_NvtxAnnotation)
   )
   add_dependencies(TestDemoNvtxRanges BenchDemo_Gpu_05_NvtxAnnotation)
 endif ()
+
+# ------------------------------------------------------------------------------
+# CPU Demo 04's Checks Run by CTest
+# ------------------------------------------------------------------------------
+# What demo 04's two layouts cost is a timing, measured on the rig and not
+# registered. That both give the same sum is a unit test. That the arrays miss
+# the cache less is counted with the machine's hardware counters, skipping where
+# they cannot count: a component test, labelled rig.
+# ------------------------------------------------------------------------------
+
+vernier_add_gtest(
+  TARGET
+  TestDemoCacheFriendly
+  SOURCES
+  cpu/utst/04_CacheFriendly_uTest.cpp
+  INC
+  "${PROJECT_SOURCE_DIR}"
+  LABELS
+  demo
+  COMPONENT_PATTERNS
+  "^CacheFriendlyMissTest\\."
+  RIG_PATTERNS
+  "^CacheFriendlyMissTest\\."
+)
 
 # ------------------------------------------------------------------------------
 # Demo 06's Totals Check Run by CTest

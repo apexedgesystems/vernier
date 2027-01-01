@@ -158,6 +158,10 @@ pub enum Error {
         regressions: usize,
         missing: usize,
     },
+    /// A count of regressions, for a caller's own gate to return. Nothing in
+    /// this crate returns it: `bench compare --fail-on-regression` fails with
+    /// `Gate`, which counts the missing baseline tests too.
+    Regression(usize),
     /// `bench gpu-lock`: the clocks were not locked or not reset; the cause
     /// names itself.
     GpuLock(String),
@@ -197,6 +201,7 @@ impl fmt::Display for Error {
                 "--fail-on-regression: {regressions} regression(s), \
                  {missing} baseline test(s) missing from the candidate"
             ),
+            Error::Regression(n) => write!(f, "{n} regression(s) detected"),
             Error::GpuLock(s) | Error::GpuLockWrap(s) => write!(f, "{s}"),
         }
     }
@@ -326,8 +331,18 @@ pub enum InPath {
 /// `/bin:/usr/bin`, as `execvp` does; an empty entry is the current
 /// directory.
 pub fn lookup_in_path(name: &str) -> InPath {
-    let search = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
-    lookup_in(&search, name)
+    lookup_in(&search_path(), name)
+}
+
+/// Whether PATH has a regular file named `name`, with an execute bit or
+/// without one. A directory of that name is none.
+pub(crate) fn file_in_path(name: &str) -> bool {
+    std::env::split_paths(&search_path()).any(|dir| dir.join(name).is_file())
+}
+
+/// The PATH value the lookups search.
+fn search_path() -> std::ffi::OsString {
+    std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into())
 }
 
 /// @p binary as the path that starts it: a bare file name becomes
@@ -477,7 +492,7 @@ pub use csv_loader::{load_csv, load_csv_strict, BenchRow, Need};
 pub use flamegraph::generate_flamegraph;
 pub use report::{print_comparison_table, print_summary_table, to_json, to_markdown};
 pub use runner::run_benchmark;
-pub use stats::{median, percentile};
+pub use stats::{mann_whitney_u, median, percentile};
 pub use validate::run_checks;
 
 /* ----------------------------- Tests ----------------------------- */

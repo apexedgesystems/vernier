@@ -106,8 +106,8 @@ constexpr const char* ALLOCATION_STATEMENT = "char* buf = new char[";
  *
  * The write is looked for at any line of joinOffByOne, not only the
  * terminator's: the address valgrind gives a write can be the instruction
- * before the store, at another line (in clang 21's Release build valgrind 3.22
- * reports the loop's exit jump, at line 27, where the compiler credits the
+ * before the store, at another line (where the loop's exit jumps to the store,
+ * valgrind 3.22 can report the jump, at line 27, while the compiler credits the
  * store to line 32), so the check reads the frame of joinOffByOne at that
  * address, past the frames of code inlined there, and prints whether it named
  * the terminator's line. The allocation's frame is a return address, which
@@ -371,7 +371,7 @@ std::string allocationUnnamed() {
   return std::string("by 0x127506: ??? (in ") + SNIPPET_BINARY + ")";
 }
 
-/// The first frame valgrind 3.22.0 printed for the write in clang 21.1.8's
+/// The first frame valgrind 3.22.0 printed for the write in a clang 21.1.8
 /// Release build: the address it gave is the loop's exit jump, before the
 /// store, which the compiler credits to the iterator comparison it inlined at
 /// line 27.
@@ -560,7 +560,7 @@ TEST(MemcheckLogTest, NamedFramesReadAtTheirStatements) {
 
 /** @test A write given the address of code inlined into joinOffByOne is in the function */
 TEST(MemcheckLogTest, AWriteAtCodeInlinedIntoTheFunctionIsInIt) {
-  // clang 21.1.8's Release build: valgrind 3.22.0 gave the write the address of
+  // A clang 21.1.8 Release build: valgrind 3.22.0 gave the write the address of
   // the loop's exit jump, the iterator comparison inlined at line 27, and
   // printed joinOffByOne's frame below the comparison's, at that address
   const check::WriteFrames FRAMES = framesOf(inlinedComparisonEntry(), false);

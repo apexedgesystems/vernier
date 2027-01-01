@@ -80,6 +80,7 @@ to compare two runs, and how to measure your own code the same way.
 | 01  | Basic Workflow      | Measure-export-analyze cycle                   | join V0 (copy per part)                                     | join V1 (reserve, append)                    | [01_BASIC_WORKFLOW.md](docs/01_BASIC_WORKFLOW.md)         |
 | 02  | perf Profiler       | Hardware counters: instructions, branch misses | join V0 (copy per part); filter with a branch, random input | join V1 (reserve, append); filter branchless | [02_PERF_PROFILER.md](docs/02_PERF_PROFILER.md)           |
 | 03  | gperftools Profiler | Which function has the time                    | join V0 (copy per part)                                     | join V1 (reserve, append)                    | [03_GPERF_PROFILER.md](docs/03_GPERF_PROFILER.md)         |
+| 04  | Cache-Friendly Data | Cache lines fetched from two data layouts      | x + y + z over an array of structs                          | the same sum over a struct of arrays         | [04_CACHE_FRIENDLY.md](docs/04_CACHE_FRIENDLY.md)         |
 | 06  | Thread Scaling      | What a call costs while other threads make it  | join, one lock held for the whole call                      | join, a total per thread                     | [06_THREAD_SCALING.md](docs/06_THREAD_SCALING.md)         |
 | 07  | Callgrind Profiler  | Exact instruction counts, per line             | join V0 (copy per part)                                     | join V1 (reserve, append)                    | [07_CALLGRIND_PROFILER.md](docs/07_CALLGRIND_PROFILER.md) |
 | 08  | RAPL Profiler       | The energy a call costs, for the package       | join V0 (copy per part)                                     | join V1 (reserve, append)                    | [08_RAPL_PROFILER.md](docs/08_RAPL_PROFILER.md)           |
@@ -95,6 +96,9 @@ The `#` column is the program's number (`BenchDemo_NN_*`). A walkthrough's
 number is its file name's, which runs across CPU and GPU, so the two differ for
 CPU demos 11 to 16 and for every GPU demo; the rest of this page numbers by
 walkthrough.
+
+CPU demo 04 carries its own data, one set of particles in two layouts; the
+others use the [shared examples](#shared-examples).
 
 ---
 
@@ -241,6 +245,10 @@ Walkthroughs are numbered by their file name in `docs/`.
 18. [19](docs/19_CUPTI_KERNEL_METRICS.md) -- the GPU columns of a kernel test, and where each comes from
 19. [17](docs/17_COMPUTE_SANITIZER.md) -- a kernel past the end of its buffer, found by Compute Sanitizer
 20. [12](docs/12_SHARED_MEMORY_OPT.md) -- shared-memory bank conflicts, read from Nsight Compute's counter (advanced)
+
+**Applied patterns (optional):**
+
+21. [04](docs/04_CACHE_FRIENDLY.md) -- one sum over two data layouts, and the cache lines it reads from each
 
 ---
 

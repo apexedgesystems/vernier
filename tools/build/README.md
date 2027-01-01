@@ -1,12 +1,12 @@
 # tools/build
 
 The programs vernier's own build, CI and release run: what a Make lane does
-beyond configuring, building and calling CTest, and the checks of the
-dependency pins and the release's files. Each runs in place from the source
-tree, called by its path; nothing builds or installs them. The Python tools
-need Python 3.10 or later and its standard library only, the shell tools
-bash. The command-line tools a user runs are elsewhere: `bench` in
-`tools/rust`, `bench-plot` in `tools/py`.
+beyond configuring, building and calling CTest, the include check's list of
+sources, and the checks of the dependency pins and the release's files. Each
+runs in place from the source tree, called by its path; nothing builds or
+installs them. The Python tools need Python 3.10 or later and its standard
+library only, the shell tools bash. The command-line tools a user runs are
+elsewhere: `bench` in `tools/rust`, `bench-plot` in `tools/py`.
 
 ---
 
@@ -14,6 +14,7 @@ bash. The command-line tools a user runs are elsewhere: `bench` in
 
 | Tool                              | What it does                                                                                                                                                         | Invoked by                                                                                                                |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `py/bin/compiled-sources.py`      | Lists the C++ sources of a folder that a compile database compiles, as patterns for run-clang-tidy; fails when there is none                                         | the `iwyu-local` pre-commit hook                                                                                          |
 | `py/bin/lane-report.py`           | Lists a lane's slowest tests                                                                                                                                         | `make test`, `testp`, `test-component`, `test-rig`, `test-heap`, `test-heap-component`, `cuda-check`, the sanitizer lanes |
 | `py/bin/run-selection.py`         | Runs GoogleTest programs on named selections: each pattern selects a test, one led by - leaves tests out, and the rest, never none, all run; CTest entries by name   | `make test-heap`, `test-heap-component`, `cuda-check`                                                                     |
 | `py/bin/run-selection.py` (class) | Runs a program on its cases of one class, as the tree's CTest inventory labels them; fails on a case no class covers, and with `--sanitizer` on any sanitizer report | `make asan`, `asan-component`, `tsan`, `ubsan`                                                                            |
