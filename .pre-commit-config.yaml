@@ -163,7 +163,7 @@ repos:
         name: rustfmt (local)
         entry: >-
           bash -c 'new=$(mktemp); rc=0; for f; do
-          if (cd "$(dirname "$f")" && rustfmt) < "$f" > "$new"; then cmp -s "$new" "$f" || cp "$new" "$f";
+          if (cd "$(dirname "$f")" && rustfmt) < "$f" > "$new"; then cmp -s "$new" "$f" || cp "$new" "$f" || rc=1;
           else echo "not formatted: $f" >&2; rc=1; fi; done; rm "$new"; exit $rc' --
         language: system
         files: \.rs$
@@ -218,10 +218,9 @@ repos:
       - id: iwyu-local
         name: include-what-you-use (local)
         entry: >-
-          bash -c 'db="${BUILD_DIR:-build/native-linux-debug}/compile_commands.json";
-          own="$PWD/src/[^\"]*[.](cc|cpp|cxx)";
-          grep -qE "\"file\": *\"$own\"" "$db" || { echo "no C++ source of $PWD/src in $db: run make debug" >&2; exit 1; };
-          exec run-clang-tidy-21 -quiet -p "${db%/*}" -checks="-*,misc-include-cleaner" -warnings-as-errors="*" "^$own$"'
+          bash -c 'set -o pipefail; db="${BUILD_DIR:-build/native-linux-debug}";
+          python3 tools/build/py/bin/compiled-sources.py "$db/compile_commands.json" src |
+          xargs -r -d "\n" run-clang-tidy-21 -quiet -p "$db" -checks="-*,misc-include-cleaner" -warnings-as-errors="*"'
         language: system
         stages: [manual]
         always_run: true

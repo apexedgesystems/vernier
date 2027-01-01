@@ -497,9 +497,9 @@ compute-sanitizer|nsight|ncu|jemalloc` the benchmark no longer creates an
   ([#77](https://github.com/apexedgesystems/vernier/pull/77),
   [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The `iwyu-local` pre-commit hook names, through clang-tidy, the includes each
-  C++ source of `src/` in the debug tree's compile database lacks or does not
-  use, and fails without that tool or when the database lists no such source.
-  It runs only on request:
+  C++ source of `src/` in the selected compile database lacks or does not use.
+  It fails without that tool or such a source; the database is the debug
+  tree's, or that of `BUILD_DIR`. It runs only on request:
   `pre-commit run iwyu-local --hook-stage manual --all-files`.
   ([#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `make static` and `make compose-static` analyze each C and C++ source they
