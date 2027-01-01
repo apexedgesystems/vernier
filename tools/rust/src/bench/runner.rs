@@ -1968,7 +1968,9 @@ fn run_to_its_end(command: &mut Command, what: &str) -> Result<ExitStatus, Strin
 /// owned run, is `heaptrack -o <private folder>/probe /bin/false`, which
 /// exits 0 only under a heaptrack that drops the status; the folder goes with
 /// the probe. A probe that does not run to its end is a refusal: where the
-/// benchmark's status would come from is not known.
+/// benchmark's status would come from is not known. So is one that leaves no
+/// trace: a heaptrack that lacks its library or its interpreter starts no
+/// program, and the status is its own.
 fn heaptrack_drops_status() -> Result<bool, Refusal> {
     let refusal = |why: String, remedy: &str| Refusal {
         why: format!(
@@ -1987,9 +1989,21 @@ fn heaptrack_drops_status() -> Result<bool, Refusal> {
         .arg("-o")
         .arg(folder.path().join("probe"))
         .arg("/bin/false");
-    run_to_its_end(&mut command, HEAPTRACK_PROBE)
-        .map(|status| status.success())
-        .map_err(|ended| refusal(ended, BY_HAND_REMEDY))
+    let status = run_to_its_end(&mut command, HEAPTRACK_PROBE)
+        .map_err(|ended| refusal(ended, BY_HAND_REMEDY))?;
+    let recorded = ["probe.zst", "probe.gz"]
+        .iter()
+        .any(|trace| fs::metadata(folder.path().join(trace)).is_ok_and(|meta| meta.len() > 0));
+    if !recorded {
+        return Err(Refusal {
+            why: format!(
+                "heaptrack records nothing here ({HEAPTRACK_PROBE} {} and wrote no trace)",
+                describe_status(status)
+            ),
+            remedy: BY_HAND_REMEDY.to_string(),
+        });
+    }
+    Ok(status.success())
 }
 
 /// How long `callgrind_annotate` may take on one profile.

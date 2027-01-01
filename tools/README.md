@@ -341,11 +341,13 @@ folder holding either before anything starts; any other `%` reaches
 heaptrack as it is. heaptrack 1.5.0 passes the benchmark's exit status
 through; heaptrack 1.3's script exits with its trace compressor's status
 instead. So before a heaptrack run `bench run` runs `heaptrack -o <a private
-folder>/probe /bin/false` once, and when that exits 0 it runs heaptrack's
-script under bash, with a trap given as `BASH_ENV` that writes the status of
-the program the script starts, as the shell that waited on it read it, into
-the file `VERNIER_HEAPTRACK_STATUS` names, in a private folder; the trap
-keeps both variables from the program. First the script runs `/bin/false`,
+folder>/probe /bin/false` once. A heaptrack that writes no trace there, such
+as one that lacks its library or its interpreter, is refused before anything
+starts. When that run exits 0, `bench run` runs heaptrack's script under bash,
+with a trap given as `BASH_ENV` that writes the status of the program the
+script starts, as the shell that waited on it read it, into the file
+`VERNIER_HEAPTRACK_STATUS` names, in a private folder; the trap keeps both
+variables from the program. First the script runs `/bin/false`,
 `/bin/true` and `/bin/sh -c 'kill -KILL $$'` so, and their reports must read
 1, 0 and 137; then `bench run` says so, runs the benchmark the same way, as
 its `Running:` line shows, and takes the benchmark's status from the trap's

@@ -3775,6 +3775,42 @@ fn run_heaptrack_whose_shell_reports_a_wrong_status_is_refused() {
     assert!(!log.contains("bench "), "the benchmark ran: {log}");
 }
 
+/// @test A heaptrack that records nothing is refused before anything is
+/// created or the benchmark started, so that its own status is not given as
+/// the benchmark's: one that lacks its library, which exits 1 and starts
+/// nothing, and one that leaves an empty trace.
+#[test]
+fn run_heaptrack_that_records_nothing_is_refused() {
+    for lacks_its_library in [true, false] {
+        let rig = route_rig(&["heaptrack"]);
+        if lacks_its_library {
+            write_executable(
+                &rig.dir.path().join("tools/heaptrack"),
+                "#!/bin/sh\necho 'Could not find heaptrack preload library'\nexit 1\n",
+            );
+        }
+        let (rc, stdout, err, log) = run_rig_env(
+            &rig,
+            &["--profile", "heaptrack"],
+            &[("FAKE_WRITE", "empty")],
+        );
+        assert_eq!(rc, 1, "{stdout}{err}");
+        assert!(
+            err.contains(
+                "Error: tool not found: heaptrack records nothing here (heaptrack -o <private \
+                 folder>/probe /bin/false exited with status 1 and wrote no trace). Run it by \
+                 hand to see why; bench doctor <binary> --profile heaptrack checks it\n"
+            ),
+            "{err}"
+        );
+        assert!(!log.contains("bench "), "the benchmark ran: {log}");
+        assert!(
+            !rig.dir.path().join("bench-out").exists(),
+            "nothing may be created"
+        );
+    }
+}
+
 /// @test Without bash on PATH, a heaptrack that drops its program's status is
 /// refused before anything is created, naming bash.
 #[test]
