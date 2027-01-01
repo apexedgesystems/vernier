@@ -3,9 +3,9 @@
  * @brief One byte sum at four payload sizes
  *
  * This test suite measures a sum of every byte of a payload of 64 bytes, 1 KiB,
- * 256 KiB and 1 MiB, a row each. In the Release build the loop, not the memory,
- * sets the rate at every size, so a row's time grows with its bytes; what a
- * load costs at each cache level is CacheSweep's (CacheSweep_pTest.cpp).
+ * 256 KiB and 1 MiB, a row each. What is timed is that loop, its loads and its
+ * additions, so a row's time grows with its bytes; what a load costs at each
+ * cache level is CacheSweep's (CacheSweep_pTest.cpp).
  *
  * Features tested:
  *  - Parameterized test execution with GoogleTest
@@ -31,7 +31,8 @@
  *  - Runtime: ~20 seconds total, most of them for the 1 MiB payload
  *  - CV: under 30% at every size: a loose bound on the variability, which does
  *    not make a row `stable`. That takes a CV under its `cvThreshold`, which
- *    follows `msgBytes`: 10% for 64 bytes, 3% for the others.
+ *    follows `msgBytes`: by default 10% for 64 bytes and 3% for the others,
+ *    under `--quick` 15% and 4.5%.
  *
  * @see PerfCase
  * @see MemoryProfile

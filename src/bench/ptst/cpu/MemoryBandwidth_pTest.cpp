@@ -39,8 +39,8 @@
  *  - Pass rate: 100% on stable hardware
  *  - CV: under 30%, for a strided read 50%: loose bounds on the variability,
  *    which do not make a row `stable`. That takes a CV under its
- *    `cvThreshold`, which follows `msgBytes`: 3% for the reads, 10% for the
- *    others.
+ *    `cvThreshold`, which follows `msgBytes`: by default 3% for the reads and
+ *    10% for the others, under `--quick` 4.5% and 15%.
  *
  * @see PerfCase
  * @see MemoryProfile
@@ -66,9 +66,8 @@ inline const ub::PerfConfig& config() { return ub::detail::getPerfConfig(); }
 /**
  * @brief Times a sum of every byte of a buffer of @p size bytes
  *
- * Adds them up byte by byte. In the Release build the loop, not the memory,
- * sets the rate: adding a line's bytes takes longer than a cache takes to
- * deliver the line.
+ * Adds them up byte by byte. What is timed is that loop, its loads and its
+ * additions, so the rate is the sum's: the memory may deliver more.
  *
  * Validates:
  *  - Every call adds up the whole buffer

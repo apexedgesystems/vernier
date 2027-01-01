@@ -859,7 +859,7 @@ struct MemoryProfile {
    * @brief Calculate efficiency vs theoretical peak.
    * @param durationUs Duration in microseconds
    * @param peakMBs Theoretical peak bandwidth (MB/s)
-   * @return Efficiency percentage [0-100]
+   * @return Bandwidth as a percentage of @p peakMBs; it can be over 100
    * @note RT-safe (pure calculation, no allocations).
    */
   [[nodiscard]] double efficiency(double durationUs, double peakMBs) const {

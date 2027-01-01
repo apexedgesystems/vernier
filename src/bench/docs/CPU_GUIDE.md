@@ -562,8 +562,8 @@ not this machine's:
 **What to optimize when memory-bound:**
 
 - Reduce memory footprint (cache blocking)
-- Improve spatial locality (array-of-structs vs struct-of-arrays:
-  [walkthrough 04](../demo/docs/04_CACHE_FRIENDLY.md))
+- Improve spatial locality (array-of-structs vs struct-of-arrays: walkthrough 04,
+  `04_CACHE_FRIENDLY.md`)
 - Use SIMD for parallel loads/stores
 - Prefetch data before use
 

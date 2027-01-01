@@ -67,13 +67,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`VERNIER_MONITOR_FILE` or `filePath`) to keep earlier runs' records.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81))
 - **Breaking:** The monitor summary's `ScopeStats` keeps a row's values exactly
-  up to 4096 (`values`) and as a histogram past them (`buckets`), so the row's
-  memory stops growing. Past 4096 values `values` is empty, and `p99()` and
-  `median()` are within 1/128 of the exact values of normal size, but a median
-  whose two middle values lie either side of zero only within 1/256 of their
-  magnitudes added. Keep samples of your own for exact percentiles past 4096
-  values, fill a `ScopeStats` through `record()` or by field name, and rebuild
-  all code that shares the type.
+  while there are at most 4096. Past that `values` is empty, and `p99()` and
+  `median()` are approximate, from `buckets`. Keep samples of your own for exact
+  percentiles of more values, fill a `ScopeStats` through `record()` or by field
+  name, and rebuild all code that shares the type.
   ([#81](https://github.com/apexedgesystems/vernier/pull/81),
   [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - `BenchDemo_04_CacheFriendly` sums 400,000 particles instead of 50,000 and
@@ -96,9 +93,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ([#84](https://github.com/apexedgesystems/vernier/pull/84))
 - `BenchmarkCPU_PTEST`'s read and payload rows give the bytes a call reads as
   `msgBytes`, so those of 1 KiB and more are `stable` under a CV of 3% instead
-  of 10%. `CacheSweep.LoadCostRisesWithEachLevel` is in place of
-  `CacheHierarchy.*`, and the `BranchPrediction.*` cases are gone: re-record a
-  baseline that holds a removed row.
+  of 10% by default, and of 4.5% instead of 15% under `--quick`.
+  `CacheSweep.LoadCostRisesWithEachLevel` is in place of `CacheHierarchy.*`, and
+  the `BranchPrediction.*` cases are gone: re-record a baseline that holds a
+  removed row.
   ([#84](https://github.com/apexedgesystems/vernier/pull/84),
   [#88](https://github.com/apexedgesystems/vernier/pull/88))
 - The Rust tools build no CUDA bindings where `nvcc` is on PATH, and their
