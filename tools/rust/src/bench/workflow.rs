@@ -262,7 +262,7 @@ pub fn doctor(
     if json || !require.is_empty() {
         let doc = read_doctor_document(&bin, &request_args, &env)?;
         if json {
-            print!("{}", doc.text);
+            anstream::print!("{}", doc.text);
         }
         if require.is_empty() {
             return Ok(doc.status.unwrap_or(1));
